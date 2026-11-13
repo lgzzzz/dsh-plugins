@@ -58,10 +58,10 @@ const ACTIVE_FULLSCREEN_PANEL_SELECTOR = `${ACTIVE_VIEW_SELECTOR} ${FULLSCREEN_P
 /** 文档根元素上的生效标记：装上时写入，卸载时移除。 */
 export const MARKER_ATTRIBUTE = 'data-dsh-changes-review-fullscreen'
 
-/** 本插件用到的右栏面：活动标签页、目标解析与全屏切换。 */
+/** 本插件用到的右栏面：上游 `SidebarRightController`（`ctx.sidebarRight`），活动标签页、目标解析与全屏切换。 */
 export type Sidebar = Context['sidebarRight']
 
-/** 可被 `closest` / 属性读取的最小元素形状（生产环境是 `Element`）。 */
+/** 可被 `closest` / 属性读取的最小元素形状（生产环境是 `Element`；上游无公开类型，测试接缝）。 */
 export interface ElementLike {
   readonly disabled?: boolean
   closest?(selector: string): ElementLike | null
@@ -69,13 +69,13 @@ export interface ElementLike {
   getAttribute?(attribute: string): string | null
 }
 
-/** 可打标记的文档根元素。 */
+/** 可打标记的文档根元素（测试接缝：上游无公开类型）。 */
 export interface MarkedElement {
   setAttribute(name: string, value: string): void
   removeAttribute(name: string): void
 }
 
-/** 本插件需要的文档能力；只用到捕获监听、根标记与选择查询，便于测试替身。 */
+/** 本插件需要的文档能力；只用到捕获监听、根标记与选择查询，便于测试替身（上游无公开类型）。 */
 export interface DocumentLike {
   readonly documentElement?: MarkedElement | null
   addEventListener(type: string, listener: (event: Event) => void, capture: boolean): void
@@ -83,7 +83,7 @@ export interface DocumentLike {
   querySelector(selector: string): ElementLike | null
 }
 
-/** 运行期可注入项：测试替换调度器，生产用微任务。 */
+/** 运行期可注入项（测试接缝）：上游没有对应类型，只注入调度器，生产用微任务。 */
 export interface FullscreenRuntime {
   /** 安排一次「打开已提交之后」的动作。 */
   readonly schedule?: (callback: () => void) => void
