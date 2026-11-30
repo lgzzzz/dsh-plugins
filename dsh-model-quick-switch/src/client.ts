@@ -12,7 +12,8 @@
  *
  * 浮层交互与 `dsh-workspace-quick-switch` 同一套（一屏 10 行、窗口连续滑动、滚轮一格一行、
  * `←` / `→` 滑一整屏、两端绕回），状态规则在 `palette.ts`，候选投影在 `model.ts`，两行快捷
- * 操作的事实收窄与文案在 `actions.ts`。
+ * 操作的事实收窄与文案在 `actions.ts`。浮层关掉（`Esc` 关闭或切换成功）后把键盘交还当前
+ * 会话的输入框：浮层打开时它占着焦点，关掉后不交还，焦点就落到 `body` 上了。
  *
  * 四条通路：
  *
@@ -110,6 +111,7 @@ import type { ModelSelectionProjection } from '@deepseek-ai/dsh-agent/types'
 import type { SessionListState, SessionSummary } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { ForgePanelState } from '@deepseek-ai/dsh-experimental-client-ui-forge/types'
 import type { ShortcutFixedCommand, Shortcuts } from '@deepseek-ai/dsh-client-shortcuts/client'
+import type { IConversation } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type { SlotRegistry } from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type { ConfigForm, ConfigForms, ConfigFormSnapshot } from '@deepseek-ai/dsh-client-ui-settings/client'
 import type { SettingsPathOpView } from '@deepseek-ai/dsh-settings/types'
@@ -636,6 +638,32 @@ export function apply(ctx: Context): void {
     }
 
     /**
+     * 退出浮层后把键盘交还当前主视图会话的输入框。
+     *
+     * 浮层打开时把自己的面板聚焦了（见 {@link ModelOverlay}），面板一移除焦点就落到 `body`，
+     * 下一次输入没有落点。上游会话输入面公开的 `focus()` 正是为这种调用方准备的：它把键盘与
+     * 上次的选区一起交还给 composer。没有会话、会话目录或 `conversation` 服务缺席
+     * （组合里没装会话 UI，本来就没有输入框）时静默跳过。
+     */
+    const focusComposer = (): void => {
+      const sessionId = data.getSnapshot().sessionId
+      if (sessionId === null) return
+      const sessions = readSessions(scope)
+      if (sessions === undefined || typeof sessions.scope !== 'function') return
+      const actx = sessions.scope(sessionId)
+      if (actx === undefined) return
+      const conversation: IConversation | undefined = actx.get('conversation')
+      const resolver = conversation?.input
+      if (resolver === undefined || typeof resolver.for !== 'function') return
+      try {
+        resolver.for(actx).focus()
+      } catch (error) {
+        // 会话正在换代时 `for()` 会抛：这一次关闭已经结束，不把异常留给调用方。
+        warn('退出浮层后无法把焦点交还输入框：', error)
+      }
+    }
+
+    /**
      * 把「操作 + 列表 + 目录 + 当前选择」投影成浮层行。
      *
      * 两行快捷操作排在模型前面；重投影时按 key 找回原来选中的行，避免前插操作行后选中行
@@ -1087,6 +1115,16 @@ export function apply(ctx: Context): void {
 
     // 数据一变就重投影当前步骤的浮层行（设置里增删、目录加载完成、当前会话切换都会走到这里）。
     scope.effect(() => data.subscribe(projectPalette), `${name}: row projection`)
+    // 关掉浮层就把键盘交还输入框。按 store 的「开 → 关」边沿统一收口，而不是在每条关闭路径
+    // （Esc 直接 store.close()、切换成功后 closePalette()）各写一遍：两步之间退回 / 重开都不算关闭。
+    scope.effect(() => {
+      let open = palette.getSnapshot().open
+      return palette.subscribe(() => {
+        const next = palette.getSnapshot().open
+        if (open && !next) focusComposer()
+        open = next
+      })
+    }, `${name}: composer focus after close`)
     scope.effect(installStyleTag, `${name}: styles`)
 
     // 固定行要先挂载，固定输入观察者才读得到它。

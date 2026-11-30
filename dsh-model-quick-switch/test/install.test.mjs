@@ -379,6 +379,80 @@ console.log('--- C③c 第二步 Esc 退回模型列表,并回到刚才那一行
   off()
 }
 
+console.log('--- C③j 退出浮层后把焦点交还输入框 ---')
+{
+  const fixture = setup()
+  await fixture.open()
+  check('只是打开:不碰输入框', fixture.sessions.focusCalls, [])
+  // 模型步骤：组件装的是不带 back 的监听，Esc 直接关闭。
+  const off = installPaletteKeys(fixture.store, fixture.dom.document)
+  fixture.dom.pressKey('Escape')
+  await tick()
+  check('Esc 关闭后聚焦主视图会话的输入框', fixture.sessions.focusCalls, ['s1'])
+  off()
+
+  // 第二步的 Esc 只是退回第一步，浮层还开着：不交还焦点。再按一次 Esc 才是退出。
+  await fixture.open()
+  const offBack = installPaletteKeys(fixture.store, fixture.dom.document, undefined, { back: fixture.overlayProps.onBack })
+  fixture.dom.pressKey('Enter')
+  await tick()
+  fixture.dom.pressKey('Escape')
+  await tick()
+  check('第二步 Esc 只退回:焦点仍不交还', [fixture.store.getSnapshot().open, fixture.sessions.focusCalls], [true, ['s1']])
+  // 组件在 stage 变成 models 时会重装不带 back 的监听；这里照做，再按的 Esc 才是关闭。
+  offBack()
+  const offModels = installPaletteKeys(fixture.store, fixture.dom.document)
+  fixture.dom.pressKey('Escape')
+  await tick()
+  check('再按 Esc 关闭才交还', fixture.sessions.focusCalls, ['s1', 's1'])
+  offModels()
+}
+
+console.log('--- C③k 切换成功后关浮层:焦点同样交还输入框 ---')
+{
+  const fixture = setup()
+  await fixture.open()
+  const off = installPaletteKeys(fixture.store, fixture.dom.document)
+  fixture.dom.pressKey('ArrowDown')
+  fixture.dom.pressKey('Enter')
+  await tick()
+  check('切完关掉浮层', fixture.store.getSnapshot().open, false)
+  check('焦点交还输入框', fixture.sessions.focusCalls, ['s1'])
+  off()
+}
+
+console.log('--- C③l 没有会话 / 没有 conversation 服务:关浮层静默跳过 ---')
+{
+  const fixture = setup({ sessions: fakeSessions({}) })
+  await fixture.open()
+  const off = installPaletteKeys(fixture.store, fixture.dom.document)
+  fixture.dom.pressKey('Escape')
+  await tick()
+  check('没有会话时不交还(也没有输入框)', [fixture.store.getSnapshot().open, fixture.sessions.focusCalls], [false, []])
+  off()
+
+  const noComposer = fakeSessions({
+    current: 's1',
+    byId: { s1: { id: 's1', title: '会话 1', updatedAt: 1 } },
+    withComposer: false,
+  })
+  const fixture2 = setup({ sessions: noComposer })
+  await fixture2.open()
+  const off2 = installPaletteKeys(fixture2.store, fixture2.dom.document)
+  const warnings = []
+  const original = console.warn
+  console.warn = (...args) => warnings.push(args.map(String).join(' '))
+  try {
+    fixture2.dom.pressKey('Escape')
+    await tick()
+  } finally {
+    console.warn = original
+  }
+  check('conversation 服务缺席时只是不动作', [fixture2.store.getSnapshot().open, noComposer.focusCalls], [false, []])
+  check('缺席时也不报警', warnings, [])
+  off2()
+}
+
 console.log('--- C③d 模型切换 await 期间切会话:旧回包不写进 s2 ---')
 {
   const gate = deferred()

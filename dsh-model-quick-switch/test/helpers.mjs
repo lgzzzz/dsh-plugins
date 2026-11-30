@@ -147,16 +147,36 @@ export function fakeConfigForms(form) {
 
 /**
  * 造一个假的会话目录：`ids` / `byId` 快照、主视图会话与它的投影（`modelSelection` 以及
- * `forgeWorktree` / `agentTeam` 这两份快捷操作读数）。
+ * `forgeWorktree` / `agentTeam` 这两份快捷操作读数），以及退回浮层焦点用的会话作用域
+ * （`scope(id)` → `conversation.input.for(actx).focus()`）。
  *
- * @param options - `{ current, byId, modelSelection, projections }`。
+ * @param options - `{ current, byId, modelSelection, projections, withComposer }`；
+ * `withComposer: false` 模拟没装会话 UI 的组合（`conversation` 服务缺席）。
  */
-export function fakeSessions({ current, byId = {}, modelSelection = null, projections = {} } = {}) {
+export function fakeSessions({ current, byId = {}, modelSelection = null, projections = {}, withComposer = true } = {}) {
   const listeners = new Set()
   let main = current
   let selection = modelSelection
   let extra = { ...projections }
   let rows = { ...byId }
+  /** 每次 `SessionInput.focus()` 记下被交还的会话 id，断言浮层关闭后焦点去了哪里。 */
+  const focusCalls = []
+  const conversation = withComposer
+    ? {
+        input: {
+          for: (actx) => ({
+            focus() {
+              focusCalls.push(actx.sessionId)
+            },
+          }),
+        },
+      }
+    : undefined
+  /** 会话作用域：上游与本插件都按名字取 `conversation`（`scoped.get('conversation')`）。 */
+  const scope = (id) => ({
+    sessionId: id,
+    get: (serviceName) => (serviceName === 'conversation' ? conversation : undefined),
+  })
   const notify = () => {
     for (const listener of [...listeners]) listener()
   }
@@ -207,7 +227,7 @@ export function fakeSessions({ current, byId = {}, modelSelection = null, projec
     },
     listenerCount: () => listeners.size,
   }
-  return { list }
+  return { list, focusCalls, scope }
 }
 
 /** 造一条假的 forge 面板状态流（`RemoteStreamHandle` 结构上需要的部分）。 */
