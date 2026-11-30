@@ -238,7 +238,7 @@ ctx.llm.stream(options)
 | [`src/component.tsx`](../dsh-today-token-usage/src/component.tsx) | 分区组件（JSX）：SSE 订阅、视图切换、九个字形（切换行两种视图共用一个）、按行渲染、空数据隐藏 |
 | [`src/registration.ts`](../dsh-today-token-usage/src/registration.ts) | 槽键 / 注册 id / `order` 与注册选项；标题 thunk 跟着当前视图（纯模块） |
 | [`src/locales.ts`](../dsh-today-token-usage/src/locales.ts) | 本插件字典（zh / en） |
-| [`check-css.mjs`](../dsh-today-token-usage/check-css.mjs) + [`contract.json`](../dsh-today-token-usage/contract.json) | 上游槽、行标记、`llm/stream`、`usage` 块、路由与鉴权、SSE 不被 gzip 缓冲、读数口径的静态契约（18 条） |
+| [`check-css.mjs`](../dsh-today-token-usage/check-css.mjs) + [`contract.json`](../dsh-today-token-usage/contract.json) | 上游槽、行标记、`llm/stream`、`usage` 块、路由与鉴权、SSE 不被 gzip 缓冲、读数口径的静态契约（17 条） |
 
 宿主半部用 `inject = ['llm']`：模型调用服务缺席时整项不激活。`webServer` 走可选注入：没有它
 时只记录、不开路由（非 web composition）。浏览器半部用 `inject = ['slots', 'locale']`，

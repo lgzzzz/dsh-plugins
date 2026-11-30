@@ -22,7 +22,6 @@
 | `dsh-stats-ttft` | 在输入框下方的性能统计按钮上直接显示会话平均首 token 时长（只显示 `2.3秒` 这样的裸时长，不带标签）：按 id 遮蔽 `activity` 条目并只改写按钮第一段的译文 | [说明](dsh-stats-ttft.md) |
 | `dsh-agent-team-hero-toggle` | 空白新会话行的「新建工作树」右侧加「团队协作」开关：读 `agentTeam` 投影、写 `remote.agentTeams.setEnabled`，模型菜单旧入口保留（A2）；首轮后随 hero 行消失 | [说明](dsh-agent-team-hero-toggle.md) |
 | `dsh-subagent-parent-nav` | 子智能体会话的会话面板里加「主智能体」一栏：按从上到下的上级链列出主智能体与各级上级（标题、运行状态），点一行把主视图切到该会话；三条依据认父会话，根会话整节隐藏 | [说明](dsh-subagent-parent-nav.md) |
-| `dsh-opencode-status` | 会话面板里加「OpenCode Go」一栏：宿主半部代理 `https://opencode.ai/status/api/status`（主站不带 CORS 头，页面不能直连），取出 `go` 服务下 `deepseek-v4.1-flash` 的状态、原因与速度，后台每 5 秒保活刷新、把快照常驻内存，经同源、owner-only 的 `GET /opencode-status/status` 立即交给页面（并发合流，失败时 10 分钟内用缓存兜底）；浏览器半部在页面装载时启动唯一一个 5 秒轮询并把读数存内存，切换会话直接复用（后台标签页跳过），按行显示模型、状态（如「降级 · 延迟」）、首 Token 与吞吐，Go 整体状态与模型不同时多一行 | [说明](dsh-opencode-status.md) |
 | `dsh-today-token-usage` | 会话面板里加「今日 Token 用量」一栏：一项指标一行（总用量 / 请求数 / 缓存命中 / 未缓存输入 / 缓存读取 / 缓存写入 / 输出 / 费用），数值只用无单位 / K / M；宿主半部拦截 `llm/stream`，把每一次模型调用按天记进 JSONL（保留 35 天），按 DeepSeek 官方峰谷价逐笔折成人民币（费用行只显示总额），维护当月累计并把每月汇总写进 `months/YYYY-MM.json`（不清理，供以后读取）；浏览器半部经同源、owner-only 的 SSE 长连接一次收到当天 + 当月读数；首行「切换本月 / 切换今日」在今日与当月之间切换，分区标题随之变成「今日 Token 用量 / 本月 Token 用量」（没有单独的「本月合计」行），只切本地视图不发请求；Token 口径与输入框下方「用量」按钮一致 | [说明](dsh-today-token-usage.md) |
 | `dsh-subagent-forge-panel` | 子智能体会话的会话面板里**直接不显示** forge 那条注定失败的 Git 与变更请求连接行（「状态已停止更新」与「重试」一起消失，不留说明、不留占位）：借行槽拿会话作用域，用不可见的标记元素定位分区，一条 CSS 规则隐藏上游那一行；普通会话一行不动 | [说明](dsh-subagent-forge-panel.md) |
 | `dsh-jobs-detail-reveal` | 点开「后台任务」里某条命令的输出后，会话面板自动把这条任务行滚到顶部（收起它的按钮停在面板顶部、命令输出在下面整块露出），并按需加高：行 + 详情比上游 `max-height` 还高时把面板加高到刚好装下（封顶在视口内），关掉详情立刻恢复；详情流式变高时跟着加高但不重新滚动。只动面板元素的 `scrollTop` 与内联 `max-height`，不改上游产物 | [说明](dsh-jobs-detail-reveal.md) |
@@ -59,7 +58,6 @@
 
 | 插件 | 清单 | 校验的契约 |
 | --- | --- | --- |
-| `dsh-opencode-status` | [`contract.json`](../dsh-opencode-status/contract.json) | 会话面板分区槽与渲染 + 通用行标记（`data-session-panel-row` / `data-row-part`）+ `ctx.webServer.register(route)`、`webserver/authorize` 与浏览器 cookie 鉴权提供方 |
 | `dsh-ui-css-patches` | [`css-contract.json`](../dsh-ui-css-patches/css-contract.json) | `data-*` 属性 + `role` / `aria-label` 文案（含一条反向的 `forbid`）+ CSS 变量 + 槽位键 + 主对话正文宽度 / 左缘固定间隔与面板停靠探针 + 会话面板开关 / 探针 / pinned 键 + 左栏收起按钮 / 收起标记 / `toggleSidebar` 与私有动作表 + 右栏文件列表的 `data-files-navigator-mode` 与 navigatorGeometry 收窄常量 + 轮次导航轨道的 frame / slot 局部类名、nav 结构与窄容器隐藏规则 + 主对话滚动口 `data-conversation-scroll` + 右栏面板根与 dockkit host / empty / divider 的滑入滑出过渡 + 左栏 sidebar 槽位与 `AnimatedRows` 的导出 / 行查询 / `animate` 调用 / `_exits` 退场浮层 |
 | `dsh-keyboard-shortcuts` | [`css-contract.json`](../dsh-keyboard-shortcuts/css-contract.json) | DOM 锚点 + 内联样式规则 + 上游左栏命令 id 与快捷键 `edit` 写入面 |
 | `dsh-turn-process-open` | [`css-contract.json`](../dsh-turn-process-open/css-contract.json) | 轮次过程标题 / 计数锚点（含 `aria-expanded` 同元素）+ 标题右侧箭头的图标与 `chevron` 局部类名 + fiber 读取的 `turnProcess` / `setTurnProcessOpen` + 主会话槽位与会话作用域 + 折叠目标 / 聊天行 / 轮次 / 跟随尾部 / 上游动画 / 封口锚点 |
