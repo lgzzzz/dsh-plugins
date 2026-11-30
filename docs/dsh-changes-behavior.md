@@ -7,7 +7,7 @@
 - 改动审查（`changes-review`）标签页按面板呈现方式默认分栏（非全屏单栏、全屏左右对比），并默认开启自动换行；
 - 关掉改动文件卡片 500ms 悬停弹出的单列 diff 浮层；
 - 「本地变更」「变更请求」标签页整棵子树字号统一 14px；
-- 固定「本地变更」「变更请求」左侧文件列表的宽度：隐藏那条既是拖动入口也是键盘入口的分隔条，宽度停在上游默认值，不再可调；
+- 固定「本地变更」「变更请求」左侧文件列表的宽度：隐藏那条既是拖动入口也是键盘入口的分隔条，把绘制宽度与工具栏对齐列改成 280px，不再可调；
 - **行内评论框键盘**：「本地变更」「变更请求」的评论框里 `Enter` 与「添加到输入框」等价，`Shift+Enter` 换行，`Esc` 取消；
 - **单文件改动卡片也按汇总形制渲染**：标题是 `已编辑 1 个文件`，下面列出那一个文件（启动期给上游客户端产物打一行补丁，见下文）。
 
@@ -181,17 +181,19 @@ const singleFile=void 0;/*dsh-changes-single-card*/
 
 「本地变更」「变更请求」左侧的文件列表由上游 forge 包的 `FileTreePane` 渲染，宽度只存在组件内的 `useState(240)` 里。改宽也只有一个入口：它渲染的那条 8px 分隔条（`<div role="separator" tabIndex="0" aria-controls=…>`）。指针拖动、方向键与 Home / End 都挂在这条分隔条自己的事件上，`onWidth` 只把结果报给工具栏做列对齐。
 
-本插件注入一条 `<style>`，把 `[data-forge-changes]` 里带 `aria-controls` 的 `role="separator"` 置为 `display:none !important`。分隔条消失后，指针与键盘两个入口一起失效，文件列表就停在上游自己算出的宽度：
+本插件注入一条 `<style>`，做三件事：
 
-- **默认 240px**（`FileTreePane` 的 `useState(240)`）；
-- 面板窄时按可用空间收窄：上限 `min(600, 列表与 diff 所在行宽 − 320)`、下限 200，给 diff 至少留 320px；
-- 标签页内容宽度不足 760px 时这块 pane 本来就不渲染，文件列表变成工具栏里的下拉菜单。
+- 把 `[data-forge-changes]` 里带 `aria-controls` 的 `role="separator"` 置为 `display:none !important`，指针与键盘两个入口一起失效；
+- 把工具栏对齐列的 `--forge-tree-width` 改成 `280px !important`（内联值来自 `onWidth`，即上游算出的 240）；
+- 把文件树根的 `min-width` 改成 `280px !important`。内联 `width: 240px` 被抬到 280px，默认绘制宽度就是 280px；用 `min-width` 而不是 `width`，是为了保留上游的 `floor = max(200, lensWidth)`——某些语言里透镜标签比 280px 宽时，内联宽度（如 340）仍然生效，不会被压小。代价是这种情形下工具栏对齐列仍停在 280px。
 
-规则带 `!important`：分隔条的样式声明在 CSS Module 的哈希类名上，模块样式与本插件注入的 `<style>` 谁先生效不由本插件掌握；`[data-forge-changes] [role="separator"][aria-controls]` 的特异性（0,3,0）加 `!important` 足以压过它。
+上游仍会在挂载时按可用空间把宽度偏好夹在 `max(200, lensWidth)` 与 `min(600, 列表与 diff 所在行宽 − 320)` 之间；文件树只在容器宽度 ≥760 时显示，所以默认 280px 总能放下（此时上限至少 440px），只有透镜比 280px 宽时才会更宽。容器不足 760px 时这块 pane 本来就不渲染，文件列表变成工具栏里的下拉菜单。
 
-只碰文件树分隔条：作用域限定在 `[data-forge-changes]` 里，右栏其它可拖动元素、改动审查页（`[data-changes-review]`）与其它标签页都不处理。不读写 `localStorage`——旧版本写下的 `dsh-changes-behavior:tree-width` 不再被读取，留着也不会生效，可以手动删掉。
+三条规则都带 `!important`：分隔条与绘制宽度声明在 CSS Module 的哈希类名上，内联宽度与自定义属性又比普通声明优先；模块样式与本插件注入的 `<style>` 谁先生效也不由本插件掌握。
 
-上游若把 `role` / `aria-controls` 改名，隐藏规则会整条落空、拖动把手重新出现；`contract.json` 的 `tree-separator-role` 与 `tree-separator-controls` 两条契约会在 `pnpm check:css` 里报出来。
+作用域限定在 `[data-forge-changes]` 里：右栏其它可拖动元素、改动审查页（`[data-changes-review]`）与其它标签页都不处理。不读写 `localStorage`——旧版本写下的 `dsh-changes-behavior:tree-width` 不再被读取，留着也不会生效，可以手动删掉。
+
+上游若把分隔条的 `role` / `aria-controls`、工具栏的 `data-tree` / `--forge-tree-width` 或树根的 `data-position` 改名，对应规则会整条落空；`contract.json` 的 `tree-separator-role` / `tree-separator-controls` 与 `forge-tree-toolbar` / `forge-tree-variable` / `forge-tree-position` 五条契约会在 `pnpm check:css` 里报出来。
 
 -----
 
@@ -263,7 +265,7 @@ document.documentElement.hasAttribute('data-dsh-changes-behavior-comment-keys') 
    ```js
    const separator = document.querySelector('[data-forge-changes] [role="separator"][aria-controls]')
    separator?.checkVisibility?.()              // false：元素还在，被 display:none 隐藏
-   separator?.parentElement?.getBoundingClientRect().width   // 240（面板窄时更小）
+   separator?.parentElement?.getBoundingClientRect().width   // 280（上游内联宽度仍是 240）
    ```
 
 7. 只改了一个文件的一轮：卡片标题是 `已编辑 1 个文件`，`data-single` 不再出现，下面有一行文件行：
@@ -326,8 +328,8 @@ document.documentElement.hasAttribute('data-dsh-changes-behavior-comment-keys') 
 | 审查标签页首次挂载 / 呈现方式变化 | 按呈现方式设分栏默认；新页默认换行 |
 | 用户手动切分栏 / 换行 | 同一呈现方式内不再改写 |
 | 卡片内 500ms 悬停 | 浮层被拦掉 |
-| 「本地变更」「变更请求」文件列表拖动 / 键盘调整宽度 | 不生效：分隔条被隐藏，宽度固定在上游默认值（240，面板窄时更小） |
-| 面板变窄导致文件列表被压小 | 仍按上游规则收窄（上限 `min(600, 列表与 diff 所在行宽 − 320)`、下限 200） |
+| 「本地变更」「变更请求」文件列表拖动 / 键盘调整宽度 | 不生效：分隔条被隐藏，宽度固定为 280px（上游内联偏好仍是 240） |
+| 面板变窄 | 容器不足 760px 时文件树不渲染（工具栏下拉菜单）；≥760px 时上游把宽度夹在 `max(200, lensWidth)` 与 `min(600, 行宽 − 320)` 之间，`min-width: 280px` 让默认绘制宽度至少 280px，透镜更宽时按内联宽度绘制 |
 | 右栏其它可拖动元素、其它标签页、终端、文档预览 | 不处理（字号也只覆盖两个 forge 根） |
 | 非浏览器环境（没有 `document`） | 空操作 |
 | `sidebarRight` 服务缺席 | 卡片 / 打开策略不装，其余行为照常；控制台告警一次 |
@@ -359,10 +361,10 @@ document.documentElement.hasAttribute('data-dsh-changes-behavior-comment-keys') 
 | [`src/wrap-default.ts`](../dsh-changes-behavior/src/wrap-default.ts) | 审查换行默认：身份、一次写入、重试 |
 | [`src/hover-gate.ts`](../dsh-changes-behavior/src/hover-gate.ts) | 卡片悬停闸门与浮层网兜 |
 | [`src/font-14.ts`](../dsh-changes-behavior/src/font-14.ts) | 14px `<style>` 的安装与卸载 |
-| [`src/tree-fixed.ts`](../dsh-changes-behavior/src/tree-fixed.ts) | 文件列表宽度固定：隐藏文件树分隔条的 `<style>` 与安装 / 卸载 |
+| [`src/tree-fixed.ts`](../dsh-changes-behavior/src/tree-fixed.ts) | 文件列表宽度固定：隐藏分隔条、把绘制宽度与工具栏对齐列改成 280px 的 `<style>` 与安装 / 卸载 |
 | [`src/comment-keys.ts`](../dsh-changes-behavior/src/comment-keys.ts) | 行内评论框键盘：按键映射、归属判定、按文案认按钮、降级与捕获监听安装 / 卸载 |
 | [`src/fiber.ts`](../dsh-changes-behavior/src/fiber.ts) | 从 React fiber 取按钮 `onClick`、向上查组件 props（分栏 / 换行 / 评论框共用） |
-| [`contract.json`](../dsh-changes-behavior/contract.json) | 依赖的上游锚点与公开面清单（50 条） |
+| [`contract.json`](../dsh-changes-behavior/contract.json) | 依赖的上游锚点与公开面清单（53 条） |
 | [`check-css.mjs`](../dsh-changes-behavior/check-css.mjs) | 构建后逐条校验上面的清单 |
 
 ```bash

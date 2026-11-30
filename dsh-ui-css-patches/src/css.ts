@@ -57,7 +57,7 @@ export const CSS = `
    Home(最窄)/ End(最宽)都挂在这条 8px 宽、绝对定位的分隔条上(类 css.separator,left:-4px,
    cursor:col-resize,带 role="separator" 与 data-files-navigator-resize)。它只在「预览旁」的
    push / overlay 两种布局渲染;铺满(fill)、files 页(wholePage)与 <768px 的全屏视口本来就没有它。
-   隐藏它以后指针与键盘两个入口一起失效,文件列表停在上游 260px 的默认宽度;窄行仍按上游
+   隐藏它以后指针与键盘两个入口一起失效,文件列表停在下一条规则给出的 280px;窄行仍按上游
    navigatorGeometry 的钳制收缩(并排 ≥560px 时至多行宽 − 336px,悬浮 400–560px 时至多行宽 − 120px)。
    本规则只拿掉调节入口,不碰内联的 --files-navigator-width,响应式钳制照旧。
    上游 .…_separator 没有声明 display,本选择器与它特异性相同((0,1,0)),!important 只为不被
@@ -66,6 +66,36 @@ export const CSS = `
    files-navigator-resize-attr 契约在构建后报失效。 */
 [data-files-navigator-resize] {
   display: none !important;
+}
+
+/* 右栏文件列表的默认宽度 280px。
+   上游把宽度偏好放在每块面板的 store 里(DEFAULT_NAVIGATOR_WIDTH = 260),渲染成 aside 上的
+   内联 --files-navigator-width;分隔条隐藏后偏好再无写入者,列表就停在 260。这里不改 store,
+   只在「预览旁」的 push / overlay 两种布局里把 aside 的绘制宽度改成 280px,并用 max-width
+   复刻上游 navigatorGeometry 的收窄规则:
+     - 并排(push,行宽 ≥ 560):最多 行宽 − 336(卡片左右各 8px 外边距 + 预览至少 320px);
+     - 悬浮(overlay,400 ≤ 行宽 < 560):最多 行宽 − 120(至少露出 120px 正文)。
+   max-width 的 100% 是内容行(.content)的宽度,与上游 navigatorGeometry 读到的 rowWidth
+   同源,所以行宽 560 时列表是 224px、616px 起才到 280px,不会把预览挤破。
+   两条都只在视口 ≥ 768px 时生效:上游在 < 768px 用 @media(width<768px) 把 navigator 改成
+   铺满整行的绝对定位(width:auto),插件的宽度不能把它重新缩窄;fill(行宽 < 400)与 files 页
+   (wholePage)没有 data-files-navigator-mode,也落不到这两条上。
+   内联偏好仍是 260,本规则只影响绘制、不写回 store;未来若上游把宽度改成 grid 轨道或别的
+   DOM,规则会静默落空,由 css-contract.json 的 files-navigator-mode /
+   files-navigator-mode-values / files-navigator-clamp 三条契约在构建后报失效。 */
+@media (width >= 768px) {
+  [data-files-navigator-mode="push"],
+  [data-files-navigator-mode="overlay"] {
+    width: 280px !important;
+  }
+
+  [data-files-navigator-mode="push"] {
+    max-width: calc(100% - 336px);
+  }
+
+  [data-files-navigator-mode="overlay"] {
+    max-width: calc(100% - 120px);
+  }
 }
 
 /* 右栏 tab 固定 100px 宽 */

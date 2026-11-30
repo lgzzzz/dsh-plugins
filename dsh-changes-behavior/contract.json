@@ -1,5 +1,5 @@
 {
-  "description": "dsh-changes-behavior 依赖的上游事实：改动卡片 / 审查标签页 / 右栏面板的 DOM 锚点、单文件卡片初始化（启动期补丁的锚点）、右栏四个打开入口与全屏命令、review store 的分栏 / 换行默认值、悬停浮层的打开延迟、forge 与审查页的字号锚点、固定文件列表宽度所依赖的分隔条锚点、会话面板根元素与会话面板行的打开动作，以及行内评论框（`ReviewComposer`）的 section 锚点 / props 名 / textarea 结构 / 「添加到输入框」的文案 key、按钮文案与 onClick 路径。本目录的 check-css.mjs 逐条校验（由 pnpm check:css 触发，不挂在 pnpm build 上）。",
+  "description": "dsh-changes-behavior 依赖的上游事实：改动卡片 / 审查标签页 / 右栏面板的 DOM 锚点、单文件卡片初始化（启动期补丁的锚点）、右栏四个打开入口与全屏命令、review store 的分栏 / 换行默认值、悬停浮层的打开延迟、forge 与审查页的字号锚点、固定文件列表宽度所依赖的分隔条锚点、工具栏 data-tree / --forge-tree-width 与树根 data-position、会话面板根元素与会话面板行的打开动作，以及行内评论框（`ReviewComposer`）的 section 锚点 / props 名 / textarea 结构 / 「添加到输入框」的文案 key、按钮文案与 onClick 路径。本目录的 check-css.mjs 逐条校验（由 pnpm check:css 触发，不挂在 pnpm build 上）。",
   "checks": [
     {
       "id": "changed-files-attr",
@@ -369,6 +369,33 @@
         "dsh-experimental-client-ui-forge/lib"
       ],
       "hint": "分隔条的 aria-controls 输出消失：隐藏规则要求 role 与 aria-controls 同时存在，这条分隔条不再被命中，拖动把手重新出现"
+    },
+    {
+      "id": "forge-tree-toolbar",
+      "plugin": "dsh-changes-behavior",
+      "pattern": "\"data-tree\":treeShown\\?treePosition",
+      "paths": [
+        "dsh-experimental-client-ui-forge/lib"
+      ],
+      "hint": "改动视图工具栏不再输出 data-tree（left / right / hidden）：工具栏对齐列的 280px 覆盖落空，透镜列比文件树窄 40px"
+    },
+    {
+      "id": "forge-tree-variable",
+      "plugin": "dsh-changes-behavior",
+      "token": "--forge-tree-width",
+      "paths": [
+        "dsh-experimental-client-ui-forge/lib"
+      ],
+      "hint": "工具栏的 --forge-tree-width 变量改名：280px 的覆盖写不到透镜对齐列，文件树加宽后列对不齐"
+    },
+    {
+      "id": "forge-tree-position",
+      "plugin": "dsh-changes-behavior",
+      "pattern": "\"data-position\":position",
+      "paths": [
+        "dsh-experimental-client-ui-forge/lib"
+      ],
+      "hint": "文件树根不再输出 data-position={position}：min-width: 280px 的规则落空，默认宽度回到上游的 240px"
     },
     {
       "id": "session-panel-root",

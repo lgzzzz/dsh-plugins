@@ -331,6 +331,10 @@ const MEASURE = `(() => {
     const el = document.getElementById(id)
     return el === null ? null : getComputedStyle(el).visibility
   }
+  const width = (id) => {
+    const el = document.getElementById(id)
+    return el === null ? null : Math.round(el.getBoundingClientRect().width)
+  }
   const read = () => ({
     answer: size('answer-code'),
     thinking: size('thinking-code'),
@@ -351,6 +355,10 @@ const MEASURE = `(() => {
     dockOpenTransform: transform('rb-dock'),
     dockClosedTransform: transform('rb-dock-closed'),
     dockClosedVisibility: visibility('rb-dock-closed'),
+    navPush: width('nav-push'),
+    navPushNarrow: width('nav-push-narrow'),
+    navOverlay: width('nav-overlay'),
+    navOverlayNarrow: width('nav-overlay-narrow'),
   })
   const plugin = document.getElementById('plugin')
   const withPlugin = read()
@@ -547,6 +555,26 @@ ${right.rightCss}
   </div>
 </div>
 <div id="rb-outside-dock" data-dockkit-host="dock"></div>
+<!-- 右栏预览旁的文件列表(workspace navigator):push / overlay 两种布局默认 280px,
+     并按上游 navigatorGeometry 的公式收窄(push 最多行宽 − 336,overlay 最多行宽 − 120)。 -->
+<div style="display:flex;width:720px;height:120px">
+  <div style="flex:1"></div>
+  <aside id="nav-push" data-files-navigator="pane1" data-files-navigator-mode="push"
+    style="--files-navigator-width:260px"></aside>
+</div>
+<div style="display:flex;width:560px;height:120px">
+  <div style="flex:1"></div>
+  <aside id="nav-push-narrow" data-files-navigator="pane2" data-files-navigator-mode="push"
+    style="--files-navigator-width:260px"></aside>
+</div>
+<div style="position:relative;width:500px;height:120px">
+  <aside id="nav-overlay" data-files-navigator="pane3" data-files-navigator-mode="overlay"
+    style="--files-navigator-width:260px;position:absolute;top:8px;right:8px;bottom:8px"></aside>
+</div>
+<div style="position:relative;width:400px;height:120px">
+  <aside id="nav-overlay-narrow" data-files-navigator="pane4" data-files-navigator-mode="overlay"
+    style="--files-navigator-width:260px;position:absolute;top:8px;right:8px;bottom:8px"></aside>
+</div>
 <!-- 正文限宽:100vw 由 Emulation 固定成 1600/800,内容盒宽度模拟滚动口 V;列照上游
      用 width:100% + max-width 取正文宽度,探针桩读同一组变量。 -->
 <div data-slot="main.conversation">
@@ -621,6 +649,11 @@ ${right.rightCss}
     check('插件生效:关闭态仍然隐藏', withPlugin.dockClosedVisibility, 'hidden')
     check('插件生效:面板外的 dockkit 内容过渡不被误伤', withPlugin.outsideDockTransition, 'all')
 
+    // 右栏文件列表:默认 280,窄行按上游公式收窄(push 行宽 − 336、overlay 行宽 − 120)。
+    check('右栏文件列表:push 720px 行宽下 280px', withPlugin.navPush, 280)
+    check('右栏文件列表:push 560px 行宽下 224px(行宽 − 336)', withPlugin.navPushNarrow, 224)
+    check('右栏文件列表:overlay 500px 行宽下 280px', withPlugin.navOverlay, 280)
+    check('右栏文件列表:overlay 400px 行宽下 280px(行宽 − 120 的上限)', withPlugin.navOverlayNarrow, 280)
     const layoutOutcome = await chrome.send('Runtime.evaluate', { expression: LAYOUT_MEASURE, returnByValue: true })
     if (layoutOutcome.exceptionDetails) throw new Error(layoutOutcome.exceptionDetails.exception?.description ?? '正文限宽测量脚本抛错')
     const layout = layoutOutcome.result.value

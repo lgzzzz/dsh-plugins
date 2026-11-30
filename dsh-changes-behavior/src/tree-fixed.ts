@@ -1,18 +1,27 @@
 /**
- * 「本地变更」「变更请求」左侧文件列表的宽度固定为上游默认值，不再可调。
+ * 「本地变更」「变更请求」左侧文件列表的宽度固定为 280px，不再可调。
  *
  * 上游 `FileTreePane` 把宽度放在组件内的 `useState(240)` 里，改宽的唯一入口是它渲染的那条
  * 8px 分隔条（`<div role="separator" tabIndex="0" aria-controls=…>`）：指针拖动、方向键与
  * Home / End 都挂在这条分隔条自己的事件里，`onWidth` 只把结果报给工具栏做列对齐。把分隔条
- * `display:none` 掉，两个入口一起消失，文件树就只剩上游自己算出的默认宽度（240px，面板窄时
- * 按可用空间收窄，见 `MIN_WIDTH` / `MAX_WIDTH` / `DIFF_MIN_WIDTH`）。
+ * `display:none` 掉，两个入口一起消失，文件树就只剩上游自己算出的宽度；再用两条覆盖把
+ * 绘制宽度改成 280px：
+ *   - `min-width: 280px` 让默认的内联 `width: 240` 至少绘制成 280。用 `min-width` 而不是
+ *     `width`，是为了保留上游的 `floor = max(200, lensWidth)`：某些语言里透镜标签比 280px
+ *     更宽时，内联宽度（如 340）仍然生效，不会被压小；
+ *   - 工具栏的透镜对齐列读内联的 `--forge-tree-width: <treeWidth>px`（`onWidth` 报上游算出的
+ *     宽度），把它改成 280px，让树与上方标签列同宽。透镜比 280px 更宽时这一列仍停在 280px，
+ *     是已知的窄边界。
  *
  * 上游给这条分隔条的稳定标记是 `role="separator"` 与 `aria-controls` 的组合（`aria-controls`
  * 只出现在文件树分隔条上；两条都由 contract.json 的 tree-separator-* 契约盯住）。作用域限定在
  * `[data-forge-changes]` 里：右栏其它可拖动元素与改动审查页（`[data-changes-review]`）不碰。
+ * 工具栏的 `data-tree`（left / right / hidden）、树根内联宽度的 `[data-position]`
+ * （left / right / hidden）与 `--forge-tree-width` 变量由 contract.json 的
+ * forge-tree-* 契约盯住。
  *
- * 规则带 `!important`：分隔条的样式声明在 CSS Module 的哈希类名上，模块样式与本插件注入的
- * `<style>` 谁先生效不由本插件掌握；特异性（0,3,0）加 `!important` 保证隐藏不被模块样式翻盘。
+ * 三条规则都带 `!important`：分隔条与绘制宽度声明在 CSS Module 的哈希类名上，内联宽度与
+ * 自定义属性又比普通声明优先；模块样式与本插件注入的 `<style>` 谁先生效也不由本插件掌握。
  *
  * 不读写 `localStorage`：旧版本记住的 `dsh-changes-behavior:tree-width` 不再被读取，留着也
  * 不会生效。
@@ -20,6 +29,15 @@
 export const CSS = `
 [data-forge-changes] [role="separator"][aria-controls] {
   display: none !important;
+}
+
+[data-forge-changes] [data-tree] {
+  --forge-tree-width: 280px !important;
+}
+
+[data-forge-changes] [data-position="left"],
+[data-forge-changes] [data-position="right"] {
+  min-width: 280px !important;
 }
 `
 
