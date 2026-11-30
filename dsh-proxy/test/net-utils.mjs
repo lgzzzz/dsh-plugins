@@ -28,6 +28,20 @@ export function findOnPath(name) {
 }
 
 /**
+ * 读可执行文件的版本行（`<binary> version` 的第一行），用来解释跳过原因。
+ * @param binary - 可执行文件路径。
+ * @returns 版本行；命令失败或没有输出时为 null。
+ */
+export async function binaryVersion(binary) {
+  try {
+    const { stdout, stderr } = await execFile(binary, ['version'], { encoding: 'utf8' })
+    return `${stdout}${stderr}`.split('\n')[0].trim() || null
+  } catch {
+    return null
+  }
+}
+
+/**
  * 取 N 个互不相同的空闲回环端口。
  * @param count - 需要的端口数。
  */

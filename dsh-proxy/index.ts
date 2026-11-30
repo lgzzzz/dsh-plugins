@@ -13,7 +13,7 @@ import type {} from '@deepseek-ai/dsh-tools'
 import type {} from '@deepseek-ai/dsh-host-webserver'
 import type {} from '@deepseek-ai/dsh-skill'
 import type {} from '@deepseek-ai/dsh-agent'
-import { createToolActivation } from './src/activation.ts'
+import { createSkillGatedTools } from './src/activation.ts'
 import { resolveConfig } from './src/config.ts'
 import { registerApi } from './src/http.ts'
 import { RingLog } from './src/log.ts'
@@ -46,12 +46,20 @@ export async function apply(ctx: Context, config: unknown): Promise<void> {
 
   // 技能先注册：`proxy-routing` 是改写类工具的解锁条件。
   ctx.effect(() => ctx.skills.register(routingSkill), 'dsh-proxy: routing skill')
-  const activation = createToolActivation(ctx, {
+  const gate = createSkillGatedTools(ctx, {
     exposure: resolved.toolExposure,
     skill: routingSkill.name,
     tools: SKILL_GATED_TOOLS,
   })
-  ctx.effect(() => registerTools(ctx, service, activation), 'dsh-proxy: tools')
+  ctx.effect(() => {
+    const disposeTools = registerTools(ctx, service, gate)
+    // 受控工具先注册进 gate.registry，再挂到 ctx.tools（include 与解锁监听都在 start 里）。
+    const disposeGate = gate?.start()
+    return () => {
+      disposeGate?.()
+      disposeTools()
+    }
+  }, 'dsh-proxy: tools')
   ctx.effect(() => registerApi(ctx, service, log), 'dsh-proxy: proxy-api')
   // 卸载时先停内核，再关存储域；顺序不能反 —— 停内核会读当前配置。
   ctx.effect(

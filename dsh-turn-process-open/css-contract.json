@@ -195,7 +195,7 @@
       "plugin": "dsh-turn-process-open",
       "token": "\"data-disclosure-row\":",
       "paths": [
-        "dsh-web-frontend/dist/assets"
+        "dsh-client-ui-primitives/lib"
       ],
       "hint": "共享折叠行标记消失（思考 / 文件 / 搜索等单步详情）：外层已经收起后再按一次不会收起这些单步详情"
     },
@@ -274,9 +274,9 @@
     {
       "id": "group-live-shimmer",
       "plugin": "dsh-turn-process-open",
-      "pattern": "\"data-shimmer\":",
+      "pattern": "\"data-shimmer\":\\s*[A-Za-z_$][\\w$]*\\s*\\|\\|\\s*void 0",
       "paths": [
-        "dsh-web-frontend/dist/assets"
+        "dsh-client-ui-primitives/lib"
       ],
       "hint": "未跑完的过程组不再带流式标记（TextShimmer active）：运行中的长回合分不清“已输出完毕”和“正在输出”，最后一组也会被收起来（点组头可展开，不丢内容）"
     }

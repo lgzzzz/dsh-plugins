@@ -6,7 +6,7 @@
  * 只有列表行还记得 `origin: 'subagent'`。少一条就会在一半的打开路径上把子会话当成普通会话，
  * 于是该隐藏的 forge 连接行照旧出现。
  */
-import type { SessionId } from '@deepseek-ai/dsh-session/types'
+import type { SessionId, SessionOrigin } from '@deepseek-ai/dsh-session/types'
 import type { SubagentAddress } from '@deepseek-ai/dsh-subagent/client'
 
 /** 判定所需的三个事实。 */
@@ -15,8 +15,8 @@ export interface SubagentFacts {
   readonly sessionId: SessionId
   /** 当前会话自己的 `subagent` 地址，不是子会话时为 null。 */
   readonly address: SubagentAddress | null | undefined
-  /** 会话列表里这一行的 `origin`；列表还没到、或这一行不标时是 undefined。 */
-  readonly origin: 'subagent' | undefined
+  /** 会话列表里这一行的 `origin`（`subagent` / `side`）；列表还没到、或这一行不标时是 undefined。 */
+  readonly origin: SessionOrigin | undefined
 }
 
 /**

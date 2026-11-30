@@ -16,7 +16,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { JsonSchemaNode, ToolDefinition } from '@deepseek-ai/dsh-tools'
 import type { TrafficQuery } from './access.ts'
-import type { ActivationCondition } from './activation.ts'
+import type { SkillGatedTools } from './activation.ts'
 import type { Flow } from './explain.ts'
 import { ID_PATTERN, MATCH_KEYS, NETWORK_VALUES, PROTOCOL_VALUES } from './ir.ts'
 import { MatchKeysHint, RuleSchemaHint } from './skill.ts'
@@ -155,12 +155,15 @@ const output = { schema: {} as JsonSchemaNode, render: renderJson }
 
 /**
  * 注册全部工具。
+ *
+ * 不传 `gate` 时 9 个工具都注册进 `ctx.tools`；传了则把受控组注册进它的私有
+ * `AgentToolRegistry`，由 `gate.start()` 负责挂载与按 Agent 暴露。
  * @param ctx - 宿主 Context。
  * @param service - 应用逻辑。
- * @param activation - 改写类工具的启动条件；省略时 9 个工具全部常驻。
+ * @param gate - 改写类工具的按 Agent 暴露入口；省略时 9 个工具全部常驻。
  * @returns 注销全部工具的 disposer。
  */
-export function registerTools(ctx: Context, service: ProxyService, activation?: ActivationCondition): () => void {
+export function registerTools(ctx: Context, service: ProxyService, gate?: SkillGatedTools): () => void {
   const disposers: (() => void)[] = []
 
   const status: ToolDefinition = {
@@ -341,14 +344,13 @@ export function registerTools(ctx: Context, service: ProxyService, activation?: 
     },
   }
 
-  // 前半组常驻，后半组等技能加载；`activation` 省略时两组都常驻。
-  const gated = new Set<string>(SKILL_GATED_TOOLS)
+  // 前半组常驻，后半组等技能加载；`gate` 省略时两组都常驻。
+  const gated = gate === undefined ? undefined : new Set<string>(gate.names)
+  const registry = gate?.registry
   for (const definition of [status, read, check, explain, write, nodes, subscription, latency, traffic]) {
-    disposers.push(
-      activation === undefined || !gated.has(definition.name)
-        ? ctx.tools.register(definition)
-        : ctx.tools.register(definition, { when: activation }),
-    )
+    disposers.push(gated?.has(definition.name) === true && registry !== undefined
+      ? registry.register(definition)
+      : ctx.tools.register(definition))
   }
 
   return () => {

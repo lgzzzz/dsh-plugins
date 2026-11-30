@@ -12,6 +12,7 @@ export const pluginRoot = join(dirname(fileURLToPath(import.meta.url)), '..')
 
 let passed = 0
 let failed = 0
+let skipped = 0
 const failures = []
 
 /** 断言条件为真。 */
@@ -48,14 +49,29 @@ export function checkNoError(diagnostics, message) {
   check(errors.length === 0, `${message}${errors.length === 0 ? '' : `\n      error：${errors.map((entry) => `${entry.code} ${entry.message}`).join(' / ')}`}`)
 }
 
+/**
+ * 跳过一项环境不支持的断言：记为「跳过」并打印原因。
+ * `DSH_PROXY_E2E_STRICT=1` 时改为失败 —— 在正常内核上这类能力必须存在。
+ * @param message - 跳过了什么、为什么。
+ */
+export function skip(message) {
+  if (process.env.DSH_PROXY_E2E_STRICT === '1') {
+    check(false, `${message} —— DSH_PROXY_E2E_STRICT=1 要求这项必须通过`)
+    return
+  }
+  skipped += 1
+  console.log(`  ⤵ 跳过：${message}`)
+}
+
 /** 结束一个测试文件：打印结果并设置退出码。 */
 export function finish(label) {
+  const tail = skipped === 0 ? '' : `（跳过 ${skipped} 项）`
   if (failed === 0) {
-    console.log(`  ✓ ${label}：${passed} 项断言通过`)
+    console.log(`  ✓ ${label}：${passed} 项断言通过${tail}`)
     process.exitCode = 0
     return
   }
-  console.error(`  ✗ ${label}：${failed} 项失败 / ${passed} 项通过`)
+  console.error(`  ✗ ${label}：${failed} 项失败 / ${passed} 项通过${tail}`)
   for (const failure of failures) console.error(`    - ${failure}`)
   process.exitCode = 1
 }

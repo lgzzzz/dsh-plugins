@@ -96,11 +96,14 @@ function makeResponse() {
 export function createFakeHost(options = {}) {
   const routes = []
   const tools = new Map()
-  const toolOptions = new Map()
+  // `ctx.tools.include()` 收到的按 Agent 注册表；它们的未收窄视图就是全部受控工具。
+  const included = []
   const skills = []
   const disposers = []
   const listeners = new Map()
   const agents = new Map()
+  // 插件在 `start()` 里会遍历已有 Agent，给替身 Map 补上 `list()`。
+  agents.list = () => [...agents.values()]
   const ctx = {
     // cordis 的 effect 会立刻执行回调并记住返回的 disposer。
     effect(callback) {
@@ -116,12 +119,20 @@ export function createFakeHost(options = {}) {
       return name === 'agents' ? agents : undefined
     },
     tools: {
-      register(definition, registrationOptions) {
+      register(definition) {
         tools.set(definition.name, definition)
-        if (registrationOptions !== undefined) toolOptions.set(definition.name, registrationOptions)
         return () => {
           tools.delete(definition.name)
-          toolOptions.delete(definition.name)
+        }
+      },
+      include(registry) {
+        included.push(registry)
+        // 未作用域的视图列出全部注册项，等价于 `tools` 里也能看到受控定义。
+        for (const definition of registry.getAll()) tools.set(definition.name, definition)
+        return () => {
+          for (const definition of registry.getAll()) tools.delete(definition.name)
+          const index = included.indexOf(registry)
+          if (index !== -1) included.splice(index, 1)
         }
       },
     },
@@ -162,5 +173,8 @@ export function createFakeHost(options = {}) {
     for (const listener of listeners.get(name) ?? []) listener(...args)
   }
 
-  return { ctx, routes, tools, toolOptions, skills, disposers, listeners, agents, call, emit }
+  /** 某个 Agent 当前能看到的工具名集合（受控组按 Agent 收窄，常驻组不受影响）。 */
+  const visible = (agent) => new Set(included.flatMap((registry) => registry.getAll(agent).map((definition) => definition.name)))
+
+  return { ctx, routes, tools, included, visible, skills, disposers, listeners, agents, call, emit }
 }

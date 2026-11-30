@@ -19,7 +19,7 @@
 
 ## 2. 前提
 
-- 目标是 `web` profile（`$DSH_HOME/profiles/web`），行为以 DSH 0.2.3-alpha.2 为准。web profile 默认启用 HMR；未启用 HMR 的 profile 上，装载与代码变更留到下一次启动生效，见[第 2 册](02-activation-and-reload.md)。
+- 目标是 `web` profile（`$DSH_HOME/profiles/web`），行为以 DSH 0.2.3-alpha.3 为准。web profile 默认启用 HMR；未启用 HMR 的 profile 上，装载与代码变更留到下一次启动生效，见[第 2 册](02-activation-and-reload.md)。
 - 插件包必须声明 `dsh.bundle`（本仓库的 `dsh-*` 目录都声明了）并在 `exports` 里写明客户端产物。缺 `lib/client.js` 时客户端模块的激活会失败，并给出一条构建说明及缺失的包与路径——不是「挂上了但页面空壳」。所以挂载前先构建：
 
 ```bash

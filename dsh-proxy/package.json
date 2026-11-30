@@ -5,7 +5,7 @@
   "type": "module",
   "description": "Split routing for DSH: the model writes, checks, explains, and applies routing rules that an upstream Xray-core binary executes.",
   "engines": {
-    "dsh": "^0.2.3-alpha.2"
+    "dsh": "^0.2.3-alpha.3"
   },
   "exports": {
     ".": "./index.ts",
@@ -29,18 +29,18 @@
     "test": "node test/run-all.mjs"
   },
   "devDependencies": {
-    "@deepseek-ai/cordis": "~4.2.0-alpha.1",
-    "@deepseek-ai/dsh-client-locale": "^0.2.3-alpha.2",
-    "@deepseek-ai/dsh-client-ui-layout": "^0.2.3-alpha.2",
-    "@deepseek-ai/dsh-client-ui-renderer": "^0.2.3-alpha.2",
-    "@deepseek-ai/dsh-client-ui-sidebar": "^0.2.3-alpha.2",
-    "@deepseek-ai/dsh-host-webserver": "^0.2.3-alpha.2",
-    "@deepseek-ai/dsh-skill": "^0.2.3-alpha.2",
-    "@deepseek-ai/dsh-subprocess": "^0.2.3-alpha.2",
-    "@deepseek-ai/dsh-tools": "^0.2.3-alpha.2",
+    "@deepseek-ai/cordis": "~4.2.0-alpha.2",
+    "@deepseek-ai/dsh-client-locale": "^0.2.3-alpha.3",
+    "@deepseek-ai/dsh-client-ui-layout": "^0.2.3-alpha.3",
+    "@deepseek-ai/dsh-client-ui-renderer": "^0.2.3-alpha.3",
+    "@deepseek-ai/dsh-client-ui-sidebar": "^0.2.3-alpha.3",
+    "@deepseek-ai/dsh-host-webserver": "^0.2.3-alpha.3",
+    "@deepseek-ai/dsh-skill": "^0.2.3-alpha.3",
+    "@deepseek-ai/dsh-subprocess": "^0.2.3-alpha.3",
+    "@deepseek-ai/dsh-tools": "^0.2.3-alpha.3",
     "@types/node": "^24.19.2",
-    "@types/react": "^18.3.31",
-    "react": "^18.3.1",
+    "@types/react": "~19.3",
+    "react": "^19.3.1",
     "tsdown": "^0.23.5",
     "typescript": "^5.9.3"
   },
@@ -54,7 +54,7 @@
     }
   },
   "dependencies": {
-    "@deepseek-ai/dsh-storage-domain": "0.2.3-alpha.2",
+    "@deepseek-ai/dsh-storage-domain": "0.2.3-alpha.3",
     "zod": "4.6.6"
   }
 }

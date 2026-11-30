@@ -24,7 +24,7 @@
 | v2rayA 的 fork 额外提供：独立 DNS 模块（:52353）、`tun-mips` TUN、anytls/juicity/tuic、MultiObservatory | `core/dns`、`core/hint/proxy/*`、`core/main/distro/all` |
 | **上游 xray 已有原生 TUN**（`proxy/tun`，含 darwin/linux/windows/WFP） | XTLS/Xray-core 仓库 `proxy/tun` |
 | 本机 **没有** xray 可执行文件；`brew info xray` 显示可装 26.11.9 | `command -v` / `brew info` |
-| DSH 运行版本 **0.2.3-alpha.2**；Host 侧有 `tools`/`storageDomain`/`subprocess`/`webServer`/`skills`；Client 侧 `main` 是 keyed slot，`sidebar.panellist` 按 id 对应主面板 | `cordis_inspect` 实时查询 |
+| DSH 运行版本 **0.2.3-alpha.3**；Host 侧有 `tools`/`storageDomain`/`subprocess`/`webServer`/`skills`；Client 侧 `main` 是 keyed slot，`sidebar.panellist` 按 id 对应主面板 | `cordis_inspect` 实时查询 |
 
 ## 2. 三种做法与取舍
 
@@ -39,7 +39,7 @@
 ## 3. 架构
 
 ```
-┌──────────────────────────── DSH (0.2.3-alpha.2) ────────────────────────────┐
+┌──────────────────────────── DSH (0.2.3-alpha.3) ────────────────────────────┐
 │                                                                             │
 │  模型/Agent ──proxy_* 工具──┐                                                │
 │                             ├──► 控制面 (Host 插件, TS)                      │
@@ -111,7 +111,7 @@ dsh-proxy-plugin/
   "name": "@local/dsh-proxy",
   "type": "module",
   "exports": { ".": "./index.js", "./client": "./client.js", "./locale/*.json": "./locale/*.json", "./icon": "./icon.svg" },
-  "peerDependencies": { "@deepseek-ai/dsh-storage-domain": "0.2.3-alpha.2", "zod": "^4" },
+  "peerDependencies": { "@deepseek-ai/dsh-storage-domain": "0.2.3-alpha.3", "zod": "^4" },
   "dsh": {
     "bundle": { "patch": "./cordis.patch.yml" },
     "client": { "platform": "web", "immediately": true }
@@ -355,11 +355,13 @@ ctx.skills.register({
 | 常驻 | `proxy_status`、`proxy_routing_read`、`proxy_nodes_list`、`proxy_latency_test`、`proxy_traffic_read` | 一直 | ≈0.5k token |
 | 受控 | `proxy_routing_check`、`proxy_route_explain`、`proxy_routing_write`、`proxy_subscription_add` | `proxy-routing` 加载后 | ≈2.4k token |
 
-实现见 `src/activation.ts`：`ctx.tools.register(definition, { when })` 每步求值一次，false 时工具从
-schema、PTC 绑定与执行里一起消失。解锁有四条路径 —— 模型 `skill` 调用成功（`tools/result`）、
-用户 `/proxy-routing` 显式调用（`session/event` 的 `skill-invocation`）、请求头里已有声明
-（native 模式的 resume / fork）、以及 `toolExposure: 'always'` 关掉整套机制。PTC 的请求头只有
-`run_code`，所以分叉后要重新加载 skill，正文里写明了这点。
+实现见 `src/activation.ts`：受控工具注册进一个私有 `AgentToolRegistry`，由 `ctx.tools.include()`
+挂进插件作用域，再在解锁事件发生时用 `set(agent, names)` 写入该 Agent 可见的工具名集合
+（0.2.3-alpha.3 起 `ctx.tools.register(definition, { when })` 已移除）。解锁有四条路径 ——
+模型 `skill` 调用成功（`tools/result`）、用户 `/proxy-routing` 显式调用（`session/event` 的
+`skill-invocation`）、`agent/created` 时请求头里已有声明（native 模式的 resume / fork）、
+以及 `toolExposure: 'always'` 关掉整套机制。PTC 的请求头只有 `run_code`，所以分叉后要重新
+加载 skill，正文里写明了这点。
 
 分类边界不是"读与写"，而是"schema 是否便宜 + 用法是否要先读文档"：`proxy_routing_read` 是只读的但常驻，
 因为它最常被先问到；`proxy_route_explain` 也是只读的但受控，因为它的四种结论需要 skill 解释。
@@ -450,6 +452,9 @@ stopped ──start──► starting ──端口就绪──► running
 - 无字节数、无规则 id；keep-alive 是一条连接一行，不是一次请求一行。
 - 后台的端口就绪探测不产生日志行（实测），不会污染列表。
 - 每个条目入队时快照 `proxy` 出口当前的节点名，重启换节点不会改写历史记录的展示名。
+- 内核是黑盒：自定义构建可能创建 `log.access` 却不写行（本机 26.11.9 Custom 实测
+  始终 0 字节）。这时 `live` 仍为 true、`entries` 为空，界面照实显示空列表；e2e 只
+  跳过依赖日志行的断言并打印原因。
 
 
 内核可替换：`coreBinary` 指向任意兼容实现即可。上游 xray 已带 `proxy/tun`，阶段 4 做全局模式不需要换内核；只有要用 v2rayA fork 的 `dns_module`/`tun-mips` 私有字段时才需要分支，现在不预留。
@@ -536,7 +541,7 @@ MVP 合计约 **4–6 人日**。阶段 1 与阶段 2 可并行：前者是纯�
 ## 13. 风险与未决项
 
 1. **本机没有 xray**（`brew info xray` 可装 26.11.9）。先定二进制来源：`brew install xray`、用户自备路径、或显式授权的下载。不解决，"应用规则"只能做到生成配置。
-2. **DSH 处于 alpha**（0.2.3-alpha.2）。`engines.dsh` + peerDependencies 固定版本，升级按 `references/upgrading.md` 回归。
+2. **DSH 处于 alpha**（0.2.3-alpha.3）。`engines.dsh` + peerDependencies 固定版本，升级按 `references/upgrading.md` 回归。
 3. **xray 字段漂移**。xray 用日期版本（26.x），不要写死老的 1.8；以实测版本为下限，`-test` 兜底。
 4. **`protocol` 匹配依赖嗅探**，且嗅探会改写目标地址；仿真结果必须标注这一前提。
 5. **geo 数据体积与来源**（geosite.dat 数 MB）；MVP 只做存在性检测，阶段 4 再解析。

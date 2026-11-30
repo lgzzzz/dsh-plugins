@@ -86,17 +86,20 @@ function render(store, view = WORKSPACE_VIEW) {
       effects.push(callback)
     },
   }
-  const shared = React.__SECRET_INTERNALS_DO_NOT_USE_OR_YOU_WILL_BE_FIRED
-  const slot = shared.ReactCurrentDispatcher
-  const previous = slot.current
-  slot.current = dispatcher
+  // React 19 把当前分派器挂在 __CLIENT_INTERNALS_… 的 H 上；18 的
+  // __SECRET_INTERNALS_….ReactCurrentDispatcher.current 已不存在。
+  const slot = React.__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE
+    ?? React.__SECRET_INTERNALS_DO_NOT_USE_OR_YOU_WILL_BE_FIRED?.ReactCurrentDispatcher
+  const key = 'H' in slot ? 'H' : 'current'
+  const previous = slot[key]
+  slot[key] = dispatcher
   let html = ''
   let tree = null
   try {
     tree = PaletteOverlay({ store, view })
     html = renderToStaticMarkup(tree)
   } finally {
-    slot.current = previous
+    slot[key] = previous
   }
   let cleanups = []
   return {

@@ -75,7 +75,7 @@
       "id": "shadow-rule",
       "plugin": "dsh-stats-ttft",
       "token": "register at a different priority to shadow it (lowest renders)",
-      "paths": ["dsh-web-frontend/dist/assets"],
+      "paths": ["dsh-client-ui-slots/src"],
       "hint": "list 槽的同 id 遮蔽规则变了（同 id 可能直接抛错，或不再以 priority 最小者渲染）：注册遮蔽项时会告警「遮蔽 activity 失败」，TTFT 不显示"
     },
     {
