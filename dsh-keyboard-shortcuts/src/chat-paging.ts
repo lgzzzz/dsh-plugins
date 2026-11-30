@@ -10,6 +10,11 @@
  * 步长；Space 的原生翻页同样按整口高度，直接吞掉。输入框、按钮、终端、模态层与内层
  * 可滚动区（过程组 body、代码块、长草稿）保持原生，不抢它们的按键。
  *
+ * 焦点不在正文时按焦点归属：左栏会话列表、右栏页面（文件树 / 过程面板等）这些分栏
+ * 各自的滚动口只要焦点落在里面，PageUp/PageDown 与 Space 都交回浏览器 —— 原生会滚
+ * 焦点所在的那个滚动口，而不是正文。分栏滚动口没有可滚内容时仍回退到正文，保持
+ * 「在短面板里也能翻消息」。
+ *
  * 不注册固定行、不消费 fixed-input。命中时只 `preventDefault()`，不 `stopPropagation()`：
  * Chat 自己的 `onIntent` 仍要看到这一按，用来打断跟随动画；随后的原生滚动事件再按
  * 读者手势归属。滚动由本模块的 rAF 控制器驱动：单次翻页用 320ms 的三次 Hermite 缓动，
@@ -17,7 +22,8 @@
  * `prefers-reduced-motion: reduce` 或环境没有 rAF 时直接写 `scrollTop`。
  *
  * DOM 锚点 `[data-conversation-scroll]` / `[data-composer-seat]` 由
- * css-contract.json 的 conversation-scroll / composer-seat 两条契约兜住。
+ * css-contract.json 的 conversation-scroll / composer-seat 两条契约兜住。分栏滚动口
+ * 不依赖具名选择器：按 `composedPath()` 找焦点链上第一个「确实有可滚内容」的容器。
  */
 import { modalOpen, pressElement, terminalTarget } from './capture.ts'
 import { name } from './runtime.ts'
@@ -390,6 +396,55 @@ export function resolvePagingScroller(target: Element | null): HTMLElement | nul
 }
 
 /**
+ * 文档根不是分栏滚动口。
+ *
+ * 焦点落在 `<body>` 这类文档根上时，本模块仍要回到「唯一可见的消息滚动口」的回退
+ * 解析，而不是把整页当成一个分栏；缺 DOM 读数（Node 侧测试、极简假 document）时
+ * 一律不算。
+ */
+function isDocumentRoot(element: Element): boolean {
+  if (typeof document === 'undefined') return false
+  return element === document.documentElement
+    || element === document.body
+    || element === document.scrollingElement
+}
+
+/**
+ * 按键焦点链上第一个「确实能滚」的纵向滚动口。
+ *
+ * 沿 `composedPath()` 由内向外找：`overflow-y` 为 auto / scroll / overlay，且
+ * `scrollHeight > clientHeight`。没有可滚内容的容器不算 —— 短面板不吞键，正文回退
+ * 才仍然可用。缺 `getComputedStyle` 或 `composedPath` 的环境返回 null。
+ */
+export function focusedScrollPort(event: KeyboardEvent): HTMLElement | null {
+  if (typeof event.composedPath !== 'function') return null
+  if (typeof getComputedStyle !== 'function') return null
+
+  for (const value of event.composedPath()) {
+    const element = asElement(value) as HTMLElement | null
+    if (element === null || isDocumentRoot(element)) continue
+    if (typeof element.scrollHeight !== 'number' || typeof element.clientHeight !== 'number') continue
+    if (!(element.scrollHeight - element.clientHeight > 0)) continue
+    if (!/(auto|scroll|overlay)/.test(getComputedStyle(element).overflowY)) continue
+    return element
+  }
+  return null
+}
+
+/**
+ * 这次按键是否归消息滚动口之外的另一个滚动口。
+ *
+ * 返回那个滚动口时，调用方不接管：浏览器会按焦点滚动它（左栏会话列表、右栏文件树、
+ * 过程面板…）。返回 null 表示焦点要么就在消息滚动口（含它的内层滚动区，仍由本模块
+ * 的让位规则处理），要么链上没有能滚的容器。
+ */
+export function foreignScrollPort(event: KeyboardEvent, scroller: HTMLElement): HTMLElement | null {
+  const port = focusedScrollPort(event)
+  if (port === null || port === scroller) return null
+  return scroller.contains(port) ? null : port
+}
+
+/**
  * 目标与滚动口之间是否有一个还能沿 `direction` 滚动的容器。
  *
  * 沿 `composedPath()` 上溯，因此跨 shadow root 也能看到内层；到达滚动口即停止。
@@ -432,6 +487,7 @@ function isTerminalTarget(target: Element | null): boolean {
  *
  * 只在 window 捕获阶段调用。Space 命中且没有内层可滚动容器时吞掉按键但不滚动；
  * PageUp/PageDown 在到达顶部 / 底部时返回 pass，让浏览器自行处理边界与滚动链。
+ * 焦点在其它分栏的滚动口里时整次按键交回原生，由浏览器滚动焦点所在的滚动口。
  * 其它按键会取消尚未完成的翻页动画，读者一接管就不再和页面抢滚动。
  */
 export function handlePagingKeydown(event: KeyboardEvent, animator: PagingAnimator): void {
@@ -474,6 +530,12 @@ export function handlePagingKeydown(event: KeyboardEvent, animator: PagingAnimat
 
   const scroller = resolvePagingScroller(target)
   if (scroller === null) {
+    animator.cancel()
+    return
+  }
+  // 焦点在别的分栏滚动口里：那一栏自己滚。原生按焦点找滚动口，交给它比在这里
+  // 猜「读者想看正文」更准；消息滚动口自己的内层滚动区不在此列。
+  if (foreignScrollPort(event, scroller) !== null) {
     animator.cancel()
     return
   }

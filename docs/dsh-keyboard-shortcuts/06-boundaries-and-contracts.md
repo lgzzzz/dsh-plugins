@@ -85,6 +85,7 @@
 | 消息滚动口缺 `[data-composer-seat]` / composer 高度为 0 | PageUp/PageDown/Space 不接管，保持原生 | 翻页补偿要求可见消息带 `clientHeight - composerHeight > 0`；`conversation-scroll` / `composer-seat` 两条 DOM 契约兜住锚点 |
 | 多栏同时可见、目标与焦点都不在滚动口内 | 不接管 | 只按目标 / 当前焦点解析，或采用页面上唯一可见的滚动口；无法判定时不猜归属 |
 | 消息滚动口内按 Space | 吞掉，不翻页 | 原生 Space 同样按整个滚动口翻页；输入框、按钮、终端、模态层与还能滚动的内层容器保持原生 |
+| 焦点在左栏 / 右栏的滚动口里按 PageUp/PageDown/Space | 不接管，原生滚焦点所在的那一栏 | 分栏滚动口按 `composedPath()` 上第一个 `overflow-y: auto/scroll/overlay` 且 `scrollHeight > clientHeight` 的容器判定，不依赖具名选择器；那一栏没有可滚内容时退回正文翻页 |
 
 告警前缀统一为 `[dsh-keyboard-shortcuts]`，方便在控制台过滤。
 
@@ -111,4 +112,4 @@
 13. `shortcuts.stopSequenceMs` 作为双按窗口；
 14. `registerFixed` 只按平台规范化 `primary`，不查 Web 保留表，也不与其它固定行判冲突；
 15. `shortcuts.registry.invoke()` 的 `context` 接受 `region` / `modal` / `target` / `source`，命令自己按 `resolve()` 决定是否执行；
-16. 消息滚动口的 `clientHeight` 包含底部 sticky 的 composer；`[data-composer-seat]` 的 `offsetHeight` 就是被遮住的高度，翻页补偿按 `clientHeight - composerHeight - 50` 计算步长；
+16. 消息滚动口的 `clientHeight` 包含底部 sticky 的 composer；`[data-composer-seat]` 的 `offsetHeight` 就是被遮住的高度，翻页补偿按 `clientHeight - composerHeight - 50` 计算步长；正文之外的分栏滚动口不另有契约，只依赖浏览器标准读数（`overflow-y` 与 `scrollHeight` / `clientHeight`）；

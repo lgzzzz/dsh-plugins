@@ -5,6 +5,8 @@
  * 推进的假 rAF 覆盖单次缓动、连按累加、反向、取消与 reduced-motion；行为测试用假
  * document / window 装配真正的 `installChatPaging`，确认命中时只 preventDefault、
  * 不 stopPropagation，且输入框 / 按钮 / 终端 / 模态 / 多栏 / 内层滚动都保持原生。
+ * 最后一组补「焦点在别的分栏滚动口」：焦点链上有可滚容器时整次让位、短面板回退正文、
+ * 正文动画被那一按取消。
  */
 import {
   check,
@@ -19,6 +21,8 @@ import {
   PAGING_ANIMATION_MS,
   PagingAnimator,
   decidePaging,
+  focusedScrollPort,
+  foreignScrollPort,
   installChatPaging,
   pagingKeyFrom,
   pagingStep,
@@ -219,64 +223,65 @@ console.log('--- P③ rAF 翻页动画 ---')
   }
 }
 
+/** 标准单滚动口场景：824 高、composer 128、内容 3149；可注入动画与更高的内容。 */
+function fixture({
+  composer = true,
+  composerHeight = 128,
+  scrollTop = 1500,
+  scrollHeight = 3149,
+  animator,
+} = {}) {
+  const root = new FakeElement('div')
+  const scroller = root.append(new FakeElement('div', { 'data-conversation-scroll': '' }))
+  scroller.clientHeight = 824
+  scroller.scrollHeight = scrollHeight
+  scroller.scrollTop = scrollTop
+  scroller.getBoundingClientRect = () => ({ top: 76, bottom: 900, height: 824 })
+  const seat = composer ? scroller.append(new FakeElement('div', { 'data-composer-seat': '' })) : null
+  if (seat !== null) seat.offsetHeight = composerHeight
+  const message = scroller.append(new FakeElement('div', { 'data-chat-flow-kind': 'user' }))
+  const dom = withWindowDom({ root, activeElement: message })
+  dom.window.innerHeight = 900
+  const cleanups = []
+  installChatPaging({
+    inject(_deps, callback) {
+      callback({
+        effect(execute) {
+          const dispose = execute()
+          cleanups.push(dispose)
+          return { dispose }
+        },
+      })
+    },
+  }, animator)
+  return {
+    ...dom,
+    root,
+    scroller,
+    seat,
+    message,
+    dispose() {
+      for (const cleanup of cleanups.reverse()) cleanup?.()
+      dom.restore()
+    },
+  }
+}
+
+/** 派发一次捕获阶段的 keydown；返回事件读数。 */
+function press(dom, key, path, overrides = {}) {
+  const event = fakeKeyEvent({
+    key,
+    code: key === ' ' ? 'Space' : key,
+    path,
+    ...overrides,
+  })
+  if (overrides.defaultPrevented === true) event.defaultPrevented = true
+  dom.window.emit(event, 'capture')
+  return event
+}
+
 console.log('--- P④ window 捕获监听 ---')
 {
-  /** 标准单滚动口场景：824 高、composer 128、内容 3149；可注入动画与更高的内容。 */
-  function fixture({
-    composer = true,
-    composerHeight = 128,
-    scrollTop = 1500,
-    scrollHeight = 3149,
-    animator,
-  } = {}) {
-    const root = new FakeElement('div')
-    const scroller = root.append(new FakeElement('div', { 'data-conversation-scroll': '' }))
-    scroller.clientHeight = 824
-    scroller.scrollHeight = scrollHeight
-    scroller.scrollTop = scrollTop
-    scroller.getBoundingClientRect = () => ({ top: 76, bottom: 900, height: 824 })
-    const seat = composer ? scroller.append(new FakeElement('div', { 'data-composer-seat': '' })) : null
-    if (seat !== null) seat.offsetHeight = composerHeight
-    const message = scroller.append(new FakeElement('div', { 'data-chat-flow-kind': 'user' }))
-    const dom = withWindowDom({ root, activeElement: message })
-    dom.window.innerHeight = 900
-    const cleanups = []
-    installChatPaging({
-      inject(_deps, callback) {
-        callback({
-          effect(execute) {
-            const dispose = execute()
-            cleanups.push(dispose)
-            return { dispose }
-          },
-        })
-      },
-    }, animator)
-    return {
-      ...dom,
-      root,
-      scroller,
-      seat,
-      message,
-      dispose() {
-        for (const cleanup of cleanups.reverse()) cleanup?.()
-        dom.restore()
-      },
-    }
-  }
-
-  /** 派发一次捕获阶段的 keydown；返回事件读数。 */
-  function press(dom, key, path, overrides = {}) {
-    const event = fakeKeyEvent({
-      key,
-      code: key === ' ' ? 'Space' : key,
-      path,
-      ...overrides,
-    })
-    if (overrides.defaultPrevented === true) event.defaultPrevented = true
-    dom.window.emit(event, 'capture')
-    return event
-  }
 
   {
     const dom = fixture()
@@ -568,6 +573,118 @@ console.log('--- P④ window 捕获监听 ---')
       check('卸载后不再接管', event.prevented, 0)
     } finally {
       // dispose 已执行；withWindowDom 已还原，这里不再重复。
+    }
+  }
+}
+
+console.log('--- P⑤ 焦点在别的滚动口 ---')
+{
+  /** 把 `scrollable = true` 的假元素读成纵向 auto，其余 visible；其余读数不参与判定。 */
+  function withScrollStyles(run) {
+    const previous = globalThis.getComputedStyle
+    globalThis.getComputedStyle = (element) => ({
+      overflowY: element.scrollable === true ? 'auto' : 'visible',
+      overflowX: 'visible',
+    })
+    try {
+      return run()
+    } finally {
+      if (previous === undefined) delete globalThis.getComputedStyle
+      else globalThis.getComputedStyle = previous
+    }
+  }
+
+  /** 在 fixture 的根上加一条左栏：滚动口 + 一行可聚焦的会话。 */
+  function sidebar(dom, { range = 500 } = {}) {
+    const port = dom.root.append(new FakeElement('div', { 'data-sidebar-scrollport': '' }))
+    port.scrollable = true
+    port.clientHeight = 500
+    port.scrollHeight = 500 + range
+    const row = port.append(new FakeElement('div', { tabindex: '0' }))
+    return { port, row }
+  }
+
+  {
+    const dom = fixture()
+    try {
+      const { port, row } = sidebar(dom)
+      withScrollStyles(() => {
+        const event = press(dom, 'PageDown', [row, port, dom.root])
+        check('焦点在左栏滚动口时 PageDown 让位', event.prevented, 0)
+        check('让位时正文不滚', dom.scroller.scrollTop, 1500)
+        const space = press(dom, ' ', [row, port, dom.root])
+        check('焦点在左栏滚动口时 Space 让位', space.prevented, 0)
+      })
+    } finally {
+      dom.dispose()
+    }
+  }
+
+  {
+    const dom = fixture()
+    try {
+      // 短面板没有可滚内容：焦点仍算正文之外，但没有东西可滚，回退到正文。
+      const { port, row } = sidebar(dom, { range: 0 })
+      withScrollStyles(() => {
+        const event = press(dom, 'PageDown', [row, port, dom.root])
+        check('短面板没有可滚内容时回退正文', event.prevented, 1)
+        check('回退后正文按可见带翻页', dom.scroller.scrollTop, 2146)
+      })
+    } finally {
+      dom.dispose()
+    }
+  }
+
+  {
+    const dom = fixture()
+    try {
+      sidebar(dom)
+      withScrollStyles(() => {
+        dom.scroller.scrollable = true
+        const event = press(dom, 'PageDown', [dom.message, dom.scroller, dom.root])
+        check('焦点在正文时仍按可见带翻页', event.prevented, 1)
+        check('正文翻页步长不变', dom.scroller.scrollTop, 2146)
+      })
+    } finally {
+      dom.dispose()
+    }
+  }
+
+  {
+    const dom = fixture()
+    try {
+      const { port, row } = sidebar(dom)
+      withScrollStyles(() => {
+        dom.scroller.scrollable = true
+        const inside = fakeKeyEvent({ key: 'PageDown', code: 'PageDown', path: [dom.message, dom.scroller, dom.root] })
+        check('正文内没有外来滚动口', foreignScrollPort(inside, dom.scroller) === null, true)
+        const outside = fakeKeyEvent({ key: 'PageDown', code: 'PageDown', path: [row, port, dom.root] })
+        check('焦点滚动口取最近的可滚容器', focusedScrollPort(outside) === port, true)
+        check('外来滚动口返回该容器', foreignScrollPort(outside, dom.scroller) === port, true)
+      })
+    } finally {
+      dom.dispose()
+    }
+  }
+
+  {
+    // 正文动画进行中把焦点移到左栏：这一按收掉动画，不再和正文抢 scrollTop。
+    const clock = fakeScheduler()
+    const animator = new PagingAnimator({ scheduler: clock })
+    const dom = fixture({ animator, scrollHeight: 5000 })
+    try {
+      press(dom, 'PageDown', [dom.message, dom.scroller, dom.root])
+      clock.advance(80)
+      const stopped = dom.scroller.scrollTop
+      const { port, row } = sidebar(dom)
+      withScrollStyles(() => {
+        press(dom, 'PageDown', [row, port, dom.root])
+      })
+      check('焦点跑到别的滚动口时取消正文动画', clock.pending, 0)
+      clock.advance(160)
+      check('取消后正文位置停住', dom.scroller.scrollTop, stopped)
+    } finally {
+      dom.dispose()
     }
   }
 }
