@@ -11,5 +11,9 @@
     "bundle": {
       "patch": "./cordis.patch.yml"
     }
+  },
+  "exports": {
+    "./locale/*.json": "./locale/*.json",
+    "./package.json": "./package.json"
   }
 }

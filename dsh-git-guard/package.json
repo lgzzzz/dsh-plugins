@@ -26,5 +26,12 @@
     "@deepseek-ai/dsh-tools": "^0.2.3-alpha.3",
     "@types/node": "^24.19.2",
     "typescript": "^5.9.3"
+  },
+  "exports": {
+    ".": {
+      "default": "./index.ts"
+    },
+    "./locale/*.json": "./locale/*.json",
+    "./package.json": "./package.json"
   }
 }
