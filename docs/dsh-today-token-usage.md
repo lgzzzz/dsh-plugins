@@ -235,7 +235,7 @@ ctx.llm.stream(options)
 | [`src/usage-client.ts`](../dsh-today-token-usage/src/usage-client.ts) | 浏览器收推送：SSE 订阅、坏帧守卫、全页共用一条连接并缓存最近一帧 |
 | [`src/client.ts`](../dsh-today-token-usage/src/client.ts) | 浏览器入口：注册字典、等分区槽、注册分区；切换视图时重新注册以换标题 |
 | [`src/view.ts`](../dsh-today-token-usage/src/view.ts) | 今日 / 本月视图（模块级状态 + 订阅，切换会重建这一节也不丢视图） |
-| [`src/component.ts`](../dsh-today-token-usage/src/component.ts) | 分区组件：SSE 订阅、视图切换、九个字形（切换行两种视图共用一个）、按行渲染、空数据隐藏 |
+| [`src/component.tsx`](../dsh-today-token-usage/src/component.tsx) | 分区组件（JSX）：SSE 订阅、视图切换、九个字形（切换行两种视图共用一个）、按行渲染、空数据隐藏 |
 | [`src/registration.ts`](../dsh-today-token-usage/src/registration.ts) | 槽键 / 注册 id / `order` 与注册选项；标题 thunk 跟着当前视图（纯模块） |
 | [`src/locales.ts`](../dsh-today-token-usage/src/locales.ts) | 本插件字典（zh / en） |
 | [`check-css.mjs`](../dsh-today-token-usage/check-css.mjs) + [`contract.json`](../dsh-today-token-usage/contract.json) | 上游槽、行标记、`llm/stream`、`usage` 块、路由与鉴权、SSE 不被 gzip 缓冲、读数口径的静态契约（18 条） |
