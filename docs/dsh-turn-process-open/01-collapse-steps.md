@@ -8,6 +8,8 @@
 
 会话里的工作步骤（思考、工具调用、命令输出）按上游自己的开合状态渲染：轮次级过程按钮（“已完成，用时 …”）、过程组标题（“执行了命令，已读取文件”），以及过程组内单个可展开的步骤行。本插件挂一条固定行 `dsh-turn-process-open.collapse-steps`，按键命中后**点击这些上游标题**，由上游自己的开合状态收口；插件不维护折叠状态，也不改消息数据。按键只折叠，不展开。
 
+作用域跟着**按键落点**走：落在哪个会话里（主视图，或右栏里的子智能体会话 / 拖进右栏的会话），就收哪个会话，不隔空折叠背后的主会话；落点认不出会话时回退主会话。
+
 动作分两层：先收所有展开的轮次过程与过程组标题；没有可收的外层时，再收展开着的单步详情。这样一次按键先把整段过程收起，不会在外层还开着时逐个去点被它遮住的详情。
 
 带锁标记（`data-turn-process-locked`，由同一插件的锁定器维护）的轮次过程不参与折叠；同一按会把**最新一轮的平铺明细封口**成历史轮次的组头形态，使折叠结果与“下一条消息发送过来之后”完全一致（第 5 节）。
@@ -18,11 +20,17 @@
 
 ## 1. 行为
 
-| 键（macOS / Windows·Linux） | 落在主会话 | 没有可折的展开项 |
+| 键（macOS / Windows·Linux） | 落在会话里 | 没有可折的展开项 |
 |---|---|---|
 | `⌘⌥.` / `Ctrl+Alt+.` | 折叠所有展开的轮次过程（带锁标记的除外）与过程组标题；把最新一轮封口成组头形态（回合还在跑时只收已跑完的组，正在输出的那一组保留）；没有外层展开项时折叠单步详情，并保持阅读位置 | 不动作、不消费 |
 
-- 只作用于**主会话**：`[data-slot="main.conversation"]` 内的 `[data-conversation-scroll]`。槽位标记缺席时，只在全文档恰好有一个消息滚动口时使用它；多个滚动口且没有槽位时不猜。
+- 作用域是**按键落点所在的会话**：
+  - 落点在消息滚动口 `[data-conversation-scroll]` 里：只收这一份滚动口；
+  - 落点在右栏会话页 `[data-dockkit-pane]` / `[data-dockkit-float]` 里：只收该页里可见的会话滚动口（子智能体会话、拖进右栏的会话都渲染在这里）；该页没有会话（终端 / 文件 / forge）时回退主会话，不跨到旁边那一页；
+  - 落点在右栏其它位置（标题、空白）：收右栏里所有可见的会话滚动口；
+  - 落点在会话内容盒 `[data-conversation-content]` 里但不在滚动口内（composer、会话标题等）：收它所属的会话；
+  - 其它落点（左栏、页面空白、没有 DOM 目标）：回退**主会话**——`[data-slot="main.conversation"]` 内的 `[data-conversation-scroll]`；槽位标记缺席时，只在全文档恰好有一个消息滚动口时使用它，多个滚动口且没有槽位时不猜。
+- 被 `[hidden]` 收起、或量出来没有尺寸的会话页不参与，避免折到看不见的标签页。
 - 外层目标：
   - `[data-turn-process][aria-expanded="true"]`：轮次过程按钮；带 `data-turn-process-locked` 的跳过；
   - `[data-step-process]` 内的 `[data-process-activity][aria-expanded="true"]`：过程组标题。
@@ -32,7 +40,7 @@
 - 被上游标记为不可操作的外层（运行中 / 没有内容时的 `disabled`，或 `aria-disabled="true"`）跳过，不占外层名额。
 - 只处理已经渲染到 DOM 的项：不在 DOM 里的轮次保持原来的开合状态；滚动回来时不会自动收起。
 - 模态层打开、长按重复、输入法组合中、已被前面的处理器消费时不动作，也不消费。
-- 焦点在终端 `.xterm` 内时由 window 捕获阶段接管：命中且有目标可折时 `preventDefault()` + `stopPropagation()`，这一按不进 shell；没有目标时不吞，终端照常收到。
+- 焦点在终端 `.xterm` 内时由 window 捕获阶段接管：命中且有目标可折时 `preventDefault()` + `stopPropagation()`，这一按不进 shell；没有目标时不吞，终端照常收到。作用域同样按落点判定：终端在右栏终端页里时该页没有会话，回退主会话。
 - 不抢焦点：上游标题的点击处理器会先 `focus()` 自己。插件在合成点击期间临时把目标元素的 `focus` 覆盖成空函数，点击结束后恢复原属性，因此焦点留在 composer、终端或原来的位置。
 
 -----
@@ -73,13 +81,13 @@ queueMicrotask(() => applyReadingAnchor(plan)) // 上游提交布局后：按锚
 固定行由 `src/collapse-steps.ts` 注册（group `application`，键帽 `⌘⌥.` / `Ctrl+Alt+.`），阅读位置规则在 `src/reading-anchor.ts`，封口在 `src/collapse-seal.ts`。固定输入观察者先判准入与 `fixedRowOwns`，再按滚动口收集目标批次；确认至少有一个目标可折或可封口时才 `consume()`，然后逐批封口、点击并补偿。终端捕获复用同一份准入、目标收集与折叠逻辑。
 
 ```ts
-const batches = currentCollapseBatches()
+const batches = currentCollapseBatches(input.context.target)
 if (!batches.some(batchHasWork)) return
 input.consume()
 collapseBatches(batches)
 ```
 
-每批的顺序是 `planReadingAnchor` → `sealGroups(batch.seals)` → `collapseSteps(batch.targets)` → 微任务补偿；封口与点击都可能改变高度，共用同一份阅读位置。
+`collapseRoots(target)` 先在按键落点上认会话（滚动口 → 会话页 → 右栏 → 会话内容盒），认不出再回退主会话；同一份判定供固定通道与终端捕获使用。每批的顺序是 `planReadingAnchor` → `sealGroups(batch.seals)` → `collapseSteps(batch.targets)` → 微任务补偿；封口与点击都可能改变高度，共用同一份阅读位置。
 
 点击使用 `element.click()`，让上游的 React `onClick` 正常执行：
 
@@ -111,7 +119,10 @@ try {
 | `[data-step-process]` 改名 / 消失 | 过程组标题不再被认领，单步详情的容器判定也少一层 |
 | `[data-disclosure-row]` / `[data-expandable]` 改名 | 外层都收起后，单步详情不再被折叠；外层那一按不受影响 |
 | `[data-chat-flow-kind]` 改名 | “完全展开”模式下分不清工作步骤与系统提示词，单步详情折叠不接管 |
-| 主会话槽位 / 滚动口标记消失 | 找不到作用域；只有全文档恰好一个滚动口时才回退 |
+| 主会话槽位 / 滚动口标记消失 | 找不到主会话作用域；只有全文档恰好一个滚动口时才回退 |
+| 会话内容盒 `[data-conversation-content]` 改名 | 焦点在 composer 等滚动口之外时认不出所属会话，回退主会话（右栏会话里不生效） |
+| 右栏根 `[data-sidebar-right-session]` 改名 | 认不出右栏作用域，右栏会话里回退主会话（子智能体会话里不生效） |
+| 会话页 `[data-dockkit-pane]` / `[data-dockkit-float]` 改名 | 认不出右栏里的独立会话，右栏会话里回退主会话 |
 | `[data-chat-flow-key]` 改名 | 阅读位置补偿找不到行锚点，退化为 no-op；折叠本身仍生效 |
 | `[data-chat-turn]` 改名 | 封口认不出最新轮次（标题自身轮次值缺失时靠它兜底）；折叠本身仍生效 |
 | 轮次标题的 `data-turn-process` 不再是轮次号 | 封口退回最近的 `[data-chat-turn]`；两处都落空时不封口 |
@@ -185,7 +196,7 @@ try {
 - 运行中的回合：没有轮次过程标题（上游 `TurnProcessNodeView` 只在 `turn.status === 'closed'` 时渲染），按平铺组上的 `data-chat-turn` 定位；只收已跑完的组，最后一组带流式标记时不动。回合结束后（标题出现）整轮封口，不再看流式标记。
 - 完全展开模式（verbose）：所有轮次的过程组都平铺；按键只把最新一轮收成组头，轮次标题 `disabled` 不参与点击折叠。
 - 没有过程组 / 组头不可用：没有可封口组根。
-- 右栏会话：只在主会话滚动口内封口。
+- 右栏会话：与主会话同一规则——按键落在右栏会话页里时封口那一页的最新一轮；落点认不出时只封主会话。
 - 封口后再按一次：没有可折项、没有可封口组，不消费。
 - `:has()` 不支持：跳过封口并告警一次；平铺形态不变。
 - 卸载：仍平铺的组写回组头 `hidden`、移除标记与 `<style>`。
@@ -196,13 +207,13 @@ try {
 ## 6. 验证
 
 ```bash
-node test/collapse-targets.test.mjs   # 准入、两层目标、作用域、去重
+node test/collapse-targets.test.mjs   # 准入、两层目标、作用域（主会话 / 右栏停靠页 / 浮窗 / 回退）、去重
 node test/collapse-reading.test.mjs   # 阅读线、锚点、向前对齐、夹紧与跳过边界
-node test/collapse-bridge.test.mjs    # 固定行、消费边界、焦点保持、终端捕获、阅读补偿、卸载
+node test/collapse-bridge.test.mjs    # 固定行、消费边界、焦点保持、终端捕获、右栏会话作用域、阅读补偿、卸载
 node test/collapse-seal.test.mjs      # 封口目标（含无锁 / 穿插输入 / 上游已折）、组头显示、幂等、清理与样式单例
 node test/collapse-interleaved.test.mjs  # 穿插输入轮次的端到端回归：封口、消费、组头可开合
 node test/collapse-running.test.mjs      # 运行中长回合：只收已跑完的组、正在输出的组保留、跟尾不抛错
 node check-css.mjs                    # DOM 锚点契约
 ```
 
-手测：打开一个有多轮历史的会话，把视图滚到一段展开的过程中间，确认阅读线落在过程内部后按 `⌘⌥.` / `Ctrl+Alt+.`。长回合跑到一半时按同一键：已跑完的组立即变组头、正在输出的组仍平铺；等它跑完再按一次收干净。若折叠后阅读线下方仍有可见行，该行应停在原来的屏幕位置；若整屏都被折叠内容占满，向前第一个不会被折叠的行应落在阅读线下 3px。再验证三种边界：在会话底部跟随尾部时折叠，视图留在底部；焦点放在 composer 或终端里，焦点不移动；模态弹窗打开或长按组合时不折叠、不消费。
+手测：打开一个有多轮历史的会话，把视图滚到一段展开的过程中间，确认阅读线落在过程内部后按 `⌘⌥.` / `Ctrl+Alt+.`。长回合跑到一半时按同一键：已跑完的组立即变组头、正在输出的组仍平铺；等它跑完再按一次收干净。若折叠后阅读线下方仍有可见行，该行应停在原来的屏幕位置；若整屏都被折叠内容占满，向前第一个不会被折叠的行应落在阅读线下 3px。再验证边界：在会话底部跟随尾部时折叠，视图留在底部；焦点放在 composer 或终端里，焦点不移动；模态弹窗打开或长按组合时不折叠、不消费。最后在父会话面板里把子智能体会话「在侧边栏打开」：焦点落在右栏 composer 时按同一键只收右栏那一页，主视图不动；回到主视图 composer 再按只收主会话。

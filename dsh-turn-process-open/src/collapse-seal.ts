@@ -192,7 +192,7 @@ function groupIsLive(group: Element): boolean {
  * 运行中的回合只保留**正在输出的那一组**（组标题带流式标记），其余已跑完的组照常封口：
  * 长回合跑到一半按一次就能把已经输出完毕的过程收成组头，尾部继续可读。回合结束后
  * （标题已渲染）全部封口，与“下一条消息到达之后”的形态一致。
- * @param root - 主会话滚动口。
+ * @param root - 会话滚动口。
  * @returns 组根列表（没有可封口的平铺组时为空）。
  */
 export function sealableGroups(root: ParentNode): Element[] {

@@ -13,11 +13,11 @@
 - 轮次过程（中间过程，`[data-turn-process]`，标题为“已完成，用时 …”）**锁定为展开**：任何新消息 / 自动收起都不再把它折叠；
 - 标题右侧的展开箭头在锁定后一并隐藏：标题恒为展开态、又不可操作，那个朝上的箭头只是一个指不动的假控件；
 - 过程组（`[data-process-activity]`，“执行了命令，已读取文件”一类）保持上游的默认折叠状态，并且是唯一可开合的一层；
-- 插件自己注册固定行 `dsh-turn-process-open.collapse-steps`（`⌘⌥.` / `Ctrl+Alt+.`）：一次收所有展开的轮次过程（带锁的除外）与过程组标题，没有外层展开项时再收单步详情；同一按把最新一轮的**平铺明细即时封口成历史轮次的组头形态**，与“下一条消息发送过来之后”完全一致；
+- 插件自己注册固定行 `dsh-turn-process-open.collapse-steps`（`⌘⌥.` / `Ctrl+Alt+.`）：一次收按键所在**会话**里所有展开的轮次过程（带锁的除外）与过程组标题，没有外层展开项时再收单步详情；同一按把最新一轮的**平铺明细即时封口成历史轮次的组头形态**，与“下一条消息发送过来之后”完全一致；作用域跟着按键落点走——主视图里收主会话，右栏的子智能体会话（停靠页 / 浮窗页）里只收那一页，不隔空折叠背后的主会话；
 - **回合还在跑时也能用**：运行中的轮次没有轮次过程标题、过程组全是平铺的，按键把**已经输出完毕的过程组**收成组头，组标题带流式标记的那一组（正在输出）保持可见——长回合不用等结束就能把已输出的部分收起来（见第 4.4 节）；
 - 折叠后按阅读线补偿滚动：第一个仍可见的行保持原来的屏幕位置；视口内没有这样的行时，向前找到第一个不会被折叠的行，把它放到阅读线下 3px（见 [第 1 册](dsh-turn-process-open/01-collapse-steps.md)）。
 
-验收：新消息到来后上一轮的中间过程保持展开、过程组仍折叠；点中间过程标题（鼠标 / 键盘 / 辅助技术）无反应；标题右侧没有展开箭头；过程组标题可正常开合；`⌘⌥.` 只收过程组与单步详情、完成封口并按阅读线保持位置；运行中的长回合按同一键只收已跑完的组；页面加载、切换会话后同样成立。
+验收：新消息到来后上一轮的中间过程保持展开、过程组仍折叠；点中间过程标题（鼠标 / 键盘 / 辅助技术）无反应；标题右侧没有展开箭头；过程组标题可正常开合；`⌘⌥.` 只收过程组与单步详情、完成封口并按阅读线保持位置；运行中的长回合按同一键只收已跑完的组；在右栏打开的子智能体会话里按同一键只收右栏那一页；页面加载、切换会话后同样成立。
 
 ## 2. 现状机制（从上游产物确认）
 
@@ -95,7 +95,7 @@ const processHidden = controllerInactive || foldable && processMember && !proces
 
 `src/pin.ts`：
 
-- 作用域：`[data-slot="main.conversation"]` 内的 `[data-conversation-scroll]`；槽位缺席且全文档只有一个滚动口时用它（不猜右栏）。
+- 作用域（锁定器）：`[data-slot="main.conversation"]` 内的 `[data-conversation-scroll]`；槽位缺席且全文档只有一个滚动口时用它（不猜右栏）。折叠键按另一半规则选作用域（按键落点所在的会话），见 [第 1 册](dsh-turn-process-open/01-collapse-steps.md) 第 1 节。
 - 每个标题的 key：`${sessionId}|${turn}|${answerStep}`。key 变了才写；展开且带本实例锁标记时直接早退，不再走 fiber。状态表是 `WeakMap`，标题元素卸载后不会拖住旧 DOM。
 - 写入顺序：优先 `actions.setTurnProcessOpen(turn, answerStep, true)`，否则 `turnProcess.setOpen(true)`（`alwaysOpen` 时是 no-op）。两个入口逐个 `try`，一个抛错就换下一个；都不可用就**不加锁**，告警一次（“写不进去”），标题保持可点，自动折叠照常。
 - **只有观察到 `aria-expanded === 'true'` 才加锁**；标题折叠时移除锁并按上限重试（3 次），耗尽后告警一次、保持不锁（不拦截点击）。
@@ -150,8 +150,12 @@ const processHidden = controllerInactive || foldable && processMember && !proces
 | `turn-process-store-action` | `setTurnProcessOpen` | 无法绕过 `alwaysOpen`，退化为 `setOpen` / 合成点击 |
 | `main-conversation-slot` | `"main.conversation"` | 找不到主会话作用域；只有唯一滚动口时回退 |
 | `slot-anchor-wraps-content` | 槽位锚点仍把内容渲染在自己内部 | 主会话 DOM 不再被槽位锚点包住，找不到滚动口（回退条件同上） |
-| `conversation-scroll` | `data-conversation-scroll` | 找不到标题集合，空转（不误锁右栏） |
+| `conversation-scroll` | `data-conversation-scroll` | 锁定器与折叠键都找不到会话滚动口，插件空转（不误锁右栏） |
 | `conversation-session` | `data-conversation-session` | key 的 sessionId 退化为空串，仍锁定 |
+| `conversation-content` | `data-conversation-content` | 焦点在 composer 等滚动口之外的会话控件上时，折叠键认不出所属会话，退回只收主会话 |
+| `sidebar-right-session` | `data-sidebar-right-session` | 折叠键认不出右栏作用域，右栏子智能体会话里失效（退回主会话） |
+| `dockkit-pane` | `data-dockkit-pane` | 右栏停靠页里的子智能体会话不再被当成独立会话，折叠键在右栏失效 |
+| `dockkit-float` | `data-dockkit-float` | 浮窗页里的子智能体会话收不到折叠键（停靠页不受影响） |
 | `process-group-header` | `"data-process-activity":` | 折叠键收不到过程组标题；详细模式下单独展开的组不会随快捷键收起 |
 | `step-process-root` | `"data-step-process": true` | 折叠键认不出过程组容器，也不再限定单步详情的归属 |
 | `chat-flow-kind` | `"data-chat-flow-kind":` | 完全展开模式下分不清工具 / 助手步骤与系统提示词，单步详情折叠失效或误折 |
@@ -178,7 +182,7 @@ const processHidden = controllerInactive || foldable && processMember && !proces
 - **已停止 / 出错 / 中断的轮次**：上游 `alwaysOpen`，标题 `disabled` 也点不动，但不一定没有 `aria-expanded`；封口照常生效，`⌘⌥.` 仍能把这一轮收成组头形态。
 - **穿插输入的轮次**（回合进行中又收到用户消息）：上游 `hasContent=false`，标题 `disabled` 且没有 `aria-expanded`，锁定器与点击路径都不接管；`⌘⌥.` 只封口（组体隐藏、组标题出现，可正常开合），控制台有一条一次性告警说明该轮不可折。
 - **运行中的长回合**：没有轮次过程标题；`⌘⌥.` 只收已经跑完的过程组，正在输出的那一组保持平铺，再按一次不会重复动作；最后一组跑完后再按，整轮收干净。回合结束后行为与已结束轮次一致。
-- **右栏会话**：不锁、不封口。
+- **右栏会话**：锁定器仍只作用于主会话（右栏会话不锁、不拦点击）；折叠键在右栏会话页里可用——按键落在停靠页 / 浮窗页里时只收那一页，落在右栏标题 / 空白上时收该栏里可见的会话，认不出时回退主会话。
 - **没有过程组的轮次**：无可封口组根；只折单步详情。
 - **`:has()` 不支持**：跳过封口并只告警一次；平铺形态不变。
 - **封口后用户展开某个组**：CSS 按 `aria-expanded` 恢复组体，可正常收合。
@@ -200,10 +204,11 @@ const processHidden = controllerInactive || foldable && processMember && !proces
 7. 控制台没有 `[dsh-turn-process-open]` 告警（尤其 `没能锁定` / `写不进去`）；有告警就先跑 `pnpm check:css`。
 8. 回合进行中补一条消息（穿插输入），等回合结束后按 `⌘⌥.`：最新一轮的平铺明细应收成组头形态、组标题出现且可开合；控制台有且只有一条“第 N 轮…不可折…只能封口”的告警；再按一次不动作。
 9. 长回合跑到一半（还在流式输出）按 `⌘⌥.`：已跑完的过程组立即变成组头、明细收起；正在输出的那一组仍平铺、仍在长高；等它跑完再按一次，这一轮收干净。
+10. 在父会话的「子智能体」一栏点「在侧边栏打开」，焦点落在右栏子会话的 composer 里，按 `⌘⌥.`：只收右栏这一页的轮次过程 / 过程组，主视图里的会话不动；再点主视图 composer 后按同一键：只收主会话。浮窗里打开的子会话同样生效。
 
 ## 8. 假设
 
-- 只作用于主会话；右栏会话不锁、不封口。
+- 锁定器只作用于主会话；右栏会话不锁、不封口。折叠键作用于按键落点所在的会话（主视图或右栏会话页），认不出落点时回退主会话。
 - 接受用 React fiber 读取渲染器 props 作为唯一能改上游开合状态的手段（有降级与构建期契约）。
 - 折叠读本插件自己写入的锁标记；封口只按标题上的轮次值定位最新一轮，不依赖锁标记。不修改上游设置值，也不改写会话数据。
 - 不新增配置项；插件在 profile 里即开启，移除即关闭。

@@ -119,7 +119,7 @@ function adjustScroll(scroller: Element, delta: number): void {
  * 行按文档顺序保存；折叠后 `applyReadingAnchor` 取其中第一个仍然可见的行。
  * 几何读不到（假 DOM、已卸载的滚动口）时返回 null，调用方照常折叠、不做补偿。
  *
- * @param scroller - 主会话滚动口。
+ * @param scroller - 会话滚动口。
  * @returns 折叠前的阅读位置，或 null。
  */
 export function planReadingAnchor(scroller: Element): ReadingPlan | null {

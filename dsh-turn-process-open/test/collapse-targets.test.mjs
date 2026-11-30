@@ -7,6 +7,7 @@
  */
 import {
   collapseBatches,
+  collapseRoots,
   collapseStepTargets,
   currentCollapseBatches,
   currentCollapseTargets,
@@ -216,6 +217,109 @@ console.log('--- D⑧ 锁定标题跳过；平铺轮次封口 ---')
     check('组根写了封口标记', groupRoot.hasAttribute(SEAL_ATTRIBUTE), true)
     check('组头 hidden 被移除', groupHeader.hasAttribute('hidden'), false)
     check('第二次没有封口目标（幂等）', currentCollapseBatches()[0]?.seals.length, 0)
+  } finally {
+    dom.restore()
+  }
+}
+
+console.log('--- D⑨ 按键落点决定作用域：右栏会话页 ---')
+{
+  const app = new FakeElement('div')
+  const mainSlot = app.append(new FakeElement('div', { 'data-slot': 'main.conversation' }))
+  const mainScroll = mainSlot.append(new FakeElement('div', { 'data-conversation-scroll': '' }))
+  const mainTurn = mainScroll.append(openControl({ 'data-turn-process': '1' }, true))
+
+  const sidebar = app.append(new FakeElement('div', {
+    'data-sidebar-right-session': 's1',
+    'data-sidebar-right-open': '',
+  }))
+  const pane = sidebar.append(new FakeElement('section', {
+    'data-dockkit-pane': 'p1',
+    'data-dockkit-pane-active': 'true',
+  }))
+  const chat = pane.append(new FakeElement('div', { 'data-sidebar-chat': '' }))
+  const rightScroll = chat.append(new FakeElement('div', { 'data-conversation-scroll': '' }))
+  const rightTurn = rightScroll.append(openControl({ 'data-turn-process': '1' }, true))
+  // 浮窗页与停靠页同属右栏，也是一份独立会话。
+  const float = sidebar.append(new FakeElement('div', {
+    'data-dockkit-float': 'f1',
+    'data-dockkit-float-active': 'true',
+  }))
+  const floatScroll = float.append(new FakeElement('div', { 'data-conversation-scroll': '' }))
+  const floatTurn = floatScroll.append(openControl({ 'data-turn-process': '2' }, true))
+
+  const dom = withWindowDom({ root: app })
+  try {
+    const fromPane = currentCollapseBatches(pane)
+    check('右栏页里的按键只出一份批次', fromPane.length, 1)
+    checkTrue('批次作用域是右栏会话', fromPane[0]?.root === rightScroll)
+    check('只收右栏的标题', fromPane[0]?.targets.length, 1)
+    checkTrue('右栏标题在目标里', fromPane[0]?.targets.includes(rightTurn) === true)
+    check('主会话同一按不动', mainTurn.clicks, 0)
+
+    const fromMessage = currentCollapseBatches(rightTurn)
+    checkTrue('落点在消息行上也认右栏会话', fromMessage[0]?.root === rightScroll)
+
+    const fromHeader = currentCollapseBatches(chat)
+    checkTrue('落点在右栏标题 / 空白上仍认这一栏', fromHeader[0]?.root === rightScroll)
+
+    const fromFloat = currentCollapseBatches(float)
+    checkTrue('浮窗里的会话也认得', fromFloat[0]?.root === floatScroll)
+    check('浮窗只收自己的标题', fromFloat[0]?.targets.length, 1)
+    checkTrue('浮窗标题在目标里', fromFloat[0]?.targets.includes(floatTurn) === true)
+
+    const fromSidebarChrome = collapseRoots(sidebar)
+    check('落在整栏上时收右栏里可见的会话', fromSidebarChrome.length, 2)
+    checkTrue('停靠页与浮窗都在内', fromSidebarChrome.includes(rightScroll) && fromSidebarChrome.includes(floatScroll))
+
+    const roots = collapseRoots(pane)
+    check('不回退到主会话', roots.includes(mainScroll), false)
+  } finally {
+    dom.restore()
+  }
+}
+
+console.log('--- D⑩ 右栏会话收起的页不参与；认不出落点时回退主会话 ---')
+{
+  const app = new FakeElement('div')
+  const mainSlot = app.append(new FakeElement('div', { 'data-slot': 'main.conversation' }))
+  const content = mainSlot.append(new FakeElement('div', { 'data-conversation-content': '' }))
+  const mainScroll = content.append(new FakeElement('div', { 'data-conversation-scroll': '' }))
+  const composer = content.append(new FakeElement('div', { 'data-composer-seat': '' }))
+  const mainTurn = mainScroll.append(openControl({ 'data-turn-process': '1' }, true))
+
+  const sidebar = app.append(new FakeElement('div', {
+    'data-sidebar-right-session': 's1',
+    'data-sidebar-right-open': '',
+  }))
+  const pane = sidebar.append(new FakeElement('section', {
+    'data-dockkit-pane': 'p1',
+    'data-dockkit-pane-active': 'true',
+  }))
+  // 被收起的会话页：DOM 还在，但不该成为折叠目标。
+  const hiddenChat = pane.append(new FakeElement('div', { 'data-sidebar-chat': '', hidden: '' }))
+  const hiddenScroll = hiddenChat.append(new FakeElement('div', { 'data-conversation-scroll': '' }))
+  hiddenScroll.append(openControl({ 'data-turn-process': '2' }, true))
+
+  const dom = withWindowDom({ root: app })
+  try {
+    const fromPane = currentCollapseBatches(pane)
+    check('收起页里的会话不参与', fromPane.length, 1)
+    checkTrue('回退到主会话', fromPane[0]?.root === mainScroll)
+    check('主会话的目标仍被收集', fromPane[0]?.targets.length, 1)
+    checkTrue('主会话标题在目标里', fromPane[0]?.targets.includes(mainTurn) === true)
+    check('收起页的滚动口不在内', collapseRoots(pane).includes(hiddenScroll), false)
+
+    const elsewhere = app.append(new FakeElement('div'))
+    checkTrue('无关落点回退主会话', collapseRoots(elsewhere)[0] === mainScroll)
+
+    // composer 落在会话内容盒里、但不在滚动口内：收它所属的会话。
+    checkTrue('composer 落点收所属会话', collapseRoots(composer)[0] === mainScroll)
+
+    // 右栏另一页（终端 / 文件）没有会话时：回退主会话，不跨去折旁边那一页。
+    const terminalPane = sidebar.append(new FakeElement('section', { 'data-dockkit-pane': 'p2' }))
+    const terminal = terminalPane.append(new FakeElement('div', { class: 'xterm' }))
+    checkTrue('没有会话的页回退主会话', collapseRoots(terminal)[0] === mainScroll)
   } finally {
     dom.restore()
   }

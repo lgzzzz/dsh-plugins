@@ -395,4 +395,80 @@ console.log('--- E⑫ 只有封口目标（最新一轮平铺）时也消费并�
   }
 }
 
+console.log('--- E⑬ 按键在右栏子智能体会话里：只折那一页，不隔空折主会话 ---')
+{
+  const app = new FakeElement('div')
+  const main = app.append(new FakeElement('div', { 'data-slot': 'main.conversation' }))
+  const mainScroll = main.append(new FakeElement('div', { 'data-conversation-scroll': '' }))
+  const mainTurn = clickable(mainScroll.append(new FakeElement('button', {
+    'data-turn-process': '1',
+    'aria-expanded': 'true',
+  })))
+
+  const sidebar = app.append(new FakeElement('div', {
+    'data-sidebar-right-session': 's1',
+    'data-sidebar-right-open': '',
+  }))
+  const pane = sidebar.append(new FakeElement('section', {
+    'data-dockkit-pane': 'p1',
+    'data-dockkit-pane-active': 'true',
+  }))
+  const chat = pane.append(new FakeElement('div', { 'data-sidebar-chat': '' }))
+  const rightScroll = chat.append(new FakeElement('div', { 'data-conversation-scroll': '' }))
+  const rightTurn = clickable(rightScroll.append(new FakeElement('button', {
+    'data-turn-process': '1',
+    'aria-expanded': 'true',
+  })))
+
+  const dom = withWindowDom({ root: app })
+  try {
+    const { shortcuts } = bridgeHarness()
+    const press = keydown(gesture('Period', { control: true, alt: true }), shortcutContext({ target: pane }))
+    shortcuts.emit(press.input)
+    check('右栏会话的标题被折', rightTurn.clicks, 1)
+    check('主会话的标题不动', mainTurn.clicks, 0)
+    check('右栏标题已收起', rightTurn.getAttribute('aria-expanded'), 'false')
+    check('这一按被消费', press.consumed.count, 1)
+  } finally {
+    dom.restore()
+  }
+}
+
+console.log('--- E⑭ 右栏会话没有可折项时不消费，也不跨到主会话 ---')
+{
+  const app = new FakeElement('div')
+  const main = app.append(new FakeElement('div', { 'data-slot': 'main.conversation' }))
+  const mainScroll = main.append(new FakeElement('div', { 'data-conversation-scroll': '' }))
+  const mainTurn = clickable(mainScroll.append(new FakeElement('button', {
+    'data-turn-process': '1',
+    'aria-expanded': 'true',
+  })))
+
+  const sidebar = app.append(new FakeElement('div', {
+    'data-sidebar-right-session': 's1',
+    'data-sidebar-right-open': '',
+  }))
+  const pane = sidebar.append(new FakeElement('section', {
+    'data-dockkit-pane': 'p1',
+    'data-dockkit-pane-active': 'true',
+  }))
+  const chat = pane.append(new FakeElement('div', { 'data-sidebar-chat': '' }))
+  const rightScroll = chat.append(new FakeElement('div', { 'data-conversation-scroll': '' }))
+  clickable(rightScroll.append(new FakeElement('button', {
+    'data-turn-process': '1',
+    'aria-expanded': 'false',
+  })))
+
+  const dom = withWindowDom({ root: app })
+  try {
+    const { shortcuts } = bridgeHarness()
+    const press = keydown(gesture('Period', { control: true, alt: true }), shortcutContext({ target: pane }))
+    shortcuts.emit(press.input)
+    check('主会话不被隔空折叠', mainTurn.clicks, 0)
+    check('没有目标时不消费', press.consumed.count, 0)
+  } finally {
+    dom.restore()
+  }
+}
+
 finish()

@@ -1,5 +1,5 @@
 {
-  "description": "dsh-turn-process-open 依赖的上游事实：轮次过程标题的 DOM 锚点（含 aria-expanded 同元素渲染）、Chat 渲染器的 turnProcess / actions 写入口、主会话槽位与会话作用域标记，以及折叠工作步骤与阅读位置补偿读取的聊天行 / 轮次 / 跟随尾部 / 上游动画 / 封口锚点。本目录的 check-css.mjs 逐条校验（由 pnpm check:css 触发，不挂在 pnpm build 上）：这些事实被改名 / 搬走时，插件会静默退化成 no-op、合成点击或直接折叠；这里把那种退化提前变成一次显式失败，并在 hint 里写明后果。",
+  "description": "dsh-turn-process-open 依赖的上游事实：轮次过程标题的 DOM 锚点（含 aria-expanded 同元素渲染）、Chat 渲染器的 turnProcess / actions 写入口、主会话槽位与会话作用域标记、右栏会话页（停靠 / 浮窗）与会话内容盒标记，以及折叠工作步骤与阅读位置补偿读取的聊天行 / 轮次 / 跟随尾部 / 上游动画 / 封口锚点。本目录的 check-css.mjs 逐条校验（由 pnpm check:css 触发，不挂在 pnpm build 上）：这些事实被改名 / 搬走时，插件会静默退化成 no-op、合成点击或直接折叠；这里把那种退化提前变成一次显式失败，并在 hint 里写明后果。",
   "checks": [
     {
       "id": "turn-process-control",
@@ -162,6 +162,42 @@
         "dsh-client-ui-conversation/lib"
       ],
       "hint": "会话根标记消失：去重键里的 sessionId 退化为空串；切换会话后同一 turn/answerStep 的标题可能被当成同一代而跳过重写，锁定延迟到标题再次折叠才恢复"
+    },
+    {
+      "id": "conversation-content",
+      "plugin": "dsh-turn-process-open",
+      "token": "data-conversation-content",
+      "paths": [
+        "dsh-client-ui-conversation/lib"
+      ],
+      "hint": "会话内容盒标记消失：焦点在 composer（不在滚动口内）等位置时认不出按键所属的会话，⌘⌥. 退回只收主会话（右栏子智能体会话里不生效）"
+    },
+    {
+      "id": "sidebar-right-session",
+      "plugin": "dsh-turn-process-open",
+      "token": "data-sidebar-right-session",
+      "paths": [
+        "dsh-client-ui-sidebar-right/lib"
+      ],
+      "hint": "右栏会话根标记消失：按键落在子智能体会话里时认不出右栏作用域，⌘⌥. 退回只收主会话（右栏会话里不生效）"
+    },
+    {
+      "id": "dockkit-pane",
+      "plugin": "dsh-turn-process-open",
+      "token": "data-dockkit-pane",
+      "paths": [
+        "dsh-client-ui-dockkit/lib"
+      ],
+      "hint": "dockkit 会话页标记消失：右栏里的子智能体会话不再被识别为独立会话，⌘⌥. 在右栏会话里失效（退回主会话）"
+    },
+    {
+      "id": "dockkit-float",
+      "plugin": "dsh-turn-process-open",
+      "token": "data-dockkit-float",
+      "paths": [
+        "dsh-client-ui-dockkit/lib"
+      ],
+      "hint": "浮窗页标记消失：在浮窗里打开的子智能体会话收不到 ⌘⌥.（停靠页不受影响）"
     },
     {
       "id": "process-group-header",
