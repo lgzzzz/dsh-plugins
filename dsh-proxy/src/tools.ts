@@ -169,7 +169,8 @@ export function registerTools(ctx: Context, service: ProxyService, gate?: SkillG
   const status: ToolDefinition = {
     name: 'proxy_status',
     description:
-      '代理内核与规则库的当前状态：内核是否在跑、端口、规则数、节点数、选中的出口、geo 数据是否就位、最后一条错误。只读。',
+      '代理内核与规则库的当前状态：内核是否在跑、端口、规则数、节点数、选中的出口、geo 数据是否就位、'
+      + '当前上下行速率（traffic.up / traffic.down，字节/秒）、最后一条错误。只读。',
     parameters: { type: 'object', additionalProperties: false, properties: {} },
     output,
     isConcurrencySafe: () => true,

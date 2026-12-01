@@ -122,6 +122,13 @@ export interface XrayConfigInput {
   logLevel?: 'warning' | 'info' | 'debug'
   /** 访问日志路径；省略或 null = 不写访问日志。 */
   accessLogPath?: string | null
+  /**
+   * 内核统计 API 的 Unix socket 路径；省略或 null = 不开启统计。
+   *
+   * 给了路径才会生成 `api` / `stats` / `policy.system.statsInbound*` 三段，
+   * 面板的速率读数依赖它们。
+   */
+  statsSocketPath?: string | null
 }
 
 /** 生成的内核配置；`warnings` 说明降级行为。 */
@@ -193,6 +200,7 @@ export function buildXrayConfig(input: XrayConfigInput): XrayConfig {
     log['access'] = input.accessLogPath
   }
 
+  const statsSocket = input.statsSocketPath ?? ''
   const config: Record<string, unknown> = {
     log,
     inbounds,
@@ -201,6 +209,21 @@ export function buildXrayConfig(input: XrayConfigInput): XrayConfig {
       domainStrategy: input.domainStrategy ?? 'IPIfNonMatch',
       rules: compiled.rules,
     },
+    // 统计三段只在要采样时写：它们不改路由行为，但会让内核多维护一份计数器。
+    ...(statsSocket === ''
+      ? {}
+      : {
+          api: { tag: 'api', listen: statsSocket, services: ['StatsService'] },
+          stats: {},
+          policy: {
+            system: {
+              statsInboundUplink: true,
+              statsInboundDownlink: true,
+              statsOutboundUplink: true,
+              statsOutboundDownlink: true,
+            },
+          },
+        }),
   }
 
   return {

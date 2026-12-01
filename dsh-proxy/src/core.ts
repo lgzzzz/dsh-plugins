@@ -13,6 +13,7 @@ import { join } from 'node:path'
 import type { AccessLog } from './access.ts'
 import type { ResolvedConfig } from './config.ts'
 import type { RingLog } from './log.ts'
+import type { TrafficMeter } from './stats.ts'
 
 /** 内核状态。 */
 export type CoreState = 'stopped' | 'starting' | 'running' | 'error'
@@ -77,6 +78,8 @@ export class CoreManager {
   private readonly log: RingLog
   /** 访问日志；省略表示这条链路不采集连接记录（测试里常见）。 */
   private readonly access: AccessLog | undefined
+  /** 吞吐采样器；省略表示这条链路不采样速率。 */
+  private readonly meter: TrafficMeter | undefined
   private handle: SubprocessHandle | undefined
   private state: CoreState = 'stopped'
   private binary: string | null = null
@@ -88,11 +91,12 @@ export class CoreManager {
   /** 上一份「真的起来过」的配置里 `proxy` 出口绑定的节点名，回滚时沿用。 */
   private lastGoodProxyLabel: string | null = null
 
-  constructor(ctx: Context, config: ResolvedConfig, log: RingLog, access?: AccessLog) {
+  constructor(ctx: Context, config: ResolvedConfig, log: RingLog, access?: AccessLog, meter?: TrafficMeter) {
     this.ctx = ctx
     this.config = config
     this.log = log
     this.access = access
+    this.meter = meter
   }
 
   /** 生成配置的路径。 */
@@ -303,6 +307,8 @@ export class CoreManager {
     }
     this.state = 'running'
     this.startedAt = Date.now()
+    // 计数器从 0 开始：刚起来的这一份样本只用来定基线，速率从下一次采样才有意义。
+    this.meter?.start()
     this.rememberGoodConfig(proxyLabel)
     this.log.push('action', `内核已就绪：socks 127.0.0.1:${this.config.socksPort}，http 127.0.0.1:${this.config.httpPort}`)
   }
@@ -314,6 +320,8 @@ export class CoreManager {
       if (this.stopping) return
       if (this.handle !== handle) return
       this.access?.unfollow()
+      // 内核没了，计数器也就没了：留着旧样本只会让面板继续显示一个停住的速率。
+      this.meter?.stop()
       const stderr = `${handle.collected.stderr?.readFrom(0).text ?? ''}`.trim()
       if (stderr !== '') this.log.push('core', stderr)
       this.state = 'error'
@@ -324,6 +332,7 @@ export class CoreManager {
     } catch (error) {
       if (this.stopping) return
       this.access?.unfollow()
+      this.meter?.stop()
       this.state = 'error'
       this.lastError = (error as Error).message
       this.log.push('error', `内核进程异常：${this.lastError}`)
@@ -355,6 +364,7 @@ export class CoreManager {
     const handle = this.handle
     if (handle === undefined) {
       this.access?.unfollow()
+      this.meter?.stop()
       this.state = 'stopped'
       this.startedAt = null
       return
@@ -369,6 +379,7 @@ export class CoreManager {
     }
     // 进程退出后再停尾随：把停止前最后写入的几行也读进来。
     this.access?.unfollow()
+    this.meter?.stop()
     this.state = 'stopped'
     this.startedAt = null
     this.log.push('action', '内核已停止')

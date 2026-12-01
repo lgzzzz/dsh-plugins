@@ -456,6 +456,29 @@ stopped ──start──► starting ──端口就绪──► running
   始终 0 字节）。这时 `live` 仍为 true、`entries` 为空，界面照实显示空列表；e2e 只
   跳过依赖日志行的断言并打印原因。
 
+### 8.2 吞吐（网速）
+
+速率读数来自内核自己的计数器，不是插件自己数字节：生成的配置多三段 `api`（只监听
+`<dataDir>/stats.sock` 这个 Unix socket，`services: ["StatsService"]`）、`stats`、
+`policy.system.statsInbound*`。路由、入站与出口都不受影响（`compile.test.mjs` 有断言）。
+
+采样通道手写最小 gRPC + protobuf（`src/stats.ts`，约 200 行），不引 `@grpc/grpc-js` 与
+`protobufjs`：只发一条固定的 `QueryStatsRequest{pattern:"inbound>>>"}`，解
+`QueryStatsResponse{repeated Stat}`。走 HTTP/2 over Unix socket，`grpc-status` 在 trailers 上，
+`:status` 为 200 而 `grpc-status` 非 0 仍然算失败。实测 `xray api statsquery` 的 JSON 输出与这条
+路径给的是同一组计数。
+
+速率 = 相邻两个样本的差 / 采样间隔（1000ms），窗口保留 8 个样本：
+
+- 内核重启后计数归零，这一轮按 0 处理，不报负速率；
+- 内核停了就 `meter.stop()` 清空样本，`rate()` 返回 `live: false` 与原因；
+- 采样失败只记原因，不影响代理本身，也不把旧速率当成新速率展示。
+
+边界：只统计经本插件 SOCKS/HTTP 入站的字节，直连与代理都算在内，绕过代理的流量不算。
+实测 xray 26.11.9 **不把回环目的地（`127.0.0.1` / `localhost`）的字节计入入站计数**，所以
+用本机 echo 服务做 e2e 会读到 0；e2e 改用一条被 `block` 拦掉的连接，它在入站处就结束，
+计数一定会增长。
+
 
 内核可替换：`coreBinary` 指向任意兼容实现即可。上游 xray 已带 `proxy/tun`，阶段 4 做全局模式不需要换内核；只有要用 v2rayA fork 的 `dns_module`/`tun-mips` 私有字段时才需要分支，现在不预留。
 
@@ -508,6 +531,7 @@ const proxyDomain = defineDomain({
 - **节点 tab**：导入订阅与测延迟两个按钮在订阅表单的行首、即订阅地址与名字的左侧，按输入框下沿对齐；其下是节点库存（名字、协议、地址与端口）。节点页不提供「选为默认」，默认出口与规则出口都在规则 tab 选择。
 - **连接 tab**：排在页签第一位，也是面板打开时默认落到的页签；`GET /proxy-api/traffic` 返回访问日志里的最近连接（最新在前），顶部按域名/IP 与出口分类过滤，汇总覆盖整个环形窗口；徽标区分代理 / 直连 / 拦截，代理记录在行末显示实际节点名字，直连与拦截不显示出口。内核停止后仍显示本次会话的历史，并把 `live` 置 false 说明原因。
 - **日志 tab**：`/state` 带回内核与动作日志的尾部（最多 500 行），**最新的在最上面**：接口仍按时间正序返回（`tailText()` 拼内核 stderr 要的是原顺序），只在渲染时倒过来，最新一条不用滚到底才看得到。点明每条连接的出口去「连接」页签看。
+- **会话面板「网速」**：`conversation.session.panel.section` 里注册 `proxy-speed`（order 320，排在按会话展开的分区之后）。两行：上行 / 下行，箭头 16px 字形，数值在 trailing；2 秒轮询 `/proxy-api/state` 的 `status.traffic`。没有读数时（内核未运行、还没采到第二个样本、采样失败）数值显示 `—`，下面一行小字给原因。这是全局读数，与当前会话无关；边界见 §8.2。
 - 客户端取数走 `fetch('/proxy-api/state')`（同源 cookie，`auth: 'required'`），不引 typert 代码生成；状态轮询 2s，页面隐藏时暂停。
 - **按钮**：所有操作按钮统一黑底白字（主操作 / 危险 / 图标形态只保留语义与尺寸差异），悬停提亮、禁用半透明；页签是导航，仍用下划线选中样式。
 - **实现**：`src/client.tsx` 只做注册，`src/ui/Panel.tsx` 摆骨架、四个页签各自成文件，规则/节点的数据与副作用收在 `src/ui/use-proxy-panel.ts`，「连接」页签在 `src/ui/use-traffic.ts`；样式写在 `.module.css`（构建期换哈希类名、物化时自注入，见 `docs/dsh-css-architecture/02-build-time-css-pipeline.md`），文案走 `ctx.locale` 并由 `locale-context.tsx` 接成 React 上下文。控件按插件规范自写（不 import `dsh-client-ui-primitives`）：颜色取 `--dsw-alias-*` 令牌跟随主题，按钮固定黑底白字。

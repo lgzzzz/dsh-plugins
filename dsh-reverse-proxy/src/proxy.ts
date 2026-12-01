@@ -66,8 +66,6 @@ export interface ProxyStatus {
   addresses: string[]
   /** 启动时刻（毫秒时间戳）；未运行时为 null。 */
   startedAt: number | null
-  /** 已运行毫秒数；未运行时为 0。 */
-  uptimeMs: number
   /** 最近一条请求 / 升级的时刻。 */
   lastRequestAt: number | null
   counters: ProxyCounters
@@ -122,7 +120,6 @@ export class ReverseProxy {
       },
       addresses: running ? accessUrls(this.config, port) : [],
       startedAt: this.startedAt,
-      uptimeMs: running && this.startedAt !== null ? Date.now() - this.startedAt : 0,
       lastRequestAt: this.lastRequestAt,
       counters: { ...this.counters },
       lastError: this.lastError,

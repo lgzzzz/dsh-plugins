@@ -7,7 +7,6 @@ export interface ProxyStatus {
   target: { host: string; port: number; authority: string; origin: string }
   addresses: string[]
   startedAt: number | null
-  uptimeMs: number
   lastRequestAt: number | null
   counters: {
     requests: number

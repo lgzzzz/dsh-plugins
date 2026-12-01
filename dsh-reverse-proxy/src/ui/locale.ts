@@ -18,7 +18,6 @@ const ZH = {
   'label.lan': '局域网',
   'label.listenPort': '监听端口',
   'label.targetPort': '目标端口',
-  'label.uptime': '已运行',
   'label.requests': '请求',
   'label.upgrades': 'WebSocket',
   'label.active': '活动连接',
@@ -35,9 +34,6 @@ const ZH = {
   'common.error': '无法读取代理状态',
   'empty.addresses': '代理未运行',
   'error.last': '最近错误',
-  'uptime.seconds': '{s} 秒',
-  'uptime.minutes': '{m} 分 {s} 秒',
-  'uptime.hours': '{h} 小时 {m} 分',
 } as const
 
 /** 面板词条的键域，由中文表推导。 */
@@ -58,7 +54,6 @@ const EN: Record<LocaleKey, string> = {
   'label.lan': 'LAN',
   'label.listenPort': 'Listen port',
   'label.targetPort': 'Target port',
-  'label.uptime': 'Uptime',
   'label.requests': 'Requests',
   'label.upgrades': 'WebSocket',
   'label.active': 'Active',
@@ -75,9 +70,6 @@ const EN: Record<LocaleKey, string> = {
   'common.error': 'Could not read the proxy status',
   'empty.addresses': 'Proxy is not running',
   'error.last': 'Last error',
-  'uptime.seconds': '{s}s',
-  'uptime.minutes': '{m}m {s}s',
-  'uptime.hours': '{h}h {m}m',
 }
 
 /**

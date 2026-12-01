@@ -42,6 +42,8 @@ export interface ResolvedConfig {
   accessLog: boolean
   /** 访问日志路径；`accessLog: false` 时不会被使用。 */
   accessLogPath: string
+  /** 内核统计 API 的 Unix socket 路径；吞吐采样只连它。 */
+  statsSocketPath: string
   /** 插件加载后是否自动启动内核。 */
   autoStart: boolean
 }
@@ -76,6 +78,8 @@ export function resolveConfig(raw: unknown): ResolvedConfig {
     // 只有显式 false 才关闭：默认要能回答「刚才走没走代理」。
     accessLog: input.accessLog !== false,
     accessLogPath: join(dataDir, 'access.log'),
+    // 只在本机可见的 Unix socket：不占 TCP 端口，也不会被局域网里的其它进程连上。
+    statsSocketPath: join(dataDir, 'stats.sock'),
     // 默认开启：插件加载后自动拉起内核。只有显式 false 才改为手动启动。
     autoStart: input.autoStart !== false,
   }

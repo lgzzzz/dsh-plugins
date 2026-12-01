@@ -34,6 +34,7 @@ import {
   type LatencyResult,
   type ProxyNode,
 } from './nodes.ts'
+import { TrafficMeter, type TrafficRate } from './stats.ts'
 import type { ProxyStore, SubscriptionRecord } from './store.ts'
 import { clip, isPlainObject } from './util.ts'
 
@@ -88,6 +89,8 @@ export interface StatusView {
   exitLabels: Record<string, string>
   geo: { dir: string; hasGeosite: boolean; hasGeoip: boolean }
   ports: { socks: number; http: number }
+  /** 内核当前吞吐；内核没在跑或还没采到两个样本时为 null 速率。 */
+  traffic: TrafficRate
 }
 
 /** 只读视图。 */
@@ -120,6 +123,8 @@ export class ProxyService {
   readonly core: CoreManager
   /** 内核访问日志：连接记录的来源。 */
   readonly access: AccessLog
+  /** 内核吞吐采样器：给面板与工具提供上下行速率。 */
+  readonly meter: TrafficMeter
   private readonly ctx: Context
   private readonly log: RingLog
   /** 插件已卸载：自动启动的异步流程据此放弃后续动作。 */
@@ -135,7 +140,8 @@ export class ProxyService {
       path: config.accessLogPath,
       enabled: config.accessLog,
     })
-    this.core = new CoreManager(ctx, config, log, this.access)
+    this.meter = new TrafficMeter({ socketPath: config.statsSocketPath })
+    this.core = new CoreManager(ctx, config, log, this.access, this.meter)
   }
 
   /** 当前可用出口：内置三个 + 节点 tag。 */
@@ -192,7 +198,19 @@ export class ProxyService {
       exitLabels: this.exitLabels(),
       geo: { dir: this.config.geoDir, hasGeosite: geo.hasGeosite === true, hasGeoip: geo.hasGeoip === true },
       ports: { socks: this.config.socksPort, http: this.config.httpPort },
+      traffic: this.trafficRate(),
     }
+  }
+
+  /**
+   * 内核当前吞吐。采样器只在内核运行时转，所以内核一停就同时得到「没有速率」与停止原因。
+   * @returns 上行 / 下行速率快照。
+   */
+  trafficRate(): TrafficRate {
+    if (!this.core.status().running) {
+      return { up: null, down: null, upTotal: 0, downTotal: 0, live: false, reason: '内核未运行', sampledAt: null }
+    }
+    return this.meter.rate()
   }
 
   /** 读当前规则集 + 编译摘要。 */
@@ -424,6 +442,7 @@ export class ProxyService {
       socksPort: this.config.socksPort,
       httpPort: this.config.httpPort,
       accessLogPath: this.config.accessLog ? this.config.accessLogPath : null,
+      statsSocketPath: this.config.statsSocketPath,
     })
   }
 
@@ -567,6 +586,8 @@ export class ProxyService {
     // 先标记：自动启动流程可能正在 await，看到标记后不再拉起内核。
     this.disposed = true
     await this.core.stop()
+    // core.stop() 已经停过采样；这里只保证没有残留的定时器。
+    this.meter.stop()
     await this.store.close()
   }
 

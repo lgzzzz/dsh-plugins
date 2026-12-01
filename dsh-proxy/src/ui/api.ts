@@ -101,6 +101,17 @@ export interface SubscriptionSummary {
   nodeCount: number
 }
 
+/** 内核吞吐快照：字节/秒；样本不足时为 null。 */
+export interface TrafficRate {
+  up: number | null
+  down: number | null
+  upTotal: number
+  downTotal: number
+  live: boolean
+  reason?: string
+  sampledAt: number | null
+}
+
 /** `/state` 的整份面板快照。 */
 export interface PanelState {
   status: {
@@ -120,6 +131,8 @@ export interface PanelState {
     exitLabels?: Record<string, string>
     geo: { dir: string; hasGeosite: boolean; hasGeoip: boolean }
     ports: { socks: number; http: number }
+    /** 内核当前吞吐。旧宿主不给这个字段时按「没有速率」显示。 */
+    traffic?: TrafficRate
   }
   routing: {
     default: string

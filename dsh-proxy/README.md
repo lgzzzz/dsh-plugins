@@ -26,6 +26,11 @@ Xray-core binary executes them.
   or IP plus the exit the kernel actually used — and exposes it in the panel's
   Connections tab and through `proxy_traffic_read`. The log is local and can be
   turned off with `accessLog: false`.
+- Reads the kernel's own byte counters from a local-only Unix socket
+  (`<dataDir>/stats.sock`) and shows the current up / down throughput in the
+  Session panel's 「网速」 section. The socket carries Xray's `StatsService`;
+  the plugin speaks the couple of gRPC messages it needs itself, so no extra
+  port is opened and no dependency is added.
 - Never downloads a binary, never binds anything but `127.0.0.1`, never changes
   the system proxy, and never routes DSH's own model API traffic.
 
@@ -61,7 +66,7 @@ instructions are in context.
 
 | Tool | Available | Effect |
 |---|---|---|
-| `proxy_status` | always | Core state, ports, rule count, last error |
+| `proxy_status` | always | Core state, ports, rule count, current throughput, last error |
 | `proxy_nodes_list` | always | Configured exits (redacted) and subscriptions |
 | `proxy_latency_test` | always | TCP handshake latency to one node or all exits |
 | `proxy_routing_read` | always | Current rule set, compiled preview, available exits |
@@ -108,11 +113,30 @@ a kernel restart for the life of the plugin; the file itself is capped at 8MiB
 and truncated before the kernel starts only when it exceeds that.
 
 The panel is React 18 rendered inside the host slots: `src/client.tsx` registers
-the sidebar entry and the `main` panel, `src/ui/` holds the components, styles
-(CSS Modules), fetch layer and dictionaries, and `src/ui/use-proxy-panel.ts` /
-`src/ui/use-traffic.ts` own polling and writes. Text goes through `ctx.locale`; controls are written
-against the `--dsw-alias-*` tokens rather than importing host primitives, except
+the sidebar entry, the `main` panel and the Session panel's 「网速」 section,
+`src/ui/` holds the components, styles (CSS Modules), fetch layer and
+dictionaries, and `src/ui/use-proxy-panel.ts` / `src/ui/use-traffic.ts` own
+polling and writes. Text goes through `ctx.locale`; controls are written against
+the `--dsw-alias-*` tokens rather than importing host primitives, except
 buttons, which are uniformly black with white text.
+
+## Throughput
+
+The Session panel's 「网速」 section shows two rows — 上行 (into the kernel) and
+下行 (out of it) — refreshed every two seconds from
+`GET /proxy-api/state` → `status.traffic`. The host samples the kernel's own
+`inbound>>>{socks,http}>>>traffic>>>{uplink,downlink}` counters once a second
+through `<dataDir>/stats.sock`, and the panel shows the difference between the
+last two samples. The counters only exist because the generated kernel config
+now carries `api` / `stats` / `policy.system.statsInbound*`; routing is
+unchanged by them.
+
+The numbers are **whole-kernel throughput** through the plugin's SOCKS and HTTP
+ports: proxied and direct traffic both count, and traffic that bypasses the
+proxy ports is invisible. They are `—` until the second sample (about a second
+after the kernel starts) and whenever the kernel is stopped, with the reason
+shown underneath. Sampling failures are reported the same way instead of
+showing a stale rate.
 
 ## Exit names and tags
 

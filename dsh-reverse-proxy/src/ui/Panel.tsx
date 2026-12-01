@@ -5,7 +5,7 @@
 
 import { useEffect, useState } from 'react'
 import { savePorts, type ProxyStatus } from './api.ts'
-import { fill, type LocaleKey } from './locale.ts'
+import type { LocaleKey } from './locale.ts'
 import { useTranslate } from './locale-context.tsx'
 import { useProxyStatus } from './use-status.ts'
 import css from './Panel.module.css'
@@ -30,18 +30,6 @@ function isLoopback(url: string): boolean {
   } catch {
     return false
   }
-}
-
-/** 把毫秒格式化成不啰嗦的时长。 */
-function formatUptime(status: ProxyStatus, t: Translate): string {
-  if (status.phase !== 'running') return '—'
-  const totalSeconds = Math.max(0, Math.floor(status.uptimeMs / 1000))
-  const hours = Math.floor(totalSeconds / 3600)
-  const minutes = Math.floor((totalSeconds % 3600) / 60)
-  const seconds = totalSeconds % 60
-  if (hours > 0) return fill(t('uptime.hours'), { h: String(hours), m: String(minutes) })
-  if (minutes > 0) return fill(t('uptime.minutes'), { m: String(minutes), s: String(seconds) })
-  return fill(t('uptime.seconds'), { s: String(seconds) })
 }
 
 /**
@@ -425,7 +413,6 @@ export function ReverseProxyPanel() {
         <section className={css['section']}>
           <h2 className={css['sectionTitle']}>{t('section.stats')}</h2>
           <div className={css['stats']}>
-            <Stat label={t('label.uptime')} value={formatUptime(status, t)} />
             <Stat label={t('label.requests')} value={String(status.counters.requests)} />
             <Stat label={t('label.upgrades')} value={String(status.counters.upgrades)} />
             <Stat label={t('label.active')} value={String(active)} />

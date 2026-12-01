@@ -123,6 +123,43 @@ if (xrayBinary === null) {
       skip(`访问日志记录实际出口：${accessLogReason}`)
     }
 
+    console.log('e2e: 网速读数')
+
+    // 采样器 1 秒一次；样本不足时 `live` 为 false，所以要等到两个样本。
+    // 给 `since` 时等采样时间戳真的前进：否则「已经 live」会让轮询立刻返回上一份快照。
+    const pollRate = async (attempts, since) => {
+      let view = await call('GET', '/state')
+      const stale = () => view.json.status.traffic.live !== true
+        || (since !== undefined && view.json.status.traffic.sampledAt <= since)
+      for (let attempt = 0; attempt < attempts && stale(); attempt += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 200))
+        view = await call('GET', '/state')
+      }
+      return view
+    }
+    const beforeRate = await pollRate(30)
+    if (beforeRate.json.status.traffic.live === true) {
+      const before = beforeRate.json.status.traffic
+      check(typeof before.up === 'number' && before.up >= 0, '上行速率是数字')
+      check(typeof before.down === 'number' && before.down >= 0, '下行速率是数字')
+      check(before.upTotal >= 0 && before.downTotal >= 0, '窗口内累计字节存在')
+      // 打一段**会被拦截**的流量：连接在入站处就结束，内核一定会记入站计数。
+      // 不用本机 echo 服务做测量：xray 不把回环目的地的字节计入统计（见 e2e 注释）。
+      await curlThroughSocksHost(socksPort, 'blocked.test', 80).catch(() => {})
+      const afterRate = await pollRate(40, before.sampledAt ?? 0)
+      const after = afterRate.json.status.traffic
+      check(after.live === true, '采样后仍有读数')
+      check(
+        after.upTotal > before.upTotal || after.downTotal > before.downTotal,
+        '内核计数器随流量增长（入站字节被统计到）',
+      )
+      const statusTool = tools.get('proxy_status')
+      const status = await statusTool.execute({})
+      check(typeof status.traffic?.live === 'boolean', 'proxy_status 带上吞吐快照')
+    } else {
+      skip('网速读数：本机内核没有开启 StatsService 计数器')
+    }
+
     console.log('e2e: 内核拒绝后回滚')
 
     const broken = await call('POST', '/write', {

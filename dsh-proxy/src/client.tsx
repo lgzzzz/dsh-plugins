@@ -1,12 +1,14 @@
 /**
- * 浏览器半部：「分流路由」面板。
+ * 浏览器半部：「分流路由」面板与会话面板里的「网速」一栏。
  *
- * 两个注册点：侧栏图标（`sidebar.panellist`，id `proxy`）与主面板（`main`，key `proxy`）。
+ * 三个注册点：侧栏图标（`sidebar.panellist`，id `proxy`）、主面板（`main`，key `proxy`）
+ * 与会话面板的分区（`conversation.session.panel.section`，id `proxy-speed`）。
  * 取数全部走 `/proxy-api/*`（同源 cookie），状态每 2 秒轮询一次，页面隐藏时暂停。
  *
  * 代码分层见 `src/ui/`：
  *
  * - `Panel.tsx` 面板骨架与状态条，`RulesTab` / `NodesTab` / `TrafficTab` / `LogsTab` 四个页签；
+ * - `SpeedSection.tsx` 会话面板里的上行 / 下行速率；
  * - `use-proxy-panel.ts` 数据与副作用（轮询、草稿、写操作），页面组件只做渲染；
  * - `Controls.tsx` + `Controls.module.css` 面板自有控件，`Panel.module.css` 骨架与列表布局；
  * - `locale.ts` 中英词条，`locale-context.tsx` 把 `ctx.locale` 接成 React 上下文。
@@ -21,8 +23,10 @@ import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar/client'
 import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
+import type {} from '@deepseek-ai/dsh-client-ui-session-panel/client'
 import { ProxyPanel } from './ui/Panel.tsx'
 import { PanelIcon } from './ui/PanelIcon.tsx'
+import { SpeedSection } from './ui/SpeedSection.tsx'
 import { dictionaries } from './ui/locale.ts'
 import { LocaleProvider, createLocaleFace } from './ui/locale-context.tsx'
 
@@ -31,6 +35,15 @@ const PANEL_ID = 'proxy'
 
 /** 面板词条的命名空间。 */
 const LOCALE_NS = 'proxy.panel'
+
+/** 会话面板里「网速」一栏的分区 id。 */
+const SPEED_SECTION_ID = 'proxy-speed'
+
+/**
+ * 排在内置「环境」与按会话展开的分区之后：网速是全局读数，不抢会话内的位置。
+ * 用 320 而不是整数百位，避免与其它插件同 order 时随注册先后互换位置。
+ */
+const SPEED_SECTION_ORDER = 320
 
 export const inject = ['slots', 'locale']
 
@@ -77,5 +90,25 @@ export function apply(ctx: Context): void {
         ),
       ),
     'dsh-proxy: main panel',
+  )
+
+  ctx.effect(
+    () =>
+      ctx.slots.inject('conversation.session.panel.section', () =>
+        ctx.slots.register(
+          {
+            name: 'conversation.session.panel.section',
+            id: SPEED_SECTION_ID,
+            order: SPEED_SECTION_ORDER,
+            label: () => face.translate('speed.section'),
+          },
+          () => (
+            <LocaleProvider face={face}>
+              <SpeedSection />
+            </LocaleProvider>
+          ),
+        ),
+      ),
+    'dsh-proxy: session panel speed section',
   )
 }

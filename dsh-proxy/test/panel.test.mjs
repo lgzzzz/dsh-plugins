@@ -1,9 +1,10 @@
 /**
  * 浏览器半部的装配测试：直接把构建产物 `lib/client.js` 当模块加载，用替身 Context + 真实 React 验证。
  *
- * 覆盖五件事：
+ * 覆盖六件事：
  *   1. 工厂只向模块表要 `react` / `react/jsx-runtime`，不夹带别的包；
- *   2. `apply` 注册两个槽位（侧栏 id 与主面板 key 都是 `proxy`，与宿主约定一致）；
+ *   2. `apply` 注册三个槽位（侧栏 id 与主面板 key 都是 `proxy`，与宿主约定一致；
+ *      另加会话面板里的「网速」一栏）；
  *   3. 中英词条键集合一致，切换语言后侧栏 thunk 立刻换文案；
  *   4. 样式走 CSS Modules：两条 `<style data-plugin>` 注入、选择器是哈希类名、没有遗留全局 `.proxy-*`；
  *   5. 主面板能在真实 React 下渲染出首帧（加载占位用的是样式表里的哈希类名）。
@@ -173,19 +174,25 @@ function main() {
 
   checkEqual(
     registrations.map((entry) => entry.metadata.name),
-    ['sidebar.panellist', 'main'],
-    '注册侧栏入口与主面板两个槽位',
+    ['sidebar.panellist', 'main', 'conversation.session.panel.section'],
+    '注册侧栏入口、主面板与会话面板的网速分区三个槽位',
   )
   const [sidebar, main] = registrations
+  const speed = registrations[2]
   checkEqual(sidebar.metadata.id, 'proxy', '侧栏 id 与主面板 key 都是 proxy（宿主按 id 选面板）')
   checkEqual(main.metadata.key, 'proxy', '主面板 key 是 proxy')
+  checkEqual(speed.metadata.id, 'proxy-speed', '网速分区的 id 是 proxy-speed')
+  checkEqual(speed.metadata.order, 320, '网速分区排在按会话展开的分区之后')
+  check(typeof speed.metadata.label === 'function', '分区标题是 thunk，切语言时会被重新读取')
   checkEqual(sidebar.metadata.order, 30, '侧栏顺序沿用 30，排在内置入口之后')
   check(typeof sidebar.metadata.label === 'function', '侧栏标签是 thunk，切语言时会被重新读取')
   checkEqual(sidebar.metadata.label(), '分流路由', '侧栏标签走中文词条')
 
   switchTo('en')
   checkEqual(sidebar.metadata.label(), 'Split routing', '切到英文后侧栏标签跟着变')
+  checkEqual(speed.metadata.label(), 'Throughput', '切到英文后分区标题跟着变')
   switchTo('zh')
+  checkEqual(speed.metadata.label(), '网速', '分区标题走中文词条')
 
   const dicts = dictionaries.get('proxy.panel')
   check(dicts !== undefined, '字典注册在 proxy.panel 命名空间下')
@@ -197,7 +204,7 @@ function main() {
   check(Object.keys(dicts.zh).length >= 56, '词条数量覆盖四个页签与状态条')
   checkEqual(dicts.zh['tab.traffic'], '连接', '新增「连接」页签的中文词条')
   checkEqual(dicts.en['tab.traffic'], 'Connections', '新增「连接」页签的英文词条')
-  checkEqual(effects.length, 4, 'apply 只留四个 effect：两套字典 + 两个槽位（样式由构建产物自注入）')
+  checkEqual(effects.length, 5, 'apply 只留五个 effect：两套字典 + 三个槽位（样式由构建产物自注入）')
 
   checkEqual(documentStub.tags.length, 2, '两份 CSS Modules 各自注入一条 <style>')
   for (const tag of documentStub.tags) {
@@ -219,6 +226,18 @@ function main() {
   if (panelClass !== null) {
     check(markup.includes(panelClass[1]), '首帧的根元素用上了样式表里的类名')
   }
+
+  // 「网速」一栏：宿主半部的 `/state` 在服务端渲染时拿不到（没有 fetch），
+  // 所以首帧是两行 `—`。这里只验结构：两行面板行 + 一行原因。
+  const speedMarkup = renderToStaticMarkup(createElement(speed.component))
+  check(speedMarkup.includes('data-proxy-speed-up'), '网速一栏有上行行')
+  check(speedMarkup.includes('data-proxy-speed-down'), '网速一栏有下行行')
+  check(speedMarkup.includes('data-row-part="trailing"'), '速率放在行尾（trailing）')
+  checkEqual(
+    (speedMarkup.match(/data-session-panel-row/g) ?? []).length,
+    2,
+    '没有读数时不额外占行（原因行只在客户端拿到状态后出现）',
+  )
 
   finish('浏览器半部装配')
 }

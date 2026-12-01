@@ -164,6 +164,39 @@ checkEqual(
   { loglevel: 'warning', access: '/tmp/dsh-proxy-access.log' },
   '给了路径就写 log.access，日志级别不变',
 )
+check(!('api' in withAccess.config), '不给统计 socket 时不生成 api 段')
+check(!('stats' in withAccess.config), '不给统计 socket 时不生成 stats 段')
+
+const withStats = buildXrayConfig({
+  routing,
+  nodes: [],
+  selectedNode: null,
+  socksPort: 10808,
+  httpPort: 10809,
+  statsSocketPath: '/tmp/dsh-proxy-stats.sock',
+})
+checkEqual(
+  withStats.config.api,
+  { tag: 'api', listen: '/tmp/dsh-proxy-stats.sock', services: ['StatsService'] },
+  '给了 socket 就开 StatsService，只监听 Unix socket',
+)
+checkEqual(withStats.config.stats, {}, '开启 stats 段（计数器需要它）')
+checkEqual(
+  withStats.config.policy,
+  {
+    system: {
+      statsInboundUplink: true,
+      statsInboundDownlink: true,
+      statsOutboundUplink: true,
+      statsOutboundDownlink: true,
+    },
+  },
+  '入站与出口四个方向都开计数',
+)
+// 与 `withAccess` 比：两者的节点与选中态相同，差异只应该来自统计三段。
+checkEqual(withStats.config.routing, withAccess.config.routing, '开启统计不改变路由规则')
+checkEqual(withStats.config.outbounds, withAccess.config.outbounds, '开启统计不改变出口')
+checkEqual(withStats.config.inbounds, withAccess.config.inbounds, '开启统计不加入站')
 
 const noNode = buildXrayConfig({ routing, nodes: [], selectedNode: null, socksPort: 1, httpPort: 2 })
 check(noNode.warnings.length === 1, '没有选中节点时给出警告')
