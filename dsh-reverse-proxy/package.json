@@ -1,0 +1,64 @@
+{
+  "name": "dsh-reverse-proxy",
+  "version": "0.1.0",
+  "private": true,
+  "engines": {
+    "dsh": "^0.2.3-alpha.3"
+  },
+  "description": "把本机 DSH Web UI 反向代理到局域网：监听 0.0.0.0:8080，转发到 127.0.0.1:3080；左侧栏新增「反向代理」入口，面板显示访问地址、运行状态与请求计数。",
+  "type": "module",
+  "main": "index.ts",
+  "exports": {
+    ".": {
+      "default": "./index.ts"
+    },
+    "./client": {
+      "default": "./lib/client.js"
+    },
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.ts",
+    "src",
+    "lib/client.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg",
+    "README.md"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true
+    }
+  },
+  "dependencies": {
+    "@deepseek-ai/schemastery": "~3.20.0-alpha.2"
+  },
+  "scripts": {
+    "build": "tsdown",
+    "typecheck": "tsc --noEmit",
+    "check": "node --check lib/client.js && node --check index.ts",
+    "test": "node --test test/config.test.mjs test/headers.test.mjs test/proxy.test.mjs"
+  },
+  "devDependencies": {
+    "@deepseek-ai/cordis": "~4.2.0-alpha.2",
+    "@deepseek-ai/dsh-app-boot": "^0.2.3-alpha.3",
+    "@deepseek-ai/dsh-client-locale": "^0.2.3-alpha.3",
+    "@deepseek-ai/dsh-client-ui-layout": "^0.2.3-alpha.3",
+    "@deepseek-ai/dsh-client-ui-renderer": "^0.2.3-alpha.3",
+    "@deepseek-ai/dsh-client-ui-sidebar": "^0.2.3-alpha.3",
+    "@deepseek-ai/dsh-config-editor": "^0.2.3-alpha.3",
+    "@deepseek-ai/dsh-host-webserver": "^0.2.3-alpha.3",
+    "@types/node": "^24.19.2",
+    "@types/react": "~19.3",
+    "react": "^19.3.1",
+    "tsdown": "^0.23.5",
+    "typescript": "^5.9.3"
+  }
+}

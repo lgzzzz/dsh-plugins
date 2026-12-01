@@ -1,0 +1,12 @@
+# dsh-reverse-proxy 的 web bundle 挂载行：随 dsh.profile.bundles 自动挂载。
+# 四个字段都可在这一行的 config 里改；改完需要让本插件重新挂载（设置 → 插件里关掉再打开）。
+- insert:
+    - id: dsh-reverse-proxy
+      name: dsh-reverse-proxy
+      config:
+        # 监听地址。0.0.0.0 表示所有 IPv4 网卡；只想本机使用就改成 127.0.0.1。
+        listenHost: '0.0.0.0'
+        listenPort: 8080
+        # 上游 DSH Web UI 的地址。
+        targetHost: '127.0.0.1'
+        targetPort: 3080
