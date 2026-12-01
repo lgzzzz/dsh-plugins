@@ -32,6 +32,7 @@
       "default": "./index.ts"
     },
     "./locale/*.json": "./locale/*.json",
-    "./package.json": "./package.json"
+    "./package.json": "./package.json",
+    "./icon": "./icon.svg"
   }
 }
