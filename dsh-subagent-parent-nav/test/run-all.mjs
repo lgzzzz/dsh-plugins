@@ -14,6 +14,7 @@ const here = dirname(fileURLToPath(import.meta.url))
 // 先纯判定，再产物与装配，最后真 React 渲染。
 const ORDER = [
   'lineage.test.mjs',
+  'siblings.test.mjs',
   'artifact-client.test.mjs',
   'render.test.mjs',
 ]

@@ -15,6 +15,15 @@ import { check, checkTrue, finish, pluginRoot } from './helpers.mjs'
 
 const require = createRequire(import.meta.url)
 
+/** 原生 primitives 的最薄替身：真 React 元素，保留部件结构。 */
+const primitivesStub = {
+  StateDot: ({ state }) => require('react').createElement('span', { 'data-state-dot': state }),
+  HoverCard: ({ anchor }) => anchor,
+  HoverCardGroup: ({ children }) => require('react').createElement('div', { 'data-hover-card-group': '' }, children),
+  IconCheckOutlineRegular: () => require('react').createElement('svg', { 'data-icon': 'check' }),
+  IconChevronRightOutlineRegular: () => require('react').createElement('svg', { 'data-icon': 'chevron' }),
+}
+
 const documentStub = {
   querySelector: () => null,
   createElement: (tag) => ({ tag, dataset: {}, textContent: '' }),
@@ -39,6 +48,9 @@ function loadPlugin() {
   return registration.factory((id) => {
     if (id === 'react') return require('react')
     if (id === 'react/jsx-runtime' || id === 'react/jsx-dev-runtime') return require(id)
+    // 原生 primitives 是浏览器 bundle，Node 里不能直接加载；这里用真 React 造的最薄替身，
+    // 验证的仍是「标记与文案对、渲染不抛」，行的视觉由原生样式表负责。
+    if (id === '@deepseek-ai/dsh-client-ui-primitives/client') return primitivesStub
     throw new Error(`产物要求了未声明的外部模块:${id}`)
   })
 }
@@ -62,6 +74,7 @@ const ctx = {
     bind: () => (key) => key,
   },
   uiWorkspace: { openSession: () => {} },
+  get: (service) => (service === 'sessions' ? { refreshProjections: async () => {} } : undefined),
   effect: (callback) => { callback() },
 }
 
@@ -73,6 +86,7 @@ try {
 }
 
 const component = registrations[0]?.component
+const siblingComponent = registrations[1]?.component
 const zh = dictionaries.zh ?? {}
 
 /** 按本插件中文词典做插值。 */
@@ -102,14 +116,14 @@ function props({ sessionId, address, byId }) {
 }
 
 /** 渲染并收集 React 的告警（渲染期不该有）。 */
-function render(overrides) {
+function render(overrides, element = component) {
   const messages = []
   const originalError = console.error
   const originalWarn = console.warn
   console.error = (...args) => messages.push(args.map(String).join(' '))
   console.warn = (...args) => messages.push(args.map(String).join(' '))
   try {
-    const html = renderToStaticMarkup(require('react').createElement(component, props(overrides)))
+    const html = renderToStaticMarkup(require('react').createElement(element, props(overrides)))
     return { html, warnings: messages }
   } finally {
     console.error = originalError
@@ -150,5 +164,93 @@ const root = render({
 })
 check('空输出', root.html, '')
 check('渲染期无告警', root.warnings, [])
+
+console.log('--- R④ 同级：列出同一父会话下的全部子智能体（含自己）---')
+const siblingSummaries = {
+  root: { id: 'root', displayTitle: '主会话', running: false, origin: 'root', updatedAt: 100 },
+  child: { id: 'child', displayTitle: '当前子智能体', running: false, origin: 'subagent', parentId: 'root', updatedAt: 200 },
+  siblingA: { id: 'siblingA', displayTitle: '同级甲', running: false, origin: 'subagent', parentId: 'root', updatedAt: 300 },
+  siblingB: { id: 'siblingB', displayTitle: '同级乙', running: true, origin: 'subagent', parentId: 'root', updatedAt: 400 },
+}
+const siblingProjections = {
+  root: {
+    state: 'ready',
+    error: null,
+    values: {
+      subagentCatalog: [
+        { id: 'child', createdAt: 100, mode: 'continuable', label: '当前任务', name: 'child' },
+        { id: 'siblingA', createdAt: 100, mode: 'continuable', label: '同级甲的任务', name: 'siblingA' },
+        { id: 'siblingB', createdAt: 100, mode: 'continuable', label: '同级乙的任务', name: 'siblingB' },
+      ],
+    },
+  },
+}
+
+/** 同级一栏的 props：目录投影随用例给。 */
+function siblingProps({ sessionId, address, byId, projectionsBySession }) {
+  return {
+    sessionId,
+    presentation: 'docked',
+    dismissOverlay: () => {},
+    useSession: (selector) => selector({ subagent: address === undefined ? null : { address } }),
+    useSessions: (selector) => selector({ ids: Object.keys(byId), byId, projectionsBySession }),
+    open: () => true,
+    prepareCatalog: async () => {},
+    // 悬停卡的内容由原生工厂槽渲染；这里返回它的 props，供断言检查标题与状态。
+    renderFactorySlot: (name, props) => JSON.stringify({ name, ...props }),
+    t,
+  }
+}
+
+/** 渲染同级一栏；props 形状与 render() 不同，单独走一遍。 */
+function renderSiblings(overrides) {
+  const messages = []
+  const originalError = console.error
+  const originalWarn = console.warn
+  console.error = (...args) => messages.push(args.map(String).join(' '))
+  console.warn = (...args) => messages.push(args.map(String).join(' '))
+  try {
+    const html = renderToStaticMarkup(require('react').createElement(siblingComponent, siblingProps(overrides)))
+    return { html, warnings: messages }
+  } finally {
+    console.error = originalError
+    console.warn = originalWarn
+  }
+}
+
+const siblings = renderSiblings({
+  sessionId: 'child',
+  address: { parentSessionId: 'root', childSessionId: 'child', mode: 'continuable' },
+  byId: siblingSummaries,
+  projectionsBySession: siblingProjections,
+})
+checkTrue('同级：渲染出列表', siblings.html.includes('data-subagent-siblings=""'))
+checkTrue('同级：含当前会话标题', siblings.html.includes('>当前任务<'))
+checkTrue('同级：当前行带选中标记', siblings.html.includes('data-sibling-current=""'))
+checkTrue('同级：当前行 aria-current', siblings.html.includes('aria-current="true"'))
+checkTrue('同级：当前行读屏名', siblings.html.includes('aria-label="当前会话：当前任务"'))
+checkTrue('同级：当前行是原生行而不是按钮', siblings.html.includes('<div data-session-panel-row="" data-sibling-current=""'))
+checkTrue('同级：同级甲标题', siblings.html.includes('>同级甲的任务<'))
+checkTrue('同级：同级甲读屏名', siblings.html.includes('aria-label="跳转到 同级甲的任务"'))
+checkTrue('同级：运行中标题', siblings.html.includes('>同级乙的任务<'))
+checkTrue('同级：运行中读屏名', siblings.html.includes('aria-label="跳转到 同级乙的任务（正在运行）"'))
+checkTrue('同级：三行', (siblings.html.match(/<li/g) ?? []).length === 3)
+check(
+  '同级：顺序即目录顺序',
+  // 标题在 title、aria-label 与可见文本里各出现一次，按首次出现位置去重后看行序。
+  [...new Set((siblings.html.match(/当前任务|同级甲的任务|同级乙的任务/g) ?? []))],
+  ['当前任务', '同级甲的任务', '同级乙的任务'],
+)
+check('同级：渲染期无告警', siblings.warnings, [])
+
+console.log('--- R⑤ 同级：目录未读时整节渲染为空 ---')
+const siblingsUnloaded = renderSiblings({
+  sessionId: 'child',
+  address: { parentSessionId: 'root', childSessionId: 'child', mode: 'continuable' },
+  byId: siblingSummaries,
+  projectionsBySession: {},
+})
+check('同级未读：空输出', siblingsUnloaded.html, '')
+check('同级未读：渲染期无告警', siblingsUnloaded.warnings, [])
 
 finish()

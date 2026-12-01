@@ -1,9 +1,14 @@
 /**
- * 「主智能体」一栏的样式：自己挂一张 `<style>`，不依赖上游 primitives 的组件或样式表。
+ * 两栏共用的样式表：一张 `<style>`，不依赖上游 primitives 的样式表。
  *
- * 几何照抄会话面板里上游「子智能体」一栏的行：28px 高、`padding: 4px 6px`、行内 8px 间距、
- * `--dsw-radius-sm` 圆角、悬停 `--dsw-alias-interactive-bg-hover`；状态点 6px，
- * 空闲用 `--dsw-alias-state-idle-primary`、运行中用 `--dsw-alias-state-business-primary`。
+ * 「主智能体」一栏的行沿用本插件自己的类名，几何照抄会话面板里上游「子智能体」一栏：
+ * 28px 高、`padding: 4px 6px`、行内 8px 间距、`--dsw-radius-sm` 圆角、悬停
+ * `--dsw-alias-interactive-bg-hover`；状态点 6px，空闲 `--dsw-alias-state-idle-primary`、
+ * 运行中 `--dsw-alias-state-business-primary`。
+ *
+ * 「同级智能体」一栏的行直接用 DSH 原生面板行的 DOM 契约（`[data-session-panel-row]` +
+ * `[data-row-part]`），排版、悬停底色与焦点环全部由 `ui-session-panel` 给出；这里只为
+ * **当前会话那一行**补一条选中态：外观选择器用的那对选中令牌 + 不可点的光标。
  * 颜色全部走 `--dsw-*` 设计令牌，随明暗主题切换。
  */
 
@@ -23,6 +28,22 @@ export const CLASS = {
 } as const
 
 const CSS = `
+/* 当前会话那一行：不是控件，但仍要一眼认出「我在这」。外观选择器（设置 → 外观）用同一对
+   选中令牌，这里照抄它的取色：行底加选中填充、描一道选中描边。其余排版不动，仍是原生行。 */
+[data-session-panel-row][data-sibling-current] {
+  background: var(--dsw-alias-appearance-selected-fill);
+  box-shadow: inset 0 0 0 1px var(--dsw-alias-appearance-selected-border);
+  cursor: default;
+}
+[data-session-panel-row][data-sibling-current] [data-row-part='content'] {
+  font-weight: 500;
+}
+/* 选中行不跟悬停变色：它不是按钮，变色会让人以为还能点。 */
+@media (hover: hover) {
+  [data-session-panel-row][data-sibling-current]:hover {
+    background: var(--dsw-alias-appearance-selected-fill);
+  }
+}
 .${CLASS.list} {
   display: flex;
   flex-direction: column;
