@@ -1,4 +1,4 @@
-/** `/reverse-proxy-api`：面板的状态、重试与端口配置。 */
+/** `/reverse-proxy-api`：面板的状态、重试与设置（端口 + 两侧 TLS）。 */
 
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Context } from '@deepseek-ai/cordis'
@@ -77,27 +77,134 @@ function readPort(value: unknown, field: string): number {
 }
 
 /**
- * 把两个端口写回插件配置。走 config-editor，因此会改 profile patch、
- * 校验新配置，并按 Cordis 生命周期重启本插件。
+ * 校验一个可选文件路径：空串表示清除该字段。
+ * @param value - 请求体里的原样值。
+ * @param field - 报错用的字段名。
+ * @returns 去空白后的路径；空串为 `null`。
  */
-async function savePorts(
-  ctx: Context,
-  body: unknown,
-): Promise<{ listenPort: number; targetPort: number }> {
+function readFileField(value: unknown, field: string): string | null {
+  if (value === undefined || value === null) return null
+  if (typeof value !== 'string') throw new BadRequest(`${field} 必须是字符串`)
+  const text = value.trim()
+  return text === '' ? null : text
+}
+
+/** 校验一个布尔开关。 */
+function readBoolean(value: unknown, field: string): boolean | null {
+  if (value === undefined || value === null) return null
+  if (typeof value !== 'boolean') throw new BadRequest(`${field} 必须是布尔值`)
+  return value
+}
+
+/** 面板提交的完整设置：端口 + 两侧 TLS。 */
+export interface SettingsInput {
+  listenPort: number
+  targetPort: number
+  /** 监听是否走 HTTPS；`null` 表示「跟随 DSH」。 */
+  listenTls: boolean | null
+  /** 监听证书与私钥；两者都为空表示跟随 DSH。 */
+  listenCertFile: string | null
+  listenKeyFile: string | null
+  /** 上游证书校验方式；`null` 表示「跟随 DSH」。 */
+  targetVerify: 'ca' | 'fingerprint' | 'insecure' | null
+  /** `targetVerify: 'ca'` 的信任锚。 */
+  caFile: string | null
+  /** `targetVerify: 'fingerprint'` 的指纹。 */
+  fingerprintSha256: string | null
+}
+
+/**
+ * 读面板提交的设置。
+ * @param body - 请求体。
+ * @returns 已校验的字段；调用方按需合并进现有配置。
+ */
+function readSettings(body: unknown): SettingsInput {
   if (!isRecord(body)) throw new BadRequest('请求体必须是 JSON 对象')
-  const listenPort = readPort(body['listenPort'], 'listenPort')
-  const targetPort = readPort(body['targetPort'], 'targetPort')
+  const listenTls = readBoolean(body['listenTls'], 'listenTls')
+  const targetVerify = body['targetVerify']
+  if (targetVerify !== undefined && targetVerify !== null
+    && targetVerify !== 'ca' && targetVerify !== 'fingerprint' && targetVerify !== 'insecure') {
+    throw new BadRequest('targetVerify 只能是 ca、fingerprint 或 insecure')
+  }
+  const listenCertFile = readFileField(body['listenCertFile'], 'listenCertFile')
+  const listenKeyFile = readFileField(body['listenKeyFile'], 'listenKeyFile')
+  if ((listenCertFile === null) !== (listenKeyFile === null)) {
+    throw new BadRequest('监听证书与私钥必须同时给出或同时留空')
+  }
+  const verify = targetVerify === undefined || targetVerify === null ? null : targetVerify as SettingsInput['targetVerify']
+  const caFile = readFileField(body['caFile'], 'caFile')
+  const fingerprintSha256 = readFileField(body['fingerprintSha256'], 'fingerprintSha256')
+  if (caFile !== null && fingerprintSha256 !== null) {
+    throw new BadRequest('caFile 与 fingerprintSha256 只能给一个')
+  }
+  if (verify === 'ca' && caFile === null) throw new BadRequest('targetVerify 为 ca 时必须给出 caFile')
+  if (verify === 'fingerprint' && fingerprintSha256 === null) {
+    throw new BadRequest('targetVerify 为 fingerprint 时必须给出 fingerprintSha256')
+  }
+  return {
+    listenPort: readPort(body['listenPort'], 'listenPort'),
+    targetPort: readPort(body['targetPort'], 'targetPort'),
+    listenTls,
+    listenCertFile,
+    listenKeyFile,
+    targetVerify: verify,
+    caFile,
+    fingerprintSha256,
+  }
+}
+
+/**
+ * 计算写回 patch 的下一份配置。
+ *
+ * 只写用户明确给过的字段：`null` / 省略表示「跟随 DSH」，于是把该键从 patch 里删掉，
+ * 让默认值（DSH 自己的监听与证书）重新生效，而不是把当前推断出来的值钉死在 patch 里。
+ * @param current - 行现有的原始 config。
+ * @param input - 面板提交的设置。
+ * @returns 新的原始 config。
+ */
+function nextConfig(current: Record<string, unknown>, input: SettingsInput): Record<string, unknown> {
+  const next: Record<string, unknown> = {
+    ...current,
+    listenPort: input.listenPort,
+    targetPort: input.targetPort,
+  }
+
+  const assign = (key: string, value: unknown): void => {
+    if (value === null) delete next[key]
+    else next[key] = value
+  }
+
+  assign('listenTls', input.listenTls === null
+    ? null
+    : input.listenTls === false
+      ? false
+      : { certFile: input.listenCertFile, keyFile: input.listenKeyFile })
+  assign('targetVerify', input.targetVerify)
+  assign('caFile', input.caFile)
+  assign('fingerprintSha256', input.fingerprintSha256)
+  return next
+}
+
+/**
+ * 把设置写回插件配置。走 config-editor，因此会改 profile patch、
+ * 校验新配置，并按 Cordis 生命周期重启本插件。
+ * @param ctx - 宿主 Context。
+ * @param body - 请求体。
+ * @returns 已保存的字段。
+ */
+async function saveSettings(ctx: Context, body: unknown): Promise<SettingsInput> {
+  const input = readSettings(body)
   const entry = ctx.fiber.entry
   const editor = ctx.get('configEditor')
   if (entry === undefined || editor === undefined) {
     throw new Unavailable('当前 profile 不支持保存插件配置（缺少 configEditor）')
   }
   try {
-    await editor.edit(entry, (current) => ({ ...current, listenPort, targetPort }))
+    await editor.edit(entry, (current) => nextConfig(current, input))
   } catch (error) {
     throw new Error(`保存失败：${errorMessage(error)}`)
   }
-  return { listenPort, targetPort }
+  return input
 }
 
 /**
@@ -126,9 +233,9 @@ export function registerApi(ctx: Context, proxy: ReverseProxy): () => void {
       return
     }
     if (route === '/config' && method === 'POST') {
-      let result: { listenPort: number; targetPort: number }
+      let result: SettingsInput
       try {
-        result = await savePorts(ctx, await readJsonBody(request))
+        result = await saveSettings(ctx, await readJsonBody(request))
       } catch (error) {
         const status = error instanceof BadRequest ? 400 : error instanceof Unavailable ? 409 : 500
         sendJson(response, status, { error: errorMessage(error) })

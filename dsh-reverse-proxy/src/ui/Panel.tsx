@@ -1,11 +1,12 @@
 /**
- * 主面板：状态头部、访问地址与端口设置。
+ * 主面板：状态头部、访问地址与设置（端口 + 两侧 TLS）。
  * 所有文案走 {@link useTranslate}，颜色与描边走 `--dsw-alias-*` 令牌。
  */
 
 import { useEffect, useState } from 'react'
-import { savePorts, type ProxyStatus } from './api.ts'
+import { saveSettings, type ProxyStatus, type SettingsInput } from './api.ts'
 import type { LocaleKey } from './locale.ts'
+import { fill } from './locale.ts'
 import { useTranslate } from './locale-context.tsx'
 import { useProxyStatus } from './use-status.ts'
 import css from './Panel.module.css'
@@ -103,20 +104,104 @@ function AddressRow({
           {copied === url ? t('action.copied') : t('action.copy')}
         </button>
       </span>
-      <span className={css['addressKind']}>{local ? t('label.local') : t('label.lan')}</span>
+      <span className={css['addressKind']} data-secure={url.startsWith('https:') ? 'true' : undefined}>
+        {local ? t('label.local') : t('label.lan')}
+      </span>
       <code className={css['addressUrl']} title={url}>{url}</code>
     </div>
   )
 }
 
+/** 可选值：跟随 / 显式列出。 */
+interface Choice<T extends string> {
+  value: T | null
+  label: string
+}
+
+/** 一个下拉字段。 */
+function SelectField<T extends string>({
+  label,
+  value,
+  choices,
+  disabled,
+  onChange,
+}: {
+  label: string
+  value: T | null
+  choices: Choice<T>[]
+  disabled: boolean
+  onChange: (next: T | null) => void
+}) {
+  return (
+    <label className={css['settingRow']}>
+      <span className={css['settingLabel']}>{label}</span>
+      <select
+        className={css['select']}
+        value={value ?? '__follow'}
+        disabled={disabled}
+        onChange={(event) => {
+          const next = event.target.value
+          onChange(next === '__follow' ? null : next as T)
+        }}
+      >
+        {choices.map((choice) => (
+          <option key={choice.value ?? '__follow'} value={choice.value ?? '__follow'}>{choice.label}</option>
+        ))}
+      </select>
+    </label>
+  )
+}
+
+/** 一个文本框字段。 */
+function TextField({
+  label,
+  value,
+  placeholder,
+  disabled,
+  onChange,
+}: {
+  label: string
+  value: string
+  placeholder?: string
+  disabled: boolean
+  onChange: (next: string) => void
+}) {
+  return (
+    <label className={css['settingRow']}>
+      <span className={css['settingLabel']}>{label}</span>
+      <input
+        className={css['input']}
+        type="text"
+        spellCheck={false}
+        value={value}
+        placeholder={placeholder}
+        disabled={disabled}
+        onChange={(event) => {
+          onChange(event.target.value)
+        }}
+      />
+    </label>
+  )
+}
+
 /**
- * 端口设置：改监听端口与目标端口并写回插件配置。
- * Host 等其余字段仍在 `cordis.patch.yml` 里改。
+ * 设置：改端口与两侧 TLS 并写回插件配置。
+ * 其余字段（监听地址、上游主机）仍在 `cordis.patch.yml` 里改。
  */
-function PortSettings({ status, onSaved }: { status: ProxyStatus; onSaved: () => void }) {
+function Settings({ status, onSaved }: { status: ProxyStatus; onSaved: () => void }) {
   const t = useTranslate()
+  const followListen = status.transport.listen
+  const followVerify = status.transport.verify
+
+  // 表单初值取当前生效值；「跟随 DSH」这类推断值只在用户显式选择后才写进 patch。
   const [listen, setListen] = useState(String(status.listen.port))
   const [target, setTarget] = useState(String(status.target.port))
+  const [listenTls, setListenTls] = useState<boolean | null>(null)
+  const [certFile, setCertFile] = useState('')
+  const [keyFile, setKeyFile] = useState('')
+  const [verify, setVerify] = useState<SettingsInput['targetVerify']>(null)
+  const [caFile, setCaFile] = useState('')
+  const [fingerprint, setFingerprint] = useState('')
   const [dirty, setDirty] = useState(false)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
@@ -137,9 +222,19 @@ function PortSettings({ status, onSaved }: { status: ProxyStatus; onSaved: () =>
   const targetPort = Number(target)
   const valid = Number.isInteger(listenPort) && listenPort >= 1 && listenPort <= 65_535
     && Number.isInteger(targetPort) && targetPort >= 1 && targetPort <= 65_535
+  const tlsFieldsValid = listenTls !== true || (certFile.trim() !== '' && keyFile.trim() !== '')
+
+  const markDirty = (): void => {
+    setDirty(true)
+    setError('')
+  }
 
   const submit = async (): Promise<void> => {
     if (!valid) {
+      setError(t('ports.invalid'))
+      return
+    }
+    if (!tlsFieldsValid) {
       setError(t('ports.invalid'))
       return
     }
@@ -147,7 +242,16 @@ function PortSettings({ status, onSaved }: { status: ProxyStatus; onSaved: () =>
     setSaving(true)
     setError('')
     try {
-      await savePorts({ listenPort, targetPort })
+      await saveSettings({
+        listenPort,
+        targetPort,
+        listenTls,
+        listenCertFile: certFile.trim() === '' ? null : certFile.trim(),
+        listenKeyFile: keyFile.trim() === '' ? null : keyFile.trim(),
+        targetVerify: verify,
+        caFile: caFile.trim() === '' ? null : caFile.trim(),
+        fingerprintSha256: fingerprint.trim() === '' ? null : fingerprint.trim(),
+      })
       setDirty(false)
       setPending({ listenPort, targetPort })
       setSaving(false)
@@ -160,6 +264,21 @@ function PortSettings({ status, onSaved }: { status: ProxyStatus; onSaved: () =>
       setSaving(false)
     }
   }
+
+  const listenChoices: Choice<'http' | 'https'>[] = [
+    {
+      value: null,
+      label: fill(t('label.listenTlsFollow'), { protocol: followListen === 'https' ? 'HTTPS' : 'HTTP' }),
+    },
+    { value: 'https', label: t('label.listenTlsOn') },
+    { value: 'http', label: t('label.listenTlsOff') },
+  ]
+  const verifyChoices: Choice<'ca' | 'fingerprint' | 'insecure'>[] = [
+    { value: null, label: fill(t('label.verifyFollow'), { mode: followVerify }) },
+    { value: 'ca', label: t('label.verifyCa') },
+    { value: 'fingerprint', label: t('label.verifyFingerprint') },
+    { value: 'insecure', label: t('label.verifyInsecure') },
+  ]
 
   return (
     <section className={css['section']}>
@@ -183,9 +302,8 @@ function PortSettings({ status, onSaved }: { status: ProxyStatus; onSaved: () =>
             value={listen}
             disabled={saving}
             onChange={(event) => {
-              setDirty(true)
+              markDirty()
               setListen(event.target.value)
-              setError('')
             }}
           />
         </label>
@@ -201,12 +319,88 @@ function PortSettings({ status, onSaved }: { status: ProxyStatus; onSaved: () =>
             value={target}
             disabled={saving}
             onChange={(event) => {
-              setDirty(true)
+              markDirty()
               setTarget(event.target.value)
-              setError('')
             }}
           />
         </label>
+
+        <SelectField
+          label={t('label.listenTls')}
+          value={listenTls === null ? null : listenTls ? 'https' : 'http'}
+          choices={listenChoices}
+          disabled={saving}
+          onChange={(next) => {
+            markDirty()
+            setListenTls(next === null ? null : next === 'https')
+          }}
+        />
+        {listenTls === true ? (
+          <>
+            <TextField
+              label={t('label.certFile')}
+              value={certFile}
+              placeholder={status.listen.certFile ?? ''}
+              disabled={saving}
+              onChange={(next) => {
+                markDirty()
+                setCertFile(next)
+              }}
+            />
+            <TextField
+              label={t('label.keyFile')}
+              value={keyFile}
+              disabled={saving}
+              onChange={(next) => {
+                markDirty()
+                setKeyFile(next)
+              }}
+            />
+          </>
+        ) : null}
+        <p className={css['hint']}>{t('hint.tls')}</p>
+
+        <SelectField
+          label={t('label.targetVerify')}
+          value={verify}
+          choices={verifyChoices}
+          disabled={saving}
+          onChange={(next) => {
+            markDirty()
+            setVerify(next)
+          }}
+        />
+        {verify === 'ca' ? (
+          <>
+            <TextField
+              label={t('label.caFile')}
+              value={caFile}
+              placeholder={status.transport.target === 'https' ? '/path/to/ca.pem' : ''}
+              disabled={saving}
+              onChange={(next) => {
+                markDirty()
+                setCaFile(next)
+              }}
+            />
+            <p className={css['hint']}>{t('hint.caFile')}</p>
+          </>
+        ) : null}
+        {verify === 'fingerprint' ? (
+          <>
+            <TextField
+              label={t('label.fingerprint')}
+              value={fingerprint}
+              disabled={saving}
+              onChange={(next) => {
+                markDirty()
+                setFingerprint(next)
+              }}
+            />
+            <p className={css['hint']}>{t('hint.fingerprint')}</p>
+          </>
+        ) : null}
+        {verify === 'insecure' ? <p className={css['hint']}>{t('hint.insecure')}</p> : null}
+
         <div className={css['portsAction']}>
           <button
             type="submit"
@@ -299,7 +493,7 @@ export function ReverseProxyPanel() {
         </div>
         <div className={css['route']}>
           <span>{t('label.listen')}</span>
-          <code>{status.listen.authority}</code>
+          <code>{status.listen.origin}</code>
           <span className={css['arrow']}>→</span>
           <span>{t('label.target')}</span>
           <code title={status.target.origin}>{status.target.authority}</code>
@@ -398,7 +592,7 @@ export function ReverseProxyPanel() {
           {copyFailed ? <p className={css['copyError']}>{t('copy.failed')}</p> : null}
         </section>
 
-        <PortSettings
+        <Settings
           status={status}
           onSaved={() => {
             window.setTimeout(() => {

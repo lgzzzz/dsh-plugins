@@ -1,5 +1,6 @@
 # dsh-reverse-proxy 的 web bundle 挂载行：随 dsh.profile.bundles 自动挂载。
-# 四个字段都可在这一行的 config 里改；改完需要让本插件重新挂载（设置 → 插件里关掉再打开）。
+# 字段都可在这一行的 config 里改；改完需要让本插件重新挂载（设置 → 插件里关掉再打开），
+# 端口与 HTTPS 也可以在面板里改。
 - insert:
     - id: dsh-reverse-proxy
       name: dsh-reverse-proxy
@@ -7,6 +8,17 @@
         # 监听地址。0.0.0.0 表示所有 IPv4 网卡；只想本机使用就改成 127.0.0.1。
         listenHost: '0.0.0.0'
         listenPort: 8080
-        # 上游 DSH Web UI 的地址。
-        targetHost: '127.0.0.1'
-        targetPort: 3080
+        # 监听是否走 HTTPS。省略 = 跟随 DSH：DSH 用 --tls-cert 启动时复用同一张证书，
+        # 否则明文监听。false = 强制明文；也可以写成 { certFile, keyFile } 用另一张证书。
+        # listenTls: false
+        # 上游就是本进程的 DSH Web UI：主机、端口、协议都省略，跟着 DSH 自己的监听走。
+        # 上游不是 DSH 自己时才需要写 targetHost / targetPort / targetProtocol。
+        # targetHost: '127.0.0.1'
+        # targetPort: 3080
+        # targetProtocol: https
+        # 上游证书校验。省略 = 上游是 DSH 自己时钉住它的证书，别的 HTTPS 上游必须显式配置：
+        #   targetVerify: ca     + caFile: /path/to/ca.pem
+        #   targetVerify: fingerprint + fingerprintSha256: 'AA:BB:...'
+        #   targetVerify: insecure（仅本机回环）
+        # targetVerify: fingerprint
+        # fingerprintSha256: ''

@@ -1,6 +1,9 @@
 /**
- * 宿主半部：启动 0.0.0.0:8080 → 127.0.0.1:3080 的反向代理，并注册面板状态 API。
+ * 宿主半部：把本机 DSH Web UI 反向代理到局域网，并注册面板状态 API。
  * 浏览器半部在 `src/client.tsx`，由 tsdown 打包成 `lib/client.js`。
+ *
+ * 两侧都跟随 DSH 自己的 TLS：DSH 用 `--tls-cert` 启动时，上游按 HTTPS 走并用那张证书
+ * 钉住；监听也复用同一张证书，浏览器才能保存 DSH 签发的 `Secure` 登录 cookie。
  */
 
 import z from '@deepseek-ai/schemastery'
@@ -10,9 +13,10 @@ import type {} from '@deepseek-ai/dsh-app-boot'
 import type {} from '@deepseek-ai/dsh-config-editor'
 // 仅类型：把 ctx.webServer 的服务契约合并进 Context。
 import type {} from '@deepseek-ai/dsh-host-webserver'
-import { resolveConfig } from './src/config.ts'
+import { resolveConfig, type RuntimeInfo } from './src/config.ts'
 import { registerApi } from './src/http.ts'
 import { ReverseProxy } from './src/proxy.ts'
+import { tlsFilesFromArgv } from './src/runtime.ts'
 
 /** 插件 id：patch 行、日志前缀与客户端 bundle 名都用它。 */
 export const name = 'dsh-reverse-proxy'
@@ -22,14 +26,42 @@ export const inject = ['webServer']
 
 /**
  * 插件配置 schema：配置编辑器用它校验写回，Loader 用它补默认值。
- * 面板只改两个端口；监听地址与上游主机仍通过 `cordis.patch.yml` 调整。
+ * 面板只改两个端口；其余字段通过 `cordis.patch.yml` 调整。
  */
 export const Config = z.object({
   listenHost: z.string().default('0.0.0.0'),
   listenPort: z.number().step(1).min(1).max(65_535).default(8080),
+  listenTls: z.union([
+    z.const(false),
+    z.object({
+      certFile: z.string().required(),
+      keyFile: z.string().required(),
+    }),
+  ]).default(undefined as never),
   targetHost: z.string().default('127.0.0.1'),
   targetPort: z.number().step(1).min(1).max(65_535).default(3080),
+  targetProtocol: z.union([z.const('http'), z.const('https')]).default('https'),
+  targetVerify: z.union([z.const('ca'), z.const('fingerprint'), z.const('insecure')]).default(undefined as never),
+  caFile: z.string().default(''),
+  fingerprintSha256: z.string().default(''),
 })
+
+/**
+ * 读 DSH 自己的监听。webServer 未绑定端口时 `port` 是 undefined，退回 3080。
+ * @param ctx - 宿主 Context，已注入 `webServer`。
+ * @returns 上游与监听 TLS 的默认值来源。
+ */
+function runtimeInfo(ctx: Context): RuntimeInfo {
+  const webServer = ctx.webServer
+  const tls = tlsFilesFromArgv()
+  return {
+    host: webServer.host,
+    port: webServer.port ?? 3080,
+    protocol: webServer.protocol === 'https:' ? 'https' : 'http',
+    ...(tls.certFile === undefined ? {} : { certFile: tls.certFile }),
+    ...(tls.keyFile === undefined ? {} : { keyFile: tls.keyFile }),
+  }
+}
 
 /**
  * 装配插件：注册状态 API，启动监听，并在卸载时断开全部代理连接。
@@ -37,14 +69,17 @@ export const Config = z.object({
  * @param config - `cordis.patch.yml` 里这一行的 config。
  */
 export async function apply(ctx: Context, config: unknown): Promise<void> {
-  const resolved = resolveConfig(config)
-  const proxy = new ReverseProxy(resolved, {
-    info: (message) => {
-      ctx.logger.info(message)
+  const runtime = runtimeInfo(ctx)
+  const proxy = new ReverseProxy(resolveConfig(config, runtime), {
+    logger: {
+      info: (message) => {
+        ctx.logger.info(message)
+      },
+      warn: (message) => {
+        ctx.logger.warn(message)
+      },
     },
-    warn: (message) => {
-      ctx.logger.warn(message)
-    },
+    ...(runtime.certFile === undefined ? {} : { runtimeCertFile: runtime.certFile }),
   })
 
   ctx.effect(() => registerApi(ctx, proxy), 'dsh-reverse-proxy: status api')

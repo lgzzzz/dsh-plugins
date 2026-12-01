@@ -37,7 +37,7 @@ function isUnusableIpv6(address: string): boolean {
  * 具体地址时只给该地址。结果去重并截断。
  * @param config - 解析后的配置。
  * @param port - 实际监听端口（端口 0 时由 `server.address()` 提供）。
- * @returns `http://host:port` 形式的 URL 列表。
+ * @returns `http(s)://host:port` 形式的 URL 列表；协议跟随监听 TLS。
  */
 export function accessUrls(config: ResolvedConfig, port: number): string[] {
   const hosts: string[] = []
@@ -62,10 +62,11 @@ export function accessUrls(config: ResolvedConfig, port: number): string[] {
     hosts.push(config.listenHost)
   }
 
+  const scheme = config.listenTls === null ? 'http' : 'https'
   const urls: string[] = []
   const seen = new Set<string>()
   for (const host of hosts) {
-    const url = `http://${formatAuthority(host, port)}`
+    const url = `${scheme}://${formatAuthority(host, port)}`
     if (seen.has(url)) continue
     seen.add(url)
     urls.push(url)

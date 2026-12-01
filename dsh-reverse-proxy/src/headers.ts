@@ -4,6 +4,9 @@
  * 代理把上游当成「同一站点」：Host 改写为上游 authority（DSH 用 Host 做浏览器信任检查，
  * 并把它签进登录 cookie），同源 Origin 同步改写；跨源 Origin 原样保留，让上游自己的
  * 跨站检查继续拒绝它，而不是被代理洗白。
+ *
+ * 两侧的协议各由自己那一段决定，互不冒充：`X-Forwarded-Proto` 说客户端用的是 http 还是
+ * https（浏览器据此决定 cookie 的 `Secure` 行为），改写回的 `Location` 也用同一个协议。
  */
 
 import type { IncomingHttpHeaders, OutgoingHttpHeaders } from 'node:http'
@@ -20,14 +23,21 @@ const HOP_BY_HOP = new Set([
   'upgrade',
 ])
 
+/** 代理期望认识的浏览器标记头；其余头一律原样转发。 */
+const FORWARDED_PREFIX = 'x-forwarded-'
+
 /** 转发上下文。 */
 export interface ForwardContext {
   /** 上游 `host:port`。 */
   readonly targetAuthority: string
-  /** 上游 `http://host:port`。 */
+  /** 上游 `http(s)://host:port`。 */
   readonly targetOrigin: string
+  /** 上游 `http` 或 `https`。 */
+  readonly targetProtocol: 'http' | 'https'
   /** 客户端原本请求的 `host:port`。 */
   readonly incomingHost: string
+  /** 客户端到代理用的是 http 还是 https。 */
+  readonly incomingProtocol: 'http' | 'https'
   /** 客户端地址，仅用于 `X-Forwarded-For`。 */
   readonly remoteAddress?: string
 }
@@ -56,7 +66,7 @@ export function requestTarget(url: string | undefined): string {
   }
 }
 
-/** 同源判断：Origin 的 host 与客户端请求的 Host 完全一致。 */
+/** 同源判断：Origin 的 host 与客户端请求的 Host 完全一致（协议不参与：同一 authority 可能换过协议）。 */
 export function isSameAuthority(origin: string, incomingHost: string): boolean {
   try {
     const originUrl = new URL(origin)
@@ -93,7 +103,8 @@ export function requestHeaders(headers: IncomingHttpHeaders, context: ForwardCon
     const lower = name.toLowerCase()
     if (lower === 'host' || lower === 'expect' || lower === 'origin') continue
     if (HOP_BY_HOP.has(lower) || named.has(lower)) continue
-    if (lower === 'x-forwarded-for' || lower === 'x-forwarded-host' || lower === 'x-forwarded-proto') continue
+    // 客户端自带的 Forwarded 头不可信：插件按真实链路重写这几个。
+    if (lower.startsWith(FORWARDED_PREFIX)) continue
     outgoing[lower] = value
   }
 
@@ -102,7 +113,7 @@ export function requestHeaders(headers: IncomingHttpHeaders, context: ForwardCon
   if (origin !== undefined) outgoing.origin = rewriteOrigin(origin, context.incomingHost, context.targetOrigin)
   if (context.remoteAddress !== undefined) outgoing['x-forwarded-for'] = context.remoteAddress
   outgoing['x-forwarded-host'] = context.incomingHost
-  outgoing['x-forwarded-proto'] = 'http'
+  outgoing['x-forwarded-proto'] = context.incomingProtocol
   return outgoing
 }
 
@@ -114,7 +125,7 @@ export function requestHeaders(headers: IncomingHttpHeaders, context: ForwardCon
  */
 export function rewriteLocation(location: string | undefined, context: ForwardContext): string | undefined {
   if (location === undefined) return undefined
-  const proxyOrigin = `http://${context.incomingHost}`
+  const proxyOrigin = `${context.incomingProtocol}://${context.incomingHost}`
   if (location.startsWith(context.targetOrigin)) {
     const rest = location.slice(context.targetOrigin.length)
     if (rest === '' || rest.startsWith('/') || rest.startsWith('?') || rest.startsWith('#')) {
@@ -149,6 +160,9 @@ export function responseHeaders(headers: IncomingHttpHeaders, context: ForwardCo
       outgoing.location = rewriteLocation(first(value), context)
       continue
     }
+    // 上游要求浏览器「下次一律用 HTTPS 来」；经明文代理时这条要求无法兑现，
+    // 会让浏览器把随后的请求升级到代理并不提供的端口。由监听自己决定协议。
+    if (lower === 'strict-transport-security' && context.incomingProtocol !== 'https') continue
     outgoing[lower] = value
   }
   return outgoing
@@ -178,7 +192,7 @@ export function buildUpgradeRequest(
     if (name === undefined || value === undefined) continue
     const lower = name.toLowerCase()
     if (lower === 'host' || lower === 'proxy-connection' || lower === 'proxy-authorization' || lower === 'expect') continue
-    if (lower === 'x-forwarded-for' || lower === 'x-forwarded-host' || lower === 'x-forwarded-proto') continue
+    if (lower.startsWith(FORWARDED_PREFIX)) continue
     if (lower === 'origin') {
       lines.push(`${name}: ${rewriteOrigin(value, context.incomingHost, context.targetOrigin) ?? value}`)
       continue
@@ -188,6 +202,6 @@ export function buildUpgradeRequest(
 
   if (context.remoteAddress !== undefined) lines.push(`X-Forwarded-For: ${context.remoteAddress}`)
   lines.push(`X-Forwarded-Host: ${context.incomingHost}`)
-  lines.push('X-Forwarded-Proto: http')
+  lines.push(`X-Forwarded-Proto: ${context.incomingProtocol}`)
   return Buffer.from(`${lines.join('\r\n')}\r\n\r\n`, 'latin1')
 }

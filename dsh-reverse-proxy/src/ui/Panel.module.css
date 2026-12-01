@@ -215,6 +215,7 @@
 .input {
   flex: none;
   width: 140px;
+  max-width: 100%;
   min-width: 0;
   padding: 5px 8px;
   border: .5px solid var(--dsw-alias-border-l2);
@@ -246,6 +247,43 @@
 .settingError {
   color: var(--dsw-alias-state-error-primary);
   font-size: 13px;
+}
+
+/* HTTPS 地址的分类标签：加一枚锁形描边，避免和「本机 / 局域网」的文字标签混淆。 */
+.addressKind[data-secure='true'] {
+  border: .5px solid var(--dsw-alias-state-success-primary);
+  color: var(--dsw-alias-state-success-primary);
+}
+
+/* 下拉框比输入框宽：选项文案（例如「跟随 DSH（fingerprint）」）要能整行显示。 */
+.select {
+  flex: none;
+  width: 250px;
+  min-width: 0;
+  padding: 5px 8px;
+  border: .5px solid var(--dsw-alias-border-l2);
+  border-radius: 6px;
+  background: var(--dsw-alias-bg-base);
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  font-size: 14px;
+  line-height: 1.4;
+}
+
+.select:focus-visible {
+  outline: 2px solid var(--dsw-alias-brand-primary);
+  outline-offset: 1px;
+}
+
+.select:disabled {
+  opacity: .5;
+}
+
+.hint {
+  margin: 0;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 13px;
+  line-height: 1.5;
 }
 
 .banner {

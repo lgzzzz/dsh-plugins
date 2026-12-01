@@ -3,7 +3,19 @@
 /** 与宿主 `ProxyStatus` 对应的快照。 */
 export interface ProxyStatus {
   phase: 'stopped' | 'starting' | 'running' | 'error'
-  listen: { host: string; port: number; authority: string }
+  transport: {
+    listen: 'http' | 'https'
+    target: 'http' | 'https'
+    verify: 'ca' | 'fingerprint' | 'insecure'
+  }
+  listen: {
+    host: string
+    port: number
+    authority: string
+    origin: string
+    /** 监听所用的证书路径；明文监听为 null。 */
+    certFile: string | null
+  }
   target: { host: string; port: number; authority: string; origin: string }
   addresses: string[]
   startedAt: number | null
@@ -79,17 +91,24 @@ export async function restartProxy(): Promise<ProxyStatus> {
   return await response.json() as ProxyStatus
 }
 
-/** 面板「端口设置」提交的两个端口。 */
-export interface PortsInput {
+/** 面板「设置」提交的字段；`null` 表示跟随 DSH。 */
+export interface SettingsInput {
   listenPort: number
   targetPort: number
+  /** 监听是否走 HTTPS；`null` 跟随 DSH。 */
+  listenTls: boolean | null
+  listenCertFile: string | null
+  listenKeyFile: string | null
+  targetVerify: 'ca' | 'fingerprint' | 'insecure' | null
+  caFile: string | null
+  fingerprintSha256: string | null
 }
 
 /**
- * 把端口写回插件配置。宿主会重启插件；成功后用状态轮询读取新端口，
+ * 把设置写回插件配置。宿主会重启插件；成功后用状态轮询读取新端口与协议，
  * 不需要也不应该把返回值当成本次监听的结果。
  */
-export async function savePorts(input: PortsInput): Promise<void> {
+export async function saveSettings(input: SettingsInput): Promise<void> {
   const response = await fetchApi('/reverse-proxy-api/config', {
     method: 'POST',
     credentials: 'same-origin',
