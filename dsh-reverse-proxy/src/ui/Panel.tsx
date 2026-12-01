@@ -1,5 +1,5 @@
 /**
- * 主面板：状态头部、访问地址、运行计数与两条安全说明。
+ * 主面板：状态头部、访问地址与端口设置。
  * 所有文案走 {@link useTranslate}，颜色与描边走 `--dsw-alias-*` 令牌。
  */
 
@@ -105,16 +105,6 @@ function AddressRow({
       </span>
       <span className={css['addressKind']}>{local ? t('label.local') : t('label.lan')}</span>
       <code className={css['addressUrl']} title={url}>{url}</code>
-    </div>
-  )
-}
-
-/** 一个指标卡片。 */
-function Stat({ label, value }: { label: string; value: string }) {
-  return (
-    <div className={css['stat']}>
-      <span className={css['statLabel']}>{label}</span>
-      <span className={css['statValue']}>{value}</span>
     </div>
   )
 }
@@ -299,8 +289,6 @@ export function ReverseProxyPanel() {
     )
   }
 
-  const active = status.counters.activeRequests + status.counters.activeUpgrades
-
   return (
     <div className={css['panel']}>
       <header className={css['header']}>
@@ -408,15 +396,6 @@ export function ReverseProxyPanel() {
             </div>
           )}
           {copyFailed ? <p className={css['copyError']}>{t('copy.failed')}</p> : null}
-        </section>
-
-        <section className={css['section']}>
-          <h2 className={css['sectionTitle']}>{t('section.stats')}</h2>
-          <div className={css['stats']}>
-            <Stat label={t('label.requests')} value={String(status.counters.requests)} />
-            <Stat label={t('label.upgrades')} value={String(status.counters.upgrades)} />
-            <Stat label={t('label.active')} value={String(active)} />
-          </div>
         </section>
 
         <PortSettings
