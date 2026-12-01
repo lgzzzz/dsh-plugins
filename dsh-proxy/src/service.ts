@@ -37,6 +37,7 @@ import {
 import { TrafficMeter, type TrafficRate } from './stats.ts'
 import type { ProxyStore, SubscriptionRecord } from './store.ts'
 import { clip, isPlainObject } from './util.ts'
+import { CoreWatchdog, type WatchdogStatus } from './watchdog.ts'
 
 /** 一次规则写入请求；工具参数与 `/proxy-api/routing` 的请求体同构。 */
 export interface RoutingWriteRequest {
@@ -91,6 +92,8 @@ export interface StatusView {
   ports: { socks: number; http: number }
   /** 内核当前吞吐；内核没在跑或还没采到两个样本时为 null 速率。 */
   traffic: TrafficRate
+  /** 内核看门狗的检测节奏与重启计数。 */
+  watchdog: WatchdogStatus
 }
 
 /** 只读视图。 */
@@ -125,6 +128,8 @@ export class ProxyService {
   readonly access: AccessLog
   /** 内核吞吐采样器：给面板与工具提供上下行速率。 */
   readonly meter: TrafficMeter
+  /** 内核看门狗：每 `watchdogIntervalMs` 检测一次，停了就重启。 */
+  readonly watchdog: CoreWatchdog
   private readonly ctx: Context
   private readonly log: RingLog
   /** 插件已卸载：自动启动的异步流程据此放弃后续动作。 */
@@ -142,6 +147,15 @@ export class ProxyService {
     })
     this.meter = new TrafficMeter({ socketPath: config.statsSocketPath })
     this.core = new CoreManager(ctx, config, log, this.access, this.meter)
+    this.watchdog = new CoreWatchdog(log, config.watchdogIntervalMs, {
+      // 用户主动停止后就别再拉起来；插件卸载后同理。
+      wanted: () => this.core.wanted && !this.disposed,
+      alive: () => this.core.probe(),
+      generation: () => this.core.readyCount,
+      restart: async (reason) => {
+        await this.revive(reason)
+      },
+    })
   }
 
   /** 当前可用出口：内置三个 + 节点 tag。 */
@@ -199,6 +213,7 @@ export class ProxyService {
       geo: { dir: this.config.geoDir, hasGeosite: geo.hasGeosite === true, hasGeoip: geo.hasGeoip === true },
       ports: { socks: this.config.socksPort, http: this.config.httpPort },
       traffic: this.trafficRate(),
+      watchdog: this.watchdog.status(),
     }
   }
 
@@ -573,7 +588,7 @@ export class ProxyService {
     }
     const built = this.buildConfig()
     try {
-      if (action === 'restart' && this.core.status().running) await this.core.stop()
+      if (action === 'restart' && this.core.status().running) await this.core.stop('internal')
       await this.core.start(built.config, built.proxyLabel)
       return { ok: true, message: action === 'restart' ? '内核已重启' : '内核已启动', status: this.core.status() }
     } catch (error) {
@@ -581,8 +596,36 @@ export class ProxyService {
     }
   }
 
+  /**
+   * 按当前规则与选中节点重新拉起内核；看门狗发现内核没了时走这里。
+   *
+   * 与用户点「启动」的区别只有两处：不撤销「本应运行」，以及失败时直接抛给看门狗
+   * 去退避 —— 面板上没有人在等这个返回值，错误进日志就够了。
+   * @param reason - 触发重启的原因，写进日志。
+   */
+  async revive(reason: string): Promise<void> {
+    if (this.disposed) throw new Error('插件已卸载')
+    if (this.store.selectedNode() === null) throw new Error('还没有选中的节点')
+    const binary = await this.core.resolveBinary()
+    if (binary.path === null) throw new Error(binary.error ?? '没有可用的 xray 可执行文件')
+    const built = this.buildConfig()
+    this.log.push('action', `看门狗重启内核：${reason}`)
+    // 重启要几秒，期间用户可能已经点了「停止」。记下此刻的停止次数，起来之后再比。
+    const epoch = this.core.stopEpoch
+    const outcome = await this.core.apply(built.config, built.proxyLabel)
+    if (!outcome.applied) throw new Error(outcome.error ?? '内核拒绝启动')
+    if (this.core.stopEpoch !== epoch || this.disposed) {
+      // 用户的「停止」优先于看门狗的「重启」：把刚起来的进程再停回去。
+      await this.core.stop('internal')
+      this.log.push('action', '看门狗：重启期间用户已停止内核，已按用户意愿停回')
+      throw new Error('重启期间用户已停止内核')
+    }
+  }
+
   /** 插件卸载：停内核、关存储域。 */
   async shutdown(): Promise<void> {
+    // 先停看门狗：它一旦发现内核没了就会重启，卸载过程中不能让它动手。
+    this.watchdog.stop()
     // 先标记：自动启动流程可能正在 await，看到标记后不再拉起内核。
     this.disposed = true
     await this.core.stop()
@@ -609,9 +652,25 @@ export class ProxyService {
       const version = this.core.status().version
       this.log.push('action', `内核：${binary.path}${version === null ? '' : `（${version}）`}`)
       await this.autoStart()
+      // 看门狗最后启动：前面的自动启动若已把内核拉起来，第一轮检测就是「在跑」。
+      this.startWatchdog()
     } catch (error) {
       this.log.push('error', `启动流程异常：${(error as Error).message}`)
     }
+  }
+
+  /**
+   * 按配置启动看门狗。`watchdogIntervalMs: 0` 时只记一行日志，不装定时器。
+   *
+   * 没有选中节点、或者二进制缺失时照常启动：这两种情况下 `wanted()` 为 false，
+   * 看门狗只检测不动手，等用户导入订阅并启动内核之后它自然接管。
+   */
+  private startWatchdog(): void {
+    if (this.config.watchdogIntervalMs === 0) {
+      this.log.push('action', '内核看门狗已关闭（watchdogIntervalMs: 0）')
+      return
+    }
+    this.watchdog.start()
   }
 
   /**
@@ -646,7 +705,7 @@ export class ProxyService {
       return
     }
     // 启动期间被卸载：shutdown() 只停了当时那一个进程，这里把刚起来的也停掉。
-    if (this.disposed) await this.core.stop()
+    if (this.disposed) await this.core.stop('internal')
   }
 
   /** 供 HTTP 与工具共用的节点视图。 */

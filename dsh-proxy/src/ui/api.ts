@@ -133,6 +133,15 @@ export interface PanelState {
     ports: { socks: number; http: number }
     /** 内核当前吞吐。旧宿主不给这个字段时按「没有速率」显示。 */
     traffic?: TrafficRate
+    /** 内核看门狗的检测节奏与重启计数。旧宿主不给这个字段时整块不显示。 */
+    watchdog?: {
+      enabled: boolean
+      intervalMs: number
+      restarts: number
+      failures: number
+      lastRestartAt: number | null
+      lastError: string | null
+    }
   }
   routing: {
     default: string

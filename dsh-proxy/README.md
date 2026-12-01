@@ -11,6 +11,11 @@ Xray-core binary executes them.
   (`autoStart`, default `true`) and stops it on unload. A missing binary, no
   selected node, occupied ports, or a rejected config never blocks loading;
   rule editing and simulation keep working.
+- Checks every 3 seconds (`watchdogIntervalMs`, `0` disables) that the kernel
+  is still alive and restarts it when it died — a crash, or a process that is
+  still there but no longer listening. A kernel you stopped yourself stays
+  stopped. Repeats use exponential backoff (60s cap) so a kernel that cannot
+  come back does not spam the log every cycle.
 - Stores rules, nodes, and the selected exit in the storage domain `dsh_proxy`
   (rules and selection in the domain's global record; nodes and subscriptions
   in tables), so nothing is written into the workspace.
@@ -54,6 +59,29 @@ node auto-start does nothing. A missing binary or a failed start — including
 SOCKS / HTTP ports already in use — is written to the log, and the panel's
 start button remains the retry path. Rules and simulation do not depend on the
 kernel either way.
+
+## Watchdog
+
+Once booted, the plugin checks the kernel every `watchdogIntervalMs`
+(`3000` by default, `0` turns it off). Each check is two TCP handshakes, so it
+is cheap. The distinction that matters:
+
+- **A kernel you stopped stays stopped.** Stopping from the panel or
+  `POST /proxy-api/core {"action":"stop"}` records the intent, and the watchdog
+  only revives kernels that are *supposed* to run. If a stop lands while a
+  watchdog restart is still in flight, the restart yields to it.
+- **A kernel that died is restarted.** A process that exited, or one that is
+  still alive but no longer listening on the SOCKS / HTTP ports, gets restarted
+  in the next cycle. A dead port has to be seen twice so one slow probe cannot
+  kill a healthy kernel. Measured against real xray 26.11.9: recovery after
+  `SIGKILL` took 3024ms, one interval.
+- **Failures back off.** Restart failures wait `interval × 2^(n-1)` up to 60
+  seconds. The check itself keeps running every interval; only the action is
+  delayed, so the log does not fill up with the same error every 3 seconds.
+
+A kernel that never started on its own (no selected node, missing binary,
+occupied ports) is not retried by the watchdog — that remains the job of
+auto-start and the panel's start button.
 
 ## Tools
 

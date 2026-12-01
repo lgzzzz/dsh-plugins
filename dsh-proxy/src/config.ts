@@ -25,6 +25,12 @@ export interface ProxyConfig {
    * 只在有选中节点、二进制可用且端口空闲时启动；任何失败都只写日志，不影响插件加载。
    */
   autoStart?: boolean
+  /**
+   * 内核看门狗：每隔多少毫秒检测一次内核是否还在跑，停了就重启。默认 `3000`；
+   * 设成 `0` 关闭。只接管「内核自己退出」与「进程还在但端口不开」，
+   * 用户在面板上主动停止不会把它重新拉起来。
+   */
+  watchdogIntervalMs?: number
 }
 
 /** 解析后的配置：路径都是绝对路径，端口都有默认值。 */
@@ -46,6 +52,8 @@ export interface ResolvedConfig {
   statsSocketPath: string
   /** 插件加载后是否自动启动内核。 */
   autoStart: boolean
+  /** 内核看门狗的检测间隔（毫秒）；`0` 表示关闭。 */
+  watchdogIntervalMs: number
 }
 
 function portOr(value: unknown, fallback: number): number {
@@ -82,7 +90,31 @@ export function resolveConfig(raw: unknown): ResolvedConfig {
     statsSocketPath: join(dataDir, 'stats.sock'),
     // 默认开启：插件加载后自动拉起内核。只有显式 false 才改为手动启动。
     autoStart: input.autoStart !== false,
+    // 默认每 3 秒检测一次；只有显式 0 才是关闭，负数与拼错都走默认值。
+    watchdogIntervalMs: intervalOr(input.watchdogIntervalMs, DEFAULT_WATCHDOG_MS),
   }
+}
+
+/** 看门狗的默认检测间隔：探测很便宜（两次 TCP 握手），3 秒足够快也不吵。 */
+export const DEFAULT_WATCHDOG_MS = 3000
+
+/** 看门狗间隔的上下界：一秒几十次没必要，间隔太长则「重启」的意义就没了。 */
+const MIN_WATCHDOG_MS = 250
+const MAX_WATCHDOG_MS = 60_000
+
+/**
+ * 归一化看门狗的检测间隔。
+ * @param value - 行 config 的原样值。
+ * @param fallback - 省略 / 非法时的默认值。
+ * @returns 毫秒数；`0` 表示关闭。
+ */
+function intervalOr(value: unknown, fallback: number): number {
+  if (value === undefined || value === null) return fallback
+  const ms = Number(value)
+  // 显式 0 是「关闭」，负数与非法值退回默认值，而不是悄悄关掉看门狗。
+  if (ms === 0) return 0
+  if (!Number.isFinite(ms) || ms < MIN_WATCHDOG_MS) return fallback
+  return Math.min(Math.floor(ms), MAX_WATCHDOG_MS)
 }
 
 /** 建好运行时目录并收紧权限；已存在时只补权限。 */

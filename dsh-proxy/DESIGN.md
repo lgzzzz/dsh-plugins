@@ -401,7 +401,39 @@ stopped ──start──► starting ──端口就绪──► running
 - **端口占用**：spawn 前先探测 socks / http 端口，已被占用就直接失败并在日志与状态里点名是哪个端口，不等端口超时；端口轮询同时等 `handle.done`，进程先退出（二进制不可执行、配置被拒）时立刻失败，避免「新进程已退出、旧进程仍在监听」被误判为 running。
 - **重启**：`terminate()` → `waitForExit()` → 重新 spawn。xray 不支持热加载配置，所以必须重启。
 - **回滚**：保存旧 IR 与新 IR，新配置启动失败时写回旧 IR 再启动一次，把内核 stderr 尾部返回给调用方（与 v2rayA 的 `ApplyCoreConfig` 同款语义）。
-- **崩溃**：`done` resolve 且非主动停止 → 状态转 error，记录 exitCode 与 stderr 尾部，不自动重启（避免代理环路时无限重启）。
+- **崩溃**：`done` resolve 且非主动停止 → 状态转 error，记录 exitCode 与 stderr 尾部。`observe()` 自己不重启，交给看门狗统一处置（见 §8.3）。
+
+### 8.3 内核看门狗
+
+`CoreWatchdog`（`src/watchdog.ts`）每 `watchdogIntervalMs`（默认 3000ms，`0` 关闭）检测一次
+内核是否还在跑，停了就重启。每轮检测就是两次 TCP 握手（`probePort`），很便宜。
+
+判据分两档：
+
+- **确定没了**（`state` 是 error / stopped、进程句柄已经不在）：当轮就重启；
+- **疑似没了**（状态还写着 running，但 socks / http 端口连不上）：连续 2 轮才动手
+  （`MISSES_BEFORE_RESTART`），一次慢探测不会把还健在的内核踢掉。
+
+只有「本应运行」时才动手：`CoreManager.desired` 在**启动成功**时置 true，**用户主动停止**
+时置 false。内核自己退出、启动失败的自清理都不改它（`stop('internal')`），否则「崩溃」
+会被当成一次主动停止，看门狗永远不再拉起；而一个从来没起来过的内核也不会让看门狗每 3 秒
+重试一次（那种情况归 `autoStart` 与面板按钮管）。
+
+重启失败的退避：`intervalMs × 2^(failures-1)`，上限 60 秒。**退避只约束「动手」，检测节奏
+始终是每 `intervalMs` 一次**，所以暂时起不来的内核不会每 3 秒刷一条错误。
+
+三个容易踩的坑，都已有测试覆盖（`test/watchdog.test.mjs`，71 项断言）：
+
+1. **孤儿 `stats.sock`**：内核被 SIGKILL 时不会删这个 socket 文件，而 xray 在 `bind` 一个
+   已存在的路径时直接失败退出（实测 `listen unix …: bind: address already in use`）。
+   `start()` 会先清掉残留文件 —— 不清理的话看门狗每次重启都撞同一个文件，
+   变成「永远起不来」的死循环（真 xray 实测复现过）。
+2. **重启期间用户点了停止**：重启要 `-test` + spawn + 等端口，好几秒。`revive()` 动手前后
+   各读一次 `stopEpoch`，变了就把刚起来的进程停回去 —— 用户的「停止」优先。
+3. **排队期间别人重启过**：探测期间规则写入可能已经重启了内核，比 `readyCount` 代数就能
+   放弃这次多余的重启。
+
+实测（真实 xray 26.11.9）：`SIGKILL` 内核后 **3024ms** 恢复，即一个 3 秒周期。
 - **退出清理**：`ctx.effect` 的 disposer 里 terminate + `waitForExit`，插件卸载后不残留进程。
 
 配置骨架：
@@ -549,6 +581,8 @@ const proxyDomain = defineDomain({
 | 自动下载二进制被投毒 | 默认不下载；用户显式触发 + SHA256 校验 + 展示来源 URL |
 | 改系统代理/防火墙 | MVP 不做；阶段 4 必须是用户点击 + 单独确认 |
 | 插件崩溃留下孤儿进程 | disposer 里 terminate + `waitForExit`；启动时清理上次 PID 文件 |
+| 看门狗在用户停止后仍拉起内核 | `desired` 只由启动成功与否决定；重启前后比对 `stopEpoch`，用户停止优先 |
+| 看门狗每 3 秒重启一个永远起不来的内核 | 重启失败按指数退避（上限 60s），退避只约束动手、不改变检测节奏 |
 
 ## 12. 实施计划
 

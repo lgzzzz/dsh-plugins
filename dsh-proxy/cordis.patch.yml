@@ -19,3 +19,7 @@
         # Start the kernel right after the plugin loads, once a node is selected.
         # Failures are logged only; the panel's start button stays available.
         autoStart: true
+        # Watchdog: check every N milliseconds that the kernel is still alive and
+        # restart it when it died. 0 disables the check. A kernel the user stopped
+        # stays stopped; only crashes and dead inbound ports are revived.
+        watchdogIntervalMs: 3000

@@ -6,12 +6,16 @@
  *   "__fake": { "failTest": true }   → -test 退出码 1
  *   "__fake": { "failStart": true }  → 启动时退出码 1（-test 仍通过）
  *   "__fake": { "accessLine": "…" }  → 写进 `log.access` 的访问日志行（默认一条直连）
+ *   "__fake": { "crashAfterMs": 400 } → 起来 400ms 后自己退出（看门狗测试用）
+ *
+ * 常驻进程会把 pid 写进 `FAKE_XRAY_PID_FILE`：看门狗测试用它对内核发 SIGKILL，
+ * 模拟一次真实的崩溃（SIGKILL 不被下面的 SIGTERM 处理器吞掉）。
  *
  * 配置了 `log.access` 时，正常启动会追加一行访问日志，用来验证插件的文件尾随；
  * 真实 xray 的访问日志格式见 src/access.ts 顶部注释。
  */
 
-import { appendFileSync, readFileSync } from 'node:fs'
+import { appendFileSync, readFileSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 
 const argv = process.argv.slice(2)
@@ -65,9 +69,27 @@ const ports = Array.isArray(config.inbounds)
 const servers = ports.map((port) => createServer((socket) => socket.destroy()).listen(port, '127.0.0.1'))
 console.log(`fake xray: listening on ${ports.join(', ')}`)
 
+// 让测试能定位到这一个进程并 SIGKILL 它（模拟崩溃，而不是有序停止）。
+if (typeof process.env.FAKE_XRAY_PID_FILE === 'string' && process.env.FAKE_XRAY_PID_FILE !== '') {
+  try {
+    writeFileSync(process.env.FAKE_XRAY_PID_FILE, String(process.pid))
+  } catch (error) {
+    console.error(`fake xray: 写 pid 文件失败：${error.message}`)
+  }
+}
+
 const stop = () => {
   for (const server of servers) server.close()
   process.exit(0)
 }
 process.on('SIGTERM', stop)
 process.on('SIGINT', stop)
+
+// 崩溃模拟：看门狗测试要的是「进程自己没了」，所以走 exit 而不是 respond 失败。
+if (Number.isInteger(fake.crashAfterMs) && fake.crashAfterMs >= 0) {
+  setTimeout(() => {
+    for (const server of servers) server.close()
+    console.error('fake xray: simulated crash')
+    process.exit(9)
+  }, fake.crashAfterMs).unref()
+}
