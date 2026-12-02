@@ -18,6 +18,10 @@
  * `transform + visibility` 过渡,插件用 `transition: none !important` 压掉;过渡属性算不算
  * `none`、稳态位移有没有被误改,只有浏览器知道。这里用右栏真实的模块 CSS 搭一个打开态 +
  * 一个关闭态的面板,外加一块面板外的 dockkit 内容作对照组。
+ * 会话面板的限高同理:上游 `.panel` 的 `max-height` 把输入框座位的实测高度减进去,插件用双写
+ * 锚点(`(0,2,0)`)压过它、但刻意不带 `!important`。这里用面板真实的 `.panel` 规则搭一个停靠态
+ * 面板,在同一个面板上把 `--dsh-composer-height` 从 130px 改到 400px,量两次限高;同时量
+ * 承载面板的侧边层与一个空侧边层的 `z-index`,确认只有前者被抬到 10。
  *
  * 依赖本机安装的 DSH(与 check-css 同一套解析)与 Chrome/Chromium(可用 $CHROME_PATH 指定)。
  * 任一缺失时跳过并以 0 退出;设置 DSH_CSS_STRICT=1 可让跳过也报失败。
@@ -172,6 +176,26 @@ function readSidebarRightRules(dshRoot) {
     const slide = /\[data-dockkit-host=dock\][^{}]*\{[^}]*transform:translateX\(var\(--dsh-sidebar-width\)\)[^}]*transition:transform var\(--ds-transition-duration-slow\)/
     if (!slide.test(rightCss)) continue
     return { hash: panel[1], rightCss, rightFile: join(dir, name) }
+  }
+  return null
+}
+
+/**
+ * 从安装产物里抽出会话面板(SessionPanel)的 `.panel` 规则。
+ * 停靠面板的上游限高是 `calc(--dsh-conversation-viewport-height − --dsh-composer-height
+ * − 24px)`——输入框一变高面板就变矮;插件的 `[data-session-panel='docked'][data-session-panel='docked']`
+ * 把它换成「滚动口 − 24px」,且刻意不带 `!important`(内联声明要能继续压过它)。
+ * 类名带构建哈希,运行时从模块 CSS 文本里读,不写死。找不到那条例限高规则时返回 null。
+ */
+function readSessionPanelRules(dshRoot) {
+  const dir = join(dshRoot, 'node_modules', '@deepseek-ai', 'dsh-client-ui-session-panel', 'lib')
+  if (!existsSync(dir)) return null
+  for (const name of readdirSync(dir)) {
+    if (!name.endsWith('.js')) continue
+    const text = readFileSync(join(dir, name), 'utf8')
+    const rule = text.match(/\.([A-Za-z0-9_-]+)_panel\{[^}]*max-height:calc\(var\(--dsh-conversation-viewport-height,100dvh\) - var\(--dsh-composer-height,152px\) - 24px\)[^}]*\}/)
+    if (!rule) continue
+    return { hash: rule[1], panelCss: rule[0], panelFile: join(dir, name) }
   }
   return null
 }
@@ -335,31 +359,48 @@ const MEASURE = `(() => {
     const el = document.getElementById(id)
     return el === null ? null : Math.round(el.getBoundingClientRect().width)
   }
-  const read = () => ({
-    answer: size('answer-code'),
-    thinking: size('thinking-code'),
-    plan: size('plan-code'),
-    document: size('doc-code'),
-    kbSuffix: display('kb-suffix'),
-    diffStat: display('diff-stat'),
-    animatingTransition: transition('animating-frame'),
-    staticTransition: transition('static-frame'),
-    railFrame: display('rail-frame'),
-    railFrameBare: display('rail-frame-bare'),
-    railFrameWide: display('rail-frame-wide'),
-    dockOpenTransition: transition('rb-dock'),
-    emptyOpenTransition: transition('rb-empty'),
-    dividerOpenTransition: transition('rb-divider'),
-    dockClosedTransition: transition('rb-dock-closed'),
-    outsideDockTransition: transition('rb-outside-dock'),
-    dockOpenTransform: transform('rb-dock'),
-    dockClosedTransform: transform('rb-dock-closed'),
-    dockClosedVisibility: visibility('rb-dock-closed'),
-    navPush: width('nav-push'),
-    navPushNarrow: width('nav-push-narrow'),
-    navOverlay: width('nav-overlay'),
-    navOverlayNarrow: width('nav-overlay-narrow'),
-  })
+  const read = () => {
+    // 面板限高:同一个面板,先用 130px 的输入框座位量一次,再改成 400px 量一次,
+    // 量完把变量撤掉(基线的 924px 滚动口高度留在 #sp-scroller 的行内样式上)。
+    const scroller = document.getElementById('sp-scroller')
+    const panelEl = document.getElementById('sp-panel')
+    const maxAt = (composer) => {
+      scroller.style.setProperty('--dsh-composer-height', composer)
+      return getComputedStyle(panelEl).maxHeight
+    }
+    const panelMaxShort = maxAt('130px')
+    const panelMaxTall = maxAt('400px')
+    scroller.style.removeProperty('--dsh-composer-height')
+    return {
+      answer: size('answer-code'),
+      thinking: size('thinking-code'),
+      plan: size('plan-code'),
+      document: size('doc-code'),
+      kbSuffix: display('kb-suffix'),
+      diffStat: display('diff-stat'),
+      animatingTransition: transition('animating-frame'),
+      staticTransition: transition('static-frame'),
+      railFrame: display('rail-frame'),
+      railFrameBare: display('rail-frame-bare'),
+      railFrameWide: display('rail-frame-wide'),
+      dockOpenTransition: transition('rb-dock'),
+      emptyOpenTransition: transition('rb-empty'),
+      dividerOpenTransition: transition('rb-divider'),
+      dockClosedTransition: transition('rb-dock-closed'),
+      outsideDockTransition: transition('rb-outside-dock'),
+      dockOpenTransform: transform('rb-dock'),
+      dockClosedTransform: transform('rb-dock-closed'),
+      dockClosedVisibility: visibility('rb-dock-closed'),
+      navPush: width('nav-push'),
+      navPushNarrow: width('nav-push-narrow'),
+      navOverlay: width('nav-overlay'),
+      navOverlayNarrow: width('nav-overlay-narrow'),
+      panelMaxShort,
+      panelMaxTall,
+      asideZ: getComputedStyle(document.getElementById('sp-aside')).zIndex,
+      asideEmptyZ: getComputedStyle(document.getElementById('sp-aside-empty')).zIndex,
+    }
+  }
   const plugin = document.getElementById('plugin')
   const withPlugin = read()
   plugin.disabled = true
@@ -443,6 +484,13 @@ async function main() {
     return finish()
   }
 
+  const panel = readSessionPanelRules(dshRoot)
+  if (!panel) {
+    failures += 1
+    console.log('FAIL 上游会话面板的结构变了 — 找不到 `.…_panel` 的 max-height(视口 − 输入框高度 − 24px)规则,请复核本测试与 css.ts 里的「停靠面板高度只随滚动口」规则')
+    return finish()
+  }
+
   const chromePath = findChrome()
   if (!chromePath) return skip('未找到 Chrome/Chromium(可用 $CHROME_PATH 指定)')
   if (typeof WebSocket === 'undefined') return skip('当前 Node 没有全局 WebSocket(需要 Node 22+)')
@@ -477,6 +525,11 @@ ${rail.railCss}
    关闭时用 transform:translateX(…) + 300ms 过渡滑入滑出,插件必须把过渡压成 none,
    同时不改稳态位移(打开态 none、关闭态 translateX(720px))。 */
 ${right.rightCss}
+/* 会话面板(SessionPanel)的真实 .panel 规则:限高是「视口 − --dsh-composer-height − 24px」,
+   输入框长高面板就变矮;插件必须把停靠态的限高换成「滚动口 − 24px」,且不带 !important。 */
+${panel.panelCss}
+/* Chat 侧边层(asideSlot)的上游写法:sticky + z-index 9,与输入框座位同层、靠 DOM 顺序压在上面。 */
+[data-chat-aside] { position: sticky; z-index: 9; }
 :root { --ds-transition-duration-slow: 300ms; --ds-ease-in-out: ease; }
 /* 开关时帧上的轨道过渡(上游 .frame[data-animating] 的原样写法):插件必须把帧自己的
    transition 关掉,否则正文列会被 300ms 的中间态逐帧拖动。 */
@@ -575,6 +628,16 @@ ${right.rightCss}
   <aside id="nav-overlay-narrow" data-files-navigator="pane4" data-files-navigator-mode="overlay"
     style="--files-navigator-width:260px;position:absolute;top:8px;right:8px;bottom:8px"></aside>
 </div>
+<!-- 会话面板的限高与叠放:滚动口 924px、输入框座位 130px(测量时再改成 400px)。
+     上游:924 − 130 − 24 = 770px,改大输入框后 924 − 400 − 24 = 500px。
+     插件:两种输入框高度下都是 924 − 24 = 900px;承载面板的侧边层抬到 z-index 10,
+     里面没有停靠面板的侧边层不受影响(仍是 9)。 -->
+<div id="sp-scroller" style="--dsh-conversation-viewport-height:924px">
+  <div id="sp-aside" data-chat-aside>
+    <aside id="sp-panel" class="${panel.hash}_panel" data-session-panel="docked" style="position:absolute"></aside>
+  </div>
+  <div id="sp-aside-empty" data-chat-aside></div>
+</div>
 <!-- 正文限宽:100vw 由 Emulation 固定成 1600/800,内容盒宽度模拟滚动口 V;列照上游
      用 width:100% + max-width 取正文宽度,探针桩读同一组变量。 -->
 <div data-slot="main.conversation">
@@ -608,7 +671,7 @@ ${right.rightCss}
     if (outcome.exceptionDetails) throw new Error(outcome.exceptionDetails.exception?.description ?? '页面测量脚本抛错')
     const { withPlugin, upstreamOnly } = outcome.result.value
 
-    console.log(`fixture:${rules.hash}_markdown(来源 ${rules.file});${tool.suffix} / ${tool.diffStat}(来源 ${tool.toolFile});${rail.hash}_frame(来源 ${rail.railFile});${right.hash}_panel(来源 ${right.rightFile})`)
+    console.log(`fixture:${rules.hash}_markdown(来源 ${rules.file});${tool.suffix} / ${tool.diffStat}(来源 ${tool.toolFile});${rail.hash}_frame(来源 ${rail.railFile});${right.hash}_panel(来源 ${right.rightFile});${panel.hash}_panel(来源 ${panel.panelFile})`)
     // 对照组先证明这棵树真的会命中上游规则,否则下面的 14px 只是没被覆盖。
     check('上游单独作用:正文行内代码 = 0.875em × 14px', upstreamOnly.answer, '12.25px')
     check('上游单独作用:思考行内代码 = 1em × compact 的 13px', upstreamOnly.thinking, '13px')
@@ -675,6 +738,16 @@ ${right.rightCss}
     const narrow = narrowOutcome.result.value
     check('正文限宽:800px 视口(V=793)正文 393px(100vw − 407)', narrow.column, 393)
     check('正文限宽:800px 视口探针 1px', narrow.probe, '1px')
+
+    // 停靠面板的限高:上游随输入框座位高度变矮(770 → 500),插件两种高度下都是 900;
+    // 承载面板的侧边层抬到 10,没有停靠面板的侧边层不跟着抬。
+    check('上游单独作用:输入框 130px 时面板限高 770px', upstreamOnly.panelMaxShort, '770px')
+    check('上游单独作用:输入框 400px 时面板限高 500px', upstreamOnly.panelMaxTall, '500px')
+    check('插件生效:输入框 130px 时面板限高 900px(滚动口 − 24px)', withPlugin.panelMaxShort, '900px')
+    check('插件生效:输入框 400px 时面板限高不变(900px)', withPlugin.panelMaxTall, '900px')
+    check('上游单独作用:侧边层不抬高', upstreamOnly.asideZ, '9')
+    check('插件生效:停靠面板所在的侧边层抬到 10', withPlugin.asideZ, '10')
+    check('插件生效:没有停靠面板的侧边层不被误伤', withPlugin.asideEmptyZ, '9')
 
   } finally {
     await chrome.dispose()

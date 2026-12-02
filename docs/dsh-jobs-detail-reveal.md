@@ -25,6 +25,9 @@ React 状态，只动面板元素的 `scrollTop` 与内联 `max-height`，从 pr
 
 会话面板是个浮层：`max-height: calc(100dvh − 输入区高度 − 24px)` + `overflow-y: auto`
 （上游 `SessionPanel.module.css`）。面板里的分区依次排下来——环境、OpenCode Go、后台任务……
+装上 [`dsh-ui-css-patches`](dsh-css-architecture/04-css-patches-relationship.md) 之后，停靠态的
+基准限高换成 `calc(滚动口高 − 24px)`（不再随输入框实测高度变矮），本插件读到的是这个基准；
+它写的是内联 `max-height`，而那条补丁规则没有 `!important`，所以加高照常生效。
 
 后台任务的行可以点开命令输出：详情插在行下面，行 + 详情约 340–380px（输出区自己封顶 288px，
 再加命令行与提示行）。点开时上游只改 `expanded` 状态，**不碰面板的滚动位置**——`scrollTop` 还停在

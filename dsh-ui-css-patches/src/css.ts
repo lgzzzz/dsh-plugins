@@ -575,6 +575,37 @@ div[role="tree"]:is([aria-label="子智能体会话"], [aria-label="Subagent ses
   width: 300px !important;
 }
 
+/* 停靠面板的高度只跟滚动口走,不随输入框的实测高度变化。上游 .panel 的 max-height 是
+   calc(滚动口高 − --dsh-composer-height − 24px):输入框从单行长到多行、或出现排队 /
+   附件等停靠卡时,ConversationRoot 的座位观察者把 --dsh-composer-height 改大,面板就跟着
+   变矮,面板里的内容跟着重排、并多出内部滚动。停靠态的面板不遮挡输入框,所以这里把上限
+   放回「滚动口 − 24px」,让面板延伸到输入卡右侧的空白区:输入卡宽 = 正文 + 32px,右缘在
+   面板左缘之左 24px(面板左缘 = 正文列 + 40px 净空);24px = 面板距滚动口顶 12px + 底部
+   12px,与上游的上下留白一致。
+   双写锚点把特异性抬到 (0,2,0),压过上游 .panel 的 (0,1,0),不用 !important:内联声明
+   本来就胜过非 !important 的作者规则,dsh-jobs-detail-reveal 这类在面板上写内联
+   max-height 按需加高的插件因此照常生效。
+   只选 docked:浮层(280px 宽、压在正文上)在窄窗口里会盖住输入卡右端(含发送按钮),
+   保持上游「止于输入框区域上方」;本插件隐藏开关并把 pinned 补写成 true 之后,浮层本来
+   也不会出现。
+   上游算式或 24px 留白变化时本规则与上游脱钩,由 css-contract.json 的
+   panel-max-height-formula / viewport-height-var 两条契约在构建后报失效。 */
+[data-session-panel='docked'][data-session-panel='docked'] {
+  max-height: calc(var(--dsh-conversation-viewport-height, 100dvh) - 24px);
+}
+
+/* 上面那条让面板底边落到输入框座位所在的高度,座位必须让开:座位(composerSeat)与侧边层
+   同为 z-index 9,座位在 DOM 里更靠后,平局时座位在上,它整块的渐变底色会把面板左下角
+   那一条盖住(实测 1600×1000、座位 130px 高时是 12px 宽的一条)。只在侧边层里确实停靠着
+   一块面板时把侧边层抬到 10:输入框向上弹出的菜单都 portal 到 document.body,不在这套叠放
+   里;回到底部控件(8)与轮次导航轨道(7)仍在下面。座位的右缘只探进面板左缘一点点,而输入卡
+   在更左边 24px 就结束,抬上来盖住的只是座位右侧那段没有内容的渐变。
+   侧边层标记 data-chat-aside 改名时规则落空、面板下半截重新被座位盖住,由 css-contract.json
+   的 chat-aside-attr 契约在构建后报失效。 */
+[data-chat-aside]:has([data-session-panel='docked']) {
+  z-index: 10;
+}
+
 /* 会话面板([data-session-panel])自身与整棵子树 14px(跟随 --dsh-content-font-size,默认 14px)。
    面板的内容是各插件注册的 section:环境(工作目录 / 工作树 / 项目)、变更请求、主智能体、
    子智能体会话树、共享任务、今日 Token 用量、后台任务。字号散落在几十个 CSS Module 里:
