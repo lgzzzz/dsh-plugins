@@ -7,11 +7,10 @@
  *
  * | 锚点 | 元素 | 用途 |
  * | --- | --- | --- |
- * | `[data-session-panel]` | `<aside>` 会话面板 | 整块面板唯一的滚动口（`overflow-y: auto` + `max-height`）；只改它的 `scrollTop` 与 `max-height` |
- * | `[data-jobs-section]` | `<ul>` 后台任务列表 | 只是这条链路的范围；本插件不单独用它 |
- * | `[data-job-row]` | `<div>` 一行任务 | 滚动的目标行：把它顶到面板内容区顶部，收起详情的按钮就停在面板顶部 |
+ * | `[data-session-panel]` | `<aside>` 会话面板 | 整块面板唯一的滚动口（`overflow-y: auto`）；只改它的 `scrollTop` |
+ * | `[data-job-row]` | `<div>` 一行任务 | 滚动的目标行：把它顶到面板内容区顶部 |
  * | `button[aria-expanded]` | 行里的展开按钮 | 只有它带 `aria-expanded`（停止按钮、复制按钮都不带），点它是开关详情的唯一入口 |
- * | `[data-terminal]` | 详情里的终端卡片 | 输出区块的标记，用来认出「详情已经挂载」，并沿它往上找到详情容器 |
+ * | `[data-terminal]` | 详情里的终端卡片 | 输出区块的标记，用来认出「详情已经挂载」 |
  *
  * 两个容易踩空的结构事实：
  *
@@ -27,9 +26,6 @@
 /** 会话面板根（`data-session-panel` 的取值是 `docked` / `overlay`，选择器不带值）。 */
 export const PANEL_SELECTOR = '[data-session-panel]'
 
-/** 「后台任务」分区里的任务列表。 */
-export const JOBS_LIST_SELECTOR = '[data-jobs-section]'
-
 /** 一行任务（含展开按钮的那个 `div`）。 */
 export const JOB_ROW_SELECTOR = '[data-job-row]'
 
@@ -39,19 +35,15 @@ export const ROW_TOGGLE_SELECTOR = 'button[aria-expanded]'
 /** 命令输出的终端卡片。 */
 export const TERMINAL_SELECTOR = '[data-terminal]'
 
-/** 任务行的 `<li>`：行与详情的外框，加高面板时按它的高度算「详情要占多高」。 */
+/** 任务行的 `<li>`：行与详情的外框，用来确认详情挂在行所在的那一条下面。 */
 export const JOB_ITEM_SELECTOR = 'li'
 
-/** 一次展开的完整定位结果：面板、行、行所在的 `<li>`、命令输出详情。 */
-export interface JobDetailTargets {
-  /** 会话面板：滚动口，也是加高 `max-height` 的那个元素。 */
+/** 一次展开的定位结果：滚动口与被点的那条任务行。 */
+export interface JobTargets {
+  /** 会话面板：滚动口。 */
   readonly panel: HTMLElement
-  /** 任务行：滚到面板顶部的那一行。 */
+  /** 任务行：滚到面板顶部的目标。 */
   readonly row: HTMLElement
-  /** 行所在的 `<li>`：高度涵盖「行 + 详情」，是详情实际要占的垂直空间。 */
-  readonly item: HTMLElement
-  /** 命令输出详情容器（`<li>` 的直接子元素，里面有 `[data-terminal]`）。 */
-  readonly detail: HTMLElement
 }
 
 /**
@@ -97,16 +89,16 @@ export function isRowExpanded(row: Element): boolean {
 }
 
 /**
- * 定位一次展开的四个元素，认出详情是否已经挂载。
+ * 定位一次展开：认出详情是否已经挂载，并带出滚动口与任务行。
  *
  * 详情容器按结构判定：从 `[data-terminal]` 往上走，直到它的父元素就是 `<li>`。这样行外那层
  * HoverCard 的 `<span>`、详情里的提示行（`output.gap` / `output.error`）都不影响定位，上游给
  * 详情换一层包裹也不会影响。
  * @param row - 任务行元素。
  * @param panel - 会话面板根元素。
- * @returns 定位结果；详情还没挂载、或结构对不上时 `null`。
+ * @returns 面板与行；详情还没挂载、或结构对不上时 `null`。
  */
-export function jobDetailOf(row: Element, panel: Element): JobDetailTargets | null {
+export function jobTargetsOf(row: Element, panel: Element): JobTargets | null {
   if (panel.contains(row) !== true) return null
   const item = row.closest(JOB_ITEM_SELECTOR)
   if (item === null || item.parentElement === null) return null
@@ -119,7 +111,5 @@ export function jobDetailOf(row: Element, panel: Element): JobDetailTargets | nu
   return {
     panel: panel as HTMLElement,
     row: row as HTMLElement,
-    item: item as HTMLElement,
-    detail: detail as HTMLElement,
   }
 }

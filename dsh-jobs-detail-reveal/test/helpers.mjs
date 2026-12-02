@@ -81,7 +81,7 @@ export function fakeElement({ tag = 'div', attributes = {}, children = {}, rect 
     scrollTop: 0,
     clientTop: 0,
     rect,
-    /** `max-height` 只记录本插件写的值；计算样式由 fakeWindow 读它。 */
+    /** 内联样式记录：测试用来确认插件不写样式（`size` 保持 0）。 */
     style: {
       setProperty(name, value) { styleValues.set(name, value) },
       removeProperty(name) { styleValues.delete(name) },

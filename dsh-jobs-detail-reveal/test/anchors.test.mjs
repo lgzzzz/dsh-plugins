@@ -8,8 +8,8 @@
 import {
   PANEL_SELECTOR,
   isRowExpanded,
-  jobDetailOf,
   jobRowOf,
+  jobTargetsOf,
   rowToggleOf,
   sessionPanelOf,
 } from '../src/anchors.ts'
@@ -80,26 +80,24 @@ function buildRow({ withDetail = true, expanded = 'true' } = {}) {
   check('面板外的按钮不算展开按钮', rowToggleOf(outside) === null, true)
 }
 
-// ---- 详情定位 ------------------------------------------------------------
+// ---- 展开定位 ------------------------------------------------------------
 
 {
   const dom = buildRow()
-  const targets = jobDetailOf(dom.row, dom.panel)
-  check('详情定位成功', targets !== null, true)
-  check('详情是 <li> 的直接子元素（不是行的 nextElementSibling）', targets.detail === dom.detail, true)
-  check('<li> 取自任务行', targets.item === dom.item, true)
+  const targets = jobTargetsOf(dom.row, dom.panel)
+  check('详情挂载后定位成功', targets !== null, true)
   check('行与面板原样带出', targets.row === dom.row && targets.panel === dom.panel, true)
 }
 
 {
   const dom = buildRow({ withDetail: false })
-  check('详情还没挂载时不认', jobDetailOf(dom.row, dom.panel), null)
+  check('详情还没挂载时不认', jobTargetsOf(dom.row, dom.panel), null)
 }
 
 {
   const dom = buildRow()
   const other = fakeElement({ tag: 'aside', attributes: { 'data-session-panel': 'overlay' } })
-  check('行不在这块面板里时不认', jobDetailOf(dom.row, other), null)
+  check('行不在这块面板里时不认', jobTargetsOf(dom.row, other), null)
 }
 
 {
@@ -108,7 +106,7 @@ function buildRow({ withDetail = true, expanded = 'true' } = {}) {
   const stray = fakeElement({ tag: 'div', attributes: { 'data-terminal': '' } })
   dom.panel.children['[data-terminal]'] = stray
   connect(dom.panel, stray)
-  check('终端卡片不在这个 <li> 里时不认', jobDetailOf(dom.row, dom.panel), null)
+  check('终端卡片不在这个 <li> 里时不认', jobTargetsOf(dom.row, dom.panel), null)
 }
 
 check('采集选择器是面板根属性', PANEL_SELECTOR, '[data-session-panel]')

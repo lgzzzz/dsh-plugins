@@ -5,7 +5,7 @@
  * `dsh.client.immediately` 让它在页面装载时就挂上，早于任何会话面板挂载（面板随会话切换
  * 重挂也不会丢监听——监听挂在 window 上）。
  *
- * `ctx.effect` 负责卸载：插件被关掉或替换时撤监听、停观察、还原面板上自己写过的 `max-height`。
+ * `ctx.effect` 负责卸载：插件被关掉或替换时撤监听、取消还在等的帧。
  */
 
 import type { Context } from '@deepseek-ai/cordis'

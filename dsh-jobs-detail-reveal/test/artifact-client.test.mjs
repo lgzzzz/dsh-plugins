@@ -1,6 +1,6 @@
 /**
  * 产物装配：把 `lib/client.js` 当成浏览器里的独立 bundle 加载，验证模块 id / 插件名 /
- * apply 的作用域，并在替身 window 上跑一遍「点开详情 → 滚动 + 加高 → 卸载还原」。
+ * apply 的作用域，并在替身 window 上跑一遍「点开详情 → 滚动 → 卸载」。
  *
  * 这一层测的是**构建产物**：TS 擦除、打包边界、`window.__ModuleLoader__` 外壳是否都对。
  * 运行：`node test/artifact-client.test.mjs`（或 `pnpm test` 跑全部）。
@@ -36,14 +36,12 @@ function connect(parent, child) {
 }
 
 /** 最小 window 替身：与 reveal.test.mjs 同一套接口，rAF 手动推进。 */
-function fakeWindow({ innerHeight = 800 } = {}) {
+function fakeWindow() {
   const listeners = new Map()
   const queue = []
   const cancelled = new Set()
   let nextId = 1
   const win = {
-    innerHeight,
-    resizeObservers: [],
     addEventListener(type, fn) { listeners.set(type, fn) },
     removeEventListener(type) { listeners.delete(type) },
     listener(type) { return listeners.get(type) },
@@ -54,12 +52,7 @@ function fakeWindow({ innerHeight = 800 } = {}) {
     },
     cancelAnimationFrame(id) { cancelled.add(id) },
     getComputedStyle(element) {
-      const override = element.style.getPropertyValue('max-height')
-      return {
-        paddingTop: element.computed?.paddingTop ?? '0px',
-        paddingBottom: element.computed?.paddingBottom ?? '0px',
-        maxHeight: override !== '' ? override : (element.computed?.maxHeight ?? 'none'),
-      }
+      return { paddingTop: element.computed?.paddingTop ?? '0px' }
     },
     runFrames(count) {
       let ran = 0
@@ -73,29 +66,19 @@ function fakeWindow({ innerHeight = 800 } = {}) {
       return ran
     },
   }
-  win.ResizeObserver = class {
-    constructor(callback) {
-      this.callback = callback
-      this.disconnected = false
-      win.resizeObservers.push(this)
-    }
-    observe(element) { this.element = element }
-    disconnect() { this.disconnected = true }
-    fire() { this.callback([]) }
-  }
   return win
 }
 
 /** 搭「面板 → 列表 → 行（外套 HoverCard span）+ 详情」。 */
-function buildDom({ naturalMaxHeight = '200px', itemHeight = 340, rowTop = 500 } = {}) {
+function buildDom({ rowTop = 500 } = {}) {
   const panel = fakeElement({ tag: 'aside', attributes: { 'data-session-panel': 'docked' }, rect: { top: 12, height: 600 } })
-  panel.computed = { paddingTop: '6px', paddingBottom: '6px', maxHeight: naturalMaxHeight }
+  panel.computed = { paddingTop: '6px' }
   const list = fakeElement({ tag: 'ul', attributes: { 'data-jobs-section': '' } })
-  const item = fakeElement({ tag: 'li', rect: { top: rowTop - 10, height: itemHeight } })
+  const item = fakeElement({ tag: 'li', rect: { top: rowTop - 10, height: 340 } })
   const wrapper = fakeElement({ tag: 'span' })
   const row = fakeElement({ tag: 'div', attributes: { 'data-job-row': '' }, rect: { top: rowTop, height: 28 } })
   const toggle = fakeElement({ tag: 'button', attributes: { 'aria-expanded': 'false' } })
-  const detail = fakeElement({ tag: 'div', rect: { height: itemHeight - 30 } })
+  const detail = fakeElement({ tag: 'div', rect: { height: 310 } })
   const terminal = fakeElement({ tag: 'div', attributes: { 'data-terminal': '' } })
   connect(panel, list)
   connect(list, item)
@@ -114,8 +97,8 @@ check('插件名', plugin.name, 'dsh-jobs-detail-reveal')
 check('apply 是函数', typeof plugin.apply, 'function')
 check('不声明额外 inject', plugin.inject, undefined)
 
-console.log('--- B：apply 装上行为，点开详情就滚动 + 加高 ---')
-const win = fakeWindow({ innerHeight: 800 })
+console.log('--- B：apply 装上行为，点开详情就把行顶到面板顶部 ---')
+const win = fakeWindow()
 const dom = buildDom()
 let cleanup
 let effectLabel
@@ -134,18 +117,15 @@ try {
   dom.toggle.setAttribute('aria-expanded', 'true')
   dom.item.children['[data-terminal]'] = dom.terminal
   win.runFrames(1)
-  // 行 + 详情 340，加面板上下内边距 12；视口 800、面板顶 12，够放。
-  check('产物按需加高面板', dom.panel.style.getPropertyValue('max-height'), '352px')
   check('产物把行顶到面板顶部', dom.panel.scrollTop, 500 - 12 - 6)
+  check('产物不写面板样式', dom.panel.style.size, 0)
 } finally {
   delete globalThis.window
 }
 
-console.log('--- C：卸载还原 ---')
+console.log('--- C：卸载 ---')
 check('cleanup 是函数', typeof cleanup, 'function')
 cleanup()
-check('卸载后撤掉加高', dom.panel.style.size, 0)
 check('卸载后撤掉监听', win.listener('click'), undefined)
-check('卸载时断开观察者', win.resizeObservers.at(-1)?.disconnected, true)
 
 finish()
