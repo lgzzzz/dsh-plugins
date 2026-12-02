@@ -1,0 +1,257 @@
+{
+  "description": "dsh-changes-open-defaults 的构建后契约：右栏四个打开入口、全屏命令与面板呈现、审查分栏 / 换行按钮与 review store seed、会话面板「本地变更」行。",
+  "checks": [
+    {
+      "id": "local-changes-address",
+      "plugin": "dsh-changes-open-defaults",
+      "token": "dsh-resource://forge-changes/",
+      "paths": [
+        "dsh-experimental-client-ui-forge/lib"
+      ],
+      "hint": "「本地变更」标签页的地址前缀不再由 forge 生成：本插件拼出的地址无人认领，点击退化为放行"
+    },
+    {
+      "id": "local-changes-title",
+      "plugin": "dsh-changes-open-defaults",
+      "token": "changes.local.title",
+      "paths": [
+        "dsh-experimental-client-ui-forge/lib"
+      ],
+      "hint": "「本地变更」的标签页标题键消失：forge 的标签类型可能改名，地址与 kind 需要重新核对"
+    },
+    {
+      "id": "sidebar-open-resource",
+      "plugin": "dsh-changes-open-defaults",
+      "token": "openResource(address",
+      "paths": [
+        "dsh-client-ui-sidebar-right/lib"
+      ],
+      "hint": "右栏公开面不再提供 openResource(address：打开「本地变更」的调用消失，插件必须改用新的导航入口"
+    },
+    {
+      "id": "sidebar-open-tab",
+      "plugin": "dsh-changes-open-defaults",
+      "token": "openTab(kind",
+      "paths": [
+        "dsh-client-ui-sidebar-right/lib"
+      ],
+      "hint": "右栏公开面不再提供 openTab(kind：⌘⌥Y 打开「变更请求」的调用消失"
+    },
+    {
+      "id": "sidebar-open-resource-in",
+      "plugin": "dsh-changes-open-defaults",
+      "token": "openResourceIn(sessionId,address",
+      "paths": [
+        "dsh-client-ui-sidebar-right/lib"
+      ],
+      "hint": "Tab 动作 / 上下文菜单使用的 openResourceIn(sessionId,address 消失：非全屏策略漏掉这一类打开入口"
+    },
+    {
+      "id": "sidebar-open-tab-in",
+      "plugin": "dsh-changes-open-defaults",
+      "token": "openTabIn(sessionId,kind",
+      "paths": [
+        "dsh-client-ui-sidebar-right/lib"
+      ],
+      "hint": "Tab 动作 / 上下文菜单使用的 openTabIn(sessionId,kind 消失：非全屏策略漏掉这一类打开入口"
+    },
+    {
+      "id": "sidebar-mounted",
+      "plugin": "dsh-changes-open-defaults",
+      "token": "mounted",
+      "paths": [
+        "dsh-client-ui-sidebar-right/lib"
+      ],
+      "hint": "右栏公开面不再提供 mounted 读数：拿不到当前会话，标题点击退化为放行"
+    },
+    {
+      "id": "tab-claim",
+      "plugin": "dsh-changes-open-defaults",
+      "token": "claim(address",
+      "paths": [
+        "dsh-client-ui-sidebar-right/lib"
+      ],
+      "hint": "标签注册表不再提供 claim(address：无法预检目标地址是否有类型认领，点击可能抛错"
+    },
+    {
+      "id": "sidebar-panel-mode",
+      "plugin": "dsh-changes-open-defaults",
+      "token": "data-sidebar-right-panel",
+      "paths": [
+        "dsh-client-ui-sidebar-right/lib"
+      ],
+      "hint": "面板根不再输出 data-sidebar-right-panel：读不到现值，全屏 / 非全屏策略都会静默失效"
+    },
+    {
+      "id": "panel-values",
+      "plugin": "dsh-changes-open-defaults",
+      "pattern": "data-sidebar-right-panel\":fullscreen\\?",
+      "paths": [
+        "dsh-client-ui-sidebar-right/lib"
+      ],
+      "hint": "面板标记不再同时输出 fullscreen / push 两个值：无法判断当前是不是全屏"
+    },
+    {
+      "id": "sidebar-toggle-fullscreen",
+      "plugin": "dsh-changes-open-defaults",
+      "token": "toggleFullscreen(target)",
+      "paths": [
+        "dsh-client-ui-sidebar-right/lib"
+      ],
+      "hint": "右栏面不再提供 toggleFullscreen(target：指定入口不会切成全屏，其余入口也不会切回推挤"
+    },
+    {
+      "id": "sidebar-command-target",
+      "plugin": "dsh-changes-open-defaults",
+      "token": "commandTarget(element=document.activeElement)",
+      "paths": [
+        "dsh-client-ui-sidebar-right/lib"
+      ],
+      "hint": "右栏面不再提供 commandTarget(element=…)：拿不到切呈现方式的目标"
+    },
+    {
+      "id": "sidebar-target-current",
+      "plugin": "dsh-changes-open-defaults",
+      "token": "isTargetCurrent(target)",
+      "paths": [
+        "dsh-client-ui-sidebar-right/lib"
+      ],
+      "hint": "右栏面不再提供 isTargetCurrent(target)：无法确认目标仍然有效，切屏可能作用到陈旧页面"
+    },
+    {
+      "id": "auto-fullscreen-width",
+      "plugin": "dsh-changes-open-defaults",
+      "token": "viewportWidth<768",
+      "paths": [
+        "dsh-client-ui-sidebar-right/lib"
+      ],
+      "hint": "窄窗口自动全屏的 768px 断点变了：非全屏策略可能在窄窗口把右栏收起，需要重新核对"
+    },
+    {
+      "id": "tab-occurrence",
+      "plugin": "dsh-changes-open-defaults",
+      "token": "data-sidebar-right-occurrence",
+      "paths": [
+        "dsh-client-ui-sidebar-right/lib"
+      ],
+      "hint": "标签页占位实例锚点消失：审查默认分栏 / 换行退回会话 id + 标签页 id，跨会话去重可能失真"
+    },
+    {
+      "id": "tab-id",
+      "plugin": "dsh-changes-open-defaults",
+      "token": "data-sidebar-right-tab",
+      "paths": [
+        "dsh-client-ui-sidebar-right/lib"
+      ],
+      "hint": "标签页 id 锚点消失，身份回退失效"
+    },
+    {
+      "id": "session-id",
+      "plugin": "dsh-changes-open-defaults",
+      "token": "data-sidebar-right-session",
+      "paths": [
+        "dsh-client-ui-sidebar-right/lib"
+      ],
+      "hint": "会话 id 锚点消失，回退身份无法区分不同会话的同名标签页"
+    },
+    {
+      "id": "review-root",
+      "plugin": "dsh-changes-open-defaults",
+      "token": "data-changes-review",
+      "paths": [
+        "dsh-client-ui-deliverables/lib"
+      ],
+      "hint": "审查标签页根元素锚点消失：默认分栏 / 换行与 14px 字号覆盖都没有作用范围"
+    },
+    {
+      "id": "review-body",
+      "plugin": "dsh-changes-open-defaults",
+      "token": "data-review-view",
+      "paths": [
+        "dsh-client-ui-deliverables/lib"
+      ],
+      "hint": "diff 正文锚点消失，无法确认换行是否已开启"
+    },
+    {
+      "id": "review-wrap-attr",
+      "plugin": "dsh-changes-open-defaults",
+      "token": "data-review-wrap",
+      "paths": [
+        "dsh-client-ui-deliverables/lib"
+      ],
+      "hint": "换行态属性消失，上游可能改了换行的 DOM 表达"
+    },
+    {
+      "id": "split-tool",
+      "plugin": "dsh-changes-open-defaults",
+      "pattern": "\"data-review-tool\":\\s*[\"'`]split[\"'`]",
+      "paths": [
+        "dsh-client-ui-deliverables/lib"
+      ],
+      "hint": "工具栏分栏按钮锚点消失，无从切换默认分栏"
+    },
+    {
+      "id": "split-handler",
+      "plugin": "dsh-changes-open-defaults",
+      "pattern": "onClick:\\(\\)=>\\{actions\\.toggledSplit\\(tab\\.id\\)\\}",
+      "paths": [
+        "dsh-client-ui-deliverables/lib"
+      ],
+      "hint": "分栏按钮的 onClick 不再调用 actions.toggledSplit(tab.id)：fiber 上取到的 handler 可能不再写 review store"
+    },
+    {
+      "id": "split-pressed",
+      "plugin": "dsh-changes-open-defaults",
+      "pattern": "\"aria-pressed\":split",
+      "paths": [
+        "dsh-client-ui-deliverables/lib"
+      ],
+      "hint": "分栏按钮不再用 aria-pressed 反映 split 状态，无法判断默认值是否已经生效"
+    },
+    {
+      "id": "wrap-tool",
+      "plugin": "dsh-changes-open-defaults",
+      "pattern": "\"data-review-tool\":\\s*[\"'`]wrap[\"'`]",
+      "paths": [
+        "dsh-client-ui-deliverables/lib"
+      ],
+      "hint": "工具栏换行按钮锚点消失，无从触发默认换行"
+    },
+    {
+      "id": "review-seed-defaults",
+      "plugin": "dsh-changes-open-defaults",
+      "pattern": "split:\\s*true,\\s*wrap:\\s*false",
+      "paths": [
+        "dsh-client-ui-deliverables/lib"
+      ],
+      "hint": "review store 的首次 seed 不再默认 split:true / wrap:false：默认分栏 / 换行的前提失效"
+    },
+    {
+      "id": "wrap-action",
+      "plugin": "dsh-changes-open-defaults",
+      "token": "toggledWrap",
+      "paths": [
+        "dsh-client-ui-deliverables/lib"
+      ],
+      "hint": "换行动作名消失，换行按钮的 onClick 可能不再写 review store"
+    },
+    {
+      "id": "session-panel-root",
+      "plugin": "dsh-changes-open-defaults",
+      "token": "\"data-session-panel\":owner.presentation",
+      "paths": [
+        "dsh-client-ui-session-panel/lib"
+      ],
+      "hint": "会话面板根不再输出 data-session-panel：点面板里「本地变更」那一行打开时不会切成全屏（判定要求面板可见）"
+    },
+    {
+      "id": "session-panel-local-open",
+      "plugin": "dsh-changes-open-defaults",
+      "token": "openChanges(sessionId,{kind:`local`})",
+      "paths": [
+        "dsh-experimental-client-ui-forge/lib"
+      ],
+      "hint": "会话面板「本地变更」行的打开动作不再调用 openChanges(sessionId,{kind:`local`})：地址判定落空，点击退回推挤呈现"
+    }
+  ]
+}

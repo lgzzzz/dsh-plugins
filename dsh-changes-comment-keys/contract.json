@@ -1,0 +1,68 @@
+{
+  "description": "dsh-changes-comment-keys 的构建后契约：行内评论框 section / props / textarea、「添加到输入框」按钮与取消按钮。",
+  "checks": [
+    {
+      "id": "composer-root",
+      "plugin": "dsh-changes-comment-keys",
+      "token": "\"data-forge-comment\":",
+      "paths": [
+        "dsh-experimental-client-ui-forge/lib"
+      ],
+      "hint": "行内评论框的 section 锚点消失：Enter / Esc 认不出评论框，按键全部退回浏览器默认"
+    },
+    {
+      "id": "composer-props",
+      "plugin": "dsh-changes-comment-keys",
+      "token": "function ReviewComposer({selection,actions,close",
+      "paths": [
+        "dsh-experimental-client-ui-forge/lib"
+      ],
+      "hint": "ReviewComposer 的 props 名变了：从 fiber 上取不到 selection / actions / close，评论框快捷键整条失效"
+    },
+    {
+      "id": "composer-input",
+      "plugin": "dsh-changes-comment-keys",
+      "token": "(`textarea`,{ref:input",
+      "paths": [
+        "dsh-experimental-client-ui-forge/lib"
+      ],
+      "hint": "评论框的输入区不再是原生 textarea：按「评论框里的 textarea」判定归属会落空"
+    },
+    {
+      "id": "composer-add-label",
+      "plugin": "dsh-changes-comment-keys",
+      "pattern": "INPUT_QUOTE_COPY=\\{add:`review\\.addToInput`",
+      "paths": [
+        "dsh-experimental-client-ui-forge/lib"
+      ],
+      "hint": "「添加到输入框」的默认文案 key 变了：Enter 按文案找不到那个按钮"
+    },
+    {
+      "id": "composer-add-button",
+      "plugin": "dsh-changes-comment-keys",
+      "token": "children:t(copy.add)",
+      "paths": [
+        "dsh-experimental-client-ui-forge/lib"
+      ],
+      "hint": "「添加到输入框」按钮不再用当前语言的 t(copy.add) 渲染文案：按文案认按钮会落空"
+    },
+    {
+      "id": "composer-add-flow",
+      "plugin": "dsh-changes-comment-keys",
+      "token": "settleQuote(actions.addToInput(selected)",
+      "paths": [
+        "dsh-experimental-client-ui-forge/lib"
+      ],
+      "hint": "「添加到输入框」的 onClick 不再走 settleQuote(actions.addToInput(…))：Enter 点到的可能不再是提交动作"
+    },
+    {
+      "id": "composer-cancel",
+      "plugin": "dsh-changes-comment-keys",
+      "token": "onClick:close,children:t(`review.cancel`)",
+      "paths": [
+        "dsh-experimental-client-ui-forge/lib"
+      ],
+      "hint": "取消按钮不再直接调 close：Esc 调用的 props.close 可能不再是「取消」"
+    }
+  ]
+}

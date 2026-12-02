@@ -405,6 +405,60 @@
         "dsh-client-shortcuts/lib"
       ],
       "hint": "快捷键服务不再暴露 edit(...) 写入面：左栏开关的官方绑定无法清空，⌘B / ⌘⌥B 仍会派发（收起方向由布局守卫兜底）"
+    },
+    {
+      "id": "forge-changes-tree-root",
+      "plugin": "dsh-ui-layout-pins",
+      "token": "data-forge-changes",
+      "paths": [
+        "dsh-experimental-client-ui-forge/lib"
+      ],
+      "hint": "改动视图根元素的 data-forge-changes 属性消失：隐藏文件树分隔条的样式失去作用范围，宽度又会变回可拖动"
+    },
+    {
+      "id": "tree-separator-role",
+      "plugin": "dsh-ui-layout-pins",
+      "pattern": "role:\\s*[`\"']separator",
+      "paths": [
+        "dsh-experimental-client-ui-forge/lib"
+      ],
+      "hint": "文件树分隔条不再是 role=separator：本插件的隐藏规则落空，拖动把手重新出现"
+    },
+    {
+      "id": "tree-separator-controls",
+      "plugin": "dsh-ui-layout-pins",
+      "token": "\"aria-controls\":id",
+      "paths": [
+        "dsh-experimental-client-ui-forge/lib"
+      ],
+      "hint": "分隔条的 aria-controls 输出消失：隐藏规则要求 role 与 aria-controls 同时存在，这条分隔条不再被命中，拖动把手重新出现"
+    },
+    {
+      "id": "forge-tree-toolbar",
+      "plugin": "dsh-ui-layout-pins",
+      "pattern": "\"data-tree\":treeShown\\?treePosition",
+      "paths": [
+        "dsh-experimental-client-ui-forge/lib"
+      ],
+      "hint": "改动视图工具栏不再输出 data-tree（left / right / hidden）：工具栏对齐列的 280px 覆盖落空，透镜列比文件树窄 40px"
+    },
+    {
+      "id": "forge-tree-variable",
+      "plugin": "dsh-ui-layout-pins",
+      "token": "--forge-tree-width",
+      "paths": [
+        "dsh-experimental-client-ui-forge/lib"
+      ],
+      "hint": "工具栏的 --forge-tree-width 变量改名：280px 的覆盖写不到透镜对齐列，文件树加宽后列对不齐"
+    },
+    {
+      "id": "forge-tree-position",
+      "plugin": "dsh-ui-layout-pins",
+      "pattern": "\"data-position\":position",
+      "paths": [
+        "dsh-experimental-client-ui-forge/lib"
+      ],
+      "hint": "文件树根不再输出 data-position={position}：min-width: 280px 的规则落空，默认宽度回到上游的 240px"
     }
   ]
 }

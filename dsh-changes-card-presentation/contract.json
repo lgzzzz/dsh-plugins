@@ -1,0 +1,77 @@
+{
+  "description": "dsh-changes-card-presentation 的构建后契约：改动卡片锚点、悬停延迟与浮层内容、单文件卡片的 singleFile 初始化与文件行结构。",
+  "checks": [
+    {
+      "id": "changed-files-attr",
+      "plugin": "dsh-changes-card-presentation",
+      "token": "data-changed-files",
+      "paths": [
+        "dsh-client-ui-deliverables/lib"
+      ],
+      "hint": "改动文件卡片根元素的 data-changed-files 属性消失，点击捕获 / 悬停闸门的作用域落空"
+    },
+    {
+      "id": "single-file-marker",
+      "plugin": "dsh-changes-card-presentation",
+      "token": "data-single",
+      "paths": [
+        "dsh-client-ui-deliverables/lib"
+      ],
+      "hint": "单文件卡片的 data-single 标记消失：标题判定可能把单文件行误判成多文件标题"
+    },
+    {
+      "id": "single-card-initializer",
+      "plugin": "dsh-changes-card-presentation",
+      "token": "const singleFile=",
+      "paths": [
+        "dsh-client-ui-deliverables/lib"
+      ],
+      "hint": "改动卡片的 singleFile 初始化消失：启动期补丁找不到锚点，单文件卡片会悄悄退回上游紧凑形态"
+    },
+    {
+      "id": "card-rows-in-li",
+      "plugin": "dsh-changes-card-presentation",
+      "token": "(`li`",
+      "paths": [
+        "dsh-client-ui-deliverables/lib"
+      ],
+      "hint": "文件行不再渲染在 <li> 里：标题判定会把文件行当成标题，点行也跳去本地变更"
+    },
+    {
+      "id": "card-row-describedby",
+      "plugin": "dsh-changes-card-presentation",
+      "token": "${pathDescriptionId}-${index}",
+      "paths": [
+        "dsh-client-ui-deliverables/lib"
+      ],
+      "hint": "文件行的 aria-describedby 序号模板消失：上游行结构变了，标题 / 行的区分需要重新核对"
+    },
+    {
+      "id": "card-fold-toggle",
+      "plugin": "dsh-changes-card-presentation",
+      "token": "aria-expanded\":expanded",
+      "paths": [
+        "dsh-client-ui-deliverables/lib"
+      ],
+      "hint": "折叠按钮的 aria-expanded 读数消失：插件认不出「展开全部文件」，点它会去开本地变更"
+    },
+    {
+      "id": "hover-open-delay",
+      "plugin": "dsh-changes-card-presentation",
+      "pattern": "openDelayMs:\\s*500",
+      "paths": [
+        "dsh-client-ui-deliverables/lib"
+      ],
+      "hint": "上游不再用 500ms 悬停打开改动浮层（可能已提供开关或改走别的路径），悬停闸门可能已多余"
+    },
+    {
+      "id": "hover-preview-attr",
+      "plugin": "dsh-changes-card-presentation",
+      "token": "data-changes-hover-preview",
+      "paths": [
+        "dsh-client-ui-deliverables/lib"
+      ],
+      "hint": "浮层内容标记消失，说明上游重写了这条预览，需要重新确认拦停位置"
+    }
+  ]
+}

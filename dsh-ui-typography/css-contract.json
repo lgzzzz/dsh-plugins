@@ -342,6 +342,42 @@
       ],
       "hint": "授权卡的详情子槽位键改名：[data-slot=\"conversation.approval.detail\"] 落空，工具审批的命令行回到上游 13px",
       "plugin": "dsh-ui-typography"
+    },
+    {
+      "id": "changes-root-attr",
+      "plugin": "dsh-ui-typography",
+      "token": "\"data-forge-changes\":source.kind",
+      "paths": [
+        "dsh-experimental-client-ui-forge/lib"
+      ],
+      "hint": "变更视图根不再输出 data-forge-changes={source.kind}：本地变更与各变更请求 diff 回到上游字号"
+    },
+    {
+      "id": "panel-root-attr",
+      "plugin": "dsh-ui-typography",
+      "token": "\"data-forge-panel\":",
+      "paths": [
+        "dsh-experimental-client-ui-forge/lib"
+      ],
+      "hint": "变更请求面板根不再输出 data-forge-panel：面板回到上游字号"
+    },
+    {
+      "id": "no-important-font-size-forge",
+      "plugin": "dsh-ui-typography",
+      "forbid": "font-size:[^;}]*!important",
+      "paths": [
+        "dsh-experimental-client-ui-forge/lib"
+      ],
+      "hint": "forge 开始用 !important 钉字号：本插件的 !important 可能被更高特异性或更晚的压过"
+    },
+    {
+      "id": "no-important-font-size-deliverables",
+      "plugin": "dsh-ui-typography",
+      "forbid": "font-size:[^;}]*!important",
+      "paths": [
+        "dsh-client-ui-deliverables/lib"
+      ],
+      "hint": "审查页开始用 !important 钉字号：本插件的 !important 可能被更高特异性或更晚的压过"
     }
   ]
 }
