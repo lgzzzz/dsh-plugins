@@ -38,9 +38,11 @@ export const Config = z.object({
       keyFile: z.string().required(),
     }),
   ]).default(undefined as never),
-  targetHost: z.string().default('127.0.0.1'),
-  targetPort: z.number().step(1).min(1).max(65_535).default(3080),
-  targetProtocol: z.union([z.const('http'), z.const('https')]).default('https'),
+  // 这三项省略时必须保持 undefined：apply 用 ctx.webServer 补当前 DSH 的监听。
+  // 在 schema 里写死默认值会先于 resolveConfig 生效，让「跟随 DSH」失效。
+  targetHost: z.string().default(undefined as never),
+  targetPort: z.number().step(1).min(1).max(65_535).default(undefined as never),
+  targetProtocol: z.union([z.const('http'), z.const('https')]).default(undefined as never),
   targetVerify: z.union([z.const('ca'), z.const('fingerprint'), z.const('insecure')]).default(undefined as never),
   caFile: z.string().default(''),
   fingerprintSha256: z.string().default(''),

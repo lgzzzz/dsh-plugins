@@ -1,10 +1,10 @@
 /**
- * 面板控制器：轮询状态、手动刷新与「重试」。
+ * 面板控制器：轮询状态、手动刷新与启停动作。
  * 页面隐藏时跳过轮询；重新可见时立刻补一次。
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { requestStatus, restartProxy, type ProxyStatus } from './api.ts'
+import { requestStatus, restartProxy, stopProxy, type ProxyStatus } from './api.ts'
 
 /** 轮询间隔。 */
 const POLL_INTERVAL_MS = 2000
@@ -21,6 +21,7 @@ export interface ProxyStatusController {
   readonly busy: boolean
   readonly refresh: () => Promise<void>
   readonly restart: () => Promise<void>
+  readonly stop: () => Promise<void>
 }
 
 /**
@@ -84,5 +85,19 @@ export function useProxyStatus(): ProxyStatusController {
     }
   }, [refresh])
 
-  return { status, error, busy, refresh, restart }
+  const stop = useCallback(async () => {
+    setBusy(true)
+    setError('')
+    try {
+      setStatus(await stopProxy())
+    } catch (caught) {
+      setError(messageOf(caught))
+      // 停止请求失败时补一次状态，避免面板停在旧阶段。
+      void refresh()
+    } finally {
+      setBusy(false)
+    }
+  }, [refresh])
+
+  return { status, error, busy, refresh, restart, stop }
 }

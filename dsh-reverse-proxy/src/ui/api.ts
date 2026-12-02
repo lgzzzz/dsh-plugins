@@ -91,6 +91,18 @@ export async function restartProxy(): Promise<ProxyStatus> {
   return await response.json() as ProxyStatus
 }
 
+/** 停止监听并返回新状态；已停止时再停一次也是 200。 */
+export async function stopProxy(): Promise<ProxyStatus> {
+  const response = await fetchApi('/reverse-proxy-api/stop', {
+    method: 'POST',
+    credentials: 'same-origin',
+    cache: 'no-store',
+    headers: { accept: 'application/json' },
+  }, 15_000)
+  if (!response.ok) throw new Error(await describeFailure(response))
+  return await response.json() as ProxyStatus
+}
+
 /** 面板「设置」提交的字段；`null` 表示跟随 DSH。 */
 export interface SettingsInput {
   listenPort: number

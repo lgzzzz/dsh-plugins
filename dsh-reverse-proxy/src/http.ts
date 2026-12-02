@@ -1,4 +1,4 @@
-/** `/reverse-proxy-api`：面板的状态、重试与设置（端口 + 两侧 TLS）。 */
+/** `/reverse-proxy-api`：面板的状态、停止、启动 / 重启与设置（端口 + 两侧 TLS）。 */
 
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Context } from '@deepseek-ai/cordis'
@@ -232,6 +232,15 @@ export function registerApi(ctx: Context, proxy: ReverseProxy): () => void {
       sendJson(response, 200, proxy.status())
       return
     }
+    if (route === '/stop' && method === 'POST') {
+      try {
+        await proxy.stop()
+      } catch {
+        // stop() 不抛错；留一层兜底，保证面板仍能拿到最新状态。
+      }
+      sendJson(response, 200, proxy.status())
+      return
+    }
     if (route === '/config' && method === 'POST') {
       let result: SettingsInput
       try {
@@ -244,7 +253,7 @@ export function registerApi(ctx: Context, proxy: ReverseProxy): () => void {
       sendJson(response, 200, { ok: true, ...result })
       return
     }
-    if (route === '/state' || route === '/restart' || route === '/config') {
+    if (route === '/state' || route === '/restart' || route === '/stop' || route === '/config') {
       sendJson(response, 405, { error: `不支持 ${method} ${route}` })
       return
     }

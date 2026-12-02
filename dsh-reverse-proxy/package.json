@@ -5,7 +5,7 @@
   "engines": {
     "dsh": "^0.2.3-alpha.3"
   },
-  "description": "把本机 DSH Web UI 反向代理到局域网：监听 0.0.0.0:8080，转发到 127.0.0.1:3080；左侧栏新增「反向代理」入口，面板显示运行状态与访问地址。",
+  "description": "把本机 DSH Web UI 反向代理到局域网：监听 0.0.0.0:8080，转发到 127.0.0.1:3080；左侧栏新增「反向代理」入口，面板显示运行状态与访问地址，并可停止、启动或重启代理。",
   "type": "module",
   "main": "index.ts",
   "exports": {
@@ -44,7 +44,7 @@
     "build": "tsdown",
     "typecheck": "tsc --noEmit",
     "check": "node --check lib/client.js && node --check index.ts",
-    "test": "node --test test/config.test.mjs test/headers.test.mjs test/proxy.test.mjs"
+    "test": "node --test test/config.test.mjs test/headers.test.mjs test/http.test.mjs test/proxy.test.mjs test/schema.test.mjs"
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "~4.2.0-alpha.2",

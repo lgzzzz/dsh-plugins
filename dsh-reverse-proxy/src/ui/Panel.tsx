@@ -1,5 +1,5 @@
 /**
- * 主面板：状态头部、访问地址与设置（端口 + 两侧 TLS）。
+ * 主面板：状态头部、访问地址与设置（端口 + 两侧 TLS + 启停）。
  * 所有文案走 {@link useTranslate}，颜色与描边走 `--dsw-alias-*` 令牌。
  */
 
@@ -186,9 +186,22 @@ function TextField({
 
 /**
  * 设置：改端口与两侧 TLS 并写回插件配置。
+ * 动作行只有「停止」与「启动 / 重启」；有未保存的改动时，启动会先保存。
  * 其余字段（监听地址、上游主机）仍在 `cordis.patch.yml` 里改。
  */
-function Settings({ status, onSaved }: { status: ProxyStatus; onSaved: () => void }) {
+function Settings({
+  status,
+  busy,
+  onStartOrRestart,
+  onStop,
+  onSaved,
+}: {
+  status: ProxyStatus
+  busy: boolean
+  onStartOrRestart: () => Promise<void>
+  onStop: () => Promise<void>
+  onSaved: () => void
+}) {
   const t = useTranslate()
   const followListen = status.transport.listen
   const followVerify = status.transport.verify
@@ -229,16 +242,17 @@ function Settings({ status, onSaved }: { status: ProxyStatus; onSaved: () => voi
     setError('')
   }
 
-  const submit = async (): Promise<void> => {
+  /** 把未保存的设置写回配置；没有改动或保存失败时返回是否成功。 */
+  const saveIfDirty = async (): Promise<boolean> => {
+    if (!dirty) return true
     if (!valid) {
       setError(t('ports.invalid'))
-      return
+      return false
     }
     if (!tlsFieldsValid) {
-      setError(t('ports.invalid'))
-      return
+      setError(t('tls.invalid'))
+      return false
     }
-    if (!dirty) return
     setSaving(true)
     setError('')
     try {
@@ -257,13 +271,28 @@ function Settings({ status, onSaved }: { status: ProxyStatus; onSaved: () => voi
       setSaving(false)
       onSaved()
       // 插件正在重启；状态轮询会读到新端口，启动失败也会出现在 lastError。
+      return true
     } catch (caught) {
       const detail = caught instanceof Error ? caught.message : String(caught)
       setError(`${t('ports.saveFailed')}：${detail}`)
+      return false
     } finally {
       setSaving(false)
     }
   }
+
+  /** 启动或重启监听；有未保存的设置时先保存，保存后插件会按新配置自动开始监听。 */
+  const startOrRestart = async (): Promise<void> => {
+    const hasPendingChanges = dirty
+    if (!(await saveIfDirty())) return
+    if (!hasPendingChanges) await onStartOrRestart()
+  }
+
+  const locked = saving || busy
+  const active = status.phase === 'running' || status.phase === 'starting'
+  const startLabel = saving
+    ? active ? t('action.restarting') : t('action.starting')
+    : active ? t('action.restart') : t('action.start')
 
   const listenChoices: Choice<'http' | 'https'>[] = [
     {
@@ -282,14 +311,8 @@ function Settings({ status, onSaved }: { status: ProxyStatus; onSaved: () => voi
 
   return (
     <section className={css['section']}>
-      <h2 className={css['sectionTitle']}>{t('section.ports')}</h2>
-      <form
-        className={css['ports']}
-        onSubmit={(event) => {
-          event.preventDefault()
-          void submit()
-        }}
-      >
+      <h2 className={css['sectionTitle']}>{t('section.settings')}</h2>
+      <div className={css['ports']}>
         <label className={css['settingRow']}>
           <span className={css['settingLabel']}>{t('label.listenPort')}</span>
           <input
@@ -300,7 +323,7 @@ function Settings({ status, onSaved }: { status: ProxyStatus; onSaved: () => voi
             max={65_535}
             step={1}
             value={listen}
-            disabled={saving}
+            disabled={locked}
             onChange={(event) => {
               markDirty()
               setListen(event.target.value)
@@ -317,7 +340,7 @@ function Settings({ status, onSaved }: { status: ProxyStatus; onSaved: () => voi
             max={65_535}
             step={1}
             value={target}
-            disabled={saving}
+            disabled={locked}
             onChange={(event) => {
               markDirty()
               setTarget(event.target.value)
@@ -329,7 +352,7 @@ function Settings({ status, onSaved }: { status: ProxyStatus; onSaved: () => voi
           label={t('label.listenTls')}
           value={listenTls === null ? null : listenTls ? 'https' : 'http'}
           choices={listenChoices}
-          disabled={saving}
+          disabled={locked}
           onChange={(next) => {
             markDirty()
             setListenTls(next === null ? null : next === 'https')
@@ -341,7 +364,7 @@ function Settings({ status, onSaved }: { status: ProxyStatus; onSaved: () => voi
               label={t('label.certFile')}
               value={certFile}
               placeholder={status.listen.certFile ?? ''}
-              disabled={saving}
+              disabled={locked}
               onChange={(next) => {
                 markDirty()
                 setCertFile(next)
@@ -350,7 +373,7 @@ function Settings({ status, onSaved }: { status: ProxyStatus; onSaved: () => voi
             <TextField
               label={t('label.keyFile')}
               value={keyFile}
-              disabled={saving}
+              disabled={locked}
               onChange={(next) => {
                 markDirty()
                 setKeyFile(next)
@@ -364,7 +387,7 @@ function Settings({ status, onSaved }: { status: ProxyStatus; onSaved: () => voi
           label={t('label.targetVerify')}
           value={verify}
           choices={verifyChoices}
-          disabled={saving}
+          disabled={locked}
           onChange={(next) => {
             markDirty()
             setVerify(next)
@@ -376,7 +399,7 @@ function Settings({ status, onSaved }: { status: ProxyStatus; onSaved: () => voi
               label={t('label.caFile')}
               value={caFile}
               placeholder={status.transport.target === 'https' ? '/path/to/ca.pem' : ''}
-              disabled={saving}
+              disabled={locked}
               onChange={(next) => {
                 markDirty()
                 setCaFile(next)
@@ -390,7 +413,7 @@ function Settings({ status, onSaved }: { status: ProxyStatus; onSaved: () => voi
             <TextField
               label={t('label.fingerprint')}
               value={fingerprint}
-              disabled={saving}
+              disabled={locked}
               onChange={(next) => {
                 markDirty()
                 setFingerprint(next)
@@ -403,16 +426,30 @@ function Settings({ status, onSaved }: { status: ProxyStatus; onSaved: () => voi
 
         <div className={css['portsAction']}>
           <button
-            type="submit"
+            type="button"
+            className={css['button']}
+            disabled={locked || status.phase === 'stopped'}
+            onClick={() => {
+              void onStop()
+            }}
+          >
+            {t('action.stop')}
+          </button>
+          <button
+            type="button"
             className={css['button']}
             data-variant="primary"
-            disabled={!dirty || saving}
+            disabled={locked}
+            onClick={() => {
+              void startOrRestart()
+            }}
           >
-            {saving ? t('action.saving') : t('action.savePorts')}
+            {startLabel}
           </button>
           {error === '' ? null : <span className={css['settingError']} role="alert">{error}</span>}
         </div>
-      </form>
+        <p className={css['hint']}>{t('hint.actions')}</p>
+      </div>
     </section>
   )
 }
@@ -563,7 +600,7 @@ export function ReverseProxyPanel() {
                 void controller.restart()
               }}
             >
-              {t('action.retry')}
+              {t('action.start')}
             </button>
           </div>
         ) : null}
@@ -594,6 +631,9 @@ export function ReverseProxyPanel() {
 
         <Settings
           status={status}
+          busy={busy}
+          onStartOrRestart={controller.restart}
+          onStop={controller.stop}
           onSaved={() => {
             window.setTimeout(() => {
               void controller.refresh()
