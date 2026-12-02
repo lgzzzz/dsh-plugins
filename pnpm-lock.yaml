@@ -704,6 +704,27 @@ importers:
         specifier: ^5.9.3
         version: 5.9.3
 
+  dsh-turn-process-collapse:
+    devDependencies:
+      '@deepseek-ai/cordis':
+        specifier: ~4.2.0-alpha.2
+        version: 4.2.0-alpha.2(@deepseek-ai/cordis-plugin-include@1.2.0-alpha.2)(@deepseek-ai/cordis-plugin-loader@1.2.0-alpha.2)
+      '@deepseek-ai/dsh-client-shortcuts':
+        specifier: ^0.2.3-alpha.3
+        version: 0.2.3-alpha.3(@deepseek-ai/cordis@4.2.0-alpha.2)
+      dsh-shortcut-utils:
+        specifier: workspace:*
+        version: link:../dsh-shortcut-utils
+      dsh-turn-process-utils:
+        specifier: workspace:*
+        version: link:../dsh-turn-process-utils
+      tsdown:
+        specifier: ^0.23.5
+        version: 0.23.5(typescript@5.9.3)
+      typescript:
+        specifier: ^5.9.3
+        version: 5.9.3
+
   dsh-turn-process-open:
     devDependencies:
       '@deepseek-ai/cordis':
@@ -718,6 +739,30 @@ importers:
       '@deepseek-ai/dsh-client-ui-chat':
         specifier: ^0.2.3-alpha.3
         version: 0.2.3-alpha.3(@deepseek-ai/cordis@4.2.0-alpha.2)
+      tsdown:
+        specifier: ^0.23.5
+        version: 0.23.5(typescript@5.9.3)
+      typescript:
+        specifier: ^5.9.3
+        version: 5.9.3
+
+  dsh-turn-process-pin:
+    devDependencies:
+      '@deepseek-ai/cordis':
+        specifier: ~4.2.0-alpha.2
+        version: 4.2.0-alpha.2(@deepseek-ai/cordis-plugin-include@1.2.0-alpha.2)(@deepseek-ai/cordis-plugin-loader@1.2.0-alpha.2)
+      '@deepseek-ai/dsh-client-store':
+        specifier: ^0.2.3-alpha.3
+        version: 0.2.3-alpha.3(@deepseek-ai/cordis@4.2.0-alpha.2)
+      '@deepseek-ai/dsh-client-ui-chat':
+        specifier: ^0.2.3-alpha.3
+        version: 0.2.3-alpha.3(@deepseek-ai/cordis@4.2.0-alpha.2)
+      dsh-dom-anchor-utils:
+        specifier: workspace:*
+        version: link:../dsh-dom-anchor-utils
+      dsh-turn-process-utils:
+        specifier: workspace:*
+        version: link:../dsh-turn-process-utils
       tsdown:
         specifier: ^0.23.5
         version: 0.23.5(typescript@5.9.3)

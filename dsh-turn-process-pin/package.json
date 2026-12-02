@@ -1,0 +1,46 @@
+{
+  "name": "dsh-turn-process-pin",
+  "version": "1.0.0",
+  "private": true,
+  "engines": {
+    "dsh": "^0.2.3-alpha.3"
+  },
+  "description": "已结束轮次的中间过程锁定为展开：新消息到达或回答结束后不再自动折叠该轮。",
+  "type": "module",
+  "exports": {
+    ".": {
+      "default": "./index.ts"
+    },
+    "./client": {
+      "default": "./lib/client.js"
+    },
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "dsh": {
+    "client": {
+      "platform": "web",
+      "immediately": true
+    },
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "scripts": {
+    "build": "tsdown",
+    "typecheck": "tsc --noEmit",
+    "check:css": "node ../scripts/check-css.mjs",
+    "check": "node --check lib/client.js && node --check index.ts",
+    "test": "node test/run-all.mjs"
+  },
+  "devDependencies": {
+    "@deepseek-ai/cordis": "~4.2.0-alpha.2",
+    "@deepseek-ai/dsh-client-store": "^0.2.3-alpha.3",
+    "@deepseek-ai/dsh-client-ui-chat": "^0.2.3-alpha.3",
+    "dsh-dom-anchor-utils": "workspace:*",
+    "dsh-turn-process-utils": "workspace:*",
+    "tsdown": "^0.23.5",
+    "typescript": "^5.9.3"
+  }
+}
