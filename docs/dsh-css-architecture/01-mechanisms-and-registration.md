@@ -65,4 +65,4 @@ export default { "group": "_8HJdBW_group", "title": "_8HJdBW_title", … };
 - **归属靠 `data-plugin`**：标记这条 `<style>` 属于哪个包，模块系统卸载插件时据此清除（见 [第 4.3 节](03-scope-and-tokens.md)）。
 - **注入发生在「物化」时**：这段注入代码位于 bundle 工厂函数体内部，而工厂只在模块被 `materialize` 时执行（见 [`dsh.client.inject` 术语表](../dsh-client-inject/04-glossary.md) 的「materialize(物化)」）。
 
-> 本仓库插件 `dsh-ui-css-patches` 的 `installStyles` 是同一模式：运行时把 CSS 内联注入 `<style>` 并打 `data-plugin` 标记；区别在于它没有 `data-plugin-css` 去重，改用 `ctx.effect(() => () => tag.remove())` 做生命周期清理（见 [第 4.3 节](03-scope-and-tokens.md)）。
+> 本仓库插件 `dsh-ui-typography` 的 `installStyles` 是同一模式：运行时把 CSS 内联注入 `<style>` 并打 `data-plugin` 标记；区别在于它没有 `data-plugin-css` 去重，改用 `ctx.effect(() => () => tag.remove())` 做生命周期清理（见 [第 4.3 节](03-scope-and-tokens.md)）。

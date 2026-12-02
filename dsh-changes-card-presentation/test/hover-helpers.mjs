@@ -1,5 +1,5 @@
 /**
- * dsh-changes-behavior 行为测试的共享装置:断言与失败计数、假元素 / 假文档 / 假事件,
+ * dsh-changes-card-presentation 行为测试的共享装置:断言与失败计数、假元素 / 假文档 / 假事件,
  * 以及产物加载器。
  *
  * 跑全部请用 `node test/run-all.mjs`(或 pnpm test)。

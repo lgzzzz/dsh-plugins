@@ -25,7 +25,7 @@ React 状态，只动面板元素的 `scrollTop` 与内联 `max-height`，从 pr
 
 会话面板是个浮层：`max-height: calc(100dvh − 输入区高度 − 24px)` + `overflow-y: auto`
 （上游 `SessionPanel.module.css`）。面板里的分区依次排下来——环境、OpenCode Go、后台任务……
-装上 [`dsh-ui-css-patches`](dsh-css-architecture/04-css-patches-relationship.md) 之后，停靠态的
+装上 [`dsh-ui-layout-pins`](dsh-css-architecture/04-css-patches-relationship.md) 之后，停靠态的
 基准限高换成 `calc(滚动口高 − 24px)`（不再随输入框实测高度变矮），本插件读到的是这个基准；
 它写的是内联 `max-height`，而那条补丁规则没有 `!important`，所以加高照常生效。
 
@@ -145,6 +145,6 @@ pnpm --filter dsh-jobs-detail-reveal check:css   # 上游契约（8 条）
 - **收起不做反向滚动**：详情收起后不把面板滚回原来的位置。上游本来就没有这个动作，读者随时可以
   自己滚。
 - **不接管「已结束」列表的折叠 / 清空**：那些操作让详情消失时，尺寸观察者会撤掉加高。
-- **与其它面板插件无耦合**：`dsh-ui-css-patches` 固定面板宽度、`dsh-today-token-usage` 增加分区，
+- **与其它面板插件无耦合**：`dsh-ui-layout-pins` 固定面板宽度、`dsh-today-token-usage` 增加分区，
   都只是改变面板内容，本插件按实测几何计算，不需要知道它们的存在。
 - **多装一次不会叠加**：后装的那一个会覆盖先装的 `max-height`；正常通过 profile 挂载只装一次。

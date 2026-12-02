@@ -1,5 +1,5 @@
 /**
- * dsh-changes-behavior 评论框键盘测试的共享装置：断言与失败计数、可带 fiber 的假元素、
+ * dsh-changes-comment-keys 评论框键盘测试的共享装置：断言与失败计数、可带 fiber 的假元素、
  * 假文档、评论框夹具与假按键。
  *
  * 跑全部请用 `node test/run-all.mjs`（或 pnpm test）。

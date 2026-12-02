@@ -11,7 +11,7 @@
  * 仅以 `import type` 引用上游；modal 与文本控件作用域按适配器和 primitives 包共用的
  * 字面量复述。
  *
- * 捕获路径与固定通道的分工见 docs/dsh-changes-behavior.md。
+ * 捕获路径与固定通道的分工见 docs/dsh-keyboard-bridge.md。
  */
 import type {
   ShortcutContext,

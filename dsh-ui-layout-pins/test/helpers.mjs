@@ -1,5 +1,5 @@
 /**
- * dsh-keyboard-shortcuts 的测试装置：断言、假官方快捷键服务与假 window。
+ * dsh-ui-layout-pins 的测试装置：断言、假官方快捷键服务与假 window。
  *
  * 假服务提供 `registerFixed()` / `observeFixedInput()` 与内部 `registry.invoke()`；
  * 测试验证插件只注册固定行、只调官方命令 id，不执行任何业务动作。

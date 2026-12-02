@@ -15,5 +15,5 @@
 
 - [docs/README.md](README.md) —— 构建命令、仓库脚本与全部插件入口。
 - [`dsh.client.inject` 完整说明](dsh-client-inject.md) —— 客户端包在浏览器里的加载顺序与依赖。
-- [dsh-changes-behavior：挂载与启用](dsh-changes-behavior.md#挂载与启用) —— 一个带宿主半部启动补丁的插件如何被替换、卸载与恢复。
+- [dsh-changes-card-presentation：挂载与启用](dsh-changes-card-presentation.md#挂载与启用) —— 一个带宿主半部启动补丁的插件如何被替换、卸载与恢复。
 - [DSH 插件五种「名字」](plugin-naming.md) —— 包名、patch id/name 与导出名在挂载链路里的分工。

@@ -1,5 +1,5 @@
 /**
- * dsh-turn-process-open 的测试装置：断言、假元素 / 假 document、fiber 链构造与产物加载器。
+ * dsh-turn-process-pin 的测试装置：断言、假元素 / 假 document、fiber 链构造与产物加载器。
  *
  * 跑全部请用 `node test/run-all.mjs`（或 pnpm test）。
  * 依赖 Node 22+ 的 Type Stripping 直接 import .ts。
