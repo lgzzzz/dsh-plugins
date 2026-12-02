@@ -4,6 +4,10 @@
  * 只在「内核本应运行」时动手 —— 用户在面板上主动停止、或者插件已经卸载时，
  * `wanted()` 为 false，看门狗只看不动。
  *
+ * 意图要走到动手前一刻再确认一次：探测是一个 await（两次 TCP 握手，几百毫秒），
+ * 用户完全可能在这段时间里按了「停止」。所以探测回来之后再看一眼 `wanted()`，
+ * 变了就放弃本轮 —— 否则会出现「按了停止，内核又被拉起来」。
+ *
  * 两种「没了」分开处理：
  *
  * - **确定没了**（进程已退出，状态是 error / stopped）：当轮就重启；
@@ -175,6 +179,12 @@ export class CoreWatchdog {
       if (probe.alive) {
         this.misses = 0
         return { action: 'alive', reason: probe.reason }
+      }
+      // 探测期间用户可能已经点了「停止」：那是最新的、也更权威的意图。
+      // 这里不复确认的话，用户按完停止会看到内核又被拉起来。
+      if (!this.hooks.wanted()) {
+        this.misses = 0
+        return { action: 'idle', reason: '探测期间用户已停止内核' }
       }
       this.misses = probe.definite ? MISSES_BEFORE_RESTART : this.misses + 1
       if (this.misses < MISSES_BEFORE_RESTART) return { action: 'suspect', reason: probe.reason }

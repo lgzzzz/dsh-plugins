@@ -69,7 +69,11 @@ is cheap. The distinction that matters:
 - **A kernel you stopped stays stopped.** Stopping from the panel or
   `POST /proxy-api/core {"action":"stop"}` records the intent, and the watchdog
   only revives kernels that are *supposed* to run. If a stop lands while a
-  watchdog restart is still in flight, the restart yields to it.
+  watchdog restart is still in flight, the restart yields to it: the kernel that
+  just came up is stopped again and the stop is recorded as your intent, so the
+  next cycle will not revive it either. The intent is re-checked *after* each
+  probe, because a probe is a few hundred milliseconds in which you can press
+  stop.
 - **A kernel that died is restarted.** A process that exited, or one that is
   still alive but no longer listening on the SOCKS / HTTP ports, gets restarted
   in the next cycle. A dead port has to be seen twice so one slow probe cannot

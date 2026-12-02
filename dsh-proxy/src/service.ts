@@ -601,25 +601,33 @@ export class ProxyService {
    *
    * 与用户点「启动」的区别只有两处：不撤销「本应运行」，以及失败时直接抛给看门狗
    * 去退避 —— 面板上没有人在等这个返回值，错误进日志就够了。
+   *
+   * 用户的「停止」永远优先：动手前先确认内核还被要求运行，并记下停止次数；重启
+   * 要好几秒（`-test` + spawn + 等端口），期间用户按了停止就把刚起来的进程停回去，
+   * 而且要把这个「停」记成用户的意图（`stop('user')`）—— 否则「本应运行」还留着
+   * true，下一轮看门狗又会把它拉起来。
    * @param reason - 触发重启的原因，写进日志。
    */
   async revive(reason: string): Promise<void> {
     if (this.disposed) throw new Error('插件已卸载')
+    // 用户已经点了「停止」：他要的是「停着」。看门狗在探测到内核没了之后不该把它拉起来。
+    if (!this.core.wanted) throw new Error('用户已停止内核')
+    // 在任何 await 之前记下停止次数：这之后的任一时刻用户都可能点「停止」。
+    const epoch = this.core.stopEpoch
     if (this.store.selectedNode() === null) throw new Error('还没有选中的节点')
     const binary = await this.core.resolveBinary()
     if (binary.path === null) throw new Error(binary.error ?? '没有可用的 xray 可执行文件')
     const built = this.buildConfig()
     this.log.push('action', `看门狗重启内核：${reason}`)
-    // 重启要几秒，期间用户可能已经点了「停止」。记下此刻的停止次数，起来之后再比。
-    const epoch = this.core.stopEpoch
     const outcome = await this.core.apply(built.config, built.proxyLabel)
-    if (!outcome.applied) throw new Error(outcome.error ?? '内核拒绝启动')
     if (this.core.stopEpoch !== epoch || this.disposed) {
-      // 用户的「停止」优先于看门狗的「重启」：把刚起来的进程再停回去。
-      await this.core.stop('internal')
+      // 用户的「停止」优先于看门狗的「重启」：把刚起来的进程停回去，并把这个「停」
+      // 记成用户的意图 —— 用 internal 会留下 desired，下一轮看门狗又会拉起。
+      await this.core.stop('user')
       this.log.push('action', '看门狗：重启期间用户已停止内核，已按用户意愿停回')
       throw new Error('重启期间用户已停止内核')
     }
+    if (!outcome.applied) throw new Error(outcome.error ?? '内核拒绝启动')
   }
 
   /** 插件卸载：停内核、关存储域。 */

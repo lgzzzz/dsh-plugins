@@ -422,14 +422,18 @@ stopped ──start──► starting ──端口就绪──► running
 重启失败的退避：`intervalMs × 2^(failures-1)`，上限 60 秒。**退避只约束「动手」，检测节奏
 始终是每 `intervalMs` 一次**，所以暂时起不来的内核不会每 3 秒刷一条错误。
 
-三个容易踩的坑，都已有测试覆盖（`test/watchdog.test.mjs`，71 项断言）：
+三个容易踩的坑，都已有测试覆盖（`test/watchdog.test.mjs`，83 项断言）：
 
 1. **孤儿 `stats.sock`**：内核被 SIGKILL 时不会删这个 socket 文件，而 xray 在 `bind` 一个
    已存在的路径时直接失败退出（实测 `listen unix …: bind: address already in use`）。
    `start()` 会先清掉残留文件 —— 不清理的话看门狗每次重启都撞同一个文件，
    变成「永远起不来」的死循环（真 xray 实测复现过）。
 2. **重启期间用户点了停止**：重启要 `-test` + spawn + 等端口，好几秒。`revive()` 动手前后
-   各读一次 `stopEpoch`，变了就把刚起来的进程停回去 —— 用户的「停止」优先。
+   各读一次 `stopEpoch`（动手前那一次在任何 `await` 之前），变了就把刚起来的进程停回去 ——
+   用户的「停止」优先。停回要用 `stop('user')`，把「用户要它停着」记下来；用 `internal`
+   会留着 `desired: true`，下一轮看门狗又会把它拉起来。
+   探测本身也是一个 `await`（两次 TCP 握手，最多几百毫秒），`checkOnce()` 在探测回来之后
+   会再确认一次 `wanted()`：用户在那段时间里按的停止，同样优先于探测到的「没了」。
 3. **排队期间别人重启过**：探测期间规则写入可能已经重启了内核，比 `readyCount` 代数就能
    放弃这次多余的重启。
 
@@ -581,7 +585,7 @@ const proxyDomain = defineDomain({
 | 自动下载二进制被投毒 | 默认不下载；用户显式触发 + SHA256 校验 + 展示来源 URL |
 | 改系统代理/防火墙 | MVP 不做；阶段 4 必须是用户点击 + 单独确认 |
 | 插件崩溃留下孤儿进程 | disposer 里 terminate + `waitForExit`；启动时清理上次 PID 文件 |
-| 看门狗在用户停止后仍拉起内核 | `desired` 只由启动成功与否决定；重启前后比对 `stopEpoch`，用户停止优先 |
+| 看门狗在用户停止后仍拉起内核 | `desired` 只由启动成功与否决定；探测回来与重启前后都比对意图 / `stopEpoch`，停回时用 `stop('user')` 记下停止意图，用户停止优先 |
 | 看门狗每 3 秒重启一个永远起不来的内核 | 重启失败按指数退避（上限 60s），退避只约束动手、不改变检测节奏 |
 
 ## 12. 实施计划

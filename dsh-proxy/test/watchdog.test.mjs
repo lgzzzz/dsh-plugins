@@ -4,9 +4,9 @@
  * 两段：
  *
  * 1. 纯逻辑（`CoreWatchdog` + 可控钩子）：确定没了当轮动手、疑似没了要两轮、
- *    用户主动停止后不动手、重启失败按指数退避、停用后不再重启；
+ *    用户主动停止后不动手（包括探测期间才按的停止）、重启失败按指数退避、停用后不再重启；
  * 2. 真进程（假内核自己崩）：验证「进程退出 → 被探测到 → 重新拉起」与
- *    「用户主动停止 / 插件卸载后不会被拉起」。
+ *    「用户主动停止 / 插件卸载后不会被拉起」，以及停止与重启撞车时停止赢、且之后不再被拉起。
  */
 
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -140,6 +140,30 @@ console.log('watchdog: 排队期间别人重启过就不再动手')
   })
   checkEqual((await watchdog.checkOnce()).action, 'idle', '重启代数变了就放弃本次重启')
   checkEqual(restarts, 0, '没有重复重启')
+}
+
+console.log('watchdog: 探测期间用户点了停止就放弃本轮')
+
+{
+  // 探测是一个 await（两次 TCP 握手，最多几百毫秒）。用户在这段时间里按「停止」
+  // 之后，看门狗不能按探测到的「内核没了」把它重新拉起来 —— 否则用户按了停止，
+  // 界面上却看到内核又活了。
+  const wanted = { value: true }
+  let restarts = 0
+  const watchdog = new CoreWatchdog(new RingLog(), 3000, {
+    wanted: () => wanted.value,
+    alive: async () => {
+      wanted.value = false
+      return { alive: false, definite: true, reason: '内核进程已不在' }
+    },
+    generation: () => 0,
+    restart: async () => {
+      restarts += 1
+    },
+  })
+  checkEqual((await watchdog.checkOnce()).action, 'idle', '用户停止优先于「内核没了」')
+  checkEqual(restarts, 0, '探测期间用户停止后没有重启')
+  checkEqual(watchdog.status().misses, 0, '缺失计数清零')
 }
 
 console.log('watchdog: 重启失败按指数退避')
@@ -393,7 +417,9 @@ try {
 
   console.log('watchdog: 用户主动停止后不会被拉起')
 
-  const manual = await load({ coreBinary: fakeBinary, socksPort, httpPort, accessLog: false, watchdogIntervalMs: 200 })
+  // 间隔取 300ms（配置下限 250ms）：让「停止之后」真的跨过好几轮检测，
+  // 而不是只等在第一个周期之前 —— 只看一轮的话，「过一会儿又被拉起来」这种 bug 会漏掉。
+  const manual = await load({ coreBinary: fakeBinary, socksPort, httpPort, accessLog: false, watchdogIntervalMs: 300 })
   const imported = await manual.call('POST', '/subscription', { text: subscription, name: 'watchdog' })
   // 共享存储里节点可能已在（前几轮 load/dispose 复用同一份），此时是更新而不是新增。
   checkEqual(imported.json.added + imported.json.updated, 1, '导入订阅并获得节点')
@@ -401,17 +427,18 @@ try {
   checkEqual(started.json.ok, true, '手动启动内核')
   checkEqual(started.json.status.state, 'running', '启动后状态为 running')
   await manual.call('POST', '/core', { action: 'stop' })
-  await sleep(1000)
+  await sleep(1200)
   const stopped = (await manual.call('GET', '/state')).json
-  checkEqual(stopped.status.core.state, 'stopped', '主动停止的内核不会被看门狗拉起')
+  checkEqual(stopped.status.core.state, 'stopped', '主动停止的内核在随后的几轮检测里都不会被拉起')
   checkEqual(stopped.status.watchdog.restarts, 0, '主动停止不算一次重启')
+  checkEqual(stopped.status.watchdog.failures, 0, '也没有把「不重启」记成失败')
   await unload(manual)
 
   console.log('watchdog: 看门狗重启期间用户点了停止')
 
   // 重启要 `-test` + spawn + 等端口，好几秒。期间用户按「停止」必须赢：
   // 否则按了停止却看到内核又活了。这里用「重启进行中直接调 stop」复现竞态。
-  const race = await load({ coreBinary: fakeBinary, socksPort, httpPort, accessLog: false, watchdogIntervalMs: 200 })
+  const race = await load({ coreBinary: fakeBinary, socksPort, httpPort, accessLog: false, watchdogIntervalMs: 300 })
   await race.call('POST', '/subscription', { text: subscription, name: 'watchdog' })
   await race.call('POST', '/core', { action: 'start' })
   killFakeKernel()
@@ -419,11 +446,18 @@ try {
   // 重启还在排队时按下停止：stopEpoch 变了，revive 起来之后必须自己停回去。
   await race.call('POST', '/core', { action: 'stop' })
   check(await waitForLog(race, '重启期间用户已停止内核', 8000), '看门狗发现用户已停止，按用户意愿收手')
-  await sleep(800)
-  checkEqual(
-    (await race.call('GET', '/state')).json.status.core.state,
-    'stopped',
-    '竞态结束后内核保持停止，没有被重新拉起',
+  // 停回之后必须真的「停住」：再等两轮以上，看门狗不能以「内核没了」为由重新拉起。
+  // 这里曾经漏过一种回归 —— 停回用的是 internal，desired 还留着 true，下一轮又拉起。
+  await sleep(1500)
+  const afterRace = (await race.call('GET', '/state')).json
+  checkEqual(afterRace.status.core.state, 'stopped', '竞态结束后内核保持停止，没有被重新拉起')
+  checkEqual(afterRace.status.watchdog.restarts, 0, '这次竞态不算一次成功的重启')
+  checkEqual(afterRace.status.watchdog.failures, 0, '也不按失败记一笔、不进退避')
+  check(
+    !(await race.call('GET', '/logs?limit=500')).json.lines.some(
+      (line) => line.source === 'error' && line.text.includes('重启失败'),
+    ),
+    '日志里没有「重启失败」的误报',
   )
   await unload(race)
 
