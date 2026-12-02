@@ -96,6 +96,13 @@ export function registerApi(ctx: Context, service: ProxyService, log: RingLog): 
         }))
         return
       }
+      if (route === '/usage' && method === 'GET') {
+        // 天数在服务端截断到账本窗口；非法值直接按满窗口返回，不报错。
+        const raw = url.searchParams.get('days')
+        const days = raw === null || raw.trim() === '' ? undefined : Number(raw)
+        sendJson(res, 200, service.usageView(days === undefined || Number.isFinite(days) ? days : undefined))
+        return
+      }
       if (method !== 'POST') {
         sendJson(res, 405, { error: `不支持 ${method} ${route}` })
         return

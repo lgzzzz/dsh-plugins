@@ -33,9 +33,12 @@ Xray-core binary executes them.
   turned off with `accessLog: false`.
 - Reads the kernel's own byte counters from a local-only Unix socket
   (`<dataDir>/stats.sock`) and shows the current up / down throughput in the
-  Session panel's 「网速」 section. The socket carries Xray's `StatsService`;
-  the plugin speaks the couple of gRPC messages it needs itself, so no extra
-  port is opened and no dependency is added.
+  Session panel's 「流量」 section, together with today's up / down totals. The
+  totals are accumulated per local calendar day into
+  `<dataDir>/traffic-daily.json`, kept for 30 days, and listed day by day in the
+  panel's Usage tab. The socket carries Xray's `StatsService`; the plugin
+  speaks the couple of gRPC messages it needs itself, so no extra port is
+  opened and no dependency is added.
 - Never downloads a binary, never binds anything but `127.0.0.1`, never changes
   the system proxy, and never routes DSH's own model API traffic.
 
@@ -98,7 +101,7 @@ instructions are in context.
 
 | Tool | Available | Effect |
 |---|---|---|
-| `proxy_status` | always | Core state, ports, rule count, current throughput, last error |
+| `proxy_status` | always | Core state, ports, rule count, current throughput, today's traffic, last error |
 | `proxy_nodes_list` | always | Configured exits (redacted) and subscriptions |
 | `proxy_latency_test` | always | TCP handshake latency to one node or all exits |
 | `proxy_routing_read` | always | Current rule set, compiled preview, available exits |
@@ -124,9 +127,10 @@ tools unconditionally.
 ## Panel
 
 Sidebar entry「分流路由」 opens on the Connections tab, which is first in the
-tab bar; the other tabs hold the rules list, the node inventory, and the log
-tail, newest line first. In the rules tab the default-exit dropdown sits on the
-left of a row above the list, with check / apply / reset pushed to the right.
+tab bar; the other tabs hold the 30-day usage list, the rules list, the node
+inventory, and the log tail, newest line first. In the rules tab the
+default-exit dropdown sits on the left of a row above the list, with
+check / apply / reset pushed to the right.
 Every rule row has the same order: enable, up / down, remove, policy badge
 (代理 / 直连 / 拦截), rule name with its match, then the node name — the node
 always follows the rule name, whether the rule pins a node in `out` or goes
@@ -145,30 +149,40 @@ a kernel restart for the life of the plugin; the file itself is capped at 8MiB
 and truncated before the kernel starts only when it exceeds that.
 
 The panel is React 18 rendered inside the host slots: `src/client.tsx` registers
-the sidebar entry, the `main` panel and the Session panel's 「网速」 section,
+the sidebar entry, the `main` panel and the Session panel's 「流量」 section,
 `src/ui/` holds the components, styles (CSS Modules), fetch layer and
 dictionaries, and `src/ui/use-proxy-panel.ts` / `src/ui/use-traffic.ts` own
-polling and writes. Text goes through `ctx.locale`; controls are written against
-the `--dsw-alias-*` tokens rather than importing host primitives, except
-buttons, which are uniformly black with white text.
+polling and writes (`src/ui/use-usage.ts` fetches the 30-day window). Text goes
+through `ctx.locale`; controls are written against the `--dsw-alias-*` tokens
+rather than importing host primitives, except buttons, which are uniformly
+black with white text.
 
-## Throughput
+## Throughput and daily usage
 
-The Session panel's 「网速」 section shows two rows — 上行 (into the kernel) and
-下行 (out of it) — refreshed every two seconds from
-`GET /proxy-api/state` → `status.traffic`. The host samples the kernel's own
-`inbound>>>{socks,http}>>>traffic>>>{uplink,downlink}` counters once a second
-through `<dataDir>/stats.sock`, and the panel shows the difference between the
-last two samples. The counters only exist because the generated kernel config
-now carries `api` / `stats` / `policy.system.statsInbound*`; routing is
-unchanged by them.
+The Session panel's 「流量」 section shows four rows: today's up / down totals and
+the current up / down rates, refreshed every two seconds from
+`GET /proxy-api/state` → `status.usage` / `status.traffic`. The host samples the
+kernel's own `inbound>>>{socks,http}>>>traffic>>>{uplink,downlink}` counters once
+a second through `<dataDir>/stats.sock`. The rate is the difference between the
+last two samples; every difference is also added to the current local calendar
+day in `<dataDir>/traffic-daily.json`.
+
+Daily totals survive kernel restarts and plugin reloads. Counters that go
+backwards after a restart only reset the baseline, so no negative or duplicate
+traffic is recorded. The file keeps the last 30 days and is written at most
+every 30 seconds, plus once when the plugin unloads — a crash loses at most the
+last half minute. `GET /proxy-api/usage?days=30` returns the window (missing days
+filled with 0) and feeds the panel's Usage tab, which lists newest first and
+draws one bar per day.
 
 The numbers are **whole-kernel throughput** through the plugin's SOCKS and HTTP
 ports: proxied and direct traffic both count, and traffic that bypasses the
-proxy ports is invisible. They are `—` until the second sample (about a second
+proxy ports is invisible. Rates are `—` until the second sample (about a second
 after the kernel starts) and whenever the kernel is stopped, with the reason
 shown underneath. Sampling failures are reported the same way instead of
-showing a stale rate.
+showing a stale rate. Daily totals cover only the time the plugin was sampling:
+nothing is reconstructed for periods when the kernel or the plugin was not
+running.
 
 ## Exit names and tags
 

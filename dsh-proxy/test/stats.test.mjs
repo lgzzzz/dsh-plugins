@@ -4,7 +4,7 @@
  * 不连内核、不开 socket；真实内核的链路见 `e2e.test.mjs` 的「网速」一节。
  */
 
-import { formatRate } from '../src/format.ts'
+import { formatBytes, formatRate } from '../src/format.ts'
 import { encodeQueryStats, decodeQueryStats, parseCounterName, TrafficMeter } from '../src/stats.ts'
 import { check, checkEqual, finish } from './helpers.mjs'
 
@@ -118,6 +118,10 @@ checkEqual(formatRate(1536), '1.5 KB/s', '小数一位')
 checkEqual(formatRate(1024 * 1024), '1.0 MB/s', '1 MB')
 checkEqual(formatRate(1024 * 1024 * 1024), '1.0 GB/s', '1 GB')
 checkEqual(formatRate(Number.NaN), '—', 'NaN 显示破折号')
+
+checkEqual(formatBytes(0), '0 B', '累计 0 字节')
+checkEqual(formatBytes(1536), '1.5 KB', '累计按字节单位换算')
+checkEqual(formatBytes(null), '—', '没有累计读数时显示破折号')
 checkEqual(formatRate(-5), '0 B/s', '负数按 0 处理')
 
 finish('stats')

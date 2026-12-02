@@ -58,6 +58,10 @@ export interface TrafficMeterOptions {
   intervalMs?: number
   /** 速率窗口最多保留几个样本；默认 8 个。 */
   windowSize?: number
+  /** 每拿到一个有效样本时回调；用于把增量按天累计。 */
+  onSample?: (sample: TrafficSample) => void
+  /** 停止采样时回调：计数器即将归零，累计器必须丢弃基线。 */
+  onReset?: () => void
 }
 
 /** gRPC 请求的服务与方法路径。 */
@@ -151,6 +155,8 @@ export class TrafficMeter {
     this.samples.length = 0
     this.lastError = null
     this.sampledAt = null
+    // 先通知累计器：内核这一轮已经结束，下一份样本必须重新定基线。
+    this.options.onReset?.()
   }
 
   /**
@@ -168,6 +174,7 @@ export class TrafficMeter {
       if (this.samples.length > windowSize) this.samples.splice(0, this.samples.length - windowSize)
       this.lastError = null
       this.sampledAt = sample.time
+      this.options.onSample?.(sample)
       return true
     } catch (error) {
       this.lastError = (error as Error).message

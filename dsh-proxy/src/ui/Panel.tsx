@@ -1,8 +1,9 @@
 /**
- * 主面板：状态条 + 四个页签 + 滚动区。
+ * 主面板：状态条 + 五个页签 + 滚动区。
  *
  * 只有布局与事件转发；规则/节点的数据、轮询与写操作都在 {@link useProxyPanel} 里，
- * 「连接」页签的取数在 `use-traffic.ts`。对外文案统一走 {@link useTranslate}。
+ * 「连接」页签的取数在 `use-traffic.ts`，「流量统计」在 `use-usage.ts`。对外文案统一走
+ * {@link useTranslate}。
  */
 
 import { useState } from 'react'
@@ -17,11 +18,12 @@ import { LogsTab } from './LogsTab.tsx'
 import { NodesTab } from './NodesTab.tsx'
 import { RulesTab } from './RulesTab.tsx'
 import { TrafficTab } from './TrafficTab.tsx'
+import { UsageTab } from './UsageTab.tsx'
 import { useProxyPanel } from './use-proxy-panel.ts'
 import css from './Panel.module.css'
 
 /** 页签顺序；同时决定 `tab.<id>` 这组词条的键。连接放首位，打开面板先落到它。 */
-const TABS = ['traffic', 'rules', 'nodes', 'logs'] as const
+const TABS = ['traffic', 'usage', 'rules', 'nodes', 'logs'] as const
 
 /** 页签 id。 */
 type TabId = (typeof TABS)[number]
@@ -180,6 +182,7 @@ export function ProxyPanel() {
           />
         ) : null}
         {tab === 'traffic' ? <TrafficTab /> : null}
+        {tab === 'usage' ? <UsageTab /> : null}
         {tab === 'logs' ? <LogsTab logs={state.logs} /> : null}
       </div>
     </div>

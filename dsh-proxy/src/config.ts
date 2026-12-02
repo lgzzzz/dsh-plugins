@@ -50,6 +50,8 @@ export interface ResolvedConfig {
   accessLogPath: string
   /** 内核统计 API 的 Unix socket 路径；吞吐采样只连它。 */
   statsSocketPath: string
+  /** 每日流量统计文件；保留最近 30 天，插件重载后仍然有效。 */
+  usagePath: string
   /** 插件加载后是否自动启动内核。 */
   autoStart: boolean
   /** 内核看门狗的检测间隔（毫秒）；`0` 表示关闭。 */
@@ -88,6 +90,8 @@ export function resolveConfig(raw: unknown): ResolvedConfig {
     accessLogPath: join(dataDir, 'access.log'),
     // 只在本机可见的 Unix socket：不占 TCP 端口，也不会被局域网里的其它进程连上。
     statsSocketPath: join(dataDir, 'stats.sock'),
+    // 滚动 30 天的每日流量：运行时数据，跟着 dataDir 走，不进工作区。
+    usagePath: join(dataDir, 'traffic-daily.json'),
     // 默认开启：插件加载后自动拉起内核。只有显式 false 才改为手动启动。
     autoStart: input.autoStart !== false,
     // 默认每 3 秒检测一次；只有显式 0 才是关闭，负数与拼错都走默认值。

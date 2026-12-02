@@ -79,6 +79,7 @@
 | 多用户 / JWT | ❌ | | DSH 自带鉴权 |
 | GFWList 更新 | ❌ | 可选 | 依赖第三方数据源 |
 | 日志 | ✅ 内核日志尾部 + 连接记录 | 按域名/IP 过滤连接 | |
+| 流量统计 | ✅ 实时上下行速率 + 按天累计最近 30 天 | 按域名/出口拆分 | 账本见 §8.2 |
 
 边界澄清：这个插件代理的是**用户应用的流量**（应用连 `127.0.0.1:10808`），不会改变 DSH 自己访问模型 API 的路径。如果目标是让 DSH 的模型请求也走代理，那是另一个集成点（进程级 `HTTPS_PROXY` 或 provider 自定义 fetch），会影响所有会话，必须单独设计、单独授权。
 
@@ -492,7 +493,7 @@ stopped ──start──► starting ──端口就绪──► running
   始终 0 字节）。这时 `live` 仍为 true、`entries` 为空，界面照实显示空列表；e2e 只
   跳过依赖日志行的断言并打印原因。
 
-### 8.2 吞吐（网速）
+### 8.2 吞吐与每日流量
 
 速率读数来自内核自己的计数器，不是插件自己数字节：生成的配置多三段 `api`（只监听
 `<dataDir>/stats.sock` 这个 Unix socket，`services: ["StatsService"]`）、`stats`、
@@ -510,7 +511,20 @@ stopped ──start──► starting ──端口就绪──► running
 - 内核停了就 `meter.stop()` 清空样本，`rate()` 返回 `live: false` 与原因；
 - 采样失败只记原因，不影响代理本身，也不把旧速率当成新速率展示。
 
+同一个增量还进每日账本（`src/usage.ts`）：
+
+- 相邻样本的差记到**后一个样本**所在的本地自然日；跨天的那一秒不拆分，整段记给新的一天；
+- 计数变小（内核重启）只重设基线；`TrafficMeter.stop()` 经 `onReset` 通知账本丢弃基线，
+  重启后的第一份样本只用来定基线，因此不会补记重启前已累计过的字节；
+- 账本保留最近 30 天（含今天），写到 `<dataDir>/traffic-daily.json`（0600，先写临时文件再
+  rename）；最多每 30 秒落盘一次，插件卸载时强制 flush，崩溃最多丢最后半分钟；
+- 文件损坏只清空统计并把原因带回界面，不影响代理与速率；
+- `/state` 带 `status.usage.today`，`GET /proxy-api/usage?days=30` 返回按日期升序的完整窗口
+  （缺失的天补 0），两者由同一份账本计算。
+
 边界：只统计经本插件 SOCKS/HTTP 入站的字节，直连与代理都算在内，绕过代理的流量不算。
+每日累计也只覆盖插件采样期间：插件或内核没运行的时间段不会被补算。
+同一个 `dataDir` 只应由一个插件实例采样，否则两个进程各持一份基线会把同一段流量记两次。
 实测 xray 26.11.9 **不把回环目的地（`127.0.0.1` / `localhost`）的字节计入入站计数**，所以
 用本机 echo 服务做 e2e 会读到 0；e2e 改用一条被 `block` 拦掉的连接，它在入站处就结束，
 计数一定会增长。
@@ -540,7 +554,7 @@ const proxyDomain = defineDomain({
 - **规则**放 `global`，因为 `rules[]` 的顺序就是匹配顺序，拆成表会引入"顺序存哪"的第二份真相；整份原子写更简单。
 - **非敏感**：节点地址/端口/协议、分组、UI 偏好 → storage domain。
 - **敏感**：订阅 URL（可能含 token）、节点 UUID/密码/REALITY 私钥 → `ctx.credentials`，domain 里只存 `secretRef`；凭据服务若不接受自定义键，退化为 `$DSH_HOME/proxy/secrets.json`（0600）。
-- **运行时文件**：`$DSH_HOME/proxy/`（0700）放 `config.generated.json`、`config.last-good.json`、geo 数据、`audit.log`。不写工作区，不写 `cordis.patch.yml`。
+- **运行时文件**：`$DSH_HOME/proxy/`（0700）放 `config.generated.json`、`config.last-good.json`、`traffic-daily.json`、geo 数据、`audit.log`。不写工作区，不写 `cordis.patch.yml`。
 - **脱敏**：工具返回、日志、UI 都不出现完整 UUID/password/订阅 token；订阅 URL 只显示 `https://host/***`。
 
 ## 10. UI
@@ -550,7 +564,7 @@ const proxyDomain = defineDomain({
 ```
 ┌ 代理 ────────────────────────────────────────────────────┐
 │ ● [重启] [停止] 运行中 xray 26.11 10808 socks / 10809 http │
-├ 连接 ─┬ 规则 ─┬ 节点 ─┬ 日志 ──────────────────────────┤
+├ 连接 ─┬ 流量统计 ─┬ 规则 ─┬ 节点 ─┬ 日志 ───────────────┤
 │ 默认出口 [直连 ▾] [校验] [应用] [重置]                     │
 │ [x] 拦截   广告 → 拦截         domain geosite:category-ads-all │
 │ [x] 直连   国内域名 → 直连     domain geosite:cn             │
@@ -567,10 +581,11 @@ const proxyDomain = defineDomain({
 - **节点 tab**：导入订阅与测延迟两个按钮在订阅表单的行首、即订阅地址与名字的左侧，按输入框下沿对齐；其下是节点库存（名字、协议、地址与端口）。节点页不提供「选为默认」，默认出口与规则出口都在规则 tab 选择。
 - **连接 tab**：排在页签第一位，也是面板打开时默认落到的页签；`GET /proxy-api/traffic` 返回访问日志里的最近连接（最新在前），顶部按域名/IP 与出口分类过滤，汇总覆盖整个环形窗口；徽标区分代理 / 直连 / 拦截，代理记录在行末显示实际节点名字，直连与拦截不显示出口。内核停止后仍显示本次会话的历史，并把 `live` 置 false 说明原因。
 - **日志 tab**：`/state` 带回内核与动作日志的尾部（最多 500 行），**最新的在最上面**：接口仍按时间正序返回（`tailText()` 拼内核 stderr 要的是原顺序），只在渲染时倒过来，最新一条不用滚到底才看得到。点明每条连接的出口去「连接」页签看。
-- **会话面板「网速」**：`conversation.session.panel.section` 里注册 `proxy-speed`（order 320，排在按会话展开的分区之后）。两行：上行 / 下行，箭头 16px 字形，数值在 trailing；2 秒轮询 `/proxy-api/state` 的 `status.traffic`。没有读数时（内核未运行、还没采到第二个样本、采样失败）数值显示 `—`，下面一行小字给原因。这是全局读数，与当前会话无关；边界见 §8.2。
+- **流量统计 tab**：排在「连接」之后。`GET /proxy-api/usage?days=30` 返回最近 30 天（升序、缺失天补 0）；页面倒序渲染、今天在最上面，每天一行日期 / 上行 / 下行与一条按窗口内最大日总量归一化的分段横条（上行用品牌色、下行用成功色），顶部汇总整个窗口的上下行，底部写统计边界。30 秒刷新一次，也提供手动刷新。
+- **会话面板「流量」**：`conversation.session.panel.section` 里注册 `proxy-speed`（order 320，排在按会话展开的分区之后）。四行：今日上行 / 今日下行（`status.usage.today`，累计字节）与上行 / 下行速率（`status.traffic`），箭头 16px 字形，数值在 trailing；2 秒轮询 `/proxy-api/state`。没有速率读数时（内核未运行、还没采到第二个样本、采样失败）速率显示 `—`，下面一行小字给原因。这是全局读数，与当前会话无关；边界见 §8.2。
 - 客户端取数走 `fetch('/proxy-api/state')`（同源 cookie，`auth: 'required'`），不引 typert 代码生成；状态轮询 2s，页面隐藏时暂停。
 - **按钮**：所有操作按钮统一黑底白字（主操作 / 危险 / 图标形态只保留语义与尺寸差异），悬停提亮、禁用半透明；页签是导航，仍用下划线选中样式。
-- **实现**：`src/client.tsx` 只做注册，`src/ui/Panel.tsx` 摆骨架、四个页签各自成文件，规则/节点的数据与副作用收在 `src/ui/use-proxy-panel.ts`，「连接」页签在 `src/ui/use-traffic.ts`；样式写在 `.module.css`（构建期换哈希类名、物化时自注入，见 `docs/dsh-css-architecture/02-build-time-css-pipeline.md`），文案走 `ctx.locale` 并由 `locale-context.tsx` 接成 React 上下文。控件按插件规范自写（不 import `dsh-client-ui-primitives`）：颜色取 `--dsw-alias-*` 令牌跟随主题，按钮固定黑底白字。
+- **实现**：`src/client.tsx` 只做注册，`src/ui/Panel.tsx` 摆骨架、五个页签各自成文件，规则/节点的数据与副作用收在 `src/ui/use-proxy-panel.ts`，「连接」页签在 `src/ui/use-traffic.ts`，「流量统计」在 `src/ui/use-usage.ts`；样式写在 `.module.css`（构建期换哈希类名、物化时自注入，见 `docs/dsh-css-architecture/02-build-time-css-pipeline.md`），文案走 `ctx.locale` 并由 `locale-context.tsx` 接成 React 上下文。控件按插件规范自写（不 import `dsh-client-ui-primitives`）：颜色取 `--dsw-alias-*` 令牌跟随主题，按钮固定黑底白字。
 - **显示名**：规则行的出口列固定显示策略（代理 / 直连 / 拦截，由浏览器侧 `verdictOf()` 归一化，与宿主 `classifyOut()` 同口径），具体节点名放在规则名之后的徽标里；默认出口下拉仍直接列节点名字，内置出口显示为代理 / 直连 / 拦截。`out` / `<option value>` 仍是出口名；两套兜底（宿主 `nodeLabel()`、浏览器 `src/ui/labels.ts`）保证半部不同批更新时也不渲染成空白。
 - **旗帜**：订阅的节点名带 🇹🇼 时，展示层（`src/ui/labels.ts` 的 `withChinaFlag()`）换成 🇨🇳；节点名、`out` 与内核 outbound tag 都不变，替换只发生在浏览器侧渲染时。
 

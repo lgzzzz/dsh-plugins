@@ -36,6 +36,7 @@ import {
 } from './nodes.ts'
 import { TrafficMeter, type TrafficRate } from './stats.ts'
 import type { ProxyStore, SubscriptionRecord } from './store.ts'
+import { TrafficLedger, USAGE_WINDOW_DAYS, type TrafficDay } from './usage.ts'
 import { clip, isPlainObject } from './util.ts'
 import { CoreWatchdog, type WatchdogStatus } from './watchdog.ts'
 
@@ -92,8 +93,22 @@ export interface StatusView {
   ports: { socks: number; http: number }
   /** 内核当前吞吐；内核没在跑或还没采到两个样本时为 null 速率。 */
   traffic: TrafficRate
+  /** 今日累计流量（本机时区的自然日）与统计窗口天数。 */
+  usage: { today: TrafficDay; windowDays: number }
   /** 内核看门狗的检测节奏与重启计数。 */
   watchdog: WatchdogStatus
+}
+
+/** `GET /proxy-api/usage` 的返回：最近若干天的每日流量。 */
+export interface UsageView {
+  /** 按日期升序；缺失的天补 0。 */
+  days: TrafficDay[]
+  today: TrafficDay
+  windowDays: number
+  /** 固定的统计边界说明。 */
+  note: string
+  /** 统计文件读写失败时的原因。 */
+  error?: string
 }
 
 /** 只读视图。 */
@@ -128,6 +143,8 @@ export class ProxyService {
   readonly access: AccessLog
   /** 内核吞吐采样器：给面板与工具提供上下行速率。 */
   readonly meter: TrafficMeter
+  /** 每日流量账本：把采样增量按本机时区的自然日累计。 */
+  readonly usage: TrafficLedger
   /** 内核看门狗：每 `watchdogIntervalMs` 检测一次，停了就重启。 */
   readonly watchdog: CoreWatchdog
   private readonly ctx: Context
@@ -145,7 +162,12 @@ export class ProxyService {
       path: config.accessLogPath,
       enabled: config.accessLog,
     })
-    this.meter = new TrafficMeter({ socketPath: config.statsSocketPath })
+    this.usage = new TrafficLedger({ filePath: config.usagePath, windowDays: USAGE_WINDOW_DAYS })
+    this.meter = new TrafficMeter({
+      socketPath: config.statsSocketPath,
+      onSample: (sample) => { this.usage.ingest(sample) },
+      onReset: () => { this.usage.reset() },
+    })
     this.core = new CoreManager(ctx, config, log, this.access, this.meter)
     this.watchdog = new CoreWatchdog(log, config.watchdogIntervalMs, {
       // 用户主动停止后就别再拉起来；插件卸载后同理。
@@ -213,6 +235,7 @@ export class ProxyService {
       geo: { dir: this.config.geoDir, hasGeosite: geo.hasGeosite === true, hasGeoip: geo.hasGeoip === true },
       ports: { socks: this.config.socksPort, http: this.config.httpPort },
       traffic: this.trafficRate(),
+      usage: { today: this.usage.today(), windowDays: this.usage.windowDays },
       watchdog: this.watchdog.status(),
     }
   }
@@ -226,6 +249,22 @@ export class ProxyService {
       return { up: null, down: null, upTotal: 0, downTotal: 0, live: false, reason: '内核未运行', sampledAt: null }
     }
     return this.meter.rate()
+  }
+
+  /**
+   * 最近若干天的每日流量。窗口上限是账本保留的天数（30）。
+   * @param days - 想要的天数；省略或非法时用满窗口。
+   */
+  usageView(days?: number): UsageView {
+    const wanted = days === undefined || !Number.isFinite(days) ? USAGE_WINDOW_DAYS : days
+    const normalized = Math.max(1, Math.min(Math.floor(wanted), USAGE_WINDOW_DAYS))
+    return {
+      days: this.usage.window(normalized),
+      today: this.usage.today(),
+      windowDays: normalized,
+      note: '只统计经本插件 SOCKS/HTTP 端口的流量（含直连与代理）；按本机时区的自然日切分，内核重启不归零。',
+      ...(this.usage.error === null ? {} : { error: this.usage.error }),
+    }
   }
 
   /** 读当前规则集 + 编译摘要。 */
@@ -639,6 +678,8 @@ export class ProxyService {
     await this.core.stop()
     // core.stop() 已经停过采样；这里只保证没有残留的定时器。
     this.meter.stop()
+    // 采样停掉之后再把最后的累计写盘：卸载后统计仍要留在「最近 30 天」里。
+    this.usage.flush(true)
     await this.store.close()
   }
 

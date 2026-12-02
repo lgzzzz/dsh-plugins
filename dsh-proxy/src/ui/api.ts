@@ -112,6 +112,26 @@ export interface TrafficRate {
   sampledAt: number | null
 }
 
+/** 一天的累计流量（字节）。 */
+export interface UsageDay {
+  /** 本机时区的自然日，`YYYY-MM-DD`。 */
+  date: string
+  up: number
+  down: number
+}
+
+/** `/usage` 的响应。 */
+export interface UsageView {
+  /** 按日期升序；缺失的天补 0。 */
+  days: UsageDay[]
+  today: UsageDay
+  windowDays: number
+  /** 固定的统计边界说明。 */
+  note: string
+  /** 统计文件读写失败时的原因。 */
+  error?: string
+}
+
 /** `/state` 的整份面板快照。 */
 export interface PanelState {
   status: {
@@ -133,6 +153,8 @@ export interface PanelState {
     ports: { socks: number; http: number }
     /** 内核当前吞吐。旧宿主不给这个字段时按「没有速率」显示。 */
     traffic?: TrafficRate
+    /** 今日累计流量。旧宿主不给这个字段时显示 `—`。 */
+    usage?: { today: UsageDay; windowDays: number }
     /** 内核看门狗的检测节奏与重启计数。旧宿主不给这个字段时整块不显示。 */
     watchdog?: {
       enabled: boolean

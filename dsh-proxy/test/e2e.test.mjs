@@ -156,6 +156,22 @@ if (xrayBinary === null) {
       const statusTool = tools.get('proxy_status')
       const status = await statusTool.execute({})
       check(typeof status.traffic?.live === 'boolean', 'proxy_status 带上吞吐快照')
+
+      // 每日流量账本按同一个采样器累计：等到今天有非零读数。
+      const pollUsage = async (attempts) => {
+        let view = await call('GET', '/usage?days=30')
+        const stale = () => view.json.today.up + view.json.today.down === 0
+        for (let attempt = 0; attempt < attempts && stale(); attempt += 1) {
+          await new Promise((resolve) => setTimeout(resolve, 200))
+          view = await call('GET', '/usage?days=30')
+        }
+        return view
+      }
+      const usage = await pollUsage(40)
+      checkEqual(usage.json.days.length, 30, '流量统计返回 30 天')
+      checkEqual(usage.json.days[29].date, usage.json.today.date, '最后一天是今天')
+      check(usage.json.today.up + usage.json.today.down > 0, '每日流量统计累计到今天的上下行')
+      check(typeof status.usage?.today?.up === 'number', 'proxy_status 带今日流量')
     } else {
       skip('网速读数：本机内核没有开启 StatsService 计数器')
     }

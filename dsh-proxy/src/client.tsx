@@ -1,5 +1,5 @@
 /**
- * 浏览器半部：「分流路由」面板与会话面板里的「网速」一栏。
+ * 浏览器半部：「分流路由」面板与会话面板里的「流量」一栏。
  *
  * 三个注册点：侧栏图标（`sidebar.panellist`，id `proxy`）、主面板（`main`，key `proxy`）
  * 与会话面板的分区（`conversation.session.panel.section`，id `proxy-speed`）。
@@ -7,8 +7,9 @@
  *
  * 代码分层见 `src/ui/`：
  *
- * - `Panel.tsx` 面板骨架与状态条，`RulesTab` / `NodesTab` / `TrafficTab` / `LogsTab` 四个页签；
- * - `SpeedSection.tsx` 会话面板里的上行 / 下行速率；
+ * - `Panel.tsx` 面板骨架与状态条，`RulesTab` / `NodesTab` / `TrafficTab` / `UsageTab` / `LogsTab`
+ *   五个页签；
+ * - `SpeedSection.tsx` 会话面板里的今日累计流量与当前速率；
  * - `use-proxy-panel.ts` 数据与副作用（轮询、草稿、写操作），页面组件只做渲染；
  * - `Controls.tsx` + `Controls.module.css` 面板自有控件，`Panel.module.css` 骨架与列表布局；
  * - `locale.ts` 中英词条，`locale-context.tsx` 把 `ctx.locale` 接成 React 上下文。

@@ -1,20 +1,21 @@
 /**
- * 会话面板里的「网速」一栏：内核当前的上下行速率。
+ * 会话面板里的「流量」一栏：内核当前的上下行速率与今日累计流量。
  *
  * 这是**全局**读数，与当前会话无关，所以排在按会话展开的分区之后。数据走宿主半部
- * 的同源 `/proxy-api/state`：内核被按固定间隔采样（见宿主的 `src/stats.ts`），这里只
- * 负责取数、格式化与在面板里画两行。
+ * 的同源 `/proxy-api/state`：内核被按固定间隔采样（见宿主的 `src/stats.ts`），增量由
+ * 账本按自然日累计（`src/usage.ts`），这里只负责取数、格式化与画四行。
  *
  * 边界照实说：`up` / `down` 是经本插件 SOCKS / HTTP 端口的全量吞吐，含直连与代理；
  * 内核没在跑、或刚起来还没拿到第二个样本时显示 `—`，并在下面用一行说明原因。
+ * 今日累计在内核停止后仍然显示，因为它是从计数增量累计出来的，不依赖此刻的速率。
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 // 仅类型：加载 session-panel 对分区槽的 SlotMap 声明。
 import type {} from '@deepseek-ai/dsh-client-ui-session-panel/client'
-import { formatRate } from '../format.ts'
-import type { PanelState, TrafficRate } from './api.ts'
+import { formatBytes, formatRate } from '../format.ts'
+import type { PanelState, TrafficRate, UsageDay } from './api.ts'
 import type { LocaleKey } from './locale.ts'
 import { useTranslate } from './locale-context.tsx'
 
@@ -40,19 +41,30 @@ function RateGlyph({ direction }: { readonly direction: 'up' | 'down' }): ReactN
   )
 }
 
+/** 一次取数拿到的两块读数。 */
+interface SectionSnapshot {
+  /** 当前吞吐；旧宿主不给这个字段时为 undefined。 */
+  rate?: TrafficRate
+  /** 今日累计流量；旧宿主不给这个字段时为 undefined。 */
+  usage?: { today: UsageDay; windowDays: number }
+}
+
 /**
- * 一次取数：只要 `/state` 里的 `status.traffic`。
+ * 一次取数：只要 `/state` 里的 `status.traffic` 与 `status.usage`。
  *
  * 取不到就保持上一次的读数 —— 面板闪烁比数字旧两秒更糟。
  * @param signal - 卸载时中止请求。
- * @returns 吞吐快照；请求失败或旧宿主不给这个字段时为 undefined。
+ * @returns 两块读数；请求失败时为 undefined。
  */
-async function fetchRate(signal: AbortSignal): Promise<TrafficRate | undefined> {
+async function fetchSnapshot(signal: AbortSignal): Promise<SectionSnapshot | undefined> {
   try {
     const response = await fetch('/proxy-api/state', { credentials: 'same-origin', signal })
     if (!response.ok) return undefined
     const payload = (await response.json()) as PanelState
-    return payload.status.traffic
+    return {
+      ...(payload.status.traffic === undefined ? {} : { rate: payload.status.traffic }),
+      ...(payload.status.usage === undefined ? {} : { usage: payload.status.usage }),
+    }
   } catch {
     return undefined
   }
@@ -86,22 +98,22 @@ function RateRow({ label, direction, value, mark }: {
 }
 
 /**
- * 渲染「网速」一栏。
+ * 渲染「流量」一栏。
  *
  * 行用会话面板给 `[data-session-panel-row]` / `[data-row-part]` 铺的通用样式：每行一个
  * 16px 字形，标签在 content、数值在 trailing；没有读数时再补一行 `detail`（12px 三级色），
  * 说明为什么是 `—`。
- * @returns 两行速率。
+ * @returns 今日上行 / 下行与当前速率四行。
  */
 export function SpeedSection(): ReactNode {
   const t: (key: LocaleKey) => string = useTranslate()
-  const [rate, setRate] = useState<TrafficRate | undefined>(undefined)
+  const [snapshot, setSnapshot] = useState<SectionSnapshot | undefined>(undefined)
   const mounted = useRef(true)
 
   const refresh = useCallback(async (signal: AbortSignal): Promise<void> => {
-    const next = await fetchRate(signal)
+    const next = await fetchSnapshot(signal)
     if (!mounted.current || next === undefined) return
-    setRate(next)
+    setSnapshot(next)
   }, [])
 
   useEffect(() => {
@@ -118,13 +130,19 @@ export function SpeedSection(): ReactNode {
     }
   }, [refresh])
 
+  const rate = snapshot?.rate
+  const today = snapshot?.usage?.today
   const live = rate?.live === true
   const up = live ? formatRate(rate.up) : '—'
   const down = live ? formatRate(rate.down) : '—'
-  const reason = rate === undefined ? null : (rate.reason ?? t('speed.unknown'))
+  const todayUp = today === undefined ? '—' : formatBytes(today.up)
+  const todayDown = today === undefined ? '—' : formatBytes(today.down)
+  const reason = snapshot === undefined ? null : (rate?.reason ?? t('speed.unknown'))
 
   return (
     <div data-proxy-speed="">
+      <RateRow label={t('speed.todayUp')} direction="up" value={todayUp} mark={{ 'data-proxy-usage-up': '' }} />
+      <RateRow label={t('speed.todayDown')} direction="down" value={todayDown} mark={{ 'data-proxy-usage-down': '' }} />
       <RateRow label={t('speed.up')} direction="up" value={up} mark={{ 'data-proxy-speed-up': '' }} />
       <RateRow label={t('speed.down')} direction="down" value={down} mark={{ 'data-proxy-speed-down': '' }} />
       {live || reason === null ? null : (

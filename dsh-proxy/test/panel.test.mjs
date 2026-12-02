@@ -190,9 +190,9 @@ function main() {
 
   switchTo('en')
   checkEqual(sidebar.metadata.label(), 'Split routing', '切到英文后侧栏标签跟着变')
-  checkEqual(speed.metadata.label(), 'Throughput', '切到英文后分区标题跟着变')
+  checkEqual(speed.metadata.label(), 'Traffic', '切到英文后分区标题跟着变')
   switchTo('zh')
-  checkEqual(speed.metadata.label(), '网速', '分区标题走中文词条')
+  checkEqual(speed.metadata.label(), '流量', '分区标题走中文词条')
 
   const dicts = dictionaries.get('proxy.panel')
   check(dicts !== undefined, '字典注册在 proxy.panel 命名空间下')
@@ -201,9 +201,12 @@ function main() {
     Object.keys(dicts.en).sort(),
     '中英词条键集合一致',
   )
-  check(Object.keys(dicts.zh).length >= 56, '词条数量覆盖四个页签与状态条')
+  check(Object.keys(dicts.zh).length >= 66, '词条数量覆盖五个页签与状态条')
   checkEqual(dicts.zh['tab.traffic'], '连接', '新增「连接」页签的中文词条')
   checkEqual(dicts.en['tab.traffic'], 'Connections', '新增「连接」页签的英文词条')
+  checkEqual(dicts.zh['tab.usage'], '流量统计', '新增「流量统计」页签的中文词条')
+  checkEqual(dicts.en['tab.usage'], 'Usage', '新增「流量统计」页签的英文词条')
+  checkEqual(dicts.zh['usage.summary'], '近 {days} 天：上行 {up} · 下行 {down}', '流量汇总文案带占位符')
   checkEqual(effects.length, 5, 'apply 只留五个 effect：两套字典 + 三个槽位（样式由构建产物自注入）')
 
   checkEqual(documentStub.tags.length, 2, '两份 CSS Modules 各自注入一条 <style>')
@@ -227,15 +230,17 @@ function main() {
     check(markup.includes(panelClass[1]), '首帧的根元素用上了样式表里的类名')
   }
 
-  // 「网速」一栏：宿主半部的 `/state` 在服务端渲染时拿不到（没有 fetch），
-  // 所以首帧是两行 `—`。这里只验结构：两行面板行 + 一行原因。
+  // 「流量」一栏：宿主半部的 `/state` 在服务端渲染时拿不到（没有 fetch），
+  // 所以首帧是四行 `—`。这里只验结构：今日上下行 + 速率两行，共四行面板行。
   const speedMarkup = renderToStaticMarkup(createElement(speed.component))
+  check(speedMarkup.includes('data-proxy-usage-up'), '流量一栏有今日上行行')
+  check(speedMarkup.includes('data-proxy-usage-down'), '流量一栏有今日下行行')
   check(speedMarkup.includes('data-proxy-speed-up'), '网速一栏有上行行')
   check(speedMarkup.includes('data-proxy-speed-down'), '网速一栏有下行行')
   check(speedMarkup.includes('data-row-part="trailing"'), '速率放在行尾（trailing）')
   checkEqual(
     (speedMarkup.match(/data-session-panel-row/g) ?? []).length,
-    2,
+    4,
     '没有读数时不额外占行（原因行只在客户端拿到状态后出现）',
   )
 

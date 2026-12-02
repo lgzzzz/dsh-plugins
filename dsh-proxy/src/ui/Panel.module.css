@@ -251,3 +251,96 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* 「流量统计」页签：汇总条 + 每天一行（日期 / 上行 / 下行 / 分段横条）。 */
+.usageBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.usageSummary {
+  margin-right: auto;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 14px;
+}
+
+.usage {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.usageHead,
+.usageRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 4px 8px;
+  border-radius: 6px;
+}
+
+.usageHead {
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+}
+
+.usageRow {
+  background: var(--dsw-alias-bg-layer-1);
+  font-size: 14px;
+}
+
+.usageRow[data-today='true'] {
+  border: .5px solid var(--dsw-alias-brand-primary);
+}
+
+.usageDate {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  width: 86px;
+  color: var(--dsw-alias-label-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.usageBadge {
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--dsw-alias-brand-primary);
+  color: var(--dsw-alias-bg-base);
+  font-size: 11px;
+  line-height: 16px;
+}
+
+.usageNumber {
+  flex: none;
+  width: 84px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.usageBars {
+  display: flex;
+  flex: 1 1 auto;
+  gap: 1px;
+  min-width: 48px;
+  height: 6px;
+  overflow: hidden;
+  border-radius: 3px;
+  background: var(--dsw-alias-bg-layer-2);
+}
+
+.usageBarUp {
+  flex: none;
+  height: 100%;
+  background: var(--dsw-alias-brand-primary);
+}
+
+.usageBarDown {
+  flex: none;
+  height: 100%;
+  background: var(--dsw-alias-state-success-primary);
+}
