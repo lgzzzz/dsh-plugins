@@ -53,7 +53,7 @@
 | [`src/styles.ts`](../dsh-agent-team-hero-toggle/src/styles.ts) | 插件前缀的芯片样式（挂一张 `<style>`，不依赖上游 primitives） |
 | [`src/locales.ts`](../dsh-agent-team-hero-toggle/src/locales.ts) | 本插件字典（zh / en） |
 | [`index.ts`](../dsh-agent-team-hero-toggle/index.ts) | 宿主半部空实现 |
-| [`check-css.mjs`](../dsh-agent-team-hero-toggle/check-css.mjs) + [`css-contract.json`](../dsh-agent-team-hero-toggle/css-contract.json) | 上游槽位 / 注册 / 投影 / 端点 / 令牌的静态契约 |
+| [`check-css.mjs`](../scripts/check-css.mjs) + [`css-contract.json`](../dsh-agent-team-hero-toggle/css-contract.json) | 上游槽位 / 注册 / 投影 / 端点 / 令牌的静态契约 |
 
 `dsh.client.platform = web`、`immediately: true`：页面加载即挂，不等某个页面打开。
 
@@ -132,7 +132,7 @@ fiber 回收）。详见[插件挂载、卸载与生效](plugin-mounting.md)。
 
 ## 上游契约与校验
 
-[`check-css.mjs`](../dsh-agent-team-hero-toggle/check-css.mjs) 按 [`css-contract.json`](../dsh-agent-team-hero-toggle/css-contract.json)
+[`check-css.mjs`](../scripts/check-css.mjs) 按 [`css-contract.json`](../dsh-agent-team-hero-toggle/css-contract.json)
 对 DSH 安装产物逐条 grep，`pnpm check:css` 触发（不挂在 `pnpm build` 上）。校验 15 条：
 
 - `conversation.hero.options` 仍被新会话行渲染（`dsh-client-ui-conversation/lib`）；

@@ -365,7 +365,7 @@ document.documentElement.hasAttribute('data-dsh-changes-behavior-comment-keys') 
 | [`src/comment-keys.ts`](../dsh-changes-behavior/src/comment-keys.ts) | 行内评论框键盘：按键映射、归属判定、按文案认按钮、降级与捕获监听安装 / 卸载 |
 | [`src/fiber.ts`](../dsh-changes-behavior/src/fiber.ts) | 从 React fiber 取按钮 `onClick`、向上查组件 props（分栏 / 换行 / 评论框共用） |
 | [`contract.json`](../dsh-changes-behavior/contract.json) | 依赖的上游锚点与公开面清单（53 条） |
-| [`check-css.mjs`](../dsh-changes-behavior/check-css.mjs) | 构建后逐条校验上面的清单 |
+| [`check-css.mjs`](../scripts/check-css.mjs) | 构建后逐条校验上面的清单 |
 
 ```bash
 pnpm --filter dsh-changes-behavior build
@@ -401,7 +401,7 @@ dsh plugin --profile web add /Users/lz/dsh-plugins/dsh-changes-behavior
 
 ## 上游契约与校验
 
-[`check-css.mjs`](../dsh-changes-behavior/check-css.mjs) 按 [`contract.json`](../dsh-changes-behavior/contract.json) 对 DSH 安装产物逐条 grep，`pnpm check:css` 触发（不挂在 `pnpm build` 上）。校验的是：
+[`check-css.mjs`](../scripts/check-css.mjs) 按 [`contract.json`](../dsh-changes-behavior/contract.json) 对 DSH 安装产物逐条 grep，`pnpm check:css` 触发（不挂在 `pnpm build` 上）。校验的是：
 
 - 改动卡片根 / 单文件标记 / `singleFile` 初始化（启动期补丁的锚点）/ 行容器 `<li>` / 行 `aria-describedby` 序号 / 折叠按钮 `aria-expanded` / 标题的 `openReview(0)`；
 - 本地变更地址前缀与标题键；

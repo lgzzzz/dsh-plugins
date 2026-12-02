@@ -1,0 +1,17 @@
+{
+  "name": "dsh-turn-process-utils",
+  "version": "1.0.0",
+  "private": true,
+  "description": "轮次过程锁定与折叠两包共用的锚点常量与作用域解析，构建时内联进各插件。",
+  "type": "module",
+  "exports": {
+    "./anchors.ts": "./anchors.ts",
+    "./package.json": "./package.json"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "typescript": "^5.9.3"
+  }
+}

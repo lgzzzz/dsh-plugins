@@ -5,7 +5,7 @@
   "engines": {
     "dsh": "^0.2.3-alpha.3"
   },
-  "description": "在空白新会话行的「新建工作树」右侧提供「团队协作」开关，读写与模型菜单相同的 agentTeam 会话设置；保留上游菜单入口。",
+  "description": "空白新会话行的「新建工作树」右侧加「团队协作」开关，读写与模型菜单相同的 agentTeam 会话设置。",
   "type": "module",
   "exports": {
     ".": {
@@ -30,7 +30,7 @@
   "scripts": {
     "build": "tsdown",
     "typecheck": "tsc --noEmit",
-    "check:css": "node check-css.mjs",
+    "check:css": "node ../scripts/check-css.mjs",
     "check": "node --check lib/client.js && node --check index.ts",
     "test": "node test/run-all.mjs"
   },

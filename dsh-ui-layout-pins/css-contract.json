@@ -1,0 +1,410 @@
+{
+  "description": "dsh-ui-layout-pins 的构建后契约：布局宽度、会话面板停靠 / 尺寸、左栏收起与文件树宽度依赖的上游锚点、槽位、算式与动作表。",
+  "checks": [
+    {
+      "id": "scrollbar-width-var",
+      "pattern": "--dsh-scrollbar-width:\\s*5px",
+      "paths": [
+        "dsh-client-ui-theme/src/styles"
+      ],
+      "hint": "滚动条宽度令牌不再是 5px：最大宽度里减去的滚动条宽度与实际滚动框占宽不符，正文与面板的 40px 净空会漂移",
+      "plugin": "dsh-ui-layout-pins"
+    },
+    {
+      "id": "dockkit-tab-role",
+      "pattern": "role:\\s*[`\"']tab[`\"']\\s*[\\s\\S]{0,300}?data-dockkit-tab",
+      "paths": [
+        "dsh-client-ui-dockkit"
+      ],
+      "hint": "dockkit 标签页复合锚点消失，标签宽度从 100px 变为自适应",
+      "plugin": "dsh-ui-layout-pins"
+    },
+    {
+      "id": "layout-drag-handle",
+      "pattern": "\"data-side\":\\s*[\\w$]+\\.side",
+      "paths": [
+        "dsh-client-ui-layout/lib"
+      ],
+      "hint": "AppFrame 的拖动柄不再输出 data-side 属性（或改挂到别的元素上）：[data-side=\"sidebar\"] / [data-side=\"rightbar\"] 整条落空，左右栏恢复可拖动改宽",
+      "plugin": "dsh-ui-layout-pins"
+    },
+    {
+      "id": "layout-handle-side-values",
+      "pattern": "side:\\s*[`'\"]sidebar[`'\"][\\s\\S]{0,800}?side:\\s*[`'\"]rightbar[`'\"]",
+      "paths": [
+        "dsh-client-ui-layout/lib"
+      ],
+      "hint": "拖动柄的 side 取值改名（sidebar / rightbar）：隐藏两条柄的规则同时落空，左右栏恢复可拖动改宽",
+      "plugin": "dsh-ui-layout-pins"
+    },
+    {
+      "id": "sidebar-toggle-attr",
+      "token": "data-sidebar-toggle",
+      "paths": [
+        "dsh-client-ui-sidebar/lib"
+      ],
+      "hint": "左栏收起按钮不再带 data-sidebar-toggle：隐藏规则整条落空，展开态重新出现「收起侧边栏」按钮",
+      "plugin": "dsh-ui-layout-pins"
+    },
+    {
+      "id": "sidebar-collapsed-attr",
+      "token": "data-sidebar-collapsed",
+      "paths": [
+        "dsh-client-ui-layout/lib"
+      ],
+      "hint": "帧上的 data-sidebar-collapsed 标记改名或不输出：按钮的两条规则都锚不到收起状态，收起按钮重新出现在展开态；src/sidebar.ts 的守卫也读不到状态，会把展开动作一起吞掉",
+      "plugin": "dsh-ui-layout-pins"
+    },
+    {
+      "id": "layout-toggle-sidebar",
+      "pattern": "toggleSidebar\\(\\)\\{this\\.panels\\.toggleSidebar\\(\\)\\}",
+      "paths": [
+        "dsh-client-ui-layout/lib"
+      ],
+      "hint": "LayoutController.toggleSidebar 不再委托给面板动作表：守卫包错对象，按钮 / 快捷键 / 遮罩的手动收起不再被拦住",
+      "plugin": "dsh-ui-layout-pins"
+    },
+    {
+      "id": "layout-panels-field",
+      "pattern": "this\\.panels=panels",
+      "paths": [
+        "dsh-client-ui-layout/lib"
+      ],
+      "hint": "LayoutController 的 panels 字段改名：守卫只能包到控制器方法，抽屉遮罩与模态 Esc 直接调动作表，仍能手动收起左栏",
+      "plugin": "dsh-ui-layout-pins"
+    },
+    {
+      "id": "sidebar-default",
+      "pattern": "SIDEBAR_DEFAULT\\s*=\\s*280",
+      "paths": [
+        "dsh-client-ui-layout/src"
+      ],
+      "hint": "左栏默认宽不再是 280px：正文最大宽度里减去的左栏 280 与实际布局不符，参考状态宽度算错，正文与面板的净空对不上",
+      "plugin": "dsh-ui-layout-pins"
+    },
+    {
+      "id": "sidebar-auto-collapse",
+      "pattern": "SIDEBAR_AUTO_COLLAPSE\\s*=\\s*1024",
+      "paths": [
+        "dsh-client-ui-layout/src"
+      ],
+      "hint": "左栏自动收起断点不再是 1024px：最大宽度里的参考左栏 280 / 0 与实际布局在该宽度附近错位，正文宽度在断点两侧跳变",
+      "plugin": "dsh-ui-layout-pins"
+    },
+    {
+      "id": "files-navigator-resize-attr",
+      "pattern": "\"data-files-navigator-resize\":\\s*true",
+      "paths": [
+        "dsh-client-ui-sidebar-files/lib"
+      ],
+      "hint": "右栏文件列表（workspace navigator）的分隔条不再输出 data-files-navigator-resize：隐藏分隔条的规则整条落空，文件列表恢复可拖动改宽",
+      "plugin": "dsh-ui-layout-pins"
+    },
+    {
+      "id": "files-navigator-mode",
+      "pattern": "\"data-files-navigator-mode\":\\s*shown",
+      "paths": [
+        "dsh-client-ui-sidebar-files/lib"
+      ],
+      "hint": "右栏文件列表不再输出 data-files-navigator-mode：把绘制宽度改成 280px 的两条规则（以及其中的窄行收窄）整条落空，文件列表回到 store 里的 260px",
+      "plugin": "dsh-ui-layout-pins"
+    },
+    {
+      "id": "files-navigator-mode-values",
+      "pattern": "rowWidth\\s*>=\\s*560\\s*\\?\\s*[`\"']push[`\"']\\s*:\\s*rowWidth\\s*>=\\s*400\\s*\\?\\s*[`\"']overlay[`\"']",
+      "paths": [
+        "dsh-client-ui-sidebar-files/lib"
+      ],
+      "hint": "navigatorMode 不再返回 push / overlay（或阈值 560 / 400 变化）：280px 规则只认这两个取值，列表会退回默认 260px 或落到未覆盖的布局",
+      "plugin": "dsh-ui-layout-pins"
+    },
+    {
+      "id": "files-navigator-clamp",
+      "pattern": "available\\s*>=\\s*560\\s*\\?\\s*336\\s*:\\s*ROW_REMAINDER",
+      "paths": [
+        "dsh-client-ui-sidebar-files/lib"
+      ],
+      "hint": "navigatorGeometry 的收窄常量（并排行宽 − 336、悬浮行宽 − ROW_REMAINDER 120）变化：width: 280px 规则里的 max-width 不再等上游钳制，窄行可能把预览挤到 320px 以下或露出不足 120px",
+      "plugin": "dsh-ui-layout-pins"
+    },
+    {
+      "id": "main-slot",
+      "token": "main.conversation",
+      "paths": [
+        "dsh-client-ui-conversation/src"
+      ],
+      "hint": "main.conversation 槽位键消失：[data-slot=\"main.conversation\"] 作用域整条落空，嵌入侧边对话也可能被误伤，主对话正文宽度不再固定",
+      "plugin": "dsh-ui-layout-pins"
+    },
+    {
+      "id": "content-attr",
+      "token": "data-conversation-content",
+      "paths": [
+        "dsh-client-ui-conversation/src"
+      ],
+      "hint": "Conversation 根上的 data-conversation-content 标记消失：正文宽度与隐藏把手的规则都锚不到正文容器，宽度恢复上游拖拽 / 自适应",
+      "plugin": "dsh-ui-layout-pins"
+    },
+    {
+      "id": "width-handle-attr",
+      "token": "data-width-handle",
+      "paths": [
+        "dsh-client-ui-conversation/src"
+      ],
+      "hint": "宽度拖动把手的 data-width-handle 标记消失：隐藏规则整条落空，正文列两侧的 10px 拖动条重新出现并可拖动改宽",
+      "plugin": "dsh-ui-layout-pins"
+    },
+    {
+      "id": "viewport-width-var",
+      "token": "--dsh-conversation-viewport-width",
+      "paths": [
+        "dsh-client-ui-conversation/src"
+      ],
+      "hint": "--dsh-conversation-viewport-width 变量消失：正文拿不到实测滚动口宽，取不到 min(最大宽度, V − 104) 的收窄分支；探针的 reserve-max 也失去实测输入，面板停靠 / 让位判定失效",
+      "plugin": "dsh-ui-layout-pins"
+    },
+    {
+      "id": "viewport-width-published",
+      "pattern": "setProperty\\(\\s*'--dsh-conversation-viewport-width'",
+      "paths": [
+        "dsh-client-ui-conversation/src"
+      ],
+      "hint": "上游不再把 scrollport.clientWidth 写进 --dsh-conversation-viewport-width：正文宽不再随滚动口变化，V − 104 分支与探针的 reserve-max 同时失效",
+      "plugin": "dsh-ui-layout-pins"
+    },
+    {
+      "id": "resolved-width-declared",
+      "pattern": "--dsh-chat-content-width-resolved\\s*:",
+      "paths": [
+        "dsh-client-ui-conversation/src"
+      ],
+      "hint": "--dsh-chat-content-width-resolved 声明消失：最大宽度的覆盖不再被上游消费，正文宽度规则整条失效",
+      "plugin": "dsh-ui-layout-pins"
+    },
+    {
+      "id": "content-width-alias",
+      "pattern": "--dsh-chat-content-width:\\s*var\\(--dsh-chat-content-width-resolved\\)",
+      "paths": [
+        "dsh-client-ui-conversation/src"
+      ],
+      "hint": "--dsh-chat-content-width 不再取自 resolved 变量：正文、气泡、卡片与输入框不再跟随限宽，探针的尾部空档也读不到正文宽",
+      "plugin": "dsh-ui-layout-pins"
+    },
+    {
+      "id": "chat-scroll-side-padding",
+      "pattern": "padding:\\s*16px\\s+calc\\(\\s*var\\(--dsh-composer-side-clearance\\)\\s*\\+\\s*16px\\s*\\)",
+      "paths": [
+        "dsh-client-ui-chat/src"
+      ],
+      "hint": "聊天滚动框的左右内边距不再是 composer 净空 + 16px（当前合计 32px）：最大宽度里的正文列左缘 52px（32 + 20 居中余量）与 V − 104 的对称留白同时失配，正文可能压住面板",
+      "plugin": "dsh-ui-layout-pins"
+    },
+    {
+      "id": "chat-scroll-margin",
+      "pattern": "\\.scrollBody\\s*\\{[\\s\\S]*?margin-right:\\s*2px",
+      "paths": [
+        "dsh-client-ui-conversation/src"
+      ],
+      "hint": "滚动框的 2px 横向偏移消失：最大宽度里减去的 2px 不再对应，正文与面板之间的 40px 净空会漂移",
+      "plugin": "dsh-ui-layout-pins"
+    },
+    {
+      "id": "panel-clear",
+      "pattern": "--panel-clear:\\s*40px",
+      "paths": [
+        "dsh-client-ui-session-panel/src"
+      ],
+      "hint": "面板与正文的 40px 净空变更：最大宽度里的 348px 预留（40 + 8 + 300）与探针的 348px 判定都要重算，正文与面板之间不再保留 40px 净空",
+      "plugin": "dsh-ui-layout-pins"
+    },
+    {
+      "id": "panel-edge",
+      "pattern": "--panel-edge:\\s*8px",
+      "paths": [
+        "dsh-client-ui-session-panel/src"
+      ],
+      "hint": "面板距 Chat 末端边缘的 8px 变更：最大宽度里的 348px 预留与探针阈值都要重算，正文与面板的 40px 净空失效",
+      "plugin": "dsh-ui-layout-pins"
+    },
+    {
+      "id": "panel-min-width",
+      "pattern": "--panel-min-width:\\s*300px",
+      "paths": [
+        "dsh-client-ui-session-panel/src"
+      ],
+      "hint": "停靠面板最小宽 300px 变更：最大宽度里的 348px 预留、停靠面板的 300px 与探针阈值都要重算，正文与面板的净空失效",
+      "plugin": "dsh-ui-layout-pins"
+    },
+    {
+      "id": "composer-side-clearance",
+      "pattern": "--dsh-composer-side-clearance:\\s*16px",
+      "paths": [
+        "dsh-client-ui-conversation/src"
+      ],
+      "hint": "composer 侧净空不再是 16px：reserve-max = 滚动口宽 − 正文宽 − 净空 − 16px 变化，探针的 1px 边界随之后移，面板停靠 / 让位可能失效",
+      "plugin": "dsh-ui-layout-pins"
+    },
+    {
+      "id": "reserve-rule",
+      "pattern": "--dsh-chat-end-reserve:\\s*calc\\(\\s*var\\(--panel-clear\\)\\s*\\+\\s*var\\(--panel-edge\\)\\s*\\+\\s*var\\(--panel-min-width\\)\\s*\\)",
+      "paths": [
+        "dsh-client-ui-session-panel/src"
+      ],
+      "hint": "面板不再向 Conversation 主体申请 40 + 8 + 300 的末端预留：探针的 reserve-room 与尾部空档不再按面板预留计算，正文最大宽度与面板让位的对应关系失效",
+      "plugin": "dsh-ui-layout-pins"
+    },
+    {
+      "id": "reserve-max-formula",
+      "pattern": "--dsh-chat-end-reserve-max:\\s*calc\\(\\s*var\\(--dsh-conversation-viewport-width\\)\\s*-\\s*var\\(--dsh-chat-content-width-resolved\\)\\s*-\\s*var\\(--dsh-composer-side-clearance\\)\\s*-\\s*16px\\s*\\)",
+      "paths": [
+        "dsh-client-ui-conversation/src"
+      ],
+      "hint": "最大末端预留公式变更（滚动口宽 − 正文宽 − 净空 − 16px）：正文达到最大宽度时的 reserve-max 368px（左栏收起 648px）变化，探针可能不再停靠或不再让位",
+      "plugin": "dsh-ui-layout-pins"
+    },
+    {
+      "id": "reserve-room-step",
+      "pattern": "\\*\\s*10000000\\s*\\+\\s*1px",
+      "paths": [
+        "dsh-client-ui-session-panel/src"
+      ],
+      "hint": "reserve-room 的边界步进（× 10^7 + 1px）改变：正文达到最大宽度时 reserve-room 不再回报 1px，探针可能误判为没有空间",
+      "plugin": "dsh-ui-layout-pins"
+    },
+    {
+      "id": "probe-measure",
+      "pattern": "contentRect\\.width\\s*>=\\s*1",
+      "paths": [
+        "dsh-client-ui-session-panel/src"
+      ],
+      "hint": "上游不再用「探针宽度 >= 1px」判定停靠空间：正文达到最大宽度时探针回报的 1px 可能不再被认成有空间，面板不再停靠",
+      "plugin": "dsh-ui-layout-pins"
+    },
+    {
+      "id": "presentation-docked",
+      "pattern": "visibility\\.pinned\\s*\\?\\s*'docked'\\s*:\\s*'hidden'",
+      "paths": [
+        "dsh-client-ui-session-panel/src"
+      ],
+      "hint": "presentationOf 的「fits && pinned -> docked」分支变更：正文达到最大宽度、探针回报 1px 时面板不再停靠",
+      "plugin": "dsh-ui-layout-pins"
+    },
+    {
+      "id": "panel-docked-attr",
+      "pattern": "\"data-session-panel\":\\s*[A-Za-z_$][\\w$]*\\.presentation",
+      "paths": [
+        "dsh-client-ui-session-panel/lib"
+      ],
+      "hint": "面板根不再输出 data-session-panel={presentation}：[data-session-panel='docked'] 的固定 300px 与 [data-session-panel] 整棵子树的 14px 两条规则同时落空，面板恢复上游 clamp 宽度、各 section 字号回到 10–13px",
+      "plugin": "dsh-ui-layout-pins"
+    },
+    {
+      "id": "panel-max-height-formula",
+      "pattern": "max-height:\\s*calc\\(var\\(--dsh-conversation-viewport-height,\\s*100dvh\\)\\s*-\\s*var\\(--dsh-composer-height,\\s*152px\\)\\s*-\\s*24px\\)",
+      "paths": [
+        "dsh-client-ui-session-panel/src"
+      ],
+      "hint": "上游面板的限高算式（视口 − 输入框高度 − 24px）变了：插件钉住的「滚动口 − 24px」不再与上游的上下留白（12px + 12px）对应，面板可能顶进输入框区域或被截短，需要按新算式重算",
+      "plugin": "dsh-ui-layout-pins"
+    },
+    {
+      "id": "viewport-height-var",
+      "token": "--dsh-conversation-viewport-height",
+      "paths": [
+        "dsh-client-ui-conversation/src"
+      ],
+      "hint": "--dsh-conversation-viewport-height 变量消失：停靠面板「滚动口 − 24px」的限高失去输入，max-height 落到 100dvh 兜底值，窄窗口里面板会被滚动口裁掉一截",
+      "plugin": "dsh-ui-layout-pins"
+    },
+    {
+      "id": "chat-aside-attr",
+      "token": "data-chat-aside",
+      "paths": [
+        "dsh-client-ui-chat/src"
+      ],
+      "hint": "Chat View 的侧边层不再输出 data-chat-aside：抬高侧边层（z-index 10）的规则整条落空，面板放开高度后下半截会被输入框座位的整宽渐变盖住、底部内容看不到",
+      "plugin": "dsh-ui-layout-pins"
+    },
+    {
+      "id": "pinned-default",
+      "pattern": "pinned\\s*=\\s*createSnapshotStore<unknown>\\(\\s*true",
+      "paths": [
+        "dsh-client-ui-session-panel/src"
+      ],
+      "hint": "面板的默认 pinned 偏好不再是 true：正文即便达到最大宽度，会话面板也不会在首次打开时自动停靠",
+      "plugin": "dsh-ui-layout-pins"
+    },
+    {
+      "id": "session-panel-toggle-attr",
+      "pattern": "data-session-panel-toggle=\"\"",
+      "paths": [
+        "dsh-client-ui-session-panel/src"
+      ],
+      "hint": "会话标题栏的面板开关不再输出 data-session-panel-toggle：隐藏规则整条落空，开关重新出现、面板又能被关掉；本插件启动期兜底也找不到可点的开关",
+      "plugin": "dsh-ui-layout-pins"
+    },
+    {
+      "id": "session-panel-toggle-expanded",
+      "pattern": "aria-expanded=\\{open\\}",
+      "paths": [
+        "dsh-client-ui-session-panel/src"
+      ],
+      "hint": "面板开关不再用 aria-expanded={open} 暴露开合状态：启动期兜底分不清「关着」与「已展开（浮层）」，可能反复点击把面板关掉",
+      "plugin": "dsh-ui-layout-pins"
+    },
+    {
+      "id": "session-panel-toggle-disabled",
+      "pattern": "aria-disabled=\\{available\\s*\\?\\s*undefined\\s*:\\s*true\\}",
+      "paths": [
+        "dsh-client-ui-session-panel/src"
+      ],
+      "hint": "面板开关的 aria-disabled 不再在「会话没有 Chat View」时置 true：兜底可能在无 Chat View 的会话上白点，或误判可点状态",
+      "plugin": "dsh-ui-layout-pins"
+    },
+    {
+      "id": "session-panel-probe-attr",
+      "token": "data-session-panel-probe",
+      "paths": [
+        "dsh-client-ui-session-panel/src"
+      ],
+      "hint": "停靠探针的 data-session-panel-probe 标记消失：启动期兜底读不到主对话的实测宽度来判定「放得下」，只能按未钉住处理，历史上关掉的面板不会在当前页面恢复",
+      "plugin": "dsh-ui-layout-pins"
+    },
+    {
+      "id": "session-panel-reserve-attr",
+      "token": "data-session-panel-reserve",
+      "paths": [
+        "dsh-client-ui-session-panel/src"
+      ],
+      "hint": "停靠探针上的 data-session-panel-reserve 标记消失：启动期兜底读不到「面板已钉住」的信号，会一直巡查到轮数上限",
+      "plugin": "dsh-ui-layout-pins"
+    },
+    {
+      "id": "pinned-storage-key",
+      "token": "dsh.sessionPanel.pinned",
+      "paths": [
+        "dsh-client-ui-session-panel/src"
+      ],
+      "hint": "面板的 pinned 偏好存储键改名：启动期兜底补写的是旧键，历史 false 不会恢复，面板在开关隐藏后永久 hidden",
+      "plugin": "dsh-ui-layout-pins"
+    },
+    {
+      "id": "layout-sidebar-toggle-command",
+      "plugin": "dsh-ui-layout-pins",
+      "token": "sidebar.left.toggle",
+      "paths": [
+        "dsh-client-ui-layout/lib"
+      ],
+      "hint": "上游左栏开关命令改名或消失：remove-sidebar-toggle 找不到要清空的行，快捷键会留在目录里（动作仍被布局守卫拦住，但键帽与设置条目回来）"
+    },
+    {
+      "id": "shortcuts-edit-api",
+      "plugin": "dsh-ui-layout-pins",
+      "pattern": "edit\\(.*?\\.\\.\\.args\\)",
+      "paths": [
+        "dsh-client-shortcuts/lib"
+      ],
+      "hint": "快捷键服务不再暴露 edit(...) 写入面：左栏开关的官方绑定无法清空，⌘B / ⌘⌥B 仍会派发（收起方向由布局守卫兜底）"
+    }
+  ]
+}

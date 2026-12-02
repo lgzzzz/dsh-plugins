@@ -5,7 +5,7 @@
   "engines": {
     "dsh": "^0.2.3-alpha.3"
   },
-  "description": "把应用内的目录选择器固定为 browse 模式：挂载宿主的 dsh-host-directory-picker-browse 与客户端的 dsh-client-ui-directory-picker-browse。",
+  "description": "应用内目录选择器固定为 browse 模式，挂载宿主的目录浏览选择器与对应客户端界面。",
   "type": "module",
   "dsh": {
     "bundle": {

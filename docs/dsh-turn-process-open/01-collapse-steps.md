@@ -145,7 +145,7 @@ try {
 | 上游折叠动画在跑 | 由上游帧补偿接管；本插件不补 |
 | 插件卸载 | 固定行、观察者与捕获监听随 scope 释放，按键恢复原状 |
 
-`css-contract.json` 的 `turn-process-control`、`process-group-header`、`step-process-root`、`chat-flow-kind`、`step-disclosure-row`、`step-expandable`、`main-conversation-slot`、`chat-flow-row`、`chat-flow-turn`、`chat-following-tail`、`chat-motion`、`group-expanded-mode`、`step-process-body` 与已有的 `composer-seat` / `conversation-scroll` 契约一起在构建后校验这些锚点；缺一条时 `check-css.mjs` 显式失败并写明退化后果。
+`css-contract.json` 的 `turn-process-control`、`process-group-header`、`step-process-root`、`chat-flow-kind`、`step-disclosure-row`、`step-expandable`、`main-conversation-slot`、`chat-flow-row`、`chat-flow-turn`、`chat-following-tail`、`chat-motion`、`group-expanded-mode`、`step-process-body` 与已有的 `composer-seat` / `conversation-scroll` 契约一起在构建后校验这些锚点；缺一条时 `../scripts/check-css.mjs` 显式失败并写明退化后果。
 
 -----
 
@@ -213,7 +213,7 @@ node test/collapse-bridge.test.mjs    # 固定行、消费边界、焦点保持�
 node test/collapse-seal.test.mjs      # 封口目标（含无锁 / 穿插输入 / 上游已折）、组头显示、幂等、清理与样式单例
 node test/collapse-interleaved.test.mjs  # 穿插输入轮次的端到端回归：封口、消费、组头可开合
 node test/collapse-running.test.mjs      # 运行中长回合：只收已跑完的组、正在输出的组保留、跟尾不抛错
-node check-css.mjs                    # DOM 锚点契约
+node ../scripts/check-css.mjs         # DOM 锚点契约
 ```
 
 手测：打开一个有多轮历史的会话，把视图滚到一段展开的过程中间，确认阅读线落在过程内部后按 `⌘⌥.` / `Ctrl+Alt+.`。长回合跑到一半时按同一键：已跑完的组立即变组头、正在输出的组仍平铺；等它跑完再按一次收干净。若折叠后阅读线下方仍有可见行，该行应停在原来的屏幕位置；若整屏都被折叠内容占满，向前第一个不会被折叠的行应落在阅读线下 3px。再验证边界：在会话底部跟随尾部时折叠，视图留在底部；焦点放在 composer 或终端里，焦点不移动；模态弹窗打开或长按组合时不折叠、不消费。最后在父会话面板里把子智能体会话「在侧边栏打开」：焦点落在右栏 composer 时按同一键只收右栏那一页，主视图不动；回到主视图 composer 再按只收主会话。

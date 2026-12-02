@@ -1,0 +1,43 @@
+{
+  "name": "dsh-keyboard-scroll-paging",
+  "version": "1.0.0",
+  "private": true,
+  "engines": {
+    "dsh": "^0.2.3-alpha.3"
+  },
+  "description": "消息滚动口翻页补偿：PageUp/PageDown 按可见消息带翻页、Space 屏蔽，焦点在侧栏滚动口时让位原生。",
+  "type": "module",
+  "exports": {
+    ".": {
+      "default": "./index.ts"
+    },
+    "./client": {
+      "default": "./lib/client.js"
+    },
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "dsh": {
+    "client": {
+      "platform": "web",
+      "immediately": true
+    },
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "scripts": {
+    "build": "tsdown",
+    "typecheck": "tsc --noEmit",
+    "check:css": "node ../scripts/check-css.mjs",
+    "check": "node --check lib/client.js && node --check index.ts",
+    "test": "node test/run-all.mjs"
+  },
+  "devDependencies": {
+    "@deepseek-ai/cordis": "~4.2.0-alpha.2",
+    "dsh-shortcut-utils": "workspace:*",
+    "tsdown": "^0.23.5",
+    "typescript": "^5.9.3"
+  }
+}

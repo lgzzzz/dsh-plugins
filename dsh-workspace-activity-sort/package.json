@@ -5,7 +5,7 @@
   "engines": {
     "dsh": "^0.2.3-alpha.3"
   },
-  "description": "按会话活动自动排序左侧栏的 Workspace 分组：把最近有用户消息、任务完成、大模型请求重试耗尽，或正在等用户处理（工具审批、提问、计划确认）的工作区提到 Workspace 注册表持久显示顺序的最前；某个工作区被排到第一位时，浏览器半部把侧栏的工作区列表滚回最上面。",
+  "description": "按会话活动自动把最近活跃或等待用户处理的 Workspace 排到最前。",
   "type": "module",
   "main": "index.ts",
   "exports": {
@@ -31,7 +31,7 @@
   "scripts": {
     "build": "tsdown",
     "typecheck": "tsc --noEmit",
-    "check:css": "node check-css.mjs",
+    "check:css": "node ../scripts/check-css.mjs",
     "test": "node test/run-all.mjs",
     "check": "node --check lib/client.js && node --check index.ts && node --check src/bump.ts && node --check src/scroll.ts"
   },

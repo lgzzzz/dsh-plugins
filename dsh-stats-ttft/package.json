@@ -5,7 +5,7 @@
   "engines": {
     "dsh": "^0.2.3-alpha.3"
   },
-  "description": "在输入框下方的「性能」统计按钮上直接显示会话平均首 token 时长：按 id 遮蔽 conversation.composer.dock 槽里的 activity 条目，包装上游 ActivityPill 并只改写 stats.counts 的译文，使按钮读数从「N 轮 N 步 · X tok/s」变成「N 轮 N 步 · 2.3秒 · X tok/s」。",
+  "description": "在输入框下方的性能按钮上直接显示会话平均首 token 时长。",
   "type": "module",
   "exports": {
     ".": {
@@ -30,7 +30,7 @@
   "scripts": {
     "build": "tsdown",
     "typecheck": "tsc --noEmit",
-    "check:css": "node check-css.mjs",
+    "check:css": "node ../scripts/check-css.mjs",
     "check": "node --check lib/client.js && node --check index.ts",
     "test": "node test/run-all.mjs"
   },

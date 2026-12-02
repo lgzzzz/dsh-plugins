@@ -13,26 +13,9 @@ package-lock.json
 # TypeScript 增量编译缓存
 *.tsbuildinfo
 
-# 构建产物:以下 lib/ 由 `pnpm -r build`(tsdown)生成,
+# 构建产物:各插件的 lib/ 由 `pnpm -r build`(tsdown)生成,
 # clone 后须先构建才能被 DSH 加载(profile 以 link: 指向本目录,读取 lib/client.js)。
-dsh-changes-behavior/lib/
-dsh-desktop-notify/lib/
-dsh-header-action-order/lib/
-dsh-stats-ttft/lib/
-dsh-keyboard-shortcuts/lib/
-dsh-turn-process-open/lib/
-dsh-ui-css-patches/lib/
-dsh-workspace-quick-switch/lib/
-dsh-workspace-activity-sort/lib/
-dsh-model-quick-switch/lib/
-dsh-agent-team-hero-toggle/lib/
-dsh-subagent-parent-nav/lib/
-dsh-subagent-forge-panel/lib/
-dsh-jobs-detail-reveal/lib/
-dsh-today-token-usage/lib/
-dsh-opencode-status/lib/
-dsh-proxy/lib/
-dsh-reverse-proxy/lib/
+dsh-*/lib/
 
 # 本地排查痕迹(探针脚本产出、快照、备份)
 .scratch/

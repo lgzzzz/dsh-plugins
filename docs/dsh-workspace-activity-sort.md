@@ -151,7 +151,7 @@ pnpm install
 - **自己的写入不会触发自己**：重排只写全局顺序单例(`domain/changed` 的 `table` 为 `''`)，而插件只听工作区表(`table === 'workspaces'`)。
 - **事件只入队，收敛排到宏任务**：监听器只入队并排一轮。这一轮延迟到下一个宏任务是必需的：工作区表的 `domain/changed` 在注册表实体快照换新之前就发出来了（持久写入 → 事件 → 实体换新），隔一个事件循环才读得到 attach 之后的归属。
 - **滚动的判定也在纯函数里**：`frontArrival`（`src/scroll.ts`）只接收前后两份顺序，返回被排到第一位的工作区 id 或 undefined；哪些变化算、哪些不算由它一处裁决。`src/client.ts` 只订阅顺序、取出 id、订帧，并把 `scrollTop` 写入留给 `scrollWorkspaceSectionToTop`。
-- **滚动只碰两个上游 `data-*` 锚点**：`[data-sidebar-list-area]`（滚动容器，上游 README 明确列为供测试与集成方定位的稳定标记）与 `[data-row-key^="workspace:"]`（分组行，用来排除单列表 / 搜索 / rail；上游没有把它写进稳定标记）。两者都写在 TSX 上、不是 CSS Modules 生成的类名；`check-css.mjs` 把它们对上游构建产物校验，上游改名时显式失败，而不是让插件静默不滚。
+- **滚动只碰两个上游 `data-*` 锚点**：`[data-sidebar-list-area]`（滚动容器，上游 README 明确列为供测试与集成方定位的稳定标记）与 `[data-row-key^="workspace:"]`（分组行，用来排除单列表 / 搜索 / rail；上游没有把它写进稳定标记）。两者都写在 TSX 上、不是 CSS Modules 生成的类名；`scripts/check-css.mjs` 按本包清单把它们对上游构建产物校验，上游改名时显式失败，而不是让插件静默不滚。
 - **不在宿主发「我刚上浮了」的信号**：宿主半部只写顺序，浏览器只认顺序快照。本地拖拽、别的客户端、宿主自动上浮在快照里都是同一条 `order` 增量，所以两个半部之间不需要私有通道，也不会因为宿主半部缺席（例如只挂了客户端）而漏判。
 - **滚动写入排到下一帧**：顺序增量先到、React 提交在后，隔一帧读到的才是新顺序下的 DOM；同一帧里的多条增量合并成一次写入。
 - **断线恢复靠状态机识别**：控制器不提供「这是 baseline」的事件，插件读 `list.getSnapshot().state`：不是 `idle` 时把下一条通知标记为「等基线」，恢复后的第一条通知只更新 `previous`，不排滚动帧。
@@ -168,7 +168,7 @@ node node_modules/typescript/bin/tsc -p dsh-workspace-activity-sort/tsconfig.jso
 cd dsh-workspace-activity-sort
 pnpm build                                                                          # 构建 lib/client.js
 node test/run-all.mjs                                                              # 六个测试文件
-node check-css.mjs                                                                  # 两个 data-* 锚点
+node ../scripts/check-css.mjs                                                       # 两个 data-* 锚点
 ```
 
 | 测试文件 | 覆盖 |
@@ -182,7 +182,7 @@ node check-css.mjs                                                              
 
 `test/run-all.mjs` 用 `spawnSync` 逐个跑测试文件；在受限沙箱里子进程捕获输出会被拒绝（EPERM），此时直接 `node test/<file>.test.mjs`。
 
-`pnpm check` 跑 `lib/client.js` 与各源文件的语法检查（需要先构建）；根目录的 `pnpm check:css` 会跑本插件的 `check:css`（即 `node check-css.mjs`），把两个 `data-*` 锚点对已安装的 DSH 产物逐条校验。
+`pnpm check` 跑 `lib/client.js` 与各源文件的语法检查（需要先构建）；根目录的 `pnpm check:css` 会跑本插件的 `check:css`（即 `node ../scripts/check-css.mjs`），把两个 `data-*` 锚点对已安装的 DSH 产物逐条校验。
 
 -----
 

@@ -1,0 +1,86 @@
+{
+  "description": "dsh-ui-motion-off 的构建后契约：轨道动画、右栏滑入滑出与左栏行排序动画依赖的上游过渡规则、槽位与 AnimatedRows 实现细节。",
+  "checks": [
+    {
+      "id": "animating-attr",
+      "pattern": "data-animating",
+      "paths": [
+        "dsh-client-ui-layout/lib"
+      ],
+      "hint": "帧上的 data-animating 标记改名或不再置位：本插件「开关左右栏不做轨道动画」的规则整条落空，300ms 的 grid-template-columns 过渡回来，正文列逐帧跟随中间宽度与末端预留，右栏打开时左缘先跳约 130px 再滑回、左右栏开关都会抖动",
+      "plugin": "dsh-ui-motion-off"
+    },
+    {
+      "id": "sidebar-right-panel-attr",
+      "pattern": "\"data-sidebar-right-panel\":\\s*fullscreen\\?",
+      "paths": [
+        "dsh-client-ui-sidebar-right/lib"
+      ],
+      "hint": "右栏面板根不再输出 data-sidebar-right-panel：[data-sidebar-right-panel] 作用域的「不做滑入滑出」规则整条落空，打开 / 关闭右栏时 dockkit 内容重新滑入滑出 300ms",
+      "plugin": "dsh-ui-motion-off"
+    },
+    {
+      "id": "sidebar-right-slide-rule",
+      "pattern": "\\[data-dockkit-host=dock\\][^{}]*\\{[^}]*transform:translateX\\(var\\(--dsh-sidebar-width\\)\\)[^}]*transition:transform var\\(--ds-transition-duration-slow\\)",
+      "paths": [
+        "dsh-client-ui-sidebar-right/lib"
+      ],
+      "hint": "上游右栏不再用 transform:translateX(…) + 300ms 过渡做滑入滑出：补丁的 transition:none 可能已无作用（动画改由别的机制播放），确认后更新本契约",
+      "plugin": "dsh-ui-motion-off"
+    },
+    {
+      "id": "dockkit-attrs",
+      "pattern": "\"data-dockkit-host\":\\s*[A-Za-z_$][\\w$]*\\s*\\?\\s*[`\"']float[`\"']\\s*:\\s*[`\"']dock[`\"']",
+      "paths": [
+        "dsh-client-ui-dockkit"
+      ],
+      "hint": "dockkit 的 host 属性改名或取值变化：「右栏不做滑入滑出」的三块内容选择器落空（empty / divider 同属这组属性），打开 / 关闭右栏时内容重新滑动",
+      "plugin": "dsh-ui-motion-off"
+    },
+    {
+      "id": "sidebar-slot-key",
+      "pattern": "\"sidebar\":\\{kind:`single`,scope:`root`\\}",
+      "paths": [
+        "dsh-client-ui-layout/lib"
+      ],
+      "hint": "布局不再把左栏注册成 root 的 sidebar 槽位：src/motion.ts 的作用域 [data-slot=\"sidebar\"] 落空，工作区 / 会话排序的 200ms FLIP 位移动画回来（本补丁静默失效）",
+      "plugin": "dsh-ui-motion-off"
+    },
+    {
+      "id": "animated-rows-export",
+      "pattern": "exports\\.AnimatedRows\\s*=\\s*AnimatedRows",
+      "paths": [
+        "dsh-client-ui-primitives"
+      ],
+      "hint": "primitives 不再导出 AnimatedRows（左栏列表换成别的列表原语）：排序动画的来源变了，src/motion.ts 的 animate 包装可能不再命中，需要按新原语复核",
+      "plugin": "dsh-ui-motion-off"
+    },
+    {
+      "id": "animated-rows-row-query",
+      "pattern": "querySelectorAll(?:<[^>]*>)?\\(`?\\[data-row-key\\]",
+      "paths": [
+        "dsh-client-ui-primitives"
+      ],
+      "hint": "AnimatedRows 不再用 [data-row-key] 收集行（改用别的行标识）：isReorderRow 的 data-row-key 判断落空，排序 FLIP 动画回来",
+      "plugin": "dsh-ui-motion-off"
+    },
+    {
+      "id": "animated-rows-animate-call",
+      "pattern": "\\.animate\\([^,()]+, ?\\{[^}]*duration[^}]*easing:\\s*[`\"']ease-out[`\"']",
+      "paths": [
+        "dsh-client-ui-primitives"
+      ],
+      "hint": "AnimatedRows 的位移动画不再走 element.animate(…)：包装 Element.prototype.animate 的做法失效，排序动画回来",
+      "plugin": "dsh-ui-motion-off"
+    },
+    {
+      "id": "animated-rows-exits-class",
+      "pattern": "exits\":`[A-Za-z0-9_-]+_exits`",
+      "paths": [
+        "dsh-client-ui-primitives"
+      ],
+      "hint": "AnimatedRows 的退场浮层局部类名不再以 _exits 结尾：移除行的 100ms 淡出不会被压成 0，删除 / 过滤行时仍有淡出",
+      "plugin": "dsh-ui-motion-off"
+    }
+  ]
+}

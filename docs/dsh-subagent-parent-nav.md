@@ -91,7 +91,7 @@ refreshProjections(parentId)` 补读一次，读完由会话列表快照带新�
 | [`src/styles.ts`](../dsh-subagent-parent-nav/src/styles.ts) | 上级栏的行样式 + 同级栏选中行的一条原生行补充规则（挂一张 `<style>`） |
 | [`src/locales.ts`](../dsh-subagent-parent-nav/src/locales.ts) | 本插件字典（zh / en），标题按当前语言现取 |
 | [`index.ts`](../dsh-subagent-parent-nav/index.ts) | 宿主半部空实现 |
-| [`check-css.mjs`](../dsh-subagent-parent-nav/check-css.mjs) + [`css-contract.json`](../dsh-subagent-parent-nav/css-contract.json) | 上游分区槽 / 标准 props / 目录投影 / 补读方法 / 导航方法 / 原生行 DOM 契约 / 令牌的静态契约 |
+| [`check-css.mjs`](../scripts/check-css.mjs) + [`css-contract.json`](../dsh-subagent-parent-nav/css-contract.json) | 上游分区槽 / 标准 props / 目录投影 / 补读方法 / 导航方法 / 原生行 DOM 契约 / 令牌的静态契约 |
 
 `dsh.client.platform = web`、`immediately: true`：页面加载即挂，不等某个页面打开。
 `inject = ['slots', 'locale', 'uiWorkspace', 'uiSession.sessionStatus']`：任一服务缺席时整项

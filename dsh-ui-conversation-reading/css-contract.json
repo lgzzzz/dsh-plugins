@@ -1,0 +1,149 @@
+{
+  "description": "dsh-ui-conversation-reading 的构建后契约：轮次导航、过程组平铺、提问卡片热区与工具行体量后缀隐藏依赖的上游锚点与局部类名。",
+  "checks": [
+    {
+      "id": "tool-name-attr",
+      "pattern": "\"data-tool\":\\s*toolName",
+      "paths": [
+        "dsh-client-ui-tool/lib"
+      ],
+      "hint": "ToolRow 根不再输出 data-tool={toolName}（或取值不再来自工具名）：[data-tool=\"edit\"] / \"write\" / \"apply_patch\" 三条作用域整条落空，编辑 / 写入 / apply_patch 工具行的 KB 体量后缀重新出现",
+      "plugin": "dsh-ui-conversation-reading"
+    },
+    {
+      "id": "file-mutation-tool-keys",
+      "pattern": "key:`apply_patch`[\\s\\S]{0,200}?FileMutationRow[\\s\\S]{0,200}?key:`edit`[\\s\\S]{0,200}?FileMutationRow[\\s\\S]{0,200}?key:`write`",
+      "paths": [
+        "dsh-client-ui-tool/lib"
+      ],
+      "hint": "apply_patch / edit / write 不再注册到同一个 FileMutationRow（或注册键改名）：data-tool 取值随之变化，隐藏 KB 体量后缀的三条规则整条落空",
+      "plugin": "dsh-ui-conversation-reading"
+    },
+    {
+      "id": "tool-summary-suffix-class",
+      "pattern": "\"summarySuffix\":\\s*`[^`\\s]+_summarySuffix`",
+      "paths": [
+        "dsh-client-ui-tool/lib"
+      ],
+      "hint": "ToolRow 的 summarySuffix 局部类名不再叫 summarySuffix（生成名形如 o3BgMG_summarySuffix；[hash] 前缀随构建变化不影响该通配符，局部名变化才影响）：[class*=\"_summarySuffix\"] 落空，KB 体量后缀重新出现",
+      "plugin": "dsh-ui-conversation-reading"
+    },
+    {
+      "id": "tool-diffstat-class",
+      "pattern": "\"diffStat\":\\s*`[^`\\s]+_diffStat`",
+      "paths": [
+        "dsh-client-ui-tool/lib"
+      ],
+      "hint": "ToolRow 的 diffStat 局部类名不再叫 diffStat：[class*=\"_diffStat\"] 的排除失效，体量后缀规则要么整条落空，要么把同一 span 上的 diff 统计一并隐藏",
+      "plugin": "dsh-ui-conversation-reading"
+    },
+    {
+      "id": "tool-summary-suffix-diffstat",
+      "pattern": "clsx\\(ToolRow_module_css_default\\.summarySuffix,ToolRow_module_css_default\\.diffStat\\)",
+      "paths": [
+        "dsh-client-ui-tool/lib"
+      ],
+      "hint": "diff 统计不再复用 summarySuffix 类名（或两个类不再挂在同一个 span 上）：:not([class*=\"_diffStat\"]) 的排除失效，改动文件行的 +/− 统计可能被连带隐藏",
+      "plugin": "dsh-ui-conversation-reading"
+    },
+    {
+      "id": "tool-preparing-suffix",
+      "pattern": "summarySuffix:\\s*size",
+      "paths": [
+        "dsh-client-ui-tool/lib"
+      ],
+      "hint": "FileMutationRow 不再把体量 size 交给 summarySuffix（上游改了体量显示方式或文案键）：隐藏规则无事可做，可连同本补丁一起删除",
+      "plugin": "dsh-ui-conversation-reading"
+    },
+    {
+      "id": "step-process-root",
+      "pattern": "\"data-step-process\":\\s*true",
+      "paths": [
+        "dsh-client-ui-chat/lib"
+      ],
+      "hint": "过程组根标记 [data-step-process] 消失，取消过程组内层限高的规则锚不到组根：展开的过程组重新出现上游 max-height:min(400px,50vh) 的内层滚动口，超出 400px 的内容要滚内层才能看到",
+      "plugin": "dsh-ui-conversation-reading"
+    },
+    {
+      "id": "step-process-body-attr",
+      "pattern": "\"data-step-process-body\":\\s*true",
+      "paths": [
+        "dsh-client-ui-chat/lib"
+      ],
+      "hint": "过程组滚动体 [data-step-process-body] 消失，[data-step-process] > [data-step-process-body] 整条落空：展开的过程组重新出现上游 max-height:min(400px,50vh) + overflow-y:auto 的内层滚动口，超出部分不再平铺",
+      "plugin": "dsh-ui-conversation-reading"
+    },
+    {
+      "id": "question-key-attr",
+      "pattern": "\"data-question-key\":\\s*pending\\.key",
+      "paths": [
+        "dsh-client-ui-user-questions/lib"
+      ],
+      "hint": "提问卡片根不再输出 data-question-key：整条 header 的折叠热区规则落空，只剩 24px 箭头按钮可点",
+      "plugin": "dsh-ui-conversation-reading"
+    },
+    {
+      "id": "question-header-structure",
+      "pattern": "\"data-question-key\":\\s*pending\\.key\\s*,[\\s\\S]{0,800}?jsxs?\\s*\\)\\s*\\(\\s*[\"'`]header[\"'`]",
+      "paths": [
+        "dsh-client-ui-user-questions/lib"
+      ],
+      "hint": "header 不再直接渲染在提问卡片根下（或 header 元素被换掉）：[data-question-key] > section > header 与绝对定位基准落空，热区不扩大",
+      "plugin": "dsh-ui-conversation-reading"
+    },
+    {
+      "id": "question-collapse-expanded",
+      "pattern": "\"aria-label\":\\s*t\\(\\s*minimized\\s*\\?\\s*[\"'`]nav\\.maximize[\"'`]\\s*:\\s*[\"'`]nav\\.minimize[\"'`]\\s*\\)[\\s\\S]{0,300}?[\"'`]aria-expanded[\"'`]:",
+      "paths": [
+        "dsh-client-ui-user-questions/lib"
+      ],
+      "hint": "折叠按钮不再同时带 nav.minimize/maximize 标签与 aria-expanded：伪元素挂不到开合按钮上，只有 24px 箭头按钮可点",
+      "plugin": "dsh-ui-conversation-reading"
+    },
+    {
+      "id": "conversation-scroll-attr",
+      "token": "data-conversation-scroll",
+      "paths": [
+        "dsh-client-ui-conversation/lib"
+      ],
+      "hint": "主对话滚动口不再输出 data-conversation-scroll：轨道常显的主选择器 [data-conversation-scroll] nav[class*=\"_frame\"] 落空（仍有 [class*=\"_slot\"] > nav 父子兜底），上游给轨道 .…_slot 的 sticky 也随这个祖先一起失效",
+      "plugin": "dsh-ui-conversation-reading"
+    },
+    {
+      "id": "turn-rail-frame-class",
+      "pattern": "\"src/client/chat/TurnNavigator\\.module\\.css\":\\{text:context=>`[^`]*?\\.[A-Za-z0-9_-]+_frame\\{",
+      "paths": [
+        "dsh-client-ui-chat/lib"
+      ],
+      "hint": "轮次导航轨道的 frame 局部类名不再叫 frame（生成名形如 eGxaPq_frame；[hash] 前缀随构建变化不影响该通配符，局部名变化才影响）：nav[class*=\"_frame\"] 两条规则整条落空，右栏打开 / 窄窗口时轨道重新隐藏",
+      "plugin": "dsh-ui-conversation-reading"
+    },
+    {
+      "id": "turn-rail-slot-class",
+      "pattern": "\"src/client/chat/TurnNavigator\\.module\\.css\":\\{text:context=>`[^`]{0,200}?\\.[A-Za-z0-9_-]+_slot\\{",
+      "paths": [
+        "dsh-client-ui-chat/lib"
+      ],
+      "hint": "轮次导航轨道的 slot 局部类名不再叫 slot：[class*=\"_slot\"] > nav[class*=\"_frame\"] 兜底选择器落空，ChatView 自带滚动时轨道仍会被窄容器查询隐藏",
+      "plugin": "dsh-ui-conversation-reading"
+    },
+    {
+      "id": "turn-rail-nav-structure",
+      "pattern": "`nav`,{className:[A-Za-z_$][\\w$]*\\.frame",
+      "paths": [
+        "dsh-client-ui-chat/lib"
+      ],
+      "hint": "轨道不再渲染成一个带 frame 局部类名的 <nav>：nav[class*=\"_frame\"] 两条规则整条落空，右栏打开时轨道重新隐藏",
+      "plugin": "dsh-ui-conversation-reading"
+    },
+    {
+      "id": "turn-rail-container-hide",
+      "pattern": "@container \\(width<=900px\\)\\{\\.[A-Za-z0-9_-]+_frame\\{display:none\\}\\}",
+      "paths": [
+        "dsh-client-ui-chat/lib"
+      ],
+      "hint": "上游窄容器隐藏轨道的规则变了（阈值 / 选择器 / 声明）：「轨道常显」这条补丁可能已无作用或需要按新规则重写，确认后更新本契约",
+      "plugin": "dsh-ui-conversation-reading"
+    }
+  ]
+}

@@ -111,7 +111,7 @@ dsh plugin --profile web add /Users/lz/dsh-plugins/dsh-stats-ttft
 ```bash
 pnpm --filter dsh-stats-ttft check:css
 # 或指定 DSH 根
-node dsh-stats-ttft/check-css.mjs --dsh-root /opt/homebrew/lib/node_modules
+node scripts/check-css.mjs --manifest dsh-stats-ttft/contract.json --dsh-root /opt/homebrew/lib/node_modules
 ```
 
 恢复原读数：从 profile 移除本包（在「设置 → 插件」里卸载，或 `dsh plugin --profile web remove dsh-stats-ttft`）；

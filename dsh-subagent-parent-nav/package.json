@@ -5,7 +5,7 @@
   "engines": {
     "dsh": "^0.2.3-alpha.3"
   },
-  "description": "在子智能体会话的会话面板里加两栏：「主智能体」按从上到下的上级链列出主智能体与各级上级，「同级智能体」按父会话面板「子智能体」一栏的同一套顺序（运行中优先、再按最近活跃）列出同一父会话下的全部子智能体（含当前会话并标出选中态）；点一行把主视图切到该会话；根会话不显示。",
+  "description": "子智能体会话的面板里加「主智能体」与「同级智能体」两栏，点行切换主视图。",
   "type": "module",
   "exports": {
     ".": {
@@ -30,7 +30,7 @@
   "scripts": {
     "build": "tsdown",
     "typecheck": "tsc --noEmit",
-    "check:css": "node check-css.mjs",
+    "check:css": "node ../scripts/check-css.mjs",
     "check": "node --check lib/client.js && node --check index.ts",
     "test": "node test/run-all.mjs"
   },

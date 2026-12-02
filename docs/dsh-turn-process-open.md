@@ -130,7 +130,7 @@ const processHidden = controllerInactive || foldable && processMember && !proces
 
 ## 5. 上游契约
 
-`css-contract.json` 由 `check-css.mjs` 在构建后对 DSH 安装产物逐条 grep（`pnpm check:css`）：
+`css-contract.json` 由 `scripts/check-css.mjs` 在构建后对 DSH 安装产物逐条 grep（`pnpm check:css`）：
 
 | id | 校验的上游事实 | 失效后的退化 |
 | --- | --- | --- |

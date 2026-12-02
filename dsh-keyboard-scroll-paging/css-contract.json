@@ -1,0 +1,23 @@
+{
+  "description": "dsh-keyboard-scroll-paging 的构建后契约：消息滚动口与 composer 座位标记，翻页补偿的可见带依赖它们。",
+  "checks": [
+    {
+      "id": "conversation-scroll",
+      "plugin": "dsh-keyboard-scroll-paging",
+      "token": "data-conversation-scroll",
+      "paths": [
+        "dsh-client-ui-conversation/lib"
+      ],
+      "hint": "消息滚动口标记消失：翻页补偿找不到外层 transcript，PageUp/PageDown 回到按整个滚动口（含 composer）翻页，每页跳过 composerHeight - 40px；Space 也不再被屏蔽"
+    },
+    {
+      "id": "composer-seat",
+      "plugin": "dsh-keyboard-scroll-paging",
+      "token": "data-composer-seat",
+      "paths": [
+        "dsh-client-ui-conversation/lib"
+      ],
+      "hint": "composer 座位标记消失：翻页补偿算不出可见消息带（clientHeight - composerHeight），退化为 no-op，原生翻页的越界问题回来"
+    }
+  ]
+}

@@ -111,7 +111,7 @@ cd dsh-keyboard-shortcuts
 ../node_modules/.bin/tsdown            # 构建 lib/client.js
 node test/run-all.mjs                  # 30 个测试文件
 ../node_modules/.bin/tsc --noEmit      # 类型检查
-node check-css.mjs                     # 上游 DOM 锚点契约校验
+node ../scripts/check-css.mjs          # 上游 DOM 锚点契约校验
 node --check lib/client.js && node --check index.ts
 ```
 

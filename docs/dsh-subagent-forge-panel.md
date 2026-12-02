@@ -65,7 +65,7 @@ forge 面板需要一个 `Session` 参数，Host 通过普通会话路由把它�
 | [`src/styles.ts`](../dsh-subagent-forge-panel/src/styles.ts) | 唯一一条规则：在带标记的分区里隐藏 forge 连接行 |
 | [`src/registration.ts`](../dsh-subagent-forge-panel/src/registration.ts) | 槽键 / 注册 id / `order` 与注册选项（纯模块，测试可直接 import） |
 | [`index.ts`](../dsh-subagent-forge-panel/index.ts) | 宿主半部空实现 |
-| [`check-css.mjs`](../dsh-subagent-forge-panel/check-css.mjs) + [`css-contract.json`](../dsh-subagent-forge-panel/css-contract.json) | 行槽 / 标准 props / 会话身份字段 / 面板锚点 / forge 锚点的静态契约（10 条） |
+| [`check-css.mjs`](../scripts/check-css.mjs) + [`css-contract.json`](../dsh-subagent-forge-panel/css-contract.json) | 行槽 / 标准 props / 会话身份字段 / 面板锚点 / forge 锚点的静态契约（10 条） |
 
 `dsh.client.platform = web`、`immediately: true`：页面加载即挂。
 `inject = ['slots', 'forgeChanges']`：`forgeChanges` 是 forge 面板的公开面，也就是「forge 装着

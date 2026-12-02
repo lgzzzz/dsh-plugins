@@ -12,7 +12,7 @@ cd dsh-keyboard-shortcuts
 node test/run-all.mjs                                # 跑测试（或 pnpm test）
 node test/run-all.mjs focus-bridge                   # 只跑文件名匹配的一组
 ../node_modules/.bin/tsc --noEmit                    # 类型检查（或 pnpm typecheck）
-node check-css.mjs                                   # 上游 DOM 锚点契约校验（或 pnpm check:css）
+node ../scripts/check-css.mjs                        # 上游 DOM 锚点契约校验（或 pnpm check:css）
 node --check lib/client.js && node --check index.ts  # 语法检查（或 pnpm check）
 ```
 
@@ -51,14 +51,14 @@ node --check lib/client.js && node --check index.ts  # 语法检查（或 pnpm c
 
 > `test/run-all.mjs` 的 `ORDER` 先跑固定键层与判定，再跑各桥，最后跑产物与滚动补偿；不在 `ORDER` 里的文件按文件名补在最后。
 
-### 9.1 上游 DOM 锚点契约校验（`check-css.mjs` + `css-contract.json`）
+### 9.1 上游 DOM 锚点契约校验（`scripts/check-css.mjs` + `css-contract.json`）
 
-本插件的桥接读的是上游**没有对外承诺**的 DOM 锚点（清单与含义见第 6 册第 8 节）。锚点被改名 / 搬走时桥会退化成 no-op（不误动作），但"退化"在现场是静默的；`check-css.mjs` 在构建后把清单逐条对已安装的 DSH 客户端产物 grep 一遍，缺一条就显式失败，并在 `hint` 里写明这条契约对应的功能会退化成什么：
+本插件的桥接读的是上游**没有对外承诺**的 DOM 锚点（清单与含义见第 6 册第 8 节）。锚点被改名 / 搬走时桥会退化成 no-op（不误动作），但"退化"在现场是静默的；`scripts/check-css.mjs` 在构建后把清单逐条对已安装的 DSH 客户端产物 grep 一遍，缺一条就显式失败，并在 `hint` 里写明这条契约对应的功能会退化成什么：
 
 ```bash
-node check-css.mjs                        # 或 pnpm check:css；不在 pnpm build 里（build 只跑 tsdown）
-node check-css.mjs --dsh-root <DSH 根>    # 指定 DSH 安装位置
-node check-css.mjs --manifest <清单>      # 换一份清单（默认同目录的 css-contract.json）
+node ../scripts/check-css.mjs             # 或 pnpm check:css；不在 pnpm build 里（build 只跑 tsdown）
+node ../scripts/check-css.mjs --dsh-root <DSH 根> # 指定 DSH 安装位置
+node ../scripts/check-css.mjs --manifest <清单>   # 换一份清单（默认同目录的 css-contract.json）
 ```
 
 - DSH 根目录解析顺序：`--dsh-root` > `$DSH_ROOT` > `npm root -g` > 常见全局安装路径。

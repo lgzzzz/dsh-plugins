@@ -5,7 +5,7 @@
   "engines": {
     "dsh": "^0.2.3-alpha.3"
   },
-  "description": "按固定顺序重排会话标题栏的动作图标(conversation.session.header.actions 列表槽位):就地改写各注册项的 options.order,并在槽位注册变化时重排。",
+  "description": "按固定顺序重排会话标题栏的动作图标，槽位注册变化时重排。",
   "type": "module",
   "exports": {
     ".": {

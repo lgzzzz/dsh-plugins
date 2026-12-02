@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Split routing for DSH: the model writes, checks, explains, and applies routing rules that an upstream Xray-core binary executes.",
+  "description": "DSH 分流路由：模型编写、校验并落盘规则，由上游 Xray-core 执行。",
   "engines": {
     "dsh": "^0.2.3-alpha.3"
   },

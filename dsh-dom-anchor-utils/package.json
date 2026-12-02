@@ -1,0 +1,19 @@
+{
+  "name": "dsh-dom-anchor-utils",
+  "version": "1.0.0",
+  "private": true,
+  "description": "浏览器半部共享的 DOM 形状、点击模拟、fiber 遍历与 <style> 安装，构建时内联进各插件。",
+  "type": "module",
+  "exports": {
+    "./dom.ts": "./dom.ts",
+    "./fiber.ts": "./fiber.ts",
+    "./style.ts": "./style.ts",
+    "./package.json": "./package.json"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "typescript": "^5.9.3"
+  }
+}

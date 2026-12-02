@@ -28,8 +28,14 @@
 | `dsh-turn-process-open` | 把已结束轮次的中间过程锁定为展开（详细模式下新消息 / 自动收起不再折叠整轮），锁定后标题右侧的展开箭头随之隐藏；自挂 `⌘⌥.` / `Ctrl+Alt+.` 折叠当前会话已展开的工作步骤，把最新一轮封口成历史轮次的组头形态，并按阅读线保持阅读位置 | [说明](dsh-turn-process-open.md) |
 | `dsh-changes-behavior` | 改动视图统一行为：改动卡片标题与会话面板那行「本地变更」打开 changes 页面时默认全屏，其余任何打开右栏的入口（文件行、过程链接、上下文菜单、其它插件）默认非全屏；审查标签页按呈现方式默认分栏并默认换行；关掉卡片 500ms 悬停浮层；「本地变更」「变更请求」字号统一 14px、文件列表宽度固定为 280px（隐藏拖动把手，默认宽度与工具栏透镜列同步，宽度不再可调）；宿主启动时给上游产物打一行补丁，让单文件改动卡片也按「已编辑 1 个文件 + 文件行」的汇总形制渲染 | [说明](dsh-changes-behavior.md) |
 | `dsh-keyboard-shortcuts` | 快捷键插件：七条官方命令固定行（`Ctrl+Alt+N` 新会话、`Ctrl+Alt+P` 在本地打开、`Ctrl+Alt+O` 右侧栏、`Ctrl+Alt+\` 工作区文件、`Ctrl+Alt+L` 新建终端、`Ctrl+Alt+Enter` 面板全屏、`Ctrl+Alt+,` 关闭当前页面／窗口），面板全屏与关页在 Web 上焦点不在右栏时回退到活动面板；另含免聚焦桥接（`Esc Esc` 停止、审批 `Enter`/`Esc`、提问 `Esc`、全屏右栏 `Esc` 关栏、`⌘⌥J` 聚焦输入框、`⌘⌥K` 聚焦右栏页面、`⌘⌥←/→` 切页（右栏折叠时改切会话视图）、`⌘↑/↓` 与 `⌘⌥↑/↓` 导航会话、`⌘\` 分屏），终端 `.xterm` 内同样生效；消息滚动口的 PageUp/PageDown 按可见消息带翻页、Space 屏蔽（焦点在左栏 / 右栏自己的滚动口里时整次交给原生滚那一栏）；左侧栏的固定行与官方绑定都已移除（左栏只允许因窗口变窄自动收起，见 `dsh-ui-css-patches`） | [说明](dsh-keyboard-shortcuts.md) |
+| `dsh-keyboard-bridge` | 键盘接管：七条官方命令固定行（`Ctrl+Alt+N` 新会话、`Ctrl+Alt+P` 在本地打开、`Ctrl+Alt+O` 右侧栏、`Ctrl+Alt+\` 工作区文件、`Ctrl+Alt+L` 新建终端、`Ctrl+Alt+Enter` 面板全屏、`Ctrl+Alt+,` 关闭当前页面／窗口，面板全屏与关页在 Web 上焦点不在右栏时回退到活动面板）；免聚焦桥接（`Esc Esc` 停止、审批 `Enter`/`Esc`、提问 `Esc`、全屏右栏 `Esc` 关栏、`⌘⌥J` 聚焦输入框、`⌘⌥K` 聚焦右栏页面、`⌘⌥←/→` 切页、`⌘↑/↓` 与 `⌘⌥↑/↓` 导航会话、`⌘\` 分屏），终端 `.xterm` 内同样生效 | — |
+| `dsh-keyboard-scroll-paging` | 消息滚动口翻页补偿：PageUp/PageDown 按可见消息带翻页、Space 的原生翻页被屏蔽；焦点落在左栏 / 右栏自己的滚动口里时整次让位，由原生滚那一栏 | — |
 | `dsh-skill-technical-doc-writing` | 把「通用技术文档与文案标准」技能打包成插件自带资产（`technical-doc`，source `bundled`），宿主与用户两处都可调用 | [说明](dsh-skill-technical-doc-writing.md) |
 | `dsh-ui-css-patches` | Web UI 的 CSS 补丁；右栏预览旁的文件树默认 280px（窄行按上游规则收窄）；另隐藏会话面板开关，并用启动期兜底恢复被历史关掉的面板（窄窗口仍按上游隐藏，变宽后自动恢复）；左栏只允许因窗口变窄自动收起：包住布局的 `toggleSidebar`，展开态的手动收起（按钮 / 快捷键 / 抽屉遮罩）一律不生效，并用 CSS 隐藏展开态的收起按钮；轮次导航轨道常显：上游在容器宽度 ≤900px 时隐藏左侧那排轮次刻度（右栏一占轨就消失），插件恢复显示，悬停预览（该轮用户消息 + 最终回复）与点击跳转（到该轮用户消息）不变；右栏打开 / 关闭不做滑入滑出：面板里的 dockkit 内容（host / empty / divider）过渡置为 none，内容一步到位；左栏列表的行排序动画关掉：包住 `Element.prototype.animate`，工作区 / 会话行在顺序变化时不再播放 200ms 的 FLIP 位移与 100ms 淡入淡出，顺序与最终位置不变 | — |
+| `dsh-ui-layout-pins` | 布局固定：左右栏 / 右栏文件列表 / 主对话正文宽度都不可拖动改宽（含固定 280px 与宽度把手隐藏）；会话面板常开、停靠探针与固定宽高、层级抬高，启动期恢复被历史关掉的面板；左栏只允许因窗口变窄自动收起（守卫、按钮隐藏与官方绑定清空）；「本地变更」「变更请求」文件列表 280px | — |
+| `dsh-ui-typography` | 字号统一 14px：右栏预览 / 文档 / 计划、对话卡片、触发条、后台任务区、子智能体会话树、过程组成员区、改动文件卡片、侧栏时间戳、命令结果行、授权卡小字与会话面板整棵子树，以及「本地变更」「变更请求」两页 | — |
+| `dsh-ui-motion-off` | 关闭动画：开关左右栏不做轨道动画、右栏打开 / 关闭不做滑入滑出、左栏列表的行排序不再播放 FLIP 位移与淡入淡出（包住 `Element.prototype.animate`） | — |
+| `dsh-ui-conversation-reading` | 对话区阅读辅助：轮次导航轨道常显（悬停预览与点击跳转不变）、过程组展开体平铺不内层限高、提问卡片整条标题栏可点、编辑 / 写入 / apply_patch 工具行不显示体量后缀 | — |
 | `dsh-desktop-notify` | 桌面通知 | — |
 | `dsh-directory-picker-browse` | 应用内目录浏览选择器 | — |
 | `dsh-git-guard` | git 操作保护 | — |
@@ -48,15 +54,16 @@
 | [`dsh.client.inject` 完整说明](dsh-client-inject.md) | 字段形状与语义(三个同名 `inject` 的区别)、宿主半部 → 线上传输 → 浏览器半部的完整数据流、同步 `require` 的边界与三种依赖缺失时的表现、术语表（共 4 册） |
 | [DSH 插件五种「名字」](plugin-naming.md) | 包名 / patch `id` / patch `name` / 导出 `name` / 服务名五者的速查表与逐个展开、从 patch 文件到名字落地的数据流与三个易混点、本仓库的命名约定、术语表（共 4 册） |
 | [插件挂载、卸载与生效](plugin-mounting.md) | 三条装卸路径（设置 → 插件、仓库脚本、`dsh plugin`）、关闭与移除的区别、宿主与浏览器两端的生效链路、改代码后的重载方式，以及仍要重启进程或刷新页面的情况（共 2 册） |
+| [DSH 插件需求族与作用边界](plugin-scope.md) | 一个插件一个需求族：四问判定归属、命名与描述长度、一次提交只改一个插件、契约清单归属、共享包白名单、例外登记与拆分 / 合并触发条件 |
 
 ## 上游契约校验
 
 依赖上游 CSS 选择器 / 槽位 / DOM 锚点，或依赖上游事件与接线契约的插件配了一段**静态校验**
 （`pnpm check:css`，不挂在 `pnpm build` 上）：把清单逐条对 DSH 安装产物 grep 一遍，上游改名 /
 删 token 时显式失败，而不是让补丁在页面上静默失效（选择器落空不报错），或让插件写出格式校验
-器会拒绝的会话事件。每个插件目录都有自己的 `check-css.mjs`，默认读同目录的清单
-（`css-contract.json`；`dsh-changes-behavior`、`dsh-stats-ttft` 是 `contract.json`），可用 `--manifest`
-换清单。`--dsh-root` / `$DSH_ROOT` 可指定 DSH 根。
+器会拒绝的会话事件。校验器是全仓库共用的 `scripts/check-css.mjs`：每个插件在自己的目录里用
+`package.json` 的 `check:css` 脚本调用它，默认读同目录的清单（`css-contract.json` 或
+`contract.json`），可用 `--manifest` 换清单。`--dsh-root` / `$DSH_ROOT` 可指定 DSH 根。
 
 | 插件 | 清单 | 校验的契约 |
 | --- | --- | --- |

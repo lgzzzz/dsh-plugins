@@ -1,0 +1,52 @@
+{
+  "name": "dsh-keyboard-bridge",
+  "version": "1.0.0",
+  "private": true,
+  "engines": {
+    "dsh": "^0.2.3-alpha.3"
+  },
+  "description": "键盘接管：七条官方固定行与免聚焦按键桥接，无焦点时也能停止、审批、切页与导航。",
+  "type": "module",
+  "exports": {
+    ".": {
+      "default": "./index.ts"
+    },
+    "./client": {
+      "default": "./lib/client.js"
+    },
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "dsh": {
+    "client": {
+      "platform": "web",
+      "immediately": true
+    },
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "scripts": {
+    "build": "tsdown",
+    "typecheck": "tsc --noEmit",
+    "check:css": "node ../scripts/check-css.mjs",
+    "check": "node --check lib/client.js && node --check index.ts",
+    "test": "node test/run-all.mjs"
+  },
+  "devDependencies": {
+    "@deepseek-ai/cordis": "~4.2.0-alpha.2",
+    "@deepseek-ai/dsh-api-session-controller": "^0.2.3-alpha.3",
+    "@deepseek-ai/dsh-client-shortcuts": "^0.2.3-alpha.3",
+    "@deepseek-ai/dsh-client-ui-approval": "^0.2.3-alpha.3",
+    "@deepseek-ai/dsh-client-ui-conversation": "^0.2.3-alpha.3",
+    "@deepseek-ai/dsh-client-ui-session": "^0.2.3-alpha.3",
+    "@deepseek-ai/dsh-client-ui-session-status": "^0.2.3-alpha.3",
+    "@deepseek-ai/dsh-client-ui-sidebar-right": "^0.2.3-alpha.3",
+    "@deepseek-ai/dsh-client-ui-user-questions": "^0.2.3-alpha.3",
+    "@deepseek-ai/dsh-client-ui-workspace": "^0.2.3-alpha.3",
+    "dsh-shortcut-utils": "workspace:*",
+    "tsdown": "^0.23.5",
+    "typescript": "^5.9.3"
+  }
+}

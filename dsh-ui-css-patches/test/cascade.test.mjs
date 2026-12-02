@@ -34,7 +34,7 @@ import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { CSS } from '../src/css.ts'
-import { resolveDshRoot } from '../dsh-root.mjs'
+import { resolveDshRoot } from '../../scripts/dsh-root.mjs'
 
 let failures = 0
 

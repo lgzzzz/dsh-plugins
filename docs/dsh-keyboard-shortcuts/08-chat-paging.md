@@ -70,7 +70,7 @@ const next = clamp(scroller.scrollTop ± step, 0, scrollHeight - clientHeight)
 | 左栏 / 右栏分栏滚动口改名或换结构 | 不依赖具名选择器：按焦点链上的 `overflow-y` 与可滚范围判定；判定不到时退回正文翻页，不会报错 |
 | 插件卸载 | window 捕获监听随 scope 释放，不再拦截任何键 |
 
-`css-contract.json` 的 `conversation-scroll` / `composer-seat` 两条契约在构建后校验这两个锚点；锚点缺失时 `check-css.mjs` 显式失败并写明退化后果。
+`css-contract.json` 的 `conversation-scroll` / `composer-seat` 两条契约在构建后校验这两个锚点；锚点缺失时 `../scripts/check-css.mjs` 显式失败并写明退化后果。
 
 分栏滚动口刻意不进 `css-contract.json`：它按结构读数判定，没有可 grep 的名字；上游把左栏 / 右栏换成别的容器时最坏退化成「焦点在分栏里也翻正文」，不误滚。
 
@@ -81,7 +81,7 @@ const next = clamp(scroller.scrollTop ± step, 0, scrollHeight - clientHeight)
 ```bash
 node test/chat-paging.test.mjs   # 几何决策 + rAF 动画 + window 捕获行为
 pnpm test                        # 全部测试
-node check-css.mjs               # DOM 锚点契约
+node ../scripts/check-css.mjs    # DOM 锚点契约
 ```
 
 手测：打开一个有足够历史的消息滚动口，焦点放在消息区，按 PageDown / PageUp，滚动位移应等于 `滚动口高度 - composer 高度 - 50`；动画应平滑到位，连按应在当前目标上继续翻页，滚轮或其它按键应立即停住动画；在消息区按 Space 不应滚动；在 composer 内按 Space 应正常输入空格。

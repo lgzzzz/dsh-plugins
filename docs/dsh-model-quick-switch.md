@@ -111,7 +111,7 @@ pnpm check:css                 # 上游槽位 / 主题令牌契约校验（--dsh
 node test/run-all.mjs          # 七个测试文件
 ```
 
-`check-css.mjs` 逐条校验 `shell.overlay` / `settings.section` 两个槽位，以及样式表消费的全部主题令牌；清单在 [`css-contract.json`](../dsh-model-quick-switch/css-contract.json)，上游改名 / 删 token 时显式失败。
+`scripts/check-css.mjs` 按本包清单逐条校验 `shell.overlay` / `settings.section` 两个槽位，以及样式表消费的全部主题令牌；清单在 [`css-contract.json`](../dsh-model-quick-switch/css-contract.json)，上游改名 / 删 token 时显式失败。
 
 | 测试文件 | 覆盖 |
 | --- | --- |

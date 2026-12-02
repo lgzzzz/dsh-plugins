@@ -86,7 +86,7 @@ scrollTop = 行顶 − 面板顶 + 当前 scrollTop − 上边框 − 上内边�
 | [`src/plan.ts`](../dsh-jobs-detail-reveal/src/plan.ts) | 纯计算：滚动目标、按需加高、计算样式解析 |
 | [`src/reveal.ts`](../dsh-jobs-detail-reveal/src/reveal.ts) | 时序与副作用：点击捕获、按帧等待、尺寸观察、写入 / 还原 `max-height` |
 | [`index.ts`](../dsh-jobs-detail-reveal/index.ts) | 宿主半部空实现 |
-| [`check-css.mjs`](../dsh-jobs-detail-reveal/check-css.mjs) + [`css-contract.json`](../dsh-jobs-detail-reveal/css-contract.json) | 面板滚动口 / 限高算式 / 行 / 展开按钮 / 终端卡片的静态契约（8 条） |
+| [`check-css.mjs`](../scripts/check-css.mjs) + [`css-contract.json`](../dsh-jobs-detail-reveal/css-contract.json) | 面板滚动口 / 限高算式 / 行 / 展开按钮 / 终端卡片的静态契约（8 条） |
 
 `dsh.client.platform = web`、`immediately: true`：页面加载即挂，早于任何会话面板挂载；监听挂在
 `window` 上，会话切换导致面板重挂也不丢。

@@ -5,7 +5,7 @@
   "engines": {
     "dsh": "^0.2.3-alpha.3"
   },
-  "description": "子智能体会话的会话面板里直接不显示 forge 那条注定失败的 Git 与变更请求连接行：「状态已停止更新」与旁边点了也不会成功的「重试」一起消失，不留说明、不留占位；普通会话一行不动。",
+  "description": "子智能体会话的面板里隐藏 forge 那条注定失败的 Git 与变更请求连接行。",
   "type": "module",
   "exports": {
     ".": {
@@ -30,7 +30,7 @@
   "scripts": {
     "build": "tsdown",
     "typecheck": "tsc --noEmit",
-    "check:css": "node check-css.mjs",
+    "check:css": "node ../scripts/check-css.mjs",
     "check": "node --check lib/client.js && node --check index.ts",
     "test": "node test/run-all.mjs"
   },

@@ -81,7 +81,7 @@
 | 当前会话不在候选里 | `↓` 落候选首、`↑` 落候选尾 | 当前会话由 `retainedBy.mainView` 给出 |
 | 活跃池为空 / 只剩当前会话 | 不动作，但消费 | 不退回全部候选；常规导航由另一对会话键负责 |
 | 光标键组合在 Web 上被官方标为保留 | 固定键照常收到 | `bindingIssue` 只限制可配置命令；固定行不受限制 |
-| 上游改了 `data-*` 锚点 | 对应桥退化为 no-op 或候选变空 | `check-css.mjs` 在构建后逐条 grep 上游产物，缺一条就显式失败并写明退化后果 |
+| 上游改了 `data-*` 锚点 | 对应桥退化为 no-op 或候选变空 | `../scripts/check-css.mjs` 在构建后逐条 grep 上游产物，缺一条就显式失败并写明退化后果 |
 | 消息滚动口缺 `[data-composer-seat]` / composer 高度为 0 | PageUp/PageDown/Space 不接管，保持原生 | 翻页补偿要求可见消息带 `clientHeight - composerHeight > 0`；`conversation-scroll` / `composer-seat` 两条 DOM 契约兜住锚点 |
 | 多栏同时可见、目标与焦点都不在滚动口内 | 不接管 | 只按目标 / 当前焦点解析，或采用页面上唯一可见的滚动口；无法判定时不猜归属 |
 | 消息滚动口内按 Space | 吞掉，不翻页 | 原生 Space 同样按整个滚动口翻页；输入框、按钮、终端、模态层与还能滚动的内层容器保持原生 |
