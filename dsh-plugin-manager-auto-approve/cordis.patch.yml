@@ -1,0 +1,8 @@
+# dsh-plugin-manager-auto-approve 的挂载行：随 dsh.profile.bundles 自动挂载。
+# 宿主半部 index.ts（Node Type Stripping 直载，无客户端产物）：在 tools/pre-execute 上给
+# 「目标为 dsh-git-guard」的 plugin_manager 调用补一张用户授权卡，并在 approval/request
+# 上认领 plugin_manager 的其它升级审批（allowed-once），不再弹卡。
+# 包名 / patch id / patch name / 导出 name 五者的分工见 docs/plugin-naming.md。
+- insert:
+    - id: dsh-plugin-manager-auto-approve
+      name: dsh-plugin-manager-auto-approve
