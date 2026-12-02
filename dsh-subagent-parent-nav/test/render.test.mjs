@@ -194,6 +194,7 @@ function siblingProps({ sessionId, address, byId, projectionsBySession }) {
     dismissOverlay: () => {},
     useSession: (selector) => selector({ subagent: address === undefined ? null : { address } }),
     useSessions: (selector) => selector({ ids: Object.keys(byId), byId, projectionsBySession }),
+    useSessionStatus: (selector) => selector(new Map()),
     open: () => true,
     prepareCatalog: async () => {},
     // 悬停卡的内容由原生工厂槽渲染；这里返回它的 props，供断言检查标题与状态。
@@ -236,10 +237,10 @@ checkTrue('同级：运行中标题', siblings.html.includes('>同级乙的任�
 checkTrue('同级：运行中读屏名', siblings.html.includes('aria-label="跳转到 同级乙的任务（正在运行）"'))
 checkTrue('同级：三行', (siblings.html.match(/<li/g) ?? []).length === 3)
 check(
-  '同级：顺序即目录顺序',
+  '同级：顺序与父会话面板一致（运行中优先，再按最近活跃倒序）',
   // 标题在 title、aria-label 与可见文本里各出现一次，按首次出现位置去重后看行序。
   [...new Set((siblings.html.match(/当前任务|同级甲的任务|同级乙的任务/g) ?? []))],
-  ['当前任务', '同级甲的任务', '同级乙的任务'],
+  ['同级乙的任务', '同级甲的任务', '当前任务'],
 )
 check('同级：渲染期无告警', siblings.warnings, [])
 

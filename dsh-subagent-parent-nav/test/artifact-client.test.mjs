@@ -91,7 +91,7 @@ console.log('--- B① bundle 注册 / 插件声明 ---')
 const plugin = loadPlugin()
 check('模块 id', plugin.name, 'dsh-subagent-parent-nav')
 check('插件名', plugin.name, 'dsh-subagent-parent-nav')
-check('inject 声明', plugin.inject, ['slots', 'locale', 'uiWorkspace'])
+check('inject 声明', plugin.inject, ['slots', 'locale', 'uiWorkspace', 'uiSession.sessionStatus'])
 
 console.log('--- B② apply：字典、样式、两栏分区注册与跳转动作 ---')
 const registrations = []
@@ -311,10 +311,10 @@ function findList(tree) {
   return collect(tree).find(node => node?.props?.['data-subagent-siblings'] !== undefined)
 }
 
-/** 列表各项显示的文字，按行序。 */
+/** 列表各项显示的文字，按行序。可点行的内容挂在 HoverCard 的锚点上，先取出那一行。 */
 function titlesOf(tree) {
   return children(findList(tree)).map((item) => {
-    const content = collect(item).find(node => node?.props?.['data-row-part'] === 'content')
+    const content = collect(rowOf(item)).find(node => node?.props?.['data-row-part'] === 'content')
     return content?.children?.[0]
   })
 }
@@ -349,6 +349,7 @@ function siblingProps(overrides = {}) {
     renderFactorySlot: () => null,
     useSession: (selector) => selector(overrides.snapshot ?? { subagent: null }),
     useSessions: (selector) => selector(state),
+    useSessionStatus: (selector) => selector(overrides.statuses ?? new Map()),
     open: (sessionId) => { calls.push(['open', sessionId]); return true },
     prepareCatalog: (sessionId) => { calls.push(['prepare', sessionId]); return Promise.resolve() },
     t: (key, params) => (params === undefined ? key : `${key}:${JSON.stringify(params)}`),
@@ -372,6 +373,8 @@ check('同级：显式列表语义', list?.props?.role, 'list')
 check('同级：带插件标记', list?.props?.['data-subagent-siblings'], '')
 const items = children(list)
 check('同级：含自己共三行', items.length, 3)
+// 父会话面板的规则：运行中的（siblingB）第一，其余按最近活跃倒序（siblingA 200 → child 100）。
+check('同级：与父会话面板同序', titlesOf(siblings.tree), ['任务-siblingB', '任务-siblingA', '任务-child'])
 
 /**
  * 从列表项里找出那一行原生面板行。
@@ -396,8 +399,8 @@ function topPartsOf(row) {
   return children(row).filter(node => node?.props?.['data-row-part'] !== undefined)
 }
 
-const currentRow = rowOf(items[0])
-checkTrue('同级：第一行是当前会话', currentRow !== undefined && 'data-sibling-current' in currentRow.props)
+const currentRow = rowOf(items[2])
+checkTrue('同级：当前会话那一行带选中标记', currentRow !== undefined && 'data-sibling-current' in currentRow.props)
 check('同级：当前行 aria-current', currentRow?.props?.['aria-current'], 'true')
 check('同级：当前行读屏名', currentRow?.props?.['aria-label'], 'row.current:{"title":"任务-child"}')
 const currentParts = partsOf(currentRow)
@@ -433,10 +436,10 @@ check(
 )
 
 const siblingARow = rowOf(items[1])
-const siblingBRow = rowOf(items[2])
+const siblingBRow = rowOf(items[0])
 const siblingABody = collect(siblingARow).find(node => node?.props?.['data-row-part'] === 'body')
 const siblingBBody = collect(siblingBRow).find(node => node?.props?.['data-row-part'] === 'body')
-check('同级：其后按目录顺序', siblingABody?.props?.['aria-label'], 'row.jump:{"title":"任务-siblingA"}')
+check('同级：其余按父会话面板的顺序', siblingABody?.props?.['aria-label'], 'row.jump:{"title":"任务-siblingA"}')
 check('同级：可点行 body 是按钮', siblingABody?.type, 'button')
 check(
   '同级：可点行只有一个 body 且直接挂在行下',
@@ -466,13 +469,13 @@ check('同级：点一行切到该会话', siblings.calls.filter(call => call[0]
 check('同级：点一行收起浮层', siblings.dismissals(), 1)
 check('同级：目录已读不再催读', siblings.calls.some(call => call[0] === 'prepare'), false)
 
-console.log('--- B⑦ 同级顺序稳定：运行状态变化不重排 ---')
+console.log('--- B⑦ 同级顺序跟随父会话面板：运行状态与状态表都参与分档 ---')
 const reordered = siblingProps({
   state: {
     ids: ['child', 'siblingA', 'siblingB'],
     byId: {
       ...siblingSummaries,
-      // 把最近活跃与运行状态整体翻过来。
+      // 把最近活跃与运行状态整体翻过来：面板的排序跟着翻，这一栏也必须跟着翻。
       siblingA: { ...siblingSummaries.siblingA, running: true, updatedAt: 9999 },
       siblingB: { ...siblingSummaries.siblingB, running: false, updatedAt: 1 },
     },
@@ -480,7 +483,19 @@ const reordered = siblingProps({
   },
   snapshot: { subagent: { address: siblingAddress } },
 })
-check('翻转后行序相同', titlesOf(reordered.tree), titlesOf(siblings.tree))
+check('翻转后运行中的同级甲排第一', titlesOf(reordered.tree), ['任务-siblingA', '任务-child', '任务-siblingB'])
+
+// 状态表比列表行新：父会话面板按状态表判运行中，这一栏用同一份。
+const statusAhead = siblingProps({
+  state: loadedState,
+  statuses: new Map([['siblingA', { running: true }]]),
+  snapshot: { subagent: { address: siblingAddress } },
+})
+check(
+  '状态表说在运行就排前面',
+  titlesOf(statusAhead.tree),
+  ['任务-siblingA', '任务-siblingB', '任务-child'],
+)
 
 const oneShot = siblingProps({
   state: {

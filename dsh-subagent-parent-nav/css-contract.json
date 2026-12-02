@@ -1,5 +1,5 @@
 {
-  "description": "dsh-subagent-parent-nav 依赖的 DSH 前端稳定契约：会话面板的分区槽与标准 props 里的会话列表选择器、父会话目录投影（`subagentCatalog`）、`sessions.refreshProjections` 补读、`uiWorkspace.openSession` 主视图导航，会话面板原生行的 DOM 契约（`data-session-panel-row` / `data-row-part` / 原生行悬停底色），以及两栏样式消费的 `--dsw-*` 设计令牌（含悬停 / 按下底色与选中行底）。check-css.mjs 逐条验证这些事实仍存在于上游构建产物中：槽位不再声明 / 渲染时整栏静默消失；`useSessions` 缺席时拿不到会话列表、整节渲染为空；目录投影或补读改名时「同级智能体」一栏永远为空或永远等不到数据；导航方法改名时点击不再跳转；令牌被改名时状态点、悬停底色与焦点环静默失效。",
+  "description": "dsh-subagent-parent-nav 依赖的 DSH 前端稳定契约：会话面板的分区槽与标准 props 里的会话列表选择器与会话状态表、父会话目录投影（`subagentCatalog`）与运行中排序键（`subagentTiming`）、上游「子智能体」一栏的排序函数（`sectionOrder`，同级栏与它逐行同序）、`sessions.refreshProjections` 补读、`uiWorkspace.openSession` 主视图导航，会话面板原生行的 DOM 契约（`data-session-panel-row` / `data-row-part` / 原生行悬停底色），以及两栏样式消费的 `--dsw-*` 设计令牌（含悬停 / 按下底色与选中行底）。check-css.mjs 逐条验证这些事实仍存在于上游构建产物中：槽位不再声明 / 渲染时整栏静默消失；`useSessions` / `useSessionStatus` 缺席时拿不到会话列表与实时运行位、整节渲染为空或排序分档与父会话面板分叉；目录投影或补读改名时「同级智能体」一栏永远为空或永远等不到数据；`subagentTiming` 或 `sectionOrder` 改名时顺序规则需要重新核对；导航方法改名时点击不再跳转；令牌被改名时状态点、悬停底色与焦点环静默失效。",
   "checks": [
     {
       "id": "session-panel-section-slot",
@@ -46,6 +46,34 @@
         "dsh-api-session-controller/lib"
       ],
       "hint": "sessions.refreshProjections 改名：页面重开后直接落在子会话里时补读不到父会话目录，同级一栏要等用户先打开过父会话才可能出现"
+    },
+    {
+      "id": "use-session-status-prop",
+      "plugin": "dsh-subagent-parent-nav",
+      "token": "useSessionStatus",
+      "paths": [
+        "dsh-client-ui-session-status/lib"
+      ],
+      "hint": "会话状态表的标准 props useSessionStatus 改名或消失：同级栏拿不到实时运行位，运行中分档与父会话面板不再一致（「主智能体」一栏不受影响）"
+    },
+    {
+      "id": "subagent-timing-projection",
+      "plugin": "dsh-subagent-parent-nav",
+      "token": "subagentTiming",
+      "paths": [
+        "dsh-subagent/lib",
+        "dsh-client-ui-subagent/lib"
+      ],
+      "hint": "subagentTiming 投影改名：运行中同级的排序键（这一回合的开始时间）只能退回创建时间，顺序与父会话面板不再一致"
+    },
+    {
+      "id": "upstream-section-order",
+      "plugin": "dsh-subagent-parent-nav",
+      "token": "sectionOrder",
+      "paths": [
+        "dsh-client-ui-subagent/lib"
+      ],
+      "hint": "父会话面板「子智能体」一栏的排序函数 sectionOrder 改名 / 移除：需要重新核对同级栏 orderLikeParentPanel 的规则，否则两处顺序会分叉"
     },
     {
       "id": "radius-sm-var",

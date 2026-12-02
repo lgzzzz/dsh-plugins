@@ -6,6 +6,39 @@
 import { siblingParentOf, siblingRows } from '../src/siblings.ts'
 import { check, finish } from './helpers.mjs'
 
+/**
+ * 统一补上状态表（默认空）：各用例只关心自己关心的输入。
+ * @param {object} input - `siblingRows` 的输入。
+ * @returns {object} 结果。
+ */
+function rows(input) {
+  return siblingRows({ statuses: new Map(), ...input })
+}
+
+/**
+ * 上游 `ui-subagent` 的 `SubagentsSection.sectionOrder` 复刻，独立于实现，
+ * 用来对拍「同级一栏与父会话面板同序」这条契约。
+ *
+ * @param {Array<object>} entries - 父会话目录行（可含外部执行）。
+ * @param {object} summaries - 会话列表行。
+ * @param {Map} statuses - 会话状态表。
+ * @returns {string[]} 父会话面板里的行序（去掉外部执行，便于与同级栏比较）。
+ */
+function upstreamOrder(entries, summaries, statuses) {
+  return entries
+    .filter(entry => entry.mode !== 'external')
+    .map((entry) => {
+      const summary = summaries[entry.id]
+      const running = (statuses.get(entry.id)?.running ?? summary?.running) === true
+      const at = running
+        ? summary?.projectionValues?.subagentTiming?.active?.since ?? entry.createdAt
+        : Math.max(summary?.updatedAt ?? 0, entry.createdAt)
+      return { entry, running, at }
+    })
+    .sort((left, right) => Number(right.running) - Number(left.running) || right.at - left.at)
+    .map(row => row.entry.id)
+}
+
 /** 造一行会话列表。 */
 function summary(id, overrides = {}) {
   return {
@@ -40,12 +73,12 @@ const summaries = {
 const address = { parentSessionId: 'root', childSessionId: 'child', mode: 'continuable' }
 
 console.log('--- S① 根会话：没有父会话，也就没有同级 ---')
-const rootOnly = siblingRows({ sessionId: 'root', address: null, summaries: { root: summaries.root }, projections: {} })
+const rootOnly = rows({ sessionId: 'root', address: null, summaries: { root: summaries.root }, projections: {} })
 check('根会话 parentId', rootOnly.parentId, undefined)
 check('根会话 rows', rootOnly.rows, [])
 
 console.log('--- S② 父会话认出来了，但目录投影还没读到 ---')
-const unloaded = siblingRows({
+const unloaded = rows({
   sessionId: 'child',
   address,
   summaries: { child: summaries.child },
@@ -61,7 +94,7 @@ check('目录未读 catalogLoaded', unloaded.catalogLoaded, false)
 check('目录未读 rows', unloaded.rows, [])
 
 console.log('--- S③ 含当前会话并标出它；排除外部执行 ---')
-const listed = siblingRows({
+const listed = rows({
   sessionId: 'child',
   address,
   summaries,
@@ -75,51 +108,112 @@ const listed = siblingRows({
   },
 })
 check('目录已读 catalogLoaded', listed.catalogLoaded, true)
-check('含自己、排除外部执行', listed.rows.map(row => row.sessionId), ['child', 'siblingA', 'siblingB'])
-check('标出当前会话', listed.rows.map(row => row.current), [true, false, false])
-check('标题用创建标签', listed.rows.map(row => row.title), ['当前这个', '同级甲的任务', '同级乙的任务'])
+// 父会话面板：运行中的排前面（siblingB），其余按最近活跃倒序；child 与 siblingA 都停在
+// 100，并列时保持目录顺序（child 在目录里更靠前）。
+check('含自己、排除外部执行', listed.rows.map(row => row.sessionId), ['siblingB', 'child', 'siblingA'])
+check('标出当前会话', listed.rows.map(row => row.current), [false, true, false])
+check('标题用创建标签', listed.rows.map(row => row.title), ['同级乙的任务', '当前这个', '同级甲的任务'])
 
-console.log('--- S④ 顺序稳定：不随运行状态 / 最近活跃重排 ---')
-// siblingB 在运行且刚刚活跃、siblingC 更新时间更晚：都不能让它们插到前面去。
-const stable = siblingRows({
+console.log('--- S④ 顺序与父会话面板「子智能体」一栏一致 ---')
+const orderingEntries = [
+  entry('child'),
+  entry('siblingA'),
+  entry('siblingC'),
+  entry('siblingD'),
+  entry('siblingB'),
+]
+const orderingSummaries = {
+  ...summaries,
+  siblingD: summary('siblingD', { updatedAt: 9999 }),
+  siblingB: summary('siblingB', { running: true, updatedAt: 900 }),
+}
+const ordered = rows({
   sessionId: 'child',
   address,
-  summaries: { ...summaries, siblingD: summary('siblingD', { updatedAt: 9999 }) },
-  projections: {
-    root: catalog([entry('child'), entry('siblingA'), entry('siblingC'), entry('siblingD'), entry('siblingB')]),
-  },
+  summaries: orderingSummaries,
+  projections: { root: catalog(orderingEntries) },
 })
-check('行序就是目录顺序', stable.rows.map(row => row.sessionId), ['child', 'siblingA', 'siblingC', 'siblingD', 'siblingB'])
+// siblingB 在运行 → 第一；其余按更新时间：siblingD 9999 → siblingC 300；child 与 siblingA
+// 都是 100，并列时保持目录顺序（child 在目录里更靠前）。
+check('运行中优先，其余按最近活跃倒序', ordered.rows.map(row => row.sessionId), ['siblingB', 'siblingD', 'siblingC', 'child', 'siblingA'])
+check(
+  '与上游 sectionOrder 逐行同序',
+  ordered.rows.map(row => row.sessionId),
+  upstreamOrder(orderingEntries, orderingSummaries, new Map()),
+)
 
-// 再算一次，只把运行状态翻过来：顺序必须逐字相同。
-const flipped = siblingRows({
+// 运行状态一翻转，两处必须一起翻：同一份输入，同一套规则。
+const flippedSummaries = {
+  ...orderingSummaries,
+  siblingA: summary('siblingA', { running: true, updatedAt: 10000 }),
+  siblingB: summary('siblingB', { running: false, updatedAt: 1 }),
+}
+const flipped = rows({
   sessionId: 'child',
   address,
-  summaries: {
-    ...summaries,
-    siblingA: summary('siblingA', { running: true, updatedAt: 10000 }),
-    siblingB: summary('siblingB', { running: false, updatedAt: 1 }),
-  },
-  projections: {
-    root: catalog([entry('child'), entry('siblingA'), entry('siblingC'), entry('siblingD'), entry('siblingB')]),
-  },
+  summaries: flippedSummaries,
+  projections: { root: catalog(orderingEntries) },
 })
-check('运行状态翻转后顺序不变', flipped.rows.map(row => row.sessionId), stable.rows.map(row => row.sessionId))
+check('翻转后运行中的同级甲排第一', flipped.rows[0].sessionId, 'siblingA')
+check(
+  '翻转后仍与上游同序',
+  flipped.rows.map(row => row.sessionId),
+  upstreamOrder(orderingEntries, flippedSummaries, new Map()),
+)
 
-// 新出现的同级只能追加在末尾，已有行的相对位置不动。
-const appended = siblingRows({
+// 状态表比列表行新：父会话面板用状态表判运行中，这一栏也必须用同一份。
+const statusAhead = new Map([['siblingC', { running: true }]])
+const statusDriven = rows({
   sessionId: 'child',
   address,
-  summaries,
+  summaries: orderingSummaries,
+  statuses: statusAhead,
+  projections: { root: catalog(orderingEntries) },
+})
+check('状态表说在运行就排前面', statusDriven.rows[0].sessionId, 'siblingC')
+check(
+  '状态表优先时仍与上游同序',
+  statusDriven.rows.map(row => row.sessionId),
+  upstreamOrder(orderingEntries, orderingSummaries, statusAhead),
+)
+
+// 运行中的行按这一回合的开始时间倒序，而不是创建时间。
+const timingEntries = [entry('early', { createdAt: 1 }), entry('late', { createdAt: 2 })]
+const timingSummaries = {
+  early: summary('early', { running: true, projectionValues: { subagentTiming: { settledMs: 0, active: { since: 500 } } } }),
+  late: summary('late', { running: true, projectionValues: { subagentTiming: { settledMs: 0, active: { since: 300 } } } }),
+}
+const timed = rows({
+  sessionId: 'early',
+  address,
+  summaries: timingSummaries,
+  projections: { root: catalog(timingEntries) },
+})
+check('运行中按回合开始时间倒序', timed.rows.map(row => row.sessionId), ['early', 'late'])
+check(
+  '回合时间排序与上游同序',
+  timed.rows.map(row => row.sessionId),
+  upstreamOrder(timingEntries, timingSummaries, new Map()),
+)
+
+// 新出现的同级按同一套规则落位：它与已有行之间没有「只能追加在末尾」的例外。
+const appended = rows({
+  sessionId: 'child',
+  address,
+  summaries: { ...summaries, newcomer: summary('newcomer', { updatedAt: 5000 }) },
   projections: {
-    root: catalog([entry('child'), entry('siblingA'), entry('siblingC'), entry('siblingD'), entry('siblingB'), entry('newcomer')]),
+    root: catalog([...orderingEntries, entry('newcomer')]),
   },
 })
-check('新行追加在末尾', appended.rows.map(row => row.sessionId), ['child', 'siblingA', 'siblingC', 'siblingD', 'siblingB', 'newcomer'])
-check('已有行相对位置不变', appended.rows.slice(0, 5).map(row => row.sessionId), stable.rows.map(row => row.sessionId))
+check('新行按活跃度落位', appended.rows.map(row => row.sessionId).slice(0, 2), ['siblingB', 'newcomer'])
+check(
+  '新行落位仍与上游同序',
+  appended.rows.map(row => row.sessionId),
+  upstreamOrder([...orderingEntries, entry('newcomer')], { ...summaries, newcomer: summary('newcomer', { updatedAt: 5000 }) }, new Map()),
+)
 
 console.log('--- S⑤ 只读直接父会话的目录：不串到爷爷辈 ---')
-const nested = siblingRows({
+const nested = rows({
   sessionId: 'child',
   address,
   summaries,
@@ -131,7 +225,7 @@ const nested = siblingRows({
 check('只取直接父的目录', nested.rows.map(row => row.sessionId), ['child', 'siblingA'])
 
 console.log('--- S⑥ 标题兜底：创建标签 → 会话标题 → 名字 → id ---')
-const fallback = siblingRows({
+const fallback = rows({
   sessionId: 'child',
   address,
   summaries: {
@@ -153,7 +247,7 @@ check('退回名字', titleOf.fromName, '名字甲')
 check('退回 id', titleOf.nothing, 'nothing')
 
 console.log('--- S⑦ 模式未知与一次性：照样列出来，模式如实带出 ---')
-const modes = siblingRows({
+const modes = rows({
   sessionId: 'child',
   address,
   summaries: { child: summaries.child },
@@ -169,7 +263,7 @@ check('模式带出', modes.rows.map(row => row.mode), ['continuable', 'one-shot
 check('模式行标题', modes.rows.map(row => row.title), ['任务-child', '一次活', '任务-unknown'])
 
 console.log('--- S⑧ 没有列表行：按空闲、标题仍可取目录标签 ---')
-const noSummary = siblingRows({
+const noSummary = rows({
   sessionId: 'child',
   address,
   summaries: { child: summaries.child },
@@ -179,7 +273,7 @@ check('缺行按空闲', noSummary.rows[1].running, false)
 check('缺行仍有标题', noSummary.rows[1].title, '没在列表里')
 
 console.log('--- S⑨ 目录里重复点名：按 id 去重 ---')
-const duplicated = siblingRows({
+const duplicated = rows({
   sessionId: 'child',
   address,
   summaries,
@@ -189,7 +283,7 @@ check('去重后两行', duplicated.rows.map(row => row.sessionId), ['child', 's
 check('保留第一次出现的标题', duplicated.rows[1].title, '任务-siblingA')
 
 console.log('--- S⑩ 列表行也能认出父会话：地址缺席时退到 origin/parentId ---')
-const fromList = siblingRows({
+const fromList = rows({
   sessionId: 'child',
   address: null,
   summaries: { ...summaries, child: summary('child', { origin: 'subagent', parentId: 'root' }) },
@@ -199,7 +293,7 @@ check('列表行认出父会话', fromList.parentId, 'root')
 check('列表行也能列同级', fromList.rows.map(row => row.sessionId), ['child', 'siblingA'])
 
 console.log('--- S⑪ 目录里只有自己：一行，组件据此整节隐藏 ---')
-const alone = siblingRows({
+const alone = rows({
   sessionId: 'child',
   address,
   summaries,

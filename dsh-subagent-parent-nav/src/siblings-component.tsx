@@ -13,8 +13,10 @@
  * `aria-current`，并且不是按钮、点了也不会跳走（本来就在这）。其余行是按钮，点一下把主视图
  * 切到那个同级会话并收起面板浮层。
  *
- * 行序完全跟随父会话目录的创建顺序，不随运行状态或最近活动重排：鼠标停在某一行上时，
- * 这一行不会因为别的会话开始或结束而换位置。
+ * 行序与父会话面板「子智能体」一栏逐行一致：运行中的排前面、其中回合开始更晚的更靠前，
+ * 其余按最近活跃倒序，并列时保持目录顺序。判定运行中用的是同一份会话状态表
+ * （`useSessionStatus`）与同一批会话列表行，所以「在主智能体面板里点进来」之后，这个
+ * 子智能体在同级一栏里仍落在它刚才所在的位置。
  *
  * 没有同级（目录里只有自己）时整节渲染为空——面板会连标题一起隐藏，所以单打独斗的子智能体、
  * 以及根会话，面板与没有这一栏时完全一样。
@@ -27,6 +29,9 @@
 import { useEffect, useMemo, useRef } from 'react'
 import type { ReactNode } from 'react'
 import type { SessionListState, SessionSnapshot } from '@deepseek-ai/dsh-api-session-controller/client'
+// 空类型导入（不引入任何名字）：加载 `useSessionStatus` 标准 props 对
+// `GlobalStandardProps` 的合并声明；运行时由 `ui-session-status` 经 `slots.provideRoot` 提供。
+import type {} from '@deepseek-ai/dsh-client-ui-session-status/client'
 import {
   HoverCard,
   HoverCardGroup,
@@ -197,14 +202,15 @@ function siblingItem({ row, onOpen, hover, t }: {
  * @returns 同级列表（含当前会话）；没有同级会话时渲染空。
  */
 export function SubagentSiblingSection({
-  sessionId, useSession, useSessions, dismissOverlay, open, prepareCatalog, renderFactorySlot, t,
+  sessionId, useSession, useSessions, useSessionStatus, dismissOverlay, open, prepareCatalog, renderFactorySlot, t,
 }: SubagentSiblingSectionProps): ReactNode {
   const address = useSession((snapshot: SessionSnapshot) => snapshot.subagent?.address ?? null)
   const summaries = useSessions((state: SessionListState) => state.byId)
   const projections = useSessions((state: SessionListState) => state.projectionsBySession)
+  const statuses = useSessionStatus(value => value)
   const result = useMemo(
-    () => siblingRows({ sessionId, address, summaries, projections }),
-    [sessionId, address, summaries, projections],
+    () => siblingRows({ sessionId, address, summaries, projections, statuses }),
+    [sessionId, address, summaries, projections, statuses],
   )
   // 已经催过读的父会话；换会话或目录补上后换个 key，下一轮该催时还能催。
   const prepared = useRef<SessionId | undefined>(undefined)

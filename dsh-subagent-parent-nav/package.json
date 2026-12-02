@@ -5,7 +5,7 @@
   "engines": {
     "dsh": "^0.2.3-alpha.3"
   },
-  "description": "在子智能体会话的会话面板里加两栏：「主智能体」按从上到下的上级链列出主智能体与各级上级，「同级智能体」按创建顺序列出同一父会话下的全部子智能体（含当前会话并标出选中态）；点一行把主视图切到该会话；根会话不显示。",
+  "description": "在子智能体会话的会话面板里加两栏：「主智能体」按从上到下的上级链列出主智能体与各级上级，「同级智能体」按父会话面板「子智能体」一栏的同一套顺序（运行中优先、再按最近活跃）列出同一父会话下的全部子智能体（含当前会话并标出选中态）；点一行把主视图切到该会话；根会话不显示。",
   "type": "module",
   "exports": {
     ".": {
@@ -42,6 +42,7 @@
     "@deepseek-ai/dsh-client-ui-renderer": "^0.2.3-alpha.3",
     "@deepseek-ai/dsh-client-ui-session": "^0.2.3-alpha.3",
     "@deepseek-ai/dsh-client-ui-session-panel": "^0.2.3-alpha.3",
+    "@deepseek-ai/dsh-client-ui-session-status": "^0.2.3-alpha.3",
     "@deepseek-ai/dsh-client-ui-slots": "^0.2.3-alpha.3",
     "@deepseek-ai/dsh-client-ui-workspace": "^0.2.3-alpha.3",
     "@deepseek-ai/dsh-session": "^0.2.3-alpha.3",

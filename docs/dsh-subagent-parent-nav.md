@@ -1,9 +1,9 @@
 # dsh-subagent-parent-nav
 
 在**子智能体会话**的会话面板里加两栏：**「主智能体」**按从上到下的上级链列出主智能体与
-各级上级，**「同级智能体」**按创建顺序列出同一个父会话下的全部子智能体（**含当前会话**，
-那一行标为选中态）；点任一行都把主视图切到那个会话。纯客户端插件，上游产物一行未改，
-从 profile 移除即恢复。
+各级上级，**「同级智能体」**按**父会话面板「子智能体」一栏的同一套顺序**列出同一个父会话下的
+全部子智能体（**含当前会话**，那一行标为选中态）；点任一行都把主视图切到那个会话。纯客户端
+插件，上游产物一行未改，从 profile 移除即恢复。
 
 > 与它成对的是上游自带的「子智能体」一栏：那一栏往**下**看当前会话的子代理，这一栏往**上**
 > 看当前会话的上级、往**旁边**看同级。会话标题栏的血缘面包屑也能回到上级与切到同级，但它
@@ -20,7 +20,7 @@
 |---|---|---|
 | 出现时机 | 当前会话能认出父会话时。根会话没有任何上级，整节渲染为空 | 当前会话能认出父会话**且**该父会话的目录里不止自己一个子会话时；单个子智能体、根会话都整节渲染为空 |
 | 内容 | 上级链从上到下的每一级一行 | 同一父会话下的**全部**子智能体一行一个，**含当前会话自己**；不含外部执行（没有本地会话可跳） |
-| 排序 | 从上到下按层级 | 就是父会话目录的创建顺序，**不排序**：行不会随运行状态或最近活动跳动（见下） |
+| 排序 | 从上到下按层级 | 与父会话面板「子智能体」一栏**逐行同序**：运行中优先、其中回合开始更晚的更靠前，其余按最近活跃倒序，并列时保持目录顺序（见下） |
 | 标题 | 会话标题，列表缺行时退回会话 id | 父会话目录里的创建标签 → 会话标题 → 子智能体名字 → 会话 id |
 | 标签 | 链首不加（最顶层主智能体），其余带「上级智能体」 | 第二行只给不是「可继续」的行加：一次性 / 模式未知 |
 | 当前会话 | 这一栏只往上，不含当前会话 | 当前会话那一行是**选中态**：行底选中填充 + 选中描边、标题加重、行尾换勾选标记、`aria-current`，且不是按钮（点了不跳走） |
@@ -45,12 +45,24 @@
 refreshProjections(parentId)` 补读一次，读完由会话列表快照带新投影重新渲染。补读每个父会话
 只发生一次，失败也不重试——面板不会为空一栏反复打网络请求。
 
-### 行序为什么不动
+### 行序与父会话面板一致
 
-同级栏**不做任何再排序**，行序就是父会话目录里 `subagent/catalog` 事件的发生顺序（即各子
-智能体的创建顺序）。上游「子智能体」一栏会把运行中的提前、把最近活跃的提前，那在这一栏是
-有害的：同级之间彼此对等，没有「更重要」的那个；而面板窄、行密，鼠标正要点的行每一秒都
-可能因为别的会话开始或结束而换位置。代价只是新出现的同级排在末尾，而不是按活跃度插队。
+同级栏照上游 `ui-subagent` 的 `SubagentsSection.sectionOrder` **复算同一套显示顺序**：
+
+1. 运行中的排在前面；其中按这一回合的开始时间（`subagentTiming.active.since`）倒序，
+   拿不到时用目录里的创建时间；
+2. 其余按会话最近更新时间倒序，更新时间比创建时间还早时用创建时间；
+3. 两者都相同的保持目录顺序。
+
+运行中的判定也与父会话面板同一份依据：先看会话状态表（`uiSession.sessionStatus`），
+再退回会话列表行——目录里的孩子不一定带实时运行位，只用列表行会让两处的分档分叉。
+于是「在主智能体面板里点某个子智能体」之后，同级一栏里这一行仍落在它刚才所在的位置，
+两处看到的顺序是同一份。
+
+上游那一栏把外部执行也排在同一张表里；这一栏把它们过滤掉不影响其余行的相对次序，
+所以过滤后再排，顺序与父会话面板里同一些行逐行相同。上游这一栏只对**顶层列表**排序，
+展开的分支用目录原始顺序——从展开的分支里点进子会话时，同级栏按本节规则排，可能与该
+分支展开时的行序不同。
 
 
 -----
@@ -73,8 +85,8 @@ refreshProjections(parentId)` 补读一次，读完由会话列表快照带新�
 | [`src/client.ts`](../dsh-subagent-parent-nav/src/client.ts) | 浏览器入口：注册字典、挂样式、等分区槽、注册两栏；跳转与补读失败只告警 |
 | [`src/component.tsx`](../dsh-subagent-parent-nav/src/component.tsx) | 「主智能体」组件：读标准 props 的 `useSession` / `useSessions`，渲染上级行，点击切主视图 |
 | [`src/lineage.ts`](../dsh-subagent-parent-nav/src/lineage.ts) | 纯逻辑：三条取父依据的优先级、逐级向上、成环与深度上限 |
-| [`src/siblings-component.tsx`](../dsh-subagent-parent-nav/src/siblings-component.tsx) | 「同级智能体」组件：用原生面板行标记 + 原生 primitives 渲染同级行，目录未读时催一次补读 |
-| [`src/siblings.ts`](../dsh-subagent-parent-nav/src/siblings.ts) | 纯逻辑：认直接父会话、读目录、标出当前会话、排除外部执行 / 重复、保持目录顺序与标题兜底 |
+| [`src/siblings-component.tsx`](../dsh-subagent-parent-nav/src/siblings-component.tsx) | 「同级智能体」组件：读标准 props 的 `useSessions` / `useSessionStatus`，用原生面板行标记 + 原生 primitives 渲染同级行，目录未读时催一次补读 |
+| [`src/siblings.ts`](../dsh-subagent-parent-nav/src/siblings.ts) | 纯逻辑：认直接父会话、读目录、标出当前会话、排除外部执行 / 重复、按父会话面板的规则排序、标题兜底 |
 | [`src/registration.ts`](../dsh-subagent-parent-nav/src/registration.ts) | 槽键 / 两个注册 id / 两句 `order` 与注册选项（纯模块，测试可直接 import） |
 | [`src/styles.ts`](../dsh-subagent-parent-nav/src/styles.ts) | 上级栏的行样式 + 同级栏选中行的一条原生行补充规则（挂一张 `<style>`） |
 | [`src/locales.ts`](../dsh-subagent-parent-nav/src/locales.ts) | 本插件字典（zh / en），标题按当前语言现取 |
@@ -82,9 +94,10 @@ refreshProjections(parentId)` 补读一次，读完由会话列表快照带新�
 | [`check-css.mjs`](../dsh-subagent-parent-nav/check-css.mjs) + [`css-contract.json`](../dsh-subagent-parent-nav/css-contract.json) | 上游分区槽 / 标准 props / 目录投影 / 补读方法 / 导航方法 / 原生行 DOM 契约 / 令牌的静态契约 |
 
 `dsh.client.platform = web`、`immediately: true`：页面加载即挂，不等某个页面打开。
-`inject = ['slots', 'locale', 'uiWorkspace']`：三个服务任一缺席时整项不注册，不会抛出。
-`sessions` 不在这份名单里，用 `ctx.get('sessions')` 按需取：它只用于补读父会话目录，
-缺席时只是补读不了，两栏照常显示。
+`inject = ['slots', 'locale', 'uiWorkspace', 'uiSession.sessionStatus']`：任一服务缺席时整项
+不注册，不会抛出。状态表是硬依赖——同级栏的运行中判定与父会话面板同源；上游 `ui-subagent`
+也把它列在 `inject` 里，所以装了会话面板的 web profile 里它一定在。`sessions` 不在这份名单里，
+用 `ctx.get('sessions')` 按需取：它只用于补读父会话目录，缺席时只是补读不了，两栏照常显示。
 
 同级栏用的 `StateDot` / `HoverCard` / `HoverCardGroup` / `Icon*` 来自
 `@deepseek-ai/dsh-client-ui-primitives/client`。这个包在平台外部化基线里（运行时由 Web 外壳
@@ -103,6 +116,9 @@ refreshProjections(parentId)` 补读一次，读完由会话列表快照带新�
 | 标准 props 不再提供 `useSessions` | 算不出上级链与同级，两节都渲染为空 |
 | 父会话的 `subagentCatalog` 投影改名 / 消失 | 「同级智能体」一栏永远为空而静默消失，「主智能体」不受影响 |
 | `sessions.refreshProjections` 改名 | 补读不到父会话目录，同级要等用户先打开过父会话才可能出现 |
+| 标准 props 不再提供 `useSessionStatus` | 拿不到实时运行位，运行中分档退回列表行，顺序与父会话面板可能不一致 |
+| `subagentTiming` 投影改名 | 运行中的同级只能按创建时间排，与父会话面板的顺序不再一致 |
+| 上游 `sectionOrder` 改名 / 移除 | 两处顺序的规则需要重新核对（`check:css` 会显式失败提醒） |
 | `uiWorkspace.openSession` 改名 | 行还在，点了不跳转 |
 | `--dsw-*` 令牌改名 | 状态点、悬停 / 按下底色、焦点环静默失效 |
 
@@ -117,7 +133,11 @@ pnpm --filter dsh-subagent-parent-nav check:css   # 上游契约
 
 产物测试把 `lib/client.js` 当成浏览器里的独立 bundle 加载，断言两栏的注册与组件在
 根会话 / 一级 / 多级 / 列表缺行 / 目录投影兜底时的元素树与点击动作，以及同级栏
-含当前会话、当前行带选中标记、翻转运行状态后行序不变、目录未读时催读父会话一次。
+含当前会话、当前行带选中标记、顺序与父会话面板一致、目录未读时催读父会话一次。
+
+排序契约在 `test/siblings.test.mjs` 里用一份**独立复刻**的上游 `sectionOrder` 逐条对拍：
+运行状态翻转、状态表比列表行新、运行中按回合开始时间排、新行落位，每种输入都要求两处
+给出同一行序。上游规则一旦改动，这条对拍与 `check:css` 的 `sectionOrder` 锚点一起提醒。
 
 同级行的间距与原生行对齐靠的是「`body` 只有一个、且直接挂在行下」这条结构约束：原生样式表
 用 `>` 定位 `body`，`body` 自己又是 `display: flex; gap: 8px; height: 28px`。多套一层
