@@ -6,9 +6,21 @@
  *     push、checkout / switch、clean 等删除操作与破坏性历史改写之前取得用户许可;
  *   - `tools/pre-execute` 钩子解析命令里的 git 子命令,命中即返回 `kind: 'ask'`。
  *
- * 命令判定是保守的启发式解析:只认能静态解析出 git 子命令的形态。解析不出(自定义包装器、
- * 嵌套的命令替换、超过 `MAX_DEPTH`)就不介入 —— 这类漏判由上面那段提示词兜底,而不是在解析器
- * 里猜。会话生效沙箱模式为 `danger-full-access` 时,两条通路都不介入。
+ * 命令判定不依赖「前缀包装词」白名单:每一段里按可执行文件名找 `git`(含路径与 `.exe`),
+ * 在它后面解析子命令;任意位置的 shell `-c` 载荷(含 `bash -lc`、`cmd /c`)继续递归解析。
+ * 所以 `timeout` / `nice` / `ionice` / `xargs` / `ssh` / `docker exec` 这类包装不再是盲区。
+ *
+ * 间接执行也会展开:
+ *   - 脚本文件:`bash deploy.sh`、`./deploy.sh`、`cmd /c build.bat`、`pwsh -File x.ps1`
+ *     会把脚本读出来继续判定 —— DSH 先写脚本、再用脚本提交/推送的路径同样受保护;
+ *   - 管道:`printf 'git push' | sh`、`echo git push | sh`、`cat deploy.sh | bash`
+ *     按文本生产者写出的命令文本判定;
+ *   - 引号里的远端命令:`ssh host 'git push'`、`docker exec ci "git commit -m x"`。
+ *
+ * 纯文本命令(`echo` / `grep` / `rg` / `cat` …)的参数只是字样,不介入;剩余解析不出的形态
+ * (变量拼接出来的命令、脚本里再调用非 shell 解释器、超过 `MAX_DEPTH` / `MAX_SCRIPT_FILES`)
+ * 仍由上面那段提示词兜底。判定偏保守:宁可多问一次,也不漏掉一次执行。
+ * 会话生效沙箱模式为 `danger-full-access` 时,两条通路都不介入。
  *
  * 两条通路都只把决定交给用户:命中时返回 `kind: 'ask'`,否则原样交回 `next()`,从不 deny、
  * 也不改写命令参数。插件不声明 `export const inject` —— 提示词服务在装配时用
@@ -17,11 +29,15 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { SandboxMode } from '@deepseek-ai/dsh-sandbox'
 import type { SandboxPolicyService } from '@deepseek-ai/dsh-sandbox-policy'
+import type {} from '@deepseek-ai/dsh-working-directory'
 // 三个类型导入(均为 type-only):dsh-tools 给 ctx.on('tools/pre-execute') 与 PreToolDecision 的类型,
 // dsh-system-prompt 给 ctx.systemPrompt,dsh-agent 给组装上下文上的 agent。
 import type { PreToolDecision } from '@deepseek-ai/dsh-tools'
 import type {} from '@deepseek-ai/dsh-system-prompt'
 import type {} from '@deepseek-ai/dsh-agent'
+import { readFileSync, statSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { isAbsolute, join } from 'node:path'
 
 type SessionRef = NonNullable<Parameters<SandboxPolicyService['resolve']>[0]>['session']
 
@@ -84,16 +100,26 @@ function isFullAccess(ctx: Context, session: SessionRef | undefined): boolean {
   return effectiveSandboxMode(ctx, session) === FULL_ACCESS_MODE
 }
 
+/** 一段命令,以及它是否通过 `|` 把输出喂给下一段(用于识别 `printf … | sh` 这类载荷)。 */
+interface ShellSegment {
+  readonly text: string
+  readonly pipeToNext: boolean
+}
+
 /**
  * 按 `;`、换行、`&&`、`||`、`|` 切段。
  * 引号内与反斜杠转义后的分隔符不算分隔符,切出的每段保留原文(不去引号)。
  */
-function splitSegments(command: string): string[] {
-  const segments: string[] = []
+function splitSegments(command: string): ShellSegment[] {
+  const segments: ShellSegment[] = []
   let current = ''
   let quote: '"' | "'" | null = null
   const n = command.length
   let i = 0
+  const pushSegment = (pipeToNext: boolean): void => {
+    if (current.trim().length > 0) segments.push({ text: current, pipeToNext })
+    current = ''
+  }
   while (i < n) {
     const ch = command[i]!
     if (quote !== null) {
@@ -119,20 +145,17 @@ function splitSegments(command: string): string[] {
       continue
     }
     if (ch === ';' || ch === '\n') {
-      if (current.trim().length > 0) segments.push(current)
-      current = ''
+      pushSegment(false)
       i += 1
       continue
     }
     if (ch === '&' && command[i + 1] === '&') {
-      if (current.trim().length > 0) segments.push(current)
-      current = ''
+      pushSegment(false)
       i += 2
       continue
     }
     if (ch === '|') {
-      if (current.trim().length > 0) segments.push(current)
-      current = ''
+      pushSegment(true)
       if (command[i + 1] === '|') i += 2
       else i += 1
       continue
@@ -140,7 +163,7 @@ function splitSegments(command: string): string[] {
     current += ch
     i += 1
   }
-  if (current.trim().length > 0) segments.push(current)
+  pushSegment(false)
   return segments
 }
 
@@ -294,9 +317,170 @@ function isShellCommand(token: string): boolean {
   )
 }
 
+/** 可执行文件名:去掉 `.exe` 与目录前缀,统一小写。 */
+function commandName(token: string): string {
+  const name = stripExe(token)
+  const cut = Math.max(name.lastIndexOf('/'), name.lastIndexOf('\\'))
+  return (cut >= 0 ? name.slice(cut + 1) : name).toLowerCase()
+}
+
 function isGitCommand(token: string): boolean {
-  const name = stripExe(token).toLowerCase()
-  return name === 'git' || name.endsWith('/git') || name.endsWith('\\git')
+  return commandName(token) === 'git'
+}
+
+/**
+ * 纯文本命令:参数只会被打印、搜索或统计,不会被执行。只用来避免 `echo git push` /
+ * `grep git` 这类字样误弹卡;执行型包装(`timeout` / `env` / `xargs` / `ssh` / `docker` …)
+ * 刻意不在名单里 —— 它们后面的 `git` 是要真的执行的。
+ */
+const TEXT_ONLY_COMMANDS = new Set([
+  'echo', 'printf', 'cat', 'tac', 'nl', 'head', 'tail', 'less', 'more', 'most',
+  'grep', 'egrep', 'fgrep', 'rg', 'ag', 'ack', 'wc', 'sort', 'uniq', 'cut', 'tr',
+  'diff', 'comm', 'strings', 'xxd', 'od', 'hexdump', 'base64',
+  'md5sum', 'sha1sum', 'sha256sum', 'sha512sum', 'jq', 'yq',
+  'man', 'info', 'help', 'which', 'whereis', 'type', 'file', 'stat', 'ls', 'dir',
+  'pwd', 'date', 'uname', 'whoami', 'id', 'test', '[', 'true', 'false',
+])
+
+function isTextOnlyCommand(token: string): boolean {
+  return TEXT_ONLY_COMMANDS.has(commandName(token))
+}
+
+/** 一次判定里最多展开的脚本文件数(已去重),防止脚本互相 source 形成环。 */
+const MAX_SCRIPT_FILES = 6
+/** 脚本文件读取上限:只看其中的 git 子命令,不做整份大文件的语义分析。 */
+const MAX_SCRIPT_BYTES = 512 * 1024
+/** 看起来是脚本的扩展名(`bash deploy.sh` / `cmd /c build.bat` / `pwsh -File x.ps1`)。 */
+const SCRIPT_EXTENSION = /\.(?:sh|bash|zsh|ksh|fish|ps1|bat|cmd|command)$/i
+/** 本地执行器:它们后面的脚本会真的被执行,值得展开;ssh / docker 里的路径是远端文件,不展开。 */
+const LOCAL_EXECUTORS = new Set([
+  'sudo', 'doas', 'env', 'timeout', 'gtimeout', 'nice', 'ionice', 'chrt', 'taskset',
+  'xargs', 'watch', 'strace', 'ltrace', 'nohup', 'setsid', 'stdbuf', 'unbuffer', 'time',
+  'command', 'exec',
+])
+/** 会把参数原样写到标准输出的命令:它们的输出通过管道喂给 shell 时才按命令解析。 */
+const PIPED_TEXT_PRODUCERS = new Set(['echo', 'printf', 'cat', 'tee'])
+
+/** 判定上下文:脚本展开的相对路径基准与已展开文件集合。 */
+interface DecisionState {
+  /** 会话工作目录;相对脚本路径按它解析。 */
+  readonly cwd: string
+  /** 已展开的脚本绝对路径,避免同一次判定里重复解析或形成环。 */
+  readonly expanded: Set<string>
+}
+
+/** 脚本路径判定:扩展名命中,或显式写了 `./x` / `../x` / `/x` / `~/x`。 */
+function looksLikeScriptPath(token: string): boolean {
+  if (token.length === 0 || token.startsWith('-')) return false
+  if (/\s/.test(token)) return false
+  if (SCRIPT_EXTENSION.test(token)) return true
+  return token.startsWith('./') || token.startsWith('../') || token.startsWith('/') || token.startsWith('~/')
+}
+
+/** 相对脚本路径按会话工作目录解析,`~/` 按用户主目录解析。 */
+function resolveScriptPath(token: string, cwd: string): string {
+  if (token.startsWith('~/')) return join(homedir(), token.slice(2))
+  return isAbsolute(token) ? token : join(cwd, token)
+}
+
+/** 读一份脚本源码;不是普通文件、读不了或超过上限时返回 undefined。 */
+function readScriptSource(path: string): string | undefined {
+  try {
+    const info = statSync(path)
+    if (!info.isFile() || info.size > MAX_SCRIPT_BYTES) return undefined
+    return readFileSync(path, 'utf8')
+  } catch {
+    return undefined
+  }
+}
+
+/** 扩展名是脚本,或首行 shebang 指向 POSIX shell(支持 `#!/usr/bin/env bash`)。 */
+function isShellScriptFile(path: string, source: string): boolean {
+  if (SCRIPT_EXTENSION.test(path)) return true
+  const firstLine = source.split(/\r?\n/, 1)[0] ?? ''
+  if (!firstLine.startsWith('#!')) return false
+  return /(^|[\s/])(?:ba|da|k|z|fi)?sh\b/.test(firstLine.slice(2).toLowerCase())
+}
+
+/** shell 的脚本参数:`bash deploy.sh`;带 `-c` 执行载荷时不算。 */
+function scriptArgumentOf(tokens: string[], shellIdx: number): string | undefined {
+  for (let i = shellIdx + 1; i < tokens.length; i += 1) {
+    const token = tokens[i]!
+    if (isShellCommandFlag(token)) return undefined
+    if (looksLikeScriptPath(token)) return token
+  }
+  return undefined
+}
+
+/** 这个 token 前面是否出现过本地执行器(`sudo ./deploy.sh`、`timeout 30 ./deploy.sh`)。 */
+function followsLocalExecutor(tokens: string[], index: number): boolean {
+  for (let i = 0; i < index; i += 1) {
+    if (LOCAL_EXECUTORS.has(commandName(tokens[i]!))) return true
+  }
+  return false
+}
+
+/**
+ * 展开一个脚本文件并按命令重新判定 —— DSH 先写脚本、再用脚本提交/推送的路径也纳入防护。
+ * @returns 脚本里的判定;不是 shell 脚本、读不了或已经展开过时返回 undefined。
+ */
+function decideScriptFile(
+  token: string,
+  depth: number,
+  state: DecisionState,
+): AskDecision | undefined {
+  const absolute = resolveScriptPath(token, state.cwd)
+  if (state.expanded.has(absolute) || state.expanded.size >= MAX_SCRIPT_FILES) return undefined
+  const source = readScriptSource(absolute)
+  if (source === undefined || !isShellScriptFile(absolute, source)) return undefined
+  state.expanded.add(absolute)
+  return decide(source, depth + 1, state)
+}
+
+/** 裸 shell(`| sh`、`| bash -s`):下一段从标准输入读命令,而不是从 `-c` 或脚本文件。 */
+function isBareShell(segmentText: string): boolean {
+  const tokens = tokenize(stripBalancedWrap(segmentText.trim()))
+  const shellIdx = findMainCommandIndex(tokens)
+  const main = tokens[shellIdx]
+  if (main === undefined || !isShellCommand(main)) return false
+  return shellPayload(tokens, shellIdx) === undefined && scriptArgumentOf(tokens, shellIdx) === undefined
+}
+
+/** C 风格转义:`printf 'git push\n'` 喂给 shell 时,`\n` 会被解释成换行。 */
+function unescapePrintEscapes(text: string): string {
+  return text.replace(/\\([nrt])/g, (_match, escape: string) =>
+    escape === 'n' ? '\n' : escape === 't' ? '\t' : '\r')
+}
+
+/**
+ * 解析「文本生产者 → 裸 shell」的管道输入:`printf 'git push' | sh`、`cat deploy.sh | bash`。
+ * 只展开 echo / printf / cat / tee 这类纯文本生产者,其余管道的语义留给提示词兜底。
+ */
+function decidePipedInput(
+  segmentText: string,
+  depth: number,
+  state: DecisionState,
+): AskDecision | undefined {
+  const tokens = tokenize(stripBalancedWrap(segmentText.trim()))
+  const mainIdx = findMainCommandIndex(tokens)
+  const main = tokens[mainIdx]
+  if (main === undefined || !PIPED_TEXT_PRODUCERS.has(commandName(main))) return undefined
+  const args = tokens.slice(mainIdx + 1).filter(token => !token.startsWith('-'))
+  let best: AskDecision | undefined
+  // echo / printf 直接把参数拼成命令文本:`echo git push | sh` 也要按 `git push` 解析。
+  if (commandName(main) === 'echo' || commandName(main) === 'printf') {
+    const text = args.map(unescapePrintEscapes).join(' ').trim()
+    if (text.length > 0) return decide(text, depth + 1, state)
+  }
+  // cat / tee 的实参是文件:是脚本就展开内容。
+  for (const token of args) {
+    if (/\s/.test(token)) {
+      best = preferAsk(best, decide(unescapePrintEscapes(token), depth + 1, state))
+      continue
+    }
+    if (looksLikeScriptPath(token)) best = preferAsk(best, decideScriptFile(token, depth, state))
+  }
+  return best
 }
 
 const ENV_ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/
@@ -386,17 +570,26 @@ function stripBalancedWrap(segment: string): string {
 }
 
 /**
- * 取 `bash -c` / `cmd /c` / `pwsh -Command` 这类 shell 载荷,继续按命令解析。
- * 没有载荷时返回 undefined(该段不介入)。
+ * 判断一个参数是不是 shell 的「执行这段命令」旗标:`bash -c`、`bash -lc` / `sh -ec`
+ * 这类短选项簇、Windows 的 `cmd /c`、`cmd /k`,以及 PowerShell 的 `-Command` / `--command`。
  */
-function shellPayload(tokens: string[], mainIdx: number): string | undefined {
-  for (let i = mainIdx + 1; i < tokens.length; i += 1) {
-    const flag = tokens[i]!
-    if (flag === '-c' || flag === '/c' || flag === '-Command' || flag === '--command') {
-      const payloadTokens = tokens.slice(i + 1)
-      if (payloadTokens.length === 0) return undefined
-      return payloadTokens.join(' ')
-    }
+function isShellCommandFlag(flag: string): boolean {
+  if (flag === '/c' || flag === '/k' || flag === '-Command' || flag === '--command') return true
+  if (!flag.startsWith('-') || flag.startsWith('--')) return false
+  return flag.slice(1).includes('c')
+}
+
+/**
+ * 取 shell 的执行载荷,继续按命令解析。没有载荷时返回 undefined(该段不介入)。
+ * @param tokens - 当前段的 token。
+ * @param shellIdx - 这段里 shell 可执行名所在的下标;旗标与载荷只看它后面。
+ */
+function shellPayload(tokens: string[], shellIdx: number): string | undefined {
+  for (let i = shellIdx + 1; i < tokens.length; i += 1) {
+    if (!isShellCommandFlag(tokens[i]!)) continue
+    const payloadTokens = tokens.slice(i + 1)
+    if (payloadTokens.length === 0) return undefined
+    return payloadTokens.join(' ')
   }
   return undefined
 }
@@ -712,46 +905,98 @@ function decideGit(subcommand: string, args: string[]): AskDecision | undefined 
   return undefined
 }
 
-/** 递归解析的深度上限:命令替换与 shell 载荷可以互相嵌套,这里兜底防爆栈。 */
-const MAX_DEPTH = 5
+/**
+ * 递归解析的深度上限:命令替换、shell 载荷、脚本文件与管道载荷可以互相嵌套,这里兜底防爆栈。
+ * 每层载荷都是上层的真子串(或一次脚本展开),32 层足够覆盖正常写法。
+ */
+const MAX_DEPTH = 32
 
-function decideSegment(segment: string, depth: number): AskDecision | undefined {
+/**
+ * 逐段判定:按可执行名找 `git`,解析任意位置的 shell 执行载荷 / 脚本文件 / 引号内命令行。
+ *
+ * 识别只看「段里有没有一枚 git 可执行 token」,不再要求它正好是主命令 —— 因此任意前缀包装
+ * (`timeout` / `nice` / `ionice` / `xargs` / `ssh` / `docker exec` / 带路径的 git …)都拦得住。
+ * 纯文本命令的参数只是字样(`echo git push`、`grep git`),按主命令是文本类工具直接放行;
+ * 其余情况宁可多问一次,也不漏一次执行。
+ */
+function decideSegment(segment: string, depth: number, state: DecisionState): AskDecision | undefined {
   const stripped = stripBalancedWrap(segment.trim())
   if (stripped.length === 0) return undefined
   const tokens = tokenize(stripped)
   if (tokens.length === 0) return undefined
 
   const mainIdx = findMainCommandIndex(tokens)
-  if (mainIdx >= tokens.length) return undefined
-  const main = tokens[mainIdx]!
+  const main = mainIdx < tokens.length ? tokens[mainIdx]! : undefined
+  // 主命令是纯文本工具时,整段最坏也只是把 git 当参数打印/搜索:不介入。
+  if (main !== undefined && !isGitCommand(main) && isTextOnlyCommand(main)) return undefined
 
-  if (isShellCommand(main)) {
-    const payload = shellPayload(tokens, mainIdx)
-    if (payload === undefined) return undefined
-    return decide(payload, depth + 1)
+  let best: AskDecision | undefined
+
+  // shell 的执行载荷或脚本参数:bash -c / -lc / cmd /c / pwsh -Command / bash deploy.sh。
+  for (let i = 0; i < tokens.length; i += 1) {
+    if (!isShellCommand(tokens[i]!)) continue
+    const payload = shellPayload(tokens, i)
+    if (payload !== undefined) {
+      best = preferAsk(best, decide(payload, depth + 1, state))
+      continue
+    }
+    const script = scriptArgumentOf(tokens, i)
+    if (script !== undefined) best = preferAsk(best, decideScriptFile(script, depth, state))
   }
 
-  if (!isGitCommand(main)) return undefined
+  // 任意位置的 git 可执行(含 /usr/bin/git、C:\...\git.exe);子命令取它后面的第一个非选项 token。
+  const gitIdx = tokens.findIndex(isGitCommand)
+  if (gitIdx >= 0) {
+    const found = gitSubcommandOf(tokens, gitIdx + 1)
+    if (found !== undefined) best = preferAsk(best, decideGit(found.subcommand, found.args))
+  } else {
+    // 没有 git token 时,再看被引号包成单个 token 的命令行:`ssh host 'git push'`。
+    // 段里已有 git token 时不展开,避免把提交说明里的 "git push" 字样当成命令。
+    for (const token of tokens) {
+      if (!/\s/.test(token)) continue
+      const first = tokenize(token)[0]
+      if (first === undefined) continue
+      if (!isGitCommand(first) && !isShellCommand(first)) continue
+      best = preferAsk(best, decide(token, depth + 1, state))
+    }
+  }
 
-  const found = gitSubcommandOf(tokens, mainIdx + 1)
-  if (found === undefined) return undefined
-  return decideGit(found.subcommand, found.args)
+  // 脚本文件:主命令本身是脚本(`./deploy.sh`),或本地执行器后面的脚本(`timeout 30 ./deploy.sh`)。
+  if (main !== undefined && looksLikeScriptPath(main)) {
+    best = preferAsk(best, decideScriptFile(main, depth, state))
+  }
+  for (let i = 0; i < tokens.length; i += 1) {
+    const token = tokens[i]!
+    if (!looksLikeScriptPath(token)) continue
+    if (followsLocalExecutor(tokens, i)) best = preferAsk(best, decideScriptFile(token, depth, state))
+  }
+
+  return best
 }
 
 /**
- * 判定一条命令行:先看命令替换,再逐段判定,取其中后果最强的一条。
+ * 判定一条命令行:先看命令替换,再逐段判定,最后看「文本生产者 → 裸 shell」的管道输入,
+ * 取其中后果最强的一条。
  *
  * 返回 undefined 表示不介入(`apply` 会原样 `next()`)。返回的决定里 `destructive` 只用于同时
  * 命中多条时挑更具体的文案,交给工具调度前会被剥掉 —— 外面只看得到 `kind` 与 `reason`。
  */
-function decide(command: string, depth = 0): AskDecision | undefined {
+function decide(command: string, depth = 0, state?: DecisionState): AskDecision | undefined {
   if (depth > MAX_DEPTH) return undefined
+  const scope = state ?? { cwd: process.cwd(), expanded: new Set<string>() }
   let best: AskDecision | undefined
   for (const inner of extractSubstitutions(command)) {
-    best = preferAsk(best, decide(inner, depth + 1))
+    best = preferAsk(best, decide(inner, depth + 1, scope))
   }
-  for (const segment of splitSegments(command)) {
-    best = preferAsk(best, decideSegment(segment, depth))
+  const segments = splitSegments(command)
+  for (let i = 0; i < segments.length; i += 1) {
+    const segment = segments[i]!
+    best = preferAsk(best, decideSegment(segment.text, depth, scope))
+    if (!segment.pipeToNext) continue
+    const next = segments[i + 1]
+    if (next !== undefined && isBareShell(next.text)) {
+      best = preferAsk(best, decidePipedInput(segment.text, depth, scope))
+    }
   }
   return best
 }
@@ -779,7 +1024,11 @@ export function apply(ctx: Context): void {
   ctx.on('tools/pre-execute', async (exec, next) => {
     const command = commandFrom(exec)
     if (command === undefined || command.trim().length === 0) return await next()
-    const decision = decide(command)
+    const session = exec.agent?.session
+    const cwd = session === undefined
+      ? process.cwd()
+      : ctx.get('workingDirectory')?.get(session) ?? process.cwd()
+    const decision = decide(command, 0, { cwd, expanded: new Set<string>() })
     if (decision === undefined) return await next()
     if (isFullAccess(ctx, exec.agent?.session)) return await next()
     return { kind: 'ask' as const, reason: decision.reason }

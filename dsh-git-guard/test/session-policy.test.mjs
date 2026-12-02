@@ -61,8 +61,8 @@ sessionModes.delete(readOnlySession)
 
 assert.deepEqual(
   [...new Set(requestedServices)],
-  ['sandboxPolicy'],
-  '权限判定只取用 sandboxPolicy 服务',
+  ['workingDirectory', 'sandboxPolicy'],
+  '权限判定只取用 sandboxPolicy;workingDirectory 只用来解析脚本路径',
 )
 
 console.log('session-policy checks passed')
