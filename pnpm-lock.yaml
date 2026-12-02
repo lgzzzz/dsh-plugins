@@ -182,27 +182,6 @@ importers:
         specifier: ^5.9.3
         version: 5.9.3
 
-  dsh-header-action-order:
-    devDependencies:
-      '@deepseek-ai/cordis':
-        specifier: ~4.2.0-alpha.2
-        version: 4.2.0-alpha.2(@deepseek-ai/cordis-plugin-include@1.2.0-alpha.2)(@deepseek-ai/cordis-plugin-loader@1.2.0-alpha.2)
-      '@deepseek-ai/dsh-client-ui-conversation':
-        specifier: ^0.2.3-alpha.3
-        version: 0.2.3-alpha.3(@deepseek-ai/cordis@4.2.0-alpha.2)
-      '@deepseek-ai/dsh-client-ui-renderer':
-        specifier: ^0.2.3-alpha.3
-        version: 0.2.3-alpha.3(@deepseek-ai/cordis@4.2.0-alpha.2)
-      '@deepseek-ai/dsh-client-ui-slots':
-        specifier: ^0.2.3-alpha.3
-        version: 0.2.3-alpha.3(@deepseek-ai/cordis@4.2.0-alpha.2)
-      tsdown:
-        specifier: ^0.23.5
-        version: 0.23.5(typescript@5.9.3)
-      typescript:
-        specifier: ^5.9.3
-        version: 5.9.3
-
   dsh-jobs-detail-reveal:
     devDependencies:
       '@deepseek-ai/cordis':
