@@ -582,7 +582,7 @@ const proxyDomain = defineDomain({
 - **连接 tab**：排在页签第一位，也是面板打开时默认落到的页签；`GET /proxy-api/traffic` 返回访问日志里的最近连接（最新在前），顶部按域名/IP 与出口分类过滤，汇总覆盖整个环形窗口；徽标区分代理 / 直连 / 拦截，代理记录在行末显示实际节点名字，直连与拦截不显示出口。内核停止后仍显示本次会话的历史，并把 `live` 置 false 说明原因。
 - **日志 tab**：`/state` 带回内核与动作日志的尾部（最多 500 行），**最新的在最上面**：接口仍按时间正序返回（`tailText()` 拼内核 stderr 要的是原顺序），只在渲染时倒过来，最新一条不用滚到底才看得到。点明每条连接的出口去「连接」页签看。
 - **流量统计 tab**：排在「连接」之后。`GET /proxy-api/usage?days=30` 返回最近 30 天（升序、缺失天补 0）；页面倒序渲染、今天在最上面，每天一行日期 / 上行 / 下行与一条按窗口内最大日总量归一化的分段横条（上行用品牌色、下行用成功色），顶部汇总整个窗口的上下行，底部写统计边界。30 秒刷新一次，也提供手动刷新。
-- **会话面板「流量」**：`conversation.session.panel.section` 里注册 `proxy-speed`（order 320，排在按会话展开的分区之后）。四行：今日上行 / 今日下行（`status.usage.today`，累计字节）与上行 / 下行速率（`status.traffic`），箭头 16px 字形，数值在 trailing；2 秒轮询 `/proxy-api/state`。没有速率读数时（内核未运行、还没采到第二个样本、采样失败）速率显示 `—`，下面一行小字给原因。这是全局读数，与当前会话无关；边界见 §8.2。
+- **会话面板「流量」**：`conversation.session.panel.section` 里注册 `proxy-speed`（order 320，排在按会话展开的分区之后）。四行：上行速率 / 下行速率（`status.traffic`）在前，今日上行 / 今日下行（`status.usage.today`，累计字节）在后——速率同量纲相邻才可比，累计是背景读数；箭头 16px 字形，数值在 trailing；2 秒轮询 `/proxy-api/state`。没有速率读数时（内核未运行、还没采到第二个样本、采样失败）速率显示 `—`，原因小字紧接速率两行之后。这是全局读数，与当前会话无关；边界见 §8.2。
 - 客户端取数走 `fetch('/proxy-api/state')`（同源 cookie，`auth: 'required'`），不引 typert 代码生成；状态轮询 2s，页面隐藏时暂停。
 - **按钮**：所有操作按钮统一黑底白字（主操作 / 危险 / 图标形态只保留语义与尺寸差异），悬停提亮、禁用半透明；页签是导航，仍用下划线选中样式。
 - **实现**：`src/client.tsx` 只做注册，`src/ui/Panel.tsx` 摆骨架、五个页签各自成文件，规则/节点的数据与副作用收在 `src/ui/use-proxy-panel.ts`，「连接」页签在 `src/ui/use-traffic.ts`，「流量统计」在 `src/ui/use-usage.ts`；样式写在 `.module.css`（构建期换哈希类名、物化时自注入，见 `docs/dsh-css-architecture/02-build-time-css-pipeline.md`），文案走 `ctx.locale` 并由 `locale-context.tsx` 接成 React 上下文。控件按插件规范自写（不 import `dsh-client-ui-primitives`）：颜色取 `--dsw-alias-*` 令牌跟随主题，按钮固定黑底白字。

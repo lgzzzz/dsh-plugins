@@ -103,7 +103,7 @@ function RateRow({ label, direction, value, mark }: {
  * 行用会话面板给 `[data-session-panel-row]` / `[data-row-part]` 铺的通用样式：每行一个
  * 16px 字形，标签在 content、数值在 trailing；没有读数时再补一行 `detail`（12px 三级色），
  * 说明为什么是 `—`。
- * @returns 今日上行 / 下行与当前速率四行。
+ * @returns 上行速率 / 下行速率 / 今日上行 / 今日下行 四行。
  */
 export function SpeedSection(): ReactNode {
   const t: (key: LocaleKey) => string = useTranslate()
@@ -139,10 +139,10 @@ export function SpeedSection(): ReactNode {
   const todayDown = today === undefined ? '—' : formatBytes(today.down)
   const reason = snapshot === undefined ? null : (rate?.reason ?? t('speed.unknown'))
 
+  // 速率两行在前、今日累计两行在后：上下行速率同量纲，相邻才可比；累计是背景读数，
+  // 成块放在后面，稳定值不会夹在每次刷新都跳动的速率之间。
   return (
     <div data-proxy-speed="">
-      <RateRow label={t('speed.todayUp')} direction="up" value={todayUp} mark={{ 'data-proxy-usage-up': '' }} />
-      <RateRow label={t('speed.todayDown')} direction="down" value={todayDown} mark={{ 'data-proxy-usage-down': '' }} />
       <RateRow label={t('speed.up')} direction="up" value={up} mark={{ 'data-proxy-speed-up': '' }} />
       <RateRow label={t('speed.down')} direction="down" value={down} mark={{ 'data-proxy-speed-down': '' }} />
       {live || reason === null ? null : (
@@ -154,6 +154,8 @@ export function SpeedSection(): ReactNode {
           </span>
         </div>
       )}
+      <RateRow label={t('speed.todayUp')} direction="up" value={todayUp} mark={{ 'data-proxy-usage-up': '' }} />
+      <RateRow label={t('speed.todayDown')} direction="down" value={todayDown} mark={{ 'data-proxy-usage-down': '' }} />
     </div>
   )
 }

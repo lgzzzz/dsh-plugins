@@ -231,12 +231,15 @@ function main() {
   }
 
   // 「流量」一栏：宿主半部的 `/state` 在服务端渲染时拿不到（没有 fetch），
-  // 所以首帧是四行 `—`。这里只验结构：今日上下行 + 速率两行，共四行面板行。
+  // 所以首帧是四行 `—`。这里只验结构：四行的先后顺序与数值落在 trailing。
   const speedMarkup = renderToStaticMarkup(createElement(speed.component))
-  check(speedMarkup.includes('data-proxy-usage-up'), '流量一栏有今日上行行')
-  check(speedMarkup.includes('data-proxy-usage-down'), '流量一栏有今日下行行')
-  check(speedMarkup.includes('data-proxy-speed-up'), '网速一栏有上行行')
-  check(speedMarkup.includes('data-proxy-speed-down'), '网速一栏有下行行')
+  const speedRows = ['data-proxy-speed-up', 'data-proxy-speed-down', 'data-proxy-usage-up', 'data-proxy-usage-down']
+  const positions = speedRows.map((mark) => speedMarkup.indexOf(mark))
+  check(positions.every((position) => position >= 0), '流量一栏有上行速率 / 下行速率 / 今日上行 / 今日下行四行')
+  check(
+    positions.every((position, index) => index === 0 || positions[index - 1] < position),
+    '四行顺序：上行速率 → 下行速率 → 今日上行 → 今日下行',
+  )
   check(speedMarkup.includes('data-row-part="trailing"'), '速率放在行尾（trailing）')
   checkEqual(
     (speedMarkup.match(/data-session-panel-row/g) ?? []).length,

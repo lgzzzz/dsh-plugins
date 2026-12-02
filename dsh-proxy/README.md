@@ -159,13 +159,13 @@ black with white text.
 
 ## Throughput and daily usage
 
-The Session panel's 「流量」 section shows four rows: today's up / down totals and
-the current up / down rates, refreshed every two seconds from
-`GET /proxy-api/state` → `status.usage` / `status.traffic`. The host samples the
-kernel's own `inbound>>>{socks,http}>>>traffic>>>{uplink,downlink}` counters once
-a second through `<dataDir>/stats.sock`. The rate is the difference between the
-last two samples; every difference is also added to the current local calendar
-day in `<dataDir>/traffic-daily.json`.
+The Session panel's 「流量」 section shows four rows: the current up and down
+rates first, then today's up and down totals. They refresh every two seconds
+from `GET /proxy-api/state` → `status.usage` / `status.traffic`. The host
+samples the kernel's own `inbound>>>{socks,http}>>>traffic>>>{uplink,downlink}`
+counters once a second through `<dataDir>/stats.sock`. The rate is the
+difference between the last two samples; every difference is also added to the
+current local calendar day in `<dataDir>/traffic-daily.json`.
 
 Daily totals survive kernel restarts and plugin reloads. Counters that go
 backwards after a restart only reset the baseline, so no negative or duplicate
