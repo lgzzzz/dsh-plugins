@@ -50,7 +50,7 @@ export interface ResolvedConfig {
   accessLogPath: string
   /** 内核统计 API 的 Unix socket 路径；吞吐采样只连它。 */
   statsSocketPath: string
-  /** 每日流量统计文件；保留最近 30 天，插件重载后仍然有效。 */
+  /** 每日流量统计文件；长期保留全部日期，插件重载后仍然有效。 */
   usagePath: string
   /** 插件加载后是否自动启动内核。 */
   autoStart: boolean

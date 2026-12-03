@@ -88,9 +88,29 @@ days.ingest({ time: clock, up: 40, down: 80 })
 checkEqual(
   days.window(3).map((day) => day.date),
   ['2026-12-04', '2026-12-05', '2026-12-06'],
-  '窗口滚动后丢掉三天以前的数据',
+  '展示窗口只覆盖最近三天',
 )
 checkEqual(days.window(3)[2], { date: '2026-12-06', up: 10, down: 20 }, '新一天的增量正确')
+
+days.flush(true)
+const keptDates = JSON.parse(readFileSync(dayFile, 'utf8')).days.map((day) => day.date)
+checkEqual(keptDates, ['2026-12-02', '2026-12-03', '2026-12-06'], '窗口外的旧日期仍写进文件')
+
+const reopenedDays = new TrafficLedger({
+  filePath: dayFile,
+  windowDays: 3,
+  flushIntervalMs: 0,
+  now: () => clock,
+  dateOf: dayOf,
+})
+reopenedDays.ingest({ time: clock, up: 100, down: 200 })
+reopenedDays.ingest({ time: clock, up: 120, down: 240 })
+reopenedDays.flush(true)
+checkEqual(
+  JSON.parse(readFileSync(dayFile, 'utf8')).days.map((day) => day.date),
+  ['2026-12-02', '2026-12-03', '2026-12-06'],
+  '重新加载与再落盘都不丢历史日期',
+)
 
 /* --------------------------------------------------------------- 落盘 */
 

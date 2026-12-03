@@ -252,7 +252,7 @@ export class ProxyService {
   }
 
   /**
-   * 最近若干天的每日流量。窗口上限是账本保留的天数（30）。
+   * 最近若干天的每日流量。展示窗口上限是 30 天；账本落盘保留全部历史，不随窗口裁剪。
    * @param days - 想要的天数；省略或非法时用满窗口。
    */
   usageView(days?: number): UsageView {

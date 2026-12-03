@@ -5,7 +5,6 @@
  */
 import {
   RECORD_VERSION,
-  RETENTION_DAYS,
   addRecord,
   dayOfJournalFileName,
   emptyTotals,
@@ -122,7 +121,6 @@ check('不认识的文件名', [
   dayOfJournalFileName('other.jsonl'),
   dayOfJournalFileName('requests-2026-1-5.jsonl'),
 ], [undefined, undefined, undefined])
-check('保留期 35 天', RETENTION_DAYS, 35)
 
 console.log('--- J⑤ 用量规整 ---')
 check('缺失用量', sanitizeUsage(undefined), undefined)

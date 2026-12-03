@@ -1,5 +1,5 @@
 /**
- * journal 存储：追加、重启恢复、跨天 / 跨月切换、35 天清理、月度汇总落盘与重启恢复、
+ * journal 存储：追加、重启恢复、跨天 / 跨月切换、历史数据永不清理、月度汇总落盘与重启恢复、
  * 坏行容错与存储失败降级。
  *
  * 每个用例用 `os.tmpdir()` 下的独立目录，跑完删掉；不碰用户真实的 `$DSH_HOME`。
@@ -126,15 +126,15 @@ console.log('--- S② 跨天切换：新的一天从零开始，旧文件留着 
   }
 }
 
-console.log('--- S③ 保留 35 天：今天 + 前 34 天，再早的删掉 ---')
+console.log('--- S③ 历史数据永不清理：所有日文件都留着 ---')
 {
-  const root = await tempRoot('prune')
+  const root = await tempRoot('keep')
   try {
     const days = {
-      keepToday: TODAY,
-      keepOldest: shiftedDayKey(NOW, -34),
-      drop: shiftedDayKey(NOW, -35),
-      dropOlder: shiftedDayKey(NOW, -50),
+      today: TODAY,
+      monthAgo: shiftedDayKey(NOW, -34),
+      older: shiftedDayKey(NOW, -35),
+      muchOlder: shiftedDayKey(NOW, -400),
     }
     for (const day of Object.values(days)) {
       await writeFile(join(root, journalFileName(day)), '')
@@ -143,13 +143,17 @@ console.log('--- S③ 保留 35 天：今天 + 前 34 天，再早的删掉 ---'
     const store = createTodayStore({ directory: root, now: () => NOW })
     await store.load()
     const names = (await readdir(root)).sort()
-    check('保留今天与前 34 天，删掉更早的，其它文件不动', names, [
+    check('启动不删任何日文件，其它文件也不动', names, [
       'months',
       'notes.txt',
-      journalFileName(days.keepOldest),
-      journalFileName(days.keepToday),
+      journalFileName(days.monthAgo),
+      journalFileName(days.muchOlder),
+      journalFileName(days.older),
+      journalFileName(days.today),
     ].sort())
+    store.record(usageOf(1, 1))
     await store.dispose()
+    check('记录与退出后历史文件仍在', (await readdir(root)).sort(), names)
   } finally {
     await rm(root, { recursive: true, force: true })
   }

@@ -5,8 +5,8 @@
  * （文件很小，约几百字节）。写盘用「临时文件 + rename」，读盘遇到缺失或损坏一律返回
  * undefined，由调用方回退成扫该月的日文件重建——月度汇总是可以随时重算的派生数据。
  *
- * 保留策略：日文件按 `retentionDays`（35 天）清理；月文件**不清理**，因为「过去的数据存起来，
- * 以后有需要再读」正是这一层的用途。
+ * 保留策略：日文件与月文件都长期保留，本模块不删除任何历史数据；月汇总只是日文件的派生缓存，
+ * 缺失或损坏时可以随时从日文件重建。
  */
 
 import { mkdir, readFile, readdir, rename, writeFile } from 'node:fs/promises'
@@ -141,4 +141,3 @@ export async function rebuildMonthFromFiles(directory: string, month: string): P
   }
   return { totals, unreadableFiles, skippedLines }
 }
-

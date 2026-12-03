@@ -35,8 +35,8 @@
 > 切换行为什么贴着标题、而不是放进标题右侧：面板的标题 trailing 位在悬停时会被拖拽手柄
 > 替换（`visibility: hidden`），控件放那里点不到；第一行是面板行契约里最靠近标题的可点位置。
 
-> 一句话分工：宿主半部在 `llm/stream` 上拦下每一次模型调用，把用量按天追加到 JSONL（保留
-> 35 天），逐笔按 DeepSeek 官方峰谷价折成人民币，维护当日与当月两份合计，并把每月汇总写进
+> 一句话分工：宿主半部在 `llm/stream` 上拦下每一次模型调用，把用量按天追加到 JSONL（长期
+> 保留），逐笔按 DeepSeek 官方峰谷价折成人民币，维护当日与当月两份合计，并把每月汇总写进
 > `months/YYYY-MM.json`；浏览器半部经同源、owner-only 的 SSE 长连接
 > （`GET /today-token-usage/stream`）一次收到当日 + 当月读数，面板只做本地切换。
 > 面板与 journal 是同一个数，费用也在宿主侧只算一次。
@@ -99,7 +99,7 @@ ctx.llm.stream(options)
 
 -----
 
-## 落盘：日 JSONL 保留 35 天，月汇总不清理
+## 落盘：日 JSONL 与月汇总都长期保留
 
 **日文件**（当天读数与重启恢复的来源）：
 
@@ -111,13 +111,13 @@ ctx.llm.stream(options)
 ```
 
 - 只存元数据与用量：**不存 prompt、消息内容或凭据**，也不存费用（费用是派生值，见下一节）。
-- 保留**今天 + 前 34 天**共 35 个日文件；更早的文件在插件启动与跨天时自动删除。多留几天是为了
-  月度汇总缺失 / 损坏时还能把整月重算出来（最长的一个月 31 天）。目录里其它文件不动。
+- 日文件**从不删除**：今天、上月、去年写入的文件都留在目录里，启动、跨天与跨月都不清理。
+  目录里其它文件同样不动。
 - 启动时读回当天文件恢复当天合计（行解析失败跳过并告警一次），所以 DSH 重启不丢当天数字。
 
 **月汇总**（面板的「本月」视图与以后的历史读取都靠它）：
 
-- 文件：`months/YYYY-MM.json`，一个月一个，约几百字节，**不随日文件清理**。
+- 文件：`months/YYYY-MM.json`，一个月一个，约几百字节，**与日文件一样长期保留**。
 - 跨月时立即写、首次待写后最多 2 秒必写一次（节流，连续流量也不会一直向后推）、退出时最后写一次；写盘用「临时文件 + rename」。
 - 形状（`totals` 是整月累计，`checkpointDay` / `checkpoint` 是写入时刻当天的读数）：
 
@@ -136,7 +136,7 @@ ctx.llm.stream(options)
   `checkpointDay` 就是今天，把 `checkpoint` 换成本地当天文件里的全量读数——既不重复也不漏计。
 - **更早的 checkpoint 走重建**：`checkpointDay` 早于今天、没有 checkpoint、汇总损坏（版本不符、
   字段坏、JSON 坏）或月份对不上时，差额法补不回中间那些天，直接扫本月日文件重算一份并写回；
-  当月日文件都在 35 天保留期内，31 个文件一遍读完。
+  当月日文件都在，31 个文件一遍读完。
 - **今天的日文件读不出来时不覆盖**：月汇总里今天的读数无从核对，拿 0 去替换会把今天抹掉，写回
   偏低的 checkpoint 又会让下次重启重复计数。这种情形沿用汇总原值，本次进程不覆盖月文件（只告警）。
 - **重建不完整时不覆盖**：有日文件读不出来时，重建结果只在内存里用，不写回磁盘——避免用偏小的
@@ -226,7 +226,7 @@ ctx.llm.stream(options)
 | [`src/pricing.ts`](../dsh-today-token-usage/src/pricing.ts) | 价目表、北京时间峰谷判定（含节假日）、逐请求计价（纯模块） |
 | [`src/month.ts`](../dsh-today-token-usage/src/month.ts) | 月度汇总的纯逻辑：当月累计、汇总文件编解码、重启对账（纯模块） |
 | [`src/month-store.ts`](../dsh-today-token-usage/src/month-store.ts) | 月度汇总的落盘与重建：`months/YYYY-MM.json` 的读写、扫日文件重算 |
-| [`src/store.ts`](../dsh-today-token-usage/src/store.ts) | 落盘存储：读回、追加、当天 / 当月合计、节流写月汇总、重启对账、跨天跨月、35 天清理、失败降级 |
+| [`src/store.ts`](../dsh-today-token-usage/src/store.ts) | 落盘存储：读回、追加、当天 / 当月合计、节流写月汇总、重启对账、跨天跨月、历史数据保留、失败降级 |
 | [`src/paths.ts`](../dsh-today-token-usage/src/paths.ts) | `$DSH_HOME` 解析与 journal 目录 |
 | [`src/route.ts`](../dsh-today-token-usage/src/route.ts) | 两条 owner-only 路由：JSON 快照 + SSE 推送（扇出、保活、零点补发、断开清理） |
 | [`src/web-types.ts`](../dsh-today-token-usage/src/web-types.ts) | `ctx.webServer` 的最小结构化类型（不引入宿主包依赖） |
@@ -277,7 +277,7 @@ pnpm --filter dsh-today-token-usage check:css  # 17 条上游契约
 | `test/month.test.mjs` | 当月累计、汇总文件编解码与损坏拒绝、同日对账、checkpoint 可用性判定、`months/` 原子写读、扫日文件重建 |
 | `test/pricing.test.mjs` | 价目表别名、峰谷窗口边界、周末与节假日、`TZ` 无关性、缓存写入与未知模型计价 |
 | `test/tap.test.mjs` | chunk 原样透传、最后一个 usage/finish、抛错与提前 break 都结算一次、回调抛错不影响流 |
-| `test/store.test.mjs` | 追加、重启恢复、跨天 / 跨月、35 天清理、月汇总落盘与重启恢复、汇总损坏回退、隔天重启补回中间那天、重建后写回不是空汇总、今天文件缺失不覆盖月文件、磁盘不可写降级、NaN 规整、变化订阅 |
+| `test/store.test.mjs` | 追加、重启恢复、跨天 / 跨月、历史文件不清理、月汇总落盘与重启恢复、汇总损坏回退、隔天重启补回中间那天、重建后写回不是空汇总、今天文件缺失不覆盖月文件、磁盘不可写降级、NaN 规整、变化订阅 |
 | `test/route.test.mjs` | 两条路由的 owner-only / 405 / 500；SSE 初始快照、扇出、断开清理、保活 |
 | `test/usage-client.test.mjs` | SSE 订阅路径、合法帧回调、坏帧忽略、缺 `month` / `cost` 的载荷拒绝、取消订阅关闭连接、全页共用连接与帧缓存 |
 | `test/view.test.mjs` | 默认今日、切到本月时标题 thunk 读新标题、重复切换不通知、取消订阅 |
@@ -311,7 +311,7 @@ curl -N -H "Cookie: <会话 cookie>" http://127.0.0.1:3080/today-token-usage/str
   将来需要时可以直接读这些文件（格式见上文）。
 - **月度汇总最多滞后一个节流窗口（约 2 秒）。** 面板读数始终来自内存合计，不受影响；进程被
   强杀后，重启时用 journal 对账补回：同一天靠 checkpoint 差额，隔了整天则扫本月日文件重建。
-  日文件超过 35 天后，月汇总就是唯一的长期记录。
+  日文件与月汇总都长期保留：日文件是原始记录，月汇总只是加速读取的派生缓存。
 - **本地时钟回拨不换天。** 新日期早于当前合计的日期时只告警一次并停在当前这一天，避免把已
   记下的当天清零、或把记录算到前一天。
 - **今天的日文件读不出来时本次运行不覆盖月汇总。** 面板仍显示汇总里的今天；下次重启（文件恢复
@@ -323,4 +323,4 @@ curl -N -H "Cookie: <会话 cookie>" http://127.0.0.1:3080/today-token-usage/str
   **完成时刻**归段。
 - **价目表里没有的模型只计 Token。** 当日 / 当月费用全是 0 时费用行写「—」；新增模型时在
   `src/pricing.ts` 的 `MODEL_PRICES` 补一行即可。
-- **没有 Config。** 保留天数（35 天）、路由路径、价目表与峰谷规则都写死在代码里。
+- **没有 Config。** 数据保留（不删除任何历史）、路由路径、价目表与峰谷规则都写死在代码里。

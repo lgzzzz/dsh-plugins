@@ -4,15 +4,14 @@
  *
  * 生命周期：`load()`（启动时读当天文件、恢复合计与当月累计）→ `record()`（每次模型流结束，
  * 同步更新内存 + 串行 append 一行，并给月度汇总排一次写入）→ `snapshot()`（路由读取）→
- * `dispose()`（清掉定时器、写完最后一份月度汇总、排空写队列）。跨过本地零点后自动换到新的一天，
- * 并顺手清理过期日文件；跨月时先把上月汇总落盘，再从零累计新月份。日文件按 {@link RETENTION_DAYS}
- * 清理；月文件不清理（过去的数据存起来，以后有需要再读）。
+ * `dispose()`（清掉定时器、写完最后一份月度汇总、排空写队列）。跨过本地零点后自动换到新的一天；
+ * 跨月时先把上月汇总落盘，再从零累计新月份。日文件与月文件都长期保留，本模块不删除任何历史数据。
  *
  * 月度汇总与重启对账：汇总里带 `checkpointDay` / `checkpoint`（写入时刻当天的读数）。
  *   - checkpoint 就是今天：用 journal 当天文件里的全量替换它——journal 的追加是异步的，最后几笔
  *     可能晚于汇总落盘，换过之后跨重启既不重复也不漏计；
  *   - checkpoint 更早（隔了整天没写过）、缺失、损坏或月份对不上：差额法补不回中间那些日子，
- *     回退为扫本月日文件重建（当月日文件都在 {@link RETENTION_DAYS} 保留期内，31 个文件一遍读完）；
+ *     回退为扫本月日文件重建（当月日文件都在，31 个文件一遍读完）；
  *   - 今天的日文件读不出来：保留汇总原值，并且本次进程不再覆盖月文件——拿 0 去替换会把今天抹掉，
  *     而写回一个偏低的 checkpoint 会让下次重启重复计数。
  *
@@ -22,16 +21,14 @@
  * 内存合计照常推进，因此面板在磁盘异常时仍然可用（重启后只能恢复成功写入的部分）。
  */
 
-import { appendFile, mkdir, readFile, readdir, unlink } from 'node:fs/promises'
+import { appendFile, mkdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { TokenUsage } from '@deepseek-ai/dsh-llm'
 import type { TodayUsagePayload } from './wire.ts'
-import { dayKey, shiftedDayKey } from './wire.ts'
+import { dayKey } from './wire.ts'
 import type { TodayTotals, UsageRecord } from './journal.ts'
 import {
-  RETENTION_DAYS,
   addRecord,
-  dayOfJournalFileName,
   emptyTotals,
   encodeRecord,
   journalFileName,
@@ -81,8 +78,6 @@ export interface MonthRestore {
 export interface TodayStoreOptions {
   /** journal 目录（`$DSH_HOME/state/today-token-usage`）。 */
   readonly directory: string
-  /** 保留天数，含今天；默认 {@link RETENTION_DAYS}。 */
-  readonly retentionDays?: number
   /** 当前时刻（测试可注入）。 */
   readonly now?: () => number
   /** 告警出口（测试可注入）；同一类错误每个实例只报一次。 */
@@ -105,8 +100,6 @@ export interface TodayStore {
    * @returns 取消订阅。
    */
   subscribe(listener: (payload: TodayUsagePayload) => void): () => void
-  /** 清理超过保留期的日文件；月度汇总不清理。 */
-  prune(): Promise<void>
   /** 写完最后一份月度汇总并排空写队列。 */
   dispose(): Promise<void>
 }
@@ -135,12 +128,11 @@ function freezePayload(totals: TodayTotals, month: MonthTotals): TodayUsagePaylo
 
 /**
  * 创建一个 journal 存储。
- * @param options - 目录、保留天数、时钟与告警出口。
+ * @param options - 目录、时钟与告警出口。
  * @returns 未加载的 store；调用方必须先 `await load()`。
  */
 export function createTodayStore(options: TodayStoreOptions): TodayStore {
   const directory = options.directory
-  const retentionDays = Math.max(1, options.retentionDays ?? RETENTION_DAYS)
   const now = options.now ?? Date.now
   const report = options.onError ?? (() => {})
   const warned = new Set<string>()
@@ -243,8 +235,6 @@ export function createTodayStore(options: TodayStoreOptions): TodayStore {
       monthTotals = emptyMonth(nextMonth)
     }
     totals = emptyTotals(day)
-    // 换天顺手清理过期日文件：宿主连续运行几十天也不会一直攒着旧文件。
-    void store.prune()
     return true
   }
 
@@ -252,7 +242,7 @@ export function createTodayStore(options: TodayStoreOptions): TodayStore {
    * 恢复当月累计。
    *
    * 只有「汇总的 checkpoint 就是今天、且今天的日文件读出来了」时才能靠差额对账；其余情况
-   * （checkpoint 更早、缺失、损坏、月份对不上）都回退为扫本月日文件重建——当月日文件都在保留期内。
+   * （checkpoint 更早、缺失、损坏、月份对不上）都回退为扫本月日文件重建——当月日文件都在。
    * @param month - 当前月份键。
    * @param day - 当前日期键。
    * @param todayReadable - 今天的日文件是否成功读出（不存在也算读不出）。
@@ -323,7 +313,6 @@ export function createTodayStore(options: TodayStoreOptions): TodayStore {
       monthTotals = restored.totals
       // 恢复之后才排队：queueMonthSnapshot 读的是 monthTotals，先赋后写才不会把空汇总写出去。
       if (restored.persist) queueMonthSnapshot()
-      await store.prune()
     },
 
     record(input: RecordInput): void {
@@ -363,35 +352,6 @@ export function createTodayStore(options: TodayStoreOptions): TodayStore {
       listeners.add(listener)
       return () => {
         listeners.delete(listener)
-      }
-    },
-
-    async prune(): Promise<void> {
-      let names: string[]
-      try {
-        names = await readdir(directory)
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
-          warnOnce('prune', '读取 journal 目录失败；跳过过期清理', error)
-        }
-        return
-      }
-      // 保留今天 + 前 (retentionDays - 1) 天；文件名是 YYYY-MM-DD，字典序即时间序。
-      const cutoff = shiftedDayKey(now(), -(retentionDays - 1))
-      for (const name of names) {
-        const day = dayOfJournalFileName(name)
-        if (day === undefined || day >= cutoff) continue
-        try {
-          await unlink(join(directory, name))
-        } catch (error) {
-          warnOnce('prune-file', '删除过期 journal 失败', error)
-        }
-      }
-      // 月度汇总目录里的文件不清理：过去的月份要留着以后读。
-      try {
-        await ensureMonthDirectory(directory)
-      } catch (error) {
-        warnOnce('months-dir', '创建月度汇总目录失败；月份只保存在内存里', error)
       }
     },
 

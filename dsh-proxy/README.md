@@ -35,7 +35,7 @@ Xray-core binary executes them.
   (`<dataDir>/stats.sock`) and shows the current up / down throughput in the
   Session panel's 「流量」 section, together with today's up / down totals. The
   totals are accumulated per local calendar day into
-  `<dataDir>/traffic-daily.json`, kept for 30 days, and listed day by day in the
+  `<dataDir>/traffic-daily.json`, kept indefinitely, and listed day by day in the
   panel's Usage tab. The socket carries Xray's `StatsService`; the plugin
   speaks the couple of gRPC messages it needs itself, so no extra port is
   opened and no dependency is added.
@@ -169,9 +169,9 @@ current local calendar day in `<dataDir>/traffic-daily.json`.
 
 Daily totals survive kernel restarts and plugin reloads. Counters that go
 backwards after a restart only reset the baseline, so no negative or duplicate
-traffic is recorded. The file keeps the last 30 days and is written at most
+traffic is recorded. The file keeps every recorded day and is written at most
 every 30 seconds, plus once when the plugin unloads — a crash loses at most the
-last half minute. `GET /proxy-api/usage?days=30` returns the window (missing days
+last half minute. `GET /proxy-api/usage?days=30` returns the 30-day display window (missing days
 filled with 0) and feeds the panel's Usage tab, which lists newest first and
 draws one bar per day.
 

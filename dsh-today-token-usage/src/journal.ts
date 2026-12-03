@@ -24,12 +24,6 @@ import { ZERO_COST } from './wire.ts'
 /** 记录格式版本；字段语义变化时加一，旧版本行会被跳过。 */
 export const RECORD_VERSION = 1
 
-/** 日文件保留天数：今天 + 前 34 天，共 35 个日文件。
- *
- * 多留几天是为了月度汇总缺失 / 损坏时还能把整月重算出来：最长的一个月有 31 天，35 天足够覆盖。
- * 月度汇总（`months/YYYY-MM.json`）不随日文件清理。 */
-export const RETENTION_DAYS = 35
-
 /** 日文件名前缀。 */
 export const JOURNAL_FILE_PREFIX = 'requests-'
 

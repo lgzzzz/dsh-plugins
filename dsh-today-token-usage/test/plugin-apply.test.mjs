@@ -12,7 +12,7 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { apply, inject, name } from '../index.ts'
 import { TODAY_USAGE_PATH, TODAY_USAGE_STREAM_PATH } from '../src/route.ts'
-import { RETENTION_DAYS, journalFileName } from '../src/journal.ts'
+import { journalFileName } from '../src/journal.ts'
 import { dayKey } from '../src/wire.ts'
 import { check, checkTrue, finish } from './helpers.mjs'
 
@@ -212,7 +212,6 @@ try {
   check('记录带请求身份', [record.provider, record.model, record.sessionId, record.purpose, record.finish], [
     'opencode-go', 'deepseek-v4.1-flash', 'session-1', 'session-title', 'stop',
   ])
-  check('保留期 35 天', RETENTION_DAYS, 35)
   const month = dayKey(Date.now()).slice(0, 7)
   const monthFile = JSON.parse(await readFile(join(root, 'state', 'today-token-usage', 'months', `${month}.json`), 'utf8'))
   check('月度汇总随退出落盘', [monthFile.month, monthFile.totals.requests], [month, 2])

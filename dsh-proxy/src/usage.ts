@@ -8,8 +8,8 @@
  * - 采样停止（内核退出、重启、插件卸载）时丢弃基线，重启后的第一份样本只用来定基线；
  * - 采样失败不写任何数字。
  *
- * 落盘保留最近 {@link USAGE_WINDOW_DAYS} 天（含今天），最多每 30 秒写一次，插件卸载时强制
- * flush。边界：插件没运行或内核没在跑的时间段没有样本，也就不会累计；只统计经本插件
+ * 落盘长期保留全部累计过的日期（不裁剪历史），最多每 30 秒写一次，插件卸载时强制 flush。
+ * 边界：插件没运行或内核没在跑的时间段没有样本，也就不会累计；只统计经本插件
  * SOCKS/HTTP 端口的流量，绕过代理的流量不可见。同一个 `dataDir` 只应由一个插件实例采样：
  * 两个进程各持一份基线，会让同一段流量被各记一次。
  */
@@ -17,7 +17,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 
-/** 面板展示的窗口；同时也是落盘保留的天数。 */
+/** 面板与 API 的默认与最大展示窗口；落盘保留全部历史，不按这个数字裁剪。 */
 export const USAGE_WINDOW_DAYS = 30
 
 /** 一天的累计流量。 */
@@ -41,7 +41,7 @@ export interface UsageSample {
 export interface TrafficLedgerOptions {
   /** 统计文件绝对路径；父目录不存在时会创建。 */
   filePath: string
-  /** 保留与展示的天数，默认 30。 */
+  /** 展示窗口的默认天数，默认 30；不影响落盘保留的历史范围。 */
   windowDays?: number
   /** 落盘最短间隔，默认 30000ms；`0` 表示每次累加都写。 */
   flushIntervalMs?: number
@@ -107,8 +107,8 @@ function parseDay(value: unknown): TrafficDay | null {
 /**
  * 每日流量账本。
  *
- * 实例只保存「当天与最近 windowDays 天」的累计值；`ingest()` 由采样器每秒调用一次，
- * 不负责持久化时机之外的任何 IO 判断。
+ * 实例保留全部累计过的日期；`ingest()` 由采样器每秒调用一次，不负责持久化时机之外的任何
+ * IO 判断，也不删除任何历史日期。
  */
 export class TrafficLedger {
   private readonly filePath: string
@@ -137,7 +137,7 @@ export class TrafficLedger {
     this.lastFlushAt = this.now()
   }
 
-  /** 保留的天数。 */
+  /** 展示窗口的默认天数。 */
   get windowDays(): number {
     return this.windowDayCount
   }
@@ -169,7 +169,6 @@ export class TrafficLedger {
     day.up += up
     day.down += down
     this.days.set(date, day)
-    this.prune(date)
     this.dirty = true
     if (this.now() - this.lastFlushAt >= this.flushIntervalMs) this.flush()
     return { up, down }
@@ -247,17 +246,8 @@ export class TrafficLedger {
         const day = parseDay(entry)
         if (day !== null) this.days.set(day.date, day)
       }
-      this.prune(this.dateOf(this.now()))
     } catch (error) {
       this.lastError = `读取流量统计失败：${(error as Error).message}`
-    }
-  }
-
-  /** 丢掉窗口之外的日期。ISO 日期键按字典序就是时间序。 */
-  private prune(today: string): void {
-    const oldest = shiftDateKey(today, -(this.windowDayCount - 1))
-    for (const date of this.days.keys()) {
-      if (date < oldest) this.days.delete(date)
     }
   }
 }

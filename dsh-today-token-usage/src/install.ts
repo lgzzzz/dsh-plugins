@@ -47,7 +47,7 @@ function identityOf(options: GenerateOptions): RequestIdentity {
 /**
  * 安装用量记录器。
  * @param ctx - 宿主半部的插件 Context。
- * @param options - journal 目录、保留天数、时钟与告警出口。
+ * @param options - journal 目录、时钟与告警出口。
  * @returns 已加载的 store（测试可直接读 `snapshot()`）。
  */
 export async function installRecorder(
