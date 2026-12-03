@@ -11,7 +11,7 @@ export type HeroLocaleNS = typeof NS
 export const zh = {
   label: '团队协作',
   ariaLabel: '启用智能体团队协作',
-  description: '通过共享任务板协调多个智能体的分工与进度，复杂任务表现更佳，token 开销也相应更高。',
+  description: '通过共享任务板协调多个智能体的分工与进度，复杂任务表现更佳，token 开销也相应更高。开启一次后，新建的会话默认沿用，直到再次关闭。',
   failed: '无法确认团队协作设置已保存，请重试：{message}',
 }
 
@@ -22,7 +22,7 @@ export type HeroToggleKey = keyof typeof zh
 export const en = {
   label: 'Agent team',
   ariaLabel: 'Enable agent teamwork',
-  description: 'Coordinate multiple agents with a shared task board for better results on complex tasks, at a correspondingly higher token cost.',
+  description: 'Coordinate multiple agents with a shared task board for better results on complex tasks, at a correspondingly higher token cost. Once enabled, new sessions start with it on until you turn it off.',
   failed: 'Could not confirm the agent teamwork setting was saved. Try again: {message}',
 } satisfies Record<HeroToggleKey, string>
 

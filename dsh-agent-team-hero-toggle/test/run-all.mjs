@@ -14,6 +14,7 @@ const here = dirname(fileURLToPath(import.meta.url))
 // 主题顺序；其余文件按名字补在后面。
 const ORDER = [
   'logic.test.mjs',
+  'default.test.mjs',
   'artifact-client.test.mjs',
 ]
 

@@ -1,0 +1,213 @@
+/**
+ * 宿主半部：默认值判定矩阵、`team/mode` 识别，以及跟随写入 / 新会话补写的装配。
+ *
+ * 装配用一只最小的假 Context：只实现本插件用到的 `on` / `get` / `fiber` /
+ * `logger` / `agents` 五个面，事件回调由测试直接触发，不拉进整棵 cordis 树。
+ *
+ * 运行：`node test/default.test.mjs`（或 pnpm test 跑全部）。
+ */
+import { Config, apply, name } from '../index.ts'
+import { shouldEnableDefault, teamModeOf } from '../src/team-default.ts'
+import { check, checkTrue, finish, settle } from './helpers.mjs'
+
+console.log('--- D① 新会话判定：只有「新建」与「恢复后仍空白」沿用默认 ---')
+{
+  const base = { preference: true, source: 'startup', subagent: false, blank: true, alreadyEnabled: false }
+  check('默认关闭时不补写', shouldEnableDefault({ ...base, preference: false }), false)
+  check('新建会话按默认开启', shouldEnableDefault(base), true)
+  check('子代理会话不补写', shouldEnableDefault({ ...base, subagent: true }), false)
+  check('已经开启不重复写', shouldEnableDefault({ ...base, alreadyEnabled: true }), false)
+  check('恢复空白会话按默认开启', shouldEnableDefault({ ...base, source: 'resume' }), true)
+  check('恢复有历史的会话不动', shouldEnableDefault({ ...base, source: 'resume', blank: false }), false)
+  check('清空上下文不动', shouldEnableDefault({ ...base, source: 'clear' }), false)
+  check('压缩不动', shouldEnableDefault({ ...base, source: 'compact' }), false)
+}
+
+console.log('--- D② 只认 team/mode 事件 ---')
+{
+  check('团队模式写入读得到', teamModeOf({ type: 'team/mode', data: { enabled: true } }), true)
+  check('关闭同样读得到', teamModeOf({ type: 'team/mode', data: { enabled: false } }), false)
+  check('别的会话事件返回 undefined', teamModeOf({ type: 'turn/start', data: {} }), undefined)
+}
+
+console.log('--- D③ 契约：插件名与配置 schema ---')
+{
+  check('插件名', name, 'dsh-agent-team-hero-toggle')
+  const json = Config.toJSON()
+  const root = json.refs?.[json.uid]
+  check('配置只有一条默认值', Object.keys(root?.dict ?? {}), ['defaultEnabled'])
+  const field = json.refs?.[root?.dict?.defaultEnabled]
+  check('字段是布尔', field?.type, 'boolean')
+  check('默认关闭', field?.meta?.default, false)
+  checkTrue('字段标了 volatile（保存不重挂插件）', field?.meta?.volatile === true)
+}
+
+/**
+ * 造一只最小的假 Context；`preference` 由闭包读取，便于中途改默认值。
+ *
+ * @param options - 默认值、服务缺席、失败注入与空白态。
+ * @returns 假 Context、事件回调表与可断言的调用记录。
+ */
+function fakeContext(options = {}) {
+  const handlers = new Map()
+  const state = {
+    preference: options.preference ?? false,
+    entry: 'entry' in options ? options.entry : { id: name },
+    enabled: options.enabled ?? false,
+    blank: options.blank ?? true,
+    teamCalls: [],
+    edits: [],
+    warnings: [],
+  }
+  const teams = {
+    isEnabled: () => state.enabled,
+    setEnabled: async (...args) => {
+      if (options.failTeam === true) throw new Error('flush failed')
+      state.teamCalls.push(args)
+    },
+  }
+  const editor = options.editor ?? {
+    edit: async (_entry, change) => {
+      state.edits.push(change({}))
+    },
+  }
+  const ctx = {
+    on: (event, callback, config) => {
+      handlers.set(event, { callback, config })
+    },
+    get: (service) => {
+      if (service === 'agentTeams') return options.noTeams === true ? undefined : teams
+      if (service === 'configEditor') return options.noEditor === true ? undefined : editor
+      if (service === 'agents') {
+        if (options.noAgents === true) return undefined
+        return {
+          turnBoundaryOf: () => {
+            if (options.failBoundary === true) throw new Error('session boundary unavailable')
+            return state.blank
+              ? { openTurnStartSeq: null, lastTurn: 0 }
+              : { openTurnStartSeq: 7, lastTurn: 1 }
+          },
+        }
+      }
+      return undefined
+    },
+    fiber: { entry: state.entry },
+    logger: { warn: (message) => { state.warnings.push(String(message)) } },
+  }
+  apply(ctx, { defaultEnabled: { get: () => state.preference } })
+  return { handlers, state }
+}
+
+/**
+ * 造一个会话代理；`origin` 决定它是子代理还是普通会话。
+ *
+ * @param origin - 会话头里的来源标记。
+ * @returns 只带本插件读取字段的假代理。
+ */
+function fakeAgent(origin) {
+  return { session: { id: 'session-1', header: { origin } } }
+}
+
+console.log('--- D④ 模式写入成为新的默认值 ---')
+{
+  const fixture = fakeContext()
+  fixture.handlers.get('session/event').callback(undefined, { type: 'team/mode', data: { enabled: true } })
+  await settle()
+  check('开启写回默认值', fixture.state.edits, [{ defaultEnabled: true }])
+  check('监听是全局的', fixture.handlers.get('session/event').config?.global, true)
+
+  const same = fakeContext({ preference: true })
+  same.handlers.get('session/event').callback(undefined, { type: 'team/mode', data: { enabled: true } })
+  await settle()
+  check('与默认值相同不重复写', same.state.edits, [])
+
+  const off = fakeContext({ preference: true })
+  off.handlers.get('session/event').callback(undefined, { type: 'team/mode', data: { enabled: false } })
+  await settle()
+  check('关闭也写回', off.state.edits, [{ defaultEnabled: false }])
+
+  const unrelated = fakeContext()
+  unrelated.handlers.get('session/event').callback(undefined, { type: 'turn/start', data: {} })
+  await settle()
+  check('非模式事件不写回', unrelated.state.edits, [])
+}
+
+console.log('--- D⑤ 新会话按默认值补写 ---')
+{
+  const startup = fakeContext({ preference: true })
+  await startup.handlers.get('agent/created').callback({ agent: fakeAgent(undefined), source: 'startup' })
+  check('新建会话补写一次', startup.state.teamCalls.length, 1)
+  check('补写的取值是开启', startup.state.teamCalls[0]?.[1], true)
+
+  const off = fakeContext({ preference: false })
+  await off.handlers.get('agent/created').callback({ agent: fakeAgent(undefined), source: 'startup' })
+  check('默认关闭时不动', off.state.teamCalls, [])
+
+  const resumed = fakeContext({ preference: true, blank: true })
+  await resumed.handlers.get('agent/created').callback({ agent: fakeAgent(undefined), source: 'resume' })
+  check('恢复空白会话补写', resumed.state.teamCalls.length, 1)
+
+  const history = fakeContext({ preference: true, blank: false })
+  await history.handlers.get('agent/created').callback({ agent: fakeAgent(undefined), source: 'resume' })
+  check('恢复有历史的会话不动', history.state.teamCalls, [])
+
+  const child = fakeContext({ preference: true })
+  await child.handlers.get('agent/created').callback({ agent: fakeAgent('subagent'), source: 'startup' })
+  check('子代理会话不动', child.state.teamCalls, [])
+
+  const enabled = fakeContext({ preference: true, enabled: true })
+  await enabled.handlers.get('agent/created').callback({ agent: fakeAgent(undefined), source: 'startup' })
+  check('已开启不重复写', enabled.state.teamCalls, [])
+
+  const noTeams = fakeContext({ preference: true, noTeams: true })
+  await noTeams.handlers.get('agent/created').callback({ agent: fakeAgent(undefined), source: 'startup' })
+  check('团队服务缺席时静默跳过', noTeams.state.teamCalls, [])
+  check('团队服务缺席不告警', noTeams.state.warnings, [])
+
+  const noAgents = fakeContext({ preference: true, noAgents: true })
+  await noAgents.handlers.get('agent/created').callback({ agent: fakeAgent(undefined), source: 'resume' })
+  check('读不到会话边界时恢复路径不补写', noAgents.state.teamCalls, [])
+
+  const signal = new AbortController().signal
+  const withSignal = fakeContext({ preference: true })
+  await withSignal.handlers.get('agent/created').callback({ agent: fakeAgent(undefined), source: 'startup', signal })
+  checkTrue('中止信号转发给 setEnabled', withSignal.state.teamCalls[0]?.[2] === signal)
+}
+
+console.log('--- D⑥ 失败只记日志，不冒泡 ---')
+{
+  const failing = fakeContext({ preference: true, failTeam: true })
+  await failing.handlers.get('agent/created').callback({ agent: fakeAgent(undefined), source: 'startup' })
+  check('补写失败留下一条告警', failing.state.warnings.length, 1)
+  checkTrue('告警写明原因', failing.state.warnings[0].includes('flush failed'))
+
+  const boundary = fakeContext({ preference: true, failBoundary: true })
+  let escaped = false
+  try {
+    await boundary.handlers.get('agent/created').callback({ agent: fakeAgent(undefined), source: 'startup' })
+  } catch {
+    escaped = true
+  }
+  check('监听内部异常不会冒泡到会话创建', escaped, false)
+  checkTrue('边界读取失败也留下告警', boundary.state.warnings[0]?.includes('session boundary unavailable'))
+
+  const broken = fakeContext({ editor: { edit: async () => { throw new Error('profile is read-only') } } })
+  broken.handlers.get('session/event').callback(undefined, { type: 'team/mode', data: { enabled: true } })
+  await settle()
+  check('保存失败留下一条告警', broken.state.warnings.length, 1)
+  checkTrue('告警写明原因', broken.state.warnings[0].includes('profile is read-only'))
+
+  const missing = fakeContext({ preference: false, noEditor: true })
+  missing.handlers.get('session/event').callback(undefined, { type: 'team/mode', data: { enabled: true } })
+  missing.handlers.get('session/event').callback(undefined, { type: 'team/mode', data: { enabled: false } })
+  missing.handlers.get('session/event').callback(undefined, { type: 'team/mode', data: { enabled: true } })
+  await settle()
+  check('没有 configEditor 时只提醒一次', missing.state.warnings.length, 1)
+
+  const noEntry = fakeContext({ preference: false, entry: undefined })
+  noEntry.handlers.get('session/event').callback(undefined, { type: 'team/mode', data: { enabled: true } })
+  await settle()
+  check('没有 loader 行时同样只提醒', noEntry.state.warnings.length, 1)
+}
+
+finish()
