@@ -1,11 +1,11 @@
 {
   "name": "dsh-jobs-detail-reveal",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "private": true,
   "engines": {
     "dsh": "^0.2.3-alpha.3"
   },
-  "description": "点开后台上任务的命令输出后，把被点的那条任务行滚到会话面板内容区顶部。",
+  "description": "点开后台上任务的命令输出后，把这块输出整块滚进会话面板的可视区，并多让一个任务行，让下一条任务整行露出来。",
   "type": "module",
   "exports": {
     ".": {

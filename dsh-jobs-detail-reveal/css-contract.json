@@ -1,5 +1,5 @@
 {
-  "description": "dsh-jobs-detail-reveal 依赖的 DSH 前端稳定契约：会话面板根 `data-session-panel` 是 `overflow-y: auto` 的滚动口，后台任务任务行 `data-job-row`、行内唯一带 `aria-expanded` 的展开按钮、它的「收起」语义（`row.collapseAria`），以及详情里的终端卡片 `[data-terminal]`。check-css.mjs 逐条验证这些事实仍存在于上游构建产物中：面板或行锚点改名时滚动目标找不到；面板不再是滚动口时改 `scrollTop` 没有效果；`aria-expanded` 不在行内按钮上时认不出开合；终端卡片缺席时认不出详情是否挂载；「收起」不再挂在行上时这条行为失去前提。",
+  "description": "dsh-jobs-detail-reveal 依赖的 DSH 前端稳定契约：会话面板根 `data-session-panel` 是 `overflow-y: auto` 的滚动口，后台任务任务行 `data-job-row`、行内唯一带 `aria-expanded` 的展开按钮、它的「收起」语义（`row.collapseAria`），以及详情里的终端卡片 `[data-terminal]`。check-css.mjs 逐条验证这些事实仍存在于上游构建产物中：面板或行锚点改名时找不到滚动目标；面板不再是滚动口时改 `scrollTop` 没有效果、输出露不出来；`aria-expanded` 不在行内按钮上时认不出开合；终端卡片缺席时认不出详情是否挂载；「收起」不再挂在行上时这条行为失去前提。",
   "checks": [
     {
       "id": "panel-root",

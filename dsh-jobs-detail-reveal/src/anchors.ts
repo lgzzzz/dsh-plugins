@@ -8,9 +8,9 @@
  * | 锚点 | 元素 | 用途 |
  * | --- | --- | --- |
  * | `[data-session-panel]` | `<aside>` 会话面板 | 整块面板唯一的滚动口（`overflow-y: auto`）；只改它的 `scrollTop` |
- * | `[data-job-row]` | `<div>` 一行任务 | 滚动的目标行：把它顶到面板内容区顶部 |
+ * | `[data-job-row]` | `<div>` 一行任务 | 被点的那一行：从它往上认面板、往 `<li>` 里认详情 |
  * | `button[aria-expanded]` | 行里的展开按钮 | 只有它带 `aria-expanded`（停止按钮、复制按钮都不带），点它是开关详情的唯一入口 |
- * | `[data-terminal]` | 详情里的终端卡片 | 输出区块的标记，用来认出「详情已经挂载」 |
+ * | `[data-terminal]` | 详情里的终端卡片 | 输出区块的标记：认出「详情已经挂载」，滚动目标是它所在的详情容器 |
  *
  * 两个容易踩空的结构事实：
  *
@@ -38,12 +38,14 @@ export const TERMINAL_SELECTOR = '[data-terminal]'
 /** 任务行的 `<li>`：行与详情的外框，用来确认详情挂在行所在的那一条下面。 */
 export const JOB_ITEM_SELECTOR = 'li'
 
-/** 一次展开的定位结果：滚动口与被点的那条任务行。 */
+/** 一次展开的定位结果：滚动口、被点的那条任务行、以及它的命令输出详情。 */
 export interface JobTargets {
   /** 会话面板：滚动口。 */
   readonly panel: HTMLElement
-  /** 任务行：滚到面板顶部的目标。 */
+  /** 任务行：被点的那条行（详情就在它所在的 `<li>` 里）。 */
   readonly row: HTMLElement
+  /** 命令输出详情：要整块滚进可视区的目标。 */
+  readonly detail: HTMLElement
 }
 
 /**
@@ -89,14 +91,14 @@ export function isRowExpanded(row: Element): boolean {
 }
 
 /**
- * 定位一次展开：认出详情是否已经挂载，并带出滚动口与任务行。
+ * 定位一次展开：认出详情是否已经挂载，并带出滚动口、任务行与详情容器。
  *
  * 详情容器按结构判定：从 `[data-terminal]` 往上走，直到它的父元素就是 `<li>`。这样行外那层
  * HoverCard 的 `<span>`、详情里的提示行（`output.gap` / `output.error`）都不影响定位，上游给
  * 详情换一层包裹也不会影响。
  * @param row - 任务行元素。
  * @param panel - 会话面板根元素。
- * @returns 面板与行；详情还没挂载、或结构对不上时 `null`。
+ * @returns 面板、行与详情容器；详情还没挂载、或结构对不上时 `null`。
  */
 export function jobTargetsOf(row: Element, panel: Element): JobTargets | null {
   if (panel.contains(row) !== true) return null
@@ -111,5 +113,6 @@ export function jobTargetsOf(row: Element, panel: Element): JobTargets | null {
   return {
     panel: panel as HTMLElement,
     row: row as HTMLElement,
+    detail: detail as HTMLElement,
   }
 }

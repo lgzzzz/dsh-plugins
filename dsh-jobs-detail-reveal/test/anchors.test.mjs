@@ -87,6 +87,7 @@ function buildRow({ withDetail = true, expanded = 'true' } = {}) {
   const targets = jobTargetsOf(dom.row, dom.panel)
   check('详情挂载后定位成功', targets !== null, true)
   check('行与面板原样带出', targets.row === dom.row && targets.panel === dom.panel, true)
+  check('详情容器带出（<li> 的直接子元素，不含 HoverCard 那层 span）', targets.detail === dom.detail, true)
 }
 
 {

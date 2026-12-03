@@ -64,13 +64,27 @@ export function matchesSelector(element, selector) {
 
 /**
  * 最小元素替身。
+ *
+ * 滚动口的两条真实行为在这里也照做：`scrollTop` 按 `scrollHeight - clientHeight` 夹逼，
+ * 祖先滚过多少，后代的 `getBoundingClientRect().top` 就上移多少。不照做的话「滚到位」永远
+ * 判定不成立，校正循环也就测不出来。
+ *
  * @param {object} [options]
  * @param {string} [options.tag] 标签名
  * @param {Record<string, string>} [options.attributes] 初始属性
  * @param {Record<string, any>} [options.children] 选择器 → 子元素
- * @param {object} [options.rect] `getBoundingClientRect()` 的返回值
+ * @param {object} [options.rect] `getBoundingClientRect()` 的返回值（滚动口 `scrollTop = 0` 时）
+ * @param {object} [options.computed] 计算样式：`paddingTop` / `paddingBottom`
+ * @param {object} [options.scroll] 滚动口：`scrollHeight` / `clientHeight` / `scrollTop`
  */
-export function fakeElement({ tag = 'div', attributes = {}, children = {}, rect = { top: 0, left: 0, width: 0, height: 0 } } = {}) {
+export function fakeElement({
+  tag = 'div',
+  attributes = {},
+  children = {},
+  rect = { top: 0, left: 0, width: 0, height: 0 },
+  computed = {},
+  scroll = {},
+} = {}) {
   const styleValues = new Map()
   const element = {
     tag,
@@ -78,19 +92,59 @@ export function fakeElement({ tag = 'div', attributes = {}, children = {}, rect 
     parentElement: null,
     attributes: { ...attributes },
     isConnected: true,
-    scrollTop: 0,
     clientTop: 0,
     rect,
-    /** 内联样式记录：测试用来确认插件不写样式（`size` 保持 0）。 */
+    computed,
+    scrollHeight: scroll.scrollHeight ?? 0,
+    clientHeight: scroll.clientHeight ?? 0,
+    /** 未夹逼的 scrollTop，只给 getter 用。 */
+    rawScrollTop: scroll.scrollTop ?? 0,
+    get scrollTop() {
+      const max = Math.max(0, element.scrollHeight - element.clientHeight)
+      return Math.min(element.rawScrollTop, max)
+    },
+    set scrollTop(value) {
+      const max = Math.max(0, element.scrollHeight - element.clientHeight)
+      element.rawScrollTop = Math.min(Math.max(0, value), max)
+    },
+    /** 内联样式记录：插件不该写任何样式（`size` 保持 0）。 */
     style: {
       setProperty(name, value) { styleValues.set(name, value) },
       removeProperty(name) { styleValues.delete(name) },
       getPropertyValue(name) { return styleValues.get(name) ?? '' },
       get size() { return styleValues.size },
     },
+    /** 同级顺序：由 {@link connect} 记录，`nextElementSibling` 读它。 */
+    childElements: [],
+    get nextElementSibling() {
+      const siblings = element.parentElement?.childElements ?? []
+      const index = siblings.indexOf(element)
+      return index === -1 ? null : (siblings[index + 1] ?? null)
+    },
     getAttribute(name) { return name in element.attributes ? element.attributes[name] : null },
     setAttribute(name, value) { element.attributes[name] = String(value) },
-    getBoundingClientRect() { return { ...element.rect } },
+    /**
+     * 视口坐标：`rect` 记的是滚动口在 `scrollTop = 0` 时的位置，祖先滚动口滚过多少就整体上移多少。
+     * 不这样算的话，写完 `scrollTop` 再量一次行只会得到「行的位置没变」，校正循环永远到不了位。
+     */
+    getBoundingClientRect() {
+      let scrolled = 0
+      let current = element.parentElement
+      while (current !== null) {
+        scrolled += current.scrollTop ?? 0
+        current = current.parentElement
+      }
+      const top = (element.rect.top ?? 0) - scrolled
+      const height = element.rect.height ?? 0
+      return {
+        top,
+        left: element.rect.left ?? 0,
+        width: element.rect.width ?? 0,
+        height,
+        bottom: top + height,
+        right: (element.rect.left ?? 0) + (element.rect.width ?? 0),
+      }
+    },
     querySelector(selector) { return children[selector] ?? null },
     matches(selector) { return matchesSelector(element, selector) },
     contains(other) {
@@ -117,4 +171,28 @@ export function fakeElement({ tag = 'div', attributes = {}, children = {}, rect 
     },
   }
   return element
+}
+
+/**
+ * 替身 `getComputedStyle`：内联样式盖过创建时给的计算样式，字段名与 `CSSStyleDeclaration` 对齐。
+ * @param {any} element 替身元素
+ */
+export function computedStyleOf(element) {
+  const inline = (name) => element.style.getPropertyValue(name)
+  return {
+    paddingTop: inline('padding-top') || element.computed?.paddingTop || '0px',
+    paddingBottom: inline('padding-bottom') || element.computed?.paddingBottom || '0px',
+  }
+}
+
+/**
+ * 把 child 挂到 parent 下：回填 `parentElement`，并按挂载顺序登记，供 `nextElementSibling` 查找。
+ * 选择器表（`children`）不在这里登记——那是 `attach` 的事。
+ * @param {any} parent 父元素替身
+ * @param {any} child 子元素替身
+ */
+export function connect(parent, child) {
+  child.parentElement = parent
+  parent.childElements.push(child)
+  return child
 }

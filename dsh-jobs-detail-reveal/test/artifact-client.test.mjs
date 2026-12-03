@@ -7,7 +7,7 @@
  */
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { check, fakeElement, finish, pluginRoot } from './helpers.mjs'
+import { check, computedStyleOf, connect, fakeElement, finish, pluginRoot } from './helpers.mjs'
 
 /** 载入产物并返回它的插件对象。 */
 function loadPlugin() {
@@ -29,12 +29,6 @@ function loadPlugin() {
   })
 }
 
-/** 让 child 的 parentElement 指向 parent（不登记选择器表）。 */
-function connect(parent, child) {
-  child.parentElement = parent
-  return child
-}
-
 /** 最小 window 替身：与 reveal.test.mjs 同一套接口，rAF 手动推进。 */
 function fakeWindow() {
   const listeners = new Map()
@@ -51,9 +45,7 @@ function fakeWindow() {
       return id
     },
     cancelAnimationFrame(id) { cancelled.add(id) },
-    getComputedStyle(element) {
-      return { paddingTop: element.computed?.paddingTop ?? '0px' }
-    },
+    getComputedStyle(element) { return computedStyleOf(element) },
     runFrames(count) {
       let ran = 0
       while (ran < count) {
@@ -69,16 +61,21 @@ function fakeWindow() {
   return win
 }
 
-/** 搭「面板 → 列表 → 行（外套 HoverCard span）+ 详情」。 */
+/** 搭「面板 → 列表 → 行（外套 HoverCard span）+ 详情」：面板顶 12、高 600、内容 1200。 */
 function buildDom({ rowTop = 500 } = {}) {
-  const panel = fakeElement({ tag: 'aside', attributes: { 'data-session-panel': 'docked' }, rect: { top: 12, height: 600 } })
-  panel.computed = { paddingTop: '6px' }
+  const panel = fakeElement({
+    tag: 'aside',
+    attributes: { 'data-session-panel': 'docked' },
+    rect: { top: 12, height: 600 },
+    computed: { paddingTop: '6px', paddingBottom: '6px' },
+    scroll: { scrollHeight: 1200, clientHeight: 600 },
+  })
   const list = fakeElement({ tag: 'ul', attributes: { 'data-jobs-section': '' } })
   const item = fakeElement({ tag: 'li', rect: { top: rowTop - 10, height: 340 } })
   const wrapper = fakeElement({ tag: 'span' })
   const row = fakeElement({ tag: 'div', attributes: { 'data-job-row': '' }, rect: { top: rowTop, height: 28 } })
   const toggle = fakeElement({ tag: 'button', attributes: { 'aria-expanded': 'false' } })
-  const detail = fakeElement({ tag: 'div', rect: { height: 310 } })
+  const detail = fakeElement({ tag: 'div', rect: { top: rowTop + 30, height: 310 } })
   const terminal = fakeElement({ tag: 'div', attributes: { 'data-terminal': '' } })
   connect(panel, list)
   connect(list, item)
@@ -87,7 +84,10 @@ function buildDom({ rowTop = 500 } = {}) {
   row.attach('button[aria-expanded]', toggle)
   connect(item, detail)
   connect(detail, terminal)
-  return { panel, item, row, toggle, terminal }
+  // 列表里的下一条任务行：详情块下边距 6px 之后。
+  const next = fakeElement({ tag: 'li', rect: { top: rowTop + 30 + 310 + 6, left: 0, width: 290, height: 28 } })
+  connect(list, next)
+  return { panel, item, row, toggle, terminal, next }
 }
 
 console.log('--- A：bundle 注册与插件声明 ---')
@@ -97,7 +97,7 @@ check('插件名', plugin.name, 'dsh-jobs-detail-reveal')
 check('apply 是函数', typeof plugin.apply, 'function')
 check('不声明额外 inject', plugin.inject, undefined)
 
-console.log('--- B：apply 装上行为，点开详情就把行顶到面板顶部 ---')
+console.log('--- B：apply 装上行为，点开详情就把它整块滚进可视区 ---')
 const win = fakeWindow()
 const dom = buildDom()
 let cleanup
@@ -116,9 +116,11 @@ try {
   win.listener('click')({ target: dom.toggle })
   dom.toggle.setAttribute('aria-expanded', 'true')
   dom.item.children['[data-terminal]'] = dom.terminal
-  win.runFrames(1)
-  check('产物把行顶到面板顶部', dom.panel.scrollTop, 500 - 12 - 6)
-  check('产物不写面板样式', dom.panel.style.size, 0)
+  win.runFrames(6)
+  // 可视范围 18–606（面板顶 12 + 上内边距 6 ~ 面板顶 + 高 600 − 下内边距 6）；
+  // 详情 530–840，下一条任务行 846–874 → 滚到 874 − 606：详情整块 + 下一行整行可见。
+  check('产物把详情和下一条任务整块滚进可视区', dom.panel.scrollTop, 874 - 606)
+  check('产物不写面板内联样式', dom.panel.style.size, 0)
 } finally {
   delete globalThis.window
 }

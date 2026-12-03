@@ -1,12 +1,19 @@
 /**
- * `src/reveal.ts` 的时序测试：点击 → 等状态 → 等详情 → 滚动，以及收起、停止、详情没来与卸载。
+ * `src/reveal.ts` 的时序测试：点击 → 等状态 → 等详情 → 逐帧校正「详情整块可见」→ 收手。
  *
  * `window` 用替身：只实现插件真正调用的那几个成员（监听、rAF、计算样式）。DOM 结构与
- * `anchors.test.mjs` 一致，含 HoverCard 那层 `<span>`。
+ * `anchors.test.mjs` 一致，含 HoverCard 那层 `<span>`；面板的滚动口行为（`scrollTop` 夹逼、
+ * 祖先滚动带动后代视口坐标）按真实浏览器照做，见 `helpers.mjs` 的 `fakeElement`。
+ *
+ * 几何取真实量级：面板 757px 高、上/下内边距各 6px、面板顶在视口 88px 处，于是内容区的可视
+ * 范围是视口的 94–839px；任务行 28px 高、在视口 500px 处，详情紧跟在它下面。
+ *
+ * 对齐的口径是「详情 + 一个任务行」：详情下沿不压在面板底边上，下面那条任务的状态跟着露出来。
+ *
  * 跑全部请用 `node test/run-all.mjs`（或 `pnpm test`）。
  */
 import { installJobDetailReveal } from '../src/reveal.ts'
-import { check, finish, fakeElement } from './helpers.mjs'
+import { check, computedStyleOf, connect, fakeElement, finish } from './helpers.mjs'
 
 // ---- 装置 ----------------------------------------------------------------
 
@@ -27,9 +34,7 @@ function fakeWindow() {
       return id
     },
     cancelAnimationFrame(id) { cancelled.add(id) },
-    getComputedStyle(element) {
-      return { paddingTop: element.computed?.paddingTop ?? '0px' }
-    },
+    getComputedStyle(element) { return computedStyleOf(element) },
     /** 测试用：按顺序推进最多 count 帧，返回实际推进的帧数。 */
     runFrames(count) {
       let ran = 0
@@ -48,29 +53,47 @@ function fakeWindow() {
   return win
 }
 
-/** 让 child 的 parentElement 指向 parent（不登记选择器表）。 */
-function connect(parent, child) {
-  child.parentElement = parent
-  return child
-}
-
 /**
  * 搭一棵「面板 → 列表 → 行 + 详情」的树。
+ *
+ * 默认：面板顶 88、高 757、内容 1400px；行在视口 500px 处；详情紧接着行下面（530 起）。
+ * 内容区的可视范围是视口 94–839px（面板顶 + 上内边距 ~ 面板顶 + clientHeight − 下内边距）。
+ *
  * @param {object} options
- * @param {number} [options.rowTop] 行顶在视口里的位置
  * @param {number} [options.panelTop] 面板顶在视口里的位置
- * @param {string} [options.padding] 面板上内边距
+ * @param {number} [options.panelHeight] 面板的可视高度（`clientHeight`）
+ * @param {string} [options.paddingTop] 面板上内边距
+ * @param {string} [options.paddingBottom] 面板下内边距
+ * @param {number} [options.contentHeight] 面板内容总高（`scrollHeight`）
+ * @param {number} [options.rowTop] 行顶在视口里的位置
+ * @param {number} [options.detailTop] 详情顶在视口里的位置
+ * @param {number} [options.detailHeight] 详情高度
  */
-function buildDom({ rowTop = 500, panelTop = 12, padding = '6px' } = {}) {
-  const panel = fakeElement({ tag: 'aside', attributes: { 'data-session-panel': 'docked' }, rect: { top: panelTop, height: 600 } })
-  panel.computed = { paddingTop: padding }
+function buildDom({
+  panelTop = 88,
+  panelHeight = 757,
+  paddingTop = '6px',
+  paddingBottom = '6px',
+  contentHeight = 1400,
+  rowTop = 500,
+  detailTop = rowTop + 30,
+  detailHeight = 340,
+  withNext = true,
+} = {}) {
+  const panel = fakeElement({
+    tag: 'aside',
+    attributes: { 'data-session-panel': 'docked' },
+    rect: { top: panelTop, left: 0, width: 300, height: panelHeight },
+    computed: { paddingTop, paddingBottom },
+    scroll: { scrollHeight: contentHeight, clientHeight: panelHeight },
+  })
   const list = fakeElement({ tag: 'ul', attributes: { 'data-jobs-section': '' } })
-  const item = fakeElement({ tag: 'li', rect: { top: rowTop - 10, height: 340 } })
+  const item = fakeElement({ tag: 'li', rect: { top: rowTop - 10, height: detailHeight + 40 } })
   const wrapper = fakeElement({ tag: 'span' })
-  const row = fakeElement({ tag: 'div', attributes: { 'data-job-row': '' }, rect: { top: rowTop, height: 28 } })
+  const row = fakeElement({ tag: 'div', attributes: { 'data-job-row': '' }, rect: { top: rowTop, left: 0, width: 290, height: 28 } })
   const toggle = fakeElement({ tag: 'button', attributes: { 'aria-expanded': 'false' } })
   const stop = fakeElement({ tag: 'button', attributes: { 'aria-label': '停止任务 bash /tmp/pwa-build/setup.sh' } })
-  const detail = fakeElement({ tag: 'div', rect: { top: rowTop + 30, height: 310 } })
+  const detail = fakeElement({ tag: 'div', rect: { top: detailTop, left: 0, width: 290, height: detailHeight } })
   const terminal = fakeElement({ tag: 'div', attributes: { 'data-terminal': '' } })
 
   connect(panel, list)
@@ -81,17 +104,31 @@ function buildDom({ rowTop = 500, panelTop = 12, padding = '6px' } = {}) {
   connect(row, stop)
   connect(item, detail)
   connect(detail, terminal)
+  // 列表里的下一条任务：详情收起时在 item 正下方（详情块自己有 6px 下边距）。
+  const next = withNext
+    ? fakeElement({ tag: 'li', rect: { top: detailTop + detailHeight + 6, left: 0, width: 290, height: 28 } })
+    : null
+  if (next !== null) connect(list, next)
 
-  const dom = { panel, list, item, wrapper, row, toggle, stop, detail, terminal }
-  /** 模拟上游提交展开状态并挂上详情。 */
-  dom.open = () => {
+  const dom = { panel, list, item, wrapper, row, toggle, stop, detail, terminal, next }
+  /**
+   * 模拟上游提交展开状态并挂上详情。
+   * @param {object} [geometry]
+   * @param {number} [geometry.detailHeight] 详情挂上后的高度（流式变高时再改）
+   * @param {number} [geometry.contentHeight] 面板内容总高
+   */
+  dom.open = ({ detailHeight: grown = detailHeight, contentHeight: content = contentHeight } = {}) => {
     dom.toggle.setAttribute('aria-expanded', 'true')
     item.children['[data-terminal]'] = terminal
+    detail.rect.height = grown
+    panel.scrollHeight = content
   }
   /** 模拟上游收起：详情卸载、状态回到 false。 */
   dom.close = () => {
     dom.toggle.setAttribute('aria-expanded', 'false')
     delete item.children['[data-terminal]']
+    detail.rect.height = detailHeight
+    panel.scrollHeight = contentHeight
   }
   return dom
 }
@@ -103,45 +140,133 @@ function click(win, target) {
 
 // ---- 场景 ----------------------------------------------------------------
 
-// 点开：等一帧认出展开，把行顶到内容区起点。
+// 详情和下一条任务都整块在可视范围里：一动不动，也不写任何样式。
 {
   const win = fakeWindow()
-  const dom = buildDom({ rowTop: 500 })
+  const dom = buildDom({ detailTop: 400, detailHeight: 340 })
   const dispose = installJobDetailReveal(win)
   click(win, dom.toggle)
   dom.open()
-  check('等一帧就认出展开', win.runFrames(1), 1)
-  check('行顶到面板内容区起点', dom.panel.scrollTop, 500 - 12 - 6)
+  win.runFrames(6)
+  check('详情和下一条任务都可见时不滚', dom.panel.scrollTop, 0)
   check('不写面板样式', dom.panel.style.size, 0)
+  check('几何稳定后停下等待循环', win.pendingFrames(), 0)
   dispose()
 }
 
-// 已经滚过一段：换算回内容坐标，目标仍是同一个位置。
-{
-  const win = fakeWindow()
-  const dom = buildDom({ rowTop: 400 })
-  dom.panel.scrollTop = 100
-  const dispose = installJobDetailReveal(win)
-  click(win, dom.toggle)
-  dom.open()
-  win.runFrames(1)
-  check('已滚动时仍把行顶到起点', dom.panel.scrollTop, 482)
-  dispose()
-}
-
-// 点击只是收起：不滚动。
+// 详情下沿露不出来：滚到「详情 + 一个任务行」的下沿（详情 530–870、行高 28，可视下沿 839）。
 {
   const win = fakeWindow()
   const dom = buildDom()
   const dispose = installJobDetailReveal(win)
   click(win, dom.toggle)
   dom.open()
-  win.runFrames(1)
-  const scrollWhileOpen = dom.panel.scrollTop
+  win.runFrames(6)
+  check('把下一条任务整行带进来', dom.panel.scrollTop, 904 - 839)
+  check('详情下沿让出一行（含详情块 6px 下边距）', Math.round(dom.detail.getBoundingClientRect().bottom), 839 - 34)
+  check('下一条任务整行可见', Math.round(dom.next.getBoundingClientRect().bottom), 839)
+  check('下一条任务的顶边也在可视区里', Math.round(dom.next.getBoundingClientRect().top), 839 - 28)
+  check('不写面板样式', dom.panel.style.size, 0)
+  dispose()
+}
+
+// 详情自己明明整块可见、但下沿离面板底边不足一行：仍然多让一行，把下一条任务带出来。
+{
+  const win = fakeWindow()
+  const dom = buildDom({ detailTop: 530, detailHeight: 290 })
+  const dispose = installJobDetailReveal(win)
+  click(win, dom.toggle)
+  dom.open()
+  win.runFrames(6)
+  check('详情可见但贴着底边时也补一整行', dom.panel.scrollTop, (826 + 28) - 839)
+  check('下一条任务整行可见', Math.round(dom.next.getBoundingClientRect().bottom), 839)
+  dispose()
+}
+
+// 已经是列表最后一条任务：没有下一行可带，就多让一个行高当留白。
+{
+  const win = fakeWindow()
+  const dom = buildDom({ withNext: false })
+  const dispose = installJobDetailReveal(win)
+  click(win, dom.toggle)
+  dom.open()
+  win.runFrames(6)
+  check('没有下一条时按一个行高留白', dom.panel.scrollTop, 870 + 28 - 839)
+  check('详情下沿比可视区下沿高出一行', Math.round(dom.detail.getBoundingClientRect().bottom), 839 - 28)
+  dispose()
+}
+
+// 详情在可视区上方被盖住：往回滚，把它的顶边放回可视区上沿。
+{
+  const win = fakeWindow()
+  const dom = buildDom({ detailTop: 400, detailHeight: 340 })
+  dom.panel.scrollTop = 400
+  const dispose = installJobDetailReveal(win)
+  click(win, dom.toggle)
+  dom.open()
+  win.runFrames(6)
+  check('往回滚到详情顶边', dom.panel.scrollTop, 400 - 94)
+  check('详情顶边落在可视区上沿', Math.round(dom.detail.getBoundingClientRect().top), 94)
+  dispose()
+}
+
+// 详情比可视区还高（745px）：没得选，只把顶边对齐上沿。
+{
+  const win = fakeWindow()
+  const dom = buildDom({ detailTop: 300, detailHeight: 900 })
+  const dispose = installJobDetailReveal(win)
+  click(win, dom.toggle)
+  dom.open()
+  win.runFrames(6)
+  check('装不下时对齐详情顶边', dom.panel.scrollTop, 300 - 94)
+  check('详情顶边落在可视区上沿', Math.round(dom.detail.getBoundingClientRect().top), 94)
+  dispose()
+}
+
+// 详情晚到几帧（展开状态先落定、观察流还没来）：仍然认得出、算得对。
+{
+  const win = fakeWindow()
+  const dom = buildDom()
+  const dispose = installJobDetailReveal(win)
+  click(win, dom.toggle)
+  dom.toggle.setAttribute('aria-expanded', 'true')
+  win.runFrames(3)
+  check('详情没来时一直等', win.pendingFrames(), 1)
+  dom.open()
+  win.runFrames(6)
+  check('详情晚到也能归位', dom.panel.scrollTop, 904 - 839)
+  dispose()
+}
+
+// 运行中的任务：详情一边长高，校正一边把下沿留在可视区里。
+{
+  const win = fakeWindow()
+  const dom = buildDom({ detailHeight: 100 })
+  const dispose = installJobDetailReveal(win)
+  click(win, dom.toggle)
+  dom.open({ detailHeight: 100 })
+  win.runFrames(2)
+  check('还装得下时不滚', dom.panel.scrollTop, 0)
+  dom.open({ detailHeight: 500 })
+  win.runFrames(6)
+  check('长高到 500 后补足一行', dom.panel.scrollTop, (530 + 500 + 28) - 839)
+  check('详情下沿留出一行', Math.round(dom.detail.getBoundingClientRect().bottom), 839 - 28)
+  dispose()
+}
+
+// 点收起：不滚，等待循环停下。
+{
+  const win = fakeWindow()
+  const dom = buildDom()
+  const dispose = installJobDetailReveal(win)
+  click(win, dom.toggle)
+  dom.open()
+  win.runFrames(6)
+  const scrolled = dom.panel.scrollTop
   click(win, dom.toggle)
   dom.close()
-  win.runFrames(3)
-  check('收起时滚动位置不动', dom.panel.scrollTop, scrollWhileOpen)
+  win.runFrames(5)
+  check('收起时滚动位置不动', dom.panel.scrollTop, scrolled)
   check('收起后等待循环停下', win.pendingFrames(), 0)
   dispose()
 }
@@ -183,16 +308,19 @@ function click(win, target) {
   dispose()
 }
 
-// 详情晚到几帧：仍然认得出（前几帧 aria-expanded 还是 false）。
+// 读者自己滚了一下：立刻停手，之后内容再长也不去动滚动位置。
 {
   const win = fakeWindow()
-  const dom = buildDom()
+  const dom = buildDom({ detailHeight: 100 })
   const dispose = installJobDetailReveal(win)
   click(win, dom.toggle)
+  dom.open({ detailHeight: 100 })
   win.runFrames(1)
-  dom.open()
-  win.runFrames(1)
-  check('晚一帧落定也能归位', dom.panel.scrollTop, 482)
+  win.listener('wheel')()
+  dom.open({ detailHeight: 900 })
+  win.runFrames(20)
+  check('读者滚过之后不再校正', dom.panel.scrollTop, 0)
+  check('读者滚过之后不再排帧', win.pendingFrames(), 0)
   dispose()
 }
 
@@ -219,6 +347,7 @@ function click(win, target) {
   dispose()
   check('卸载时取消等待帧', win.runFrames(5), 0)
   check('卸载后不再有监听', win.listener('click'), undefined)
+  check('卸载后不再有滚动监听', win.listener('wheel'), undefined)
   check('卸载后不动面板', dom.panel.scrollTop, 0)
 }
 
