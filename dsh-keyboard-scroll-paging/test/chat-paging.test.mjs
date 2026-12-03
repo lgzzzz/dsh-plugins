@@ -1,16 +1,14 @@
 /**
- * 消息滚动口翻页补偿（dsh-keyboard-scroll-paging）：纯几何决策、rAF 动画与 window 捕获监听的行为。
+ * 消息滚动口翻页补偿（dsh-keyboard-scroll-paging）：纯几何决策、直接翻页与 window 捕获监听的行为。
  *
- * 纯函数覆盖“可见消息带”步长、边界钳制、Space 屏蔽与内层滚动让位；动画测试用可手动
- * 推进的假 rAF 覆盖单次缓动、连按累加、反向、取消与 reduced-motion；行为测试用假
- * document / window 装配真正的 `installChatPaging`，确认命中时只 preventDefault、
- * 不 stopPropagation，且输入框 / 按钮 / 终端 / 模态 / 多栏 / 内层滚动都保持原生。
- * 最后一组补「焦点在别的分栏滚动口」：焦点链上有可滚容器时整次让位、短面板回退正文、
- * 正文动画被那一按取消。
+ * 纯函数覆盖“可见消息带”步长、边界钳制、Space 屏蔽与内层滚动让位；行为测试用假
+ * document / window 装配真正的 `installChatPaging`，确认命中时同步写入目标位置、只
+ * preventDefault、不 stopPropagation，且输入框 / 按钮 / 终端 / 模态 / 多栏 / 内层滚动
+ * 都保持原生。最后两组补「焦点在别的分栏滚动口」的整次让位，以及翻页前派发
+ * `beforematch` 释放 Chat 历史锚点的契约。
  */
 import {
   check,
-  checkTrue,
   FakeElement,
   fakeKeyEvent,
   finish,
@@ -18,8 +16,6 @@ import {
 } from '../../dsh-keyboard-bridge/test/focus-helpers.mjs'
 import {
   PAGE_OVERLAP,
-  PAGING_ANIMATION_MS,
-  PagingAnimator,
   decidePaging,
   focusedScrollPort,
   foreignScrollPort,
@@ -27,50 +23,6 @@ import {
   pagingKeyFrom,
   pagingStep,
 } from '../src/chat-paging.ts'
-
-/** 可手动推进的假 rAF：`advance` 只跑当前已排队的那批帧。 */
-function fakeScheduler() {
-  let time = 0
-  let nextId = 0
-  const frames = new Map()
-  return {
-    now: () => time,
-    request(callback) {
-      nextId += 1
-      frames.set(nextId, callback)
-      return nextId
-    },
-    cancel(handle) {
-      frames.delete(handle)
-    },
-    get pending() {
-      return frames.size
-    },
-    advance(ms) {
-      time += ms
-      const batch = [...frames.values()]
-      frames.clear()
-      for (const callback of batch) callback(time)
-    },
-    runToEnd(step = 16) {
-      let guard = 0
-      while (frames.size > 0 && guard < 100) {
-        this.advance(step)
-        guard += 1
-      }
-      return time
-    },
-  }
-}
-
-/** 只带滚动几何的假滚动口。 */
-function fakeScroller({ scrollTop = 1500, clientHeight = 824, scrollHeight = 3149 } = {}) {
-  const scroller = new FakeElement('div')
-  scroller.clientHeight = clientHeight
-  scroller.scrollHeight = scrollHeight
-  scroller.scrollTop = scrollTop
-  return scroller
-}
 
 console.log('--- P① 键与步长 ---')
 {
@@ -105,131 +57,12 @@ console.log('--- P② 决策：翻页 / 屏蔽 / 让位 ---')
   check('没有 composer 高度时 Space 也让位', decidePaging('Space', { ...geometry, composerHeight: 0 }), { type: 'pass' })
 }
 
-console.log('--- P③ rAF 翻页动画 ---')
-{
-  check('动画时长', PAGING_ANIMATION_MS, 320)
-
-  {
-    const clock = fakeScheduler()
-    const animator = new PagingAnimator({ scheduler: clock })
-    const scroller = fakeScroller()
-    let nativeSmooth = 0
-    scroller.scrollTo = () => {
-      nativeSmooth += 1
-    }
-    animator.page(scroller, 2146)
-    check('动画启动不瞬移', scroller.scrollTop, 1500)
-    check('动画只排一帧', clock.pending, 1)
-    check('不再调用原生平滑滚动', nativeSmooth, 0)
-
-    clock.advance(80)
-    const at80 = scroller.scrollTop
-    checkTrue('80ms 已离开起点', at80 > 1500)
-    checkTrue('80ms 尚未到终点', at80 < 2146)
-    const samples = [at80]
-    while (clock.pending > 0) {
-      clock.advance(16)
-      samples.push(scroller.scrollTop)
-    }
-    check('动画精确到终点', scroller.scrollTop, 2146)
-    checkTrue('动画单调前进', samples.every((value, index) => index === 0 || value >= samples[index - 1]))
-    check('动画结束后不再排帧', clock.pending, 0)
-  }
-
-  {
-    const clock = fakeScheduler()
-    const animator = new PagingAnimator({ scheduler: clock })
-    const scroller = fakeScroller({ scrollHeight: 5000 })
-    animator.page(scroller, 2146)
-    clock.advance(80)
-    const before = scroller.scrollTop
-    check('动画中的目标仍是第一页终点', animator.targetFor(scroller), 2146)
-
-    animator.page(scroller, 2792)
-    check('连按不把当前位置跳回起点', scroller.scrollTop, before)
-    check('连按复用同一帧', clock.pending, 1)
-    check('连按把新目标叠加上去', animator.targetFor(scroller), 2792)
-
-    const samples = [scroller.scrollTop]
-    while (clock.pending > 0) {
-      clock.advance(16)
-      samples.push(scroller.scrollTop)
-    }
-    check('连按到累加后的终点', scroller.scrollTop, 2792)
-    checkTrue('连按过程不回退', samples.every((value, index) => index === 0 || value >= samples[index - 1]))
-  }
-
-  {
-    const clock = fakeScheduler()
-    const animator = new PagingAnimator({ scheduler: clock })
-    const scroller = fakeScroller({ scrollHeight: 5000 })
-    animator.page(scroller, 2146)
-    clock.advance(80)
-    const before = scroller.scrollTop
-    animator.page(scroller, 500)
-    check('反向连按不先跳走', scroller.scrollTop, before)
-
-    let lowest = before
-    let highest = before
-    while (clock.pending > 0) {
-      clock.advance(16)
-      lowest = Math.min(lowest, scroller.scrollTop)
-      highest = Math.max(highest, scroller.scrollTop)
-    }
-    check('反向动画到新终点', scroller.scrollTop, 500)
-    check('反向过程不越过两端', [lowest >= 500, highest <= before], [true, true])
-  }
-
-  {
-    const clock = fakeScheduler()
-    const animator = new PagingAnimator({ scheduler: clock })
-    const scroller = fakeScroller()
-    animator.page(scroller, 2146)
-    clock.advance(80)
-    const stopped = scroller.scrollTop
-    animator.cancel()
-    check('取消后没有待执行帧', clock.pending, 0)
-    clock.advance(200)
-    check('取消后位置停住', scroller.scrollTop, stopped)
-  }
-
-  {
-    const clock = fakeScheduler()
-    const animator = new PagingAnimator({ scheduler: clock })
-    const scroller = fakeScroller()
-    animator.page(scroller, 2146)
-    clock.advance(80)
-    scroller.scrollTop = 1700
-    clock.advance(16)
-    check('外部写入会取消动画', clock.pending, 0)
-    check('外部位置不被覆盖', scroller.scrollTop, 1700)
-  }
-
-  {
-    const clock = fakeScheduler()
-    const animator = new PagingAnimator({ scheduler: clock, reducedMotion: () => true })
-    const scroller = fakeScroller()
-    animator.page(scroller, 2146)
-    check('减少动态效果瞬时到位', scroller.scrollTop, 2146)
-    check('减少动态效果不排帧', clock.pending, 0)
-  }
-
-  {
-    const animator = new PagingAnimator({ scheduler: null })
-    const scroller = fakeScroller()
-    animator.page(scroller, 2146)
-    check('没有 rAF 时瞬时到位', scroller.scrollTop, 2146)
-    check('没有 rAF 时不留下目标', animator.targetFor(scroller), 2146)
-  }
-}
-
-/** 标准单滚动口场景：824 高、composer 128、内容 3149；可注入动画与更高的内容。 */
+/** 标准单滚动口场景：824 高、composer 128、内容 3149；可调初始位置与更高的内容。 */
 function fixture({
   composer = true,
   composerHeight = 128,
   scrollTop = 1500,
   scrollHeight = 3149,
-  animator,
 } = {}) {
   const root = new FakeElement('div')
   const scroller = root.append(new FakeElement('div', { 'data-conversation-scroll': '' }))
@@ -253,7 +86,7 @@ function fixture({
         },
       })
     },
-  }, animator)
+  })
   return {
     ...dom,
     root,
@@ -280,7 +113,7 @@ function press(dom, key, path, overrides = {}) {
   return event
 }
 
-console.log('--- P④ window 捕获监听 ---')
+console.log('--- P③ window 捕获监听 ---')
 {
 
   {
@@ -300,124 +133,41 @@ console.log('--- P④ window 捕获监听 ---')
   }
 
   {
-    const clock = fakeScheduler()
-    const animator = new PagingAnimator({ scheduler: clock })
-    const dom = fixture({ animator })
+    const dom = fixture({ scrollHeight: 5000 })
+    try {
+      press(dom, 'PageDown', [dom.message, dom.scroller, dom.root])
+      check('连按第一页', dom.scroller.scrollTop, 2146)
+      const second = press(dom, 'PageDown', [dom.message, dom.scroller, dom.root])
+      check('连按在当前位置继续叠加', [second.prevented, dom.scroller.scrollTop], [1, 2792])
+      press(dom, 'PageDown', [dom.message, dom.scroller, dom.root])
+      check('连按第三页', dom.scroller.scrollTop, 3438)
+    } finally {
+      dom.dispose()
+    }
+  }
+
+  {
+    const dom = fixture({ scrollTop: 2300 })
+    try {
+      const event = press(dom, 'PageDown', [dom.message, dom.scroller, dom.root])
+      check('翻页到底时仍消费按键', event.prevented, 1)
+      check('翻页到底时钳制到物理底部', dom.scroller.scrollTop, 2325)
+      const atBottom = press(dom, 'PageDown', [dom.message, dom.scroller, dom.root])
+      check('已在底部时让位原生', atBottom.prevented, 0)
+      check('底部位置不变', dom.scroller.scrollTop, 2325)
+    } finally {
+      dom.dispose()
+    }
+  }
+
+  {
+    const dom = fixture()
     const native = []
     dom.scroller.scrollTo = (options) => native.push(options)
     try {
-      const event = press(dom, 'PageDown', [dom.message, dom.scroller, dom.root])
-      check('rAF 翻页消费按键', event.prevented, 1)
-      check('rAF 翻页不瞬移', dom.scroller.scrollTop, 1500)
-      check('rAF 翻页已排帧', clock.pending, 1)
-      check('rAF 翻页不走原生 smooth', native, [])
-
-      clock.advance(80)
-      checkTrue('rAF 翻页中途已移动', dom.scroller.scrollTop > 1500)
-      clock.runToEnd()
-      check('rAF 翻页落在可见带下一页', dom.scroller.scrollTop, 2146)
-    } finally {
-      dom.dispose()
-    }
-  }
-
-  {
-    const clock = fakeScheduler()
-    const animator = new PagingAnimator({ scheduler: clock })
-    const dom = fixture({ animator, scrollHeight: 5000 })
-    try {
       press(dom, 'PageDown', [dom.message, dom.scroller, dom.root])
-      clock.advance(80)
-      const before = dom.scroller.scrollTop
-      press(dom, 'PageDown', [dom.message, dom.scroller, dom.root])
-      check('连按后的目标继续累加', animator.targetFor(dom.scroller), 2792)
-      check('连按不把当前位置跳回起点', dom.scroller.scrollTop, before)
-      clock.runToEnd()
-      check('连按后落到第二页', dom.scroller.scrollTop, 2792)
-    } finally {
-      dom.dispose()
-    }
-  }
-
-  {
-    const clock = fakeScheduler()
-    const animator = new PagingAnimator({ scheduler: clock })
-    const dom = fixture({ animator, scrollTop: 2300 })
-    try {
-      press(dom, 'PageDown', [dom.message, dom.scroller, dom.root])
-      clock.advance(80)
-      const atEdge = press(dom, 'PageDown', [dom.message, dom.scroller, dom.root])
-      check('动画到边界时仍拦住原生翻页', atEdge.prevented, 1)
-      check('动画到边界时不再叠新目标', animator.targetFor(dom.scroller), 2325)
-      check('动画到边界时保留原帧', clock.pending, 1)
-      clock.runToEnd()
-      check('动画到边界后停在底部', dom.scroller.scrollTop, 2325)
-    } finally {
-      dom.dispose()
-    }
-  }
-
-  {
-    const clock = fakeScheduler()
-    const animator = new PagingAnimator({ scheduler: clock })
-    const dom = fixture({ animator })
-    try {
-      press(dom, 'PageDown', [dom.message, dom.scroller, dom.root])
-      clock.advance(80)
-      const stopped = dom.scroller.scrollTop
-      dom.window.emitType('wheel', { type: 'wheel' })
-      check('滚轮取消待执行帧', clock.pending, 0)
-      clock.advance(160)
-      check('滚轮取消后位置停住', dom.scroller.scrollTop, stopped)
-    } finally {
-      dom.dispose()
-    }
-  }
-
-  {
-    const clock = fakeScheduler()
-    const animator = new PagingAnimator({ scheduler: clock })
-    const dom = fixture({ animator })
-    try {
-      press(dom, 'PageDown', [dom.message, dom.scroller, dom.root])
-      clock.advance(80)
-      const stopped = dom.scroller.scrollTop
-      const space = press(dom, ' ', [dom.message, dom.scroller, dom.root])
-      check('Space 取消动画仍吞键', space.prevented, 1)
-      check('Space 取消动画待执行帧', clock.pending, 0)
-      clock.advance(160)
-      check('Space 取消后位置停住', dom.scroller.scrollTop, stopped)
-    } finally {
-      dom.dispose()
-    }
-  }
-
-  {
-    const clock = fakeScheduler()
-    const animator = new PagingAnimator({ scheduler: clock })
-    const dom = fixture({ animator })
-    try {
-      press(dom, 'PageDown', [dom.message, dom.scroller, dom.root])
-      clock.advance(80)
-      const stopped = dom.scroller.scrollTop
-      const escape = press(dom, 'Escape', [dom.message, dom.scroller, dom.root])
-      check('其它按键不消费', escape.prevented, 0)
-      check('其它按键取消动画', clock.pending, 0)
-      clock.advance(160)
-      check('其它按键取消后位置停住', dom.scroller.scrollTop, stopped)
-    } finally {
-      dom.dispose()
-    }
-  }
-
-  {
-    const clock = fakeScheduler()
-    const animator = new PagingAnimator({ scheduler: clock, reducedMotion: () => true })
-    const dom = fixture({ animator })
-    try {
-      press(dom, 'PageDown', [dom.message, dom.scroller, dom.root])
-      check('减少动态效果时直接到位', dom.scroller.scrollTop, 2146)
-      check('减少动态效果不排帧', clock.pending, 0)
+      check('翻页同步写入目标位置', dom.scroller.scrollTop, 2146)
+      check('翻页不走原生 smooth', native, [])
     } finally {
       dom.dispose()
     }
@@ -577,7 +327,7 @@ console.log('--- P④ window 捕获监听 ---')
   }
 }
 
-console.log('--- P⑤ 焦点在别的滚动口 ---')
+console.log('--- P④ 焦点在别的滚动口 ---')
 {
   /** 把 `scrollable = true` 的假元素读成纵向 auto，其余 visible；其余读数不参与判定。 */
   function withScrollStyles(run) {
@@ -666,23 +416,85 @@ console.log('--- P⑤ 焦点在别的滚动口 ---')
       dom.dispose()
     }
   }
+}
+
+console.log('--- P⑤ 翻页前释放 Chat 的历史锚点 ---')
+{
+  // Chat 消费历史页时会保留阅读锚点，并在保留期间的每个 scroll 事件后把位置写回。
+  // 真实 keydown 在焦点位于 body / composer 时到不了滚动口的 onIntent 捕获层，因此
+  // 翻页前必须由本模块在滚动口上派发一次阅读手势，让 Chat 先释放锚点。
+  {
+    const dom = fixture({ scrollHeight: 5000 })
+    const intents = []
+    dom.scroller.addEventListener('beforematch', () => {
+      intents.push(dom.scroller.scrollTop)
+    })
+    try {
+      const event = press(dom, 'PageDown', [dom.message, dom.scroller, dom.root])
+      check('翻页键仍被消费', event.prevented, 1)
+      press(dom, 'PageDown', [dom.message, dom.scroller, dom.root])
+      check('每次翻页派发一次阅读手势', intents.length, 2)
+      check('手势发生在写入之前', intents, [1500, 2146])
+      check('手势不改变翻页落点', dom.scroller.scrollTop, 2792)
+    } finally {
+      dom.dispose()
+    }
+  }
 
   {
-    // 正文动画进行中把焦点移到左栏：这一按收掉动画，不再和正文抢 scrollTop。
-    const clock = fakeScheduler()
-    const animator = new PagingAnimator({ scheduler: clock })
-    const dom = fixture({ animator, scrollHeight: 5000 })
+    // 焦点在 composer：Chat 的 onIntent 会忽略那里的真实 keydown，合成手势仍要释放锚点。
+    const dom = fixture()
+    const intents = []
+    dom.scroller.addEventListener('beforematch', () => intents.push(1))
     try {
-      press(dom, 'PageDown', [dom.message, dom.scroller, dom.root])
-      clock.advance(80)
-      const stopped = dom.scroller.scrollTop
-      const { port, row } = sidebar(dom)
-      withScrollStyles(() => {
-        press(dom, 'PageDown', [row, port, dom.root])
-      })
-      check('焦点跑到别的滚动口时取消正文动画', clock.pending, 0)
-      clock.advance(160)
-      check('取消后正文位置停住', dom.scroller.scrollTop, stopped)
+      const editable = dom.seat.append(new FakeElement('div', { contenteditable: 'true' }))
+      const event = press(dom, 'PageDown', [editable, dom.seat, dom.scroller, dom.root])
+      check('composer 焦点翻页也派发阅读手势', intents.length, 1)
+      check('composer 焦点翻页仍按可见带', [event.prevented, dom.scroller.scrollTop], [1, 2146])
+    } finally {
+      dom.dispose()
+    }
+  }
+
+  {
+    // 焦点在 body：真实 keydown 不经过滚动口，回退解析到唯一可见滚动口后仍要派发。
+    const dom = fixture()
+    const intents = []
+    dom.scroller.addEventListener('beforematch', () => intents.push(1))
+    globalThis.document.activeElement = dom.root
+    try {
+      const event = press(dom, 'PageUp', [dom.root])
+      check('body 目标回退翻页也派发阅读手势', intents, [1])
+      check('body 目标回退翻页仍按可见带', [event.prevented, dom.scroller.scrollTop], [1, 854])
+    } finally {
+      dom.dispose()
+    }
+  }
+
+  {
+    // 不让位的路径不派发手势：Space 被吞掉、顶部 / 没有 composer 时交回原生。
+    const dom = fixture()
+    const intents = []
+    dom.scroller.addEventListener('beforematch', () => intents.push(1))
+    try {
+      const space = press(dom, ' ', [dom.message, dom.scroller, dom.root])
+      check('Space 被吞掉但不派发手势', [space.prevented, intents.length], [1, 0])
+
+      dom.scroller.scrollTop = 0
+      const top = press(dom, 'PageUp', [dom.message, dom.scroller, dom.root])
+      check('顶部 PageUp 让位且不派发手势', [top.prevented, intents.length], [0, 0])
+    } finally {
+      dom.dispose()
+    }
+  }
+
+  {
+    const dom = fixture({ composer: false })
+    const intents = []
+    dom.scroller.addEventListener('beforematch', () => intents.push(1))
+    try {
+      const event = press(dom, 'PageDown', [dom.message, dom.scroller, dom.root])
+      check('没有 composer 座位时不派发手势', [event.prevented, intents.length], [0, 0])
     } finally {
       dom.dispose()
     }

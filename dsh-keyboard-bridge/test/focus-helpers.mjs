@@ -330,6 +330,11 @@ export class FakeElement extends FakeNode {
   dispatch(type, event = {}) {
     for (const listener of [...(this.listeners.get(type) ?? [])]) listener(event)
   }
+  /** 与真实 DOM 同名:把事件派发给本元素的监听(测试用;不冒泡,始终返回 true)。 */
+  dispatchEvent(event) {
+    this.dispatch(event?.type ?? '', event)
+    return true
+  }
   listenerCount(type) {
     return this.listeners.get(type)?.size ?? 0
   }

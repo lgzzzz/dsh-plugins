@@ -15,11 +15,11 @@
  * 焦点所在的那个滚动口，而不是正文。分栏滚动口没有可滚内容时仍回退到正文，保持
  * 「在短面板里也能翻消息」。
  *
- * 不注册固定行、不消费 fixed-input。命中时只 `preventDefault()`，不 `stopPropagation()`：
- * Chat 自己的 `onIntent` 仍要看到这一按，用来打断跟随动画；随后的原生滚动事件再按
- * 读者手势归属。滚动由本模块的 rAF 控制器驱动：单次翻页用 320ms 的三次 Hermite 缓动，
- * 连按在未完成的目标上继续累加，滚轮 / 触摸 / 指针 / 其它按键立即取消。
- * `prefers-reduced-motion: reduce` 或环境没有 rAF 时直接写 `scrollTop`。
+ * 不注册固定行、不消费 fixed-input。命中时只 `preventDefault()`，不 `stopPropagation()`；
+ * 另外在写 `scrollTop` 前向滚动口派发一次 `beforematch`：Chat 的 `onIntent` 只监听滚动
+ * 口自身，焦点在 `<body>` 或 composer 时真实 keydown 到不了那一层，靠着它才能让 Chat
+ * 把这一按当作读者手势、先打断跟随动画并释放历史页消费留下的锚点。翻页直接写
+ * `scrollTop`，不做缓动动画；连按即在当前位置继续叠加一页。
  *
  * DOM 锚点 `[data-conversation-scroll]` / `[data-composer-seat]` 由
  * css-contract.json 的 conversation-scroll / composer-seat 两条契约兜住。分栏滚动口
@@ -34,6 +34,9 @@ const SCROLLER_SELECTOR = '[data-conversation-scroll]'
 
 /** composer 的 sticky 座位；它的高度就是滚动口底部被遮住的部分。 */
 const COMPOSER_SELECTOR = '[data-composer-seat]'
+
+/** 读者滚动手势：Chat 滚动口监听的事件类型之一；非冒泡，也不会触发查找或隐藏行 reveal。 */
+const READER_INTENT_TYPE = 'beforematch'
 
 /** 模态 / 浮层：打开时所有翻页键都让给它们。 */
 const MODAL_SELECTOR = '[role="dialog"][aria-modal="true"], [data-menu-popup], [role="menu"], [role="listbox"]'
@@ -114,214 +117,6 @@ export function pagingKeyFrom(event: Pick<KeyboardEvent, 'key' | 'code'>): Pagin
 /** 是否带修饰键；本模块只接管裸键，带修饰键的组合留给页面 / 输入控件。 */
 function modified(event: Pick<KeyboardEvent, 'ctrlKey' | 'altKey' | 'shiftKey' | 'metaKey'>): boolean {
   return event.ctrlKey || event.altKey || event.shiftKey || event.metaKey
-}
-
-/** 是否要求减少动态效果；没有 `matchMedia` 的环境按“不要求”处理。 */
-function prefersReducedMotion(): boolean {
-  return typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches
-}
-
-/** 单次翻页动画时长（毫秒）。 */
-export const PAGING_ANIMATION_MS = 320
-
-/** 小于该位移视为已经到位，避免亚像素来回写。 */
-const SETTLE_EPSILON = 0.5
-
-/** 与上一帧写入值相差超过该像素，视为读者 / 页面自己接管了滚动。 */
-const EXTERNAL_SCROLL_EPSILON = 1
-
-/** 一帧的调度接口；测试可以注入假时钟，不需要真实 rAF。 */
-export interface PagingFrameScheduler {
-  now(): number
-  request(callback: (time: number) => void): number
-  cancel(handle: number): void
-}
-
-/** 动画控制器的可注入项；`scheduler: null` 表示强制瞬时到位。 */
-export interface PagingAnimatorOptions {
-  readonly scheduler?: PagingFrameScheduler | null
-  readonly duration?: number
-  readonly reducedMotion?: () => boolean
-}
-
-/** 浏览器默认的 rAF 调度器；没有完整 rAF 能力时返回 null，由调用方瞬时滚动。 */
-function systemScheduler(): PagingFrameScheduler | null {
-  const raf = globalThis.requestAnimationFrame
-  const caf = globalThis.cancelAnimationFrame
-  if (typeof raf !== 'function' || typeof caf !== 'function') return null
-  return {
-    now: () => typeof performance !== 'undefined' && typeof performance.now === 'function'
-      ? performance.now()
-      : Date.now(),
-    request: (callback) => raf.call(globalThis, callback),
-    cancel: (handle) => caf.call(globalThis, handle),
-  }
-}
-
-/** 三次 Hermite：起点位置 / 起点速度 / 终点位置，终点速度固定为 0。 */
-function hermitePosition(
-  from: number,
-  to: number,
-  velocity: number,
-  progress: number,
-  duration: number,
-): number {
-  const t = Math.max(0, Math.min(1, progress))
-  const t2 = t * t
-  const t3 = t2 * t
-  const value = (2 * t3 - 3 * t2 + 1) * from
-    + (t3 - 2 * t2 + t) * duration * velocity
-    + (-2 * t3 + 3 * t2) * to
-  // 连按反向时起点速度可能仍指向旧方向；钳在两端之间，避免先冲过终点再折回。
-  return Math.max(Math.min(from, to), Math.min(Math.max(from, to), value))
-}
-
-/** 一段正在进行的翻页动画。 */
-interface PagingSegment {
-  readonly scroller: HTMLElement
-  readonly from: number
-  readonly to: number
-  readonly velocity: number
-  readonly startedAt: number
-  frame: number | null
-  lastWritten: number
-}
-
-/**
- * 消息滚动口的翻页动画控制器。
- *
- * 单次翻页从当前位置缓动到目标；动画未结束时再次翻页会保留当前速度并把新目标继续
- * 累加，不会从半路跳回起点。读者滚轮、触摸、指针或其它按键由调用方取消；如果滚动
- * 位置被页面自己的跟随动画改掉，下一帧也会自动停止，避免两边抢 `scrollTop`。
- */
-export class PagingAnimator {
-  private segment: PagingSegment | null = null
-  private readonly scheduler: PagingFrameScheduler | null
-  private readonly duration: number
-  private readonly reducedMotion: () => boolean
-
-  constructor(options: PagingAnimatorOptions = {}) {
-    this.scheduler = options.scheduler === undefined ? systemScheduler() : options.scheduler
-    this.duration = Math.max(1, options.duration ?? PAGING_ANIMATION_MS)
-    this.reducedMotion = options.reducedMotion ?? prefersReducedMotion
-  }
-
-  /**
-   * 下一次翻页应当基于的位置：动画未结束时是它的终点，否则是当前 `scrollTop`。
-   *
-   * 如果滚动口已经被读者或页面自己挪走，先取消动画，避免把旧终点当成新起点。
-   */
-  targetFor(scroller: HTMLElement): number {
-    const segment = this.segment
-    if (segment === null || segment.scroller !== scroller) return scroller.scrollTop
-    if (this.drifted(segment)) {
-      this.cancel()
-      return scroller.scrollTop
-    }
-    return segment.to
-  }
-
-  /** 把滚动口从现在的位置动画到 `top`；已有动画时保留速度并改写目标。 */
-  page(scroller: HTMLElement, top: number): void {
-    const max = Math.max(0, scroller.scrollHeight - scroller.clientHeight)
-    const target = Math.max(0, Math.min(max, top))
-    const current = scroller.scrollTop
-
-    if (this.reducedMotion() || this.scheduler === null) {
-      this.cancel()
-      scroller.scrollTop = target
-      return
-    }
-    if (Math.abs(target - current) < SETTLE_EPSILON) {
-      this.cancel()
-      return
-    }
-
-    const now = this.scheduler.now()
-    let velocity = 0
-    // 同一段动画保留已经排好的那一帧，避免重定向时多排一帧。
-    let frame: number | null = null
-    const active = this.segment
-    if (active !== null && active.scroller === scroller) {
-      if (this.drifted(active)) this.cancel()
-      else {
-        velocity = this.velocityAt(now)
-        frame = active.frame
-      }
-    } else {
-      this.cancel()
-    }
-
-    this.segment = {
-      scroller,
-      from: current,
-      to: target,
-      velocity,
-      startedAt: now,
-      frame,
-      lastWritten: current,
-    }
-    this.schedule()
-  }
-
-  /** 立即停止；不写目标位置，也不留下未取消的帧。 */
-  cancel(): void {
-    const segment = this.segment
-    this.segment = null
-    if (segment !== null && segment.frame !== null) this.scheduler?.cancel(segment.frame)
-  }
-
-  /** 滚动位置是否已经被本控制器以外的写入挪走。 */
-  private drifted(segment: PagingSegment): boolean {
-    return Math.abs(segment.scroller.scrollTop - segment.lastWritten) > EXTERNAL_SCROLL_EPSILON
-  }
-
-  /** 当前段在 `now` 时刻的速度（像素 / 毫秒）；用于连按时保持速度连续。 */
-  private velocityAt(now: number): number {
-    const segment = this.segment
-    if (segment === null) return 0
-    const t = Math.max(0, Math.min(1, (now - segment.startedAt) / this.duration))
-    const derivative = (6 * t * t - 6 * t) * segment.from
-      + (3 * t * t - 4 * t + 1) * this.duration * segment.velocity
-      + (-6 * t * t + 6 * t) * segment.to
-    return derivative / this.duration
-  }
-
-  /** 登记下一帧；同一个动画段最多只有一个待执行帧。 */
-  private schedule(): void {
-    const segment = this.segment
-    if (segment === null || this.scheduler === null || segment.frame !== null) return
-    segment.frame = this.scheduler.request(this.step)
-  }
-
-  /** 推进一帧；rAF 时间戳与 `scheduler.now()` 使用同一时基。 */
-  private readonly step = (time: number): void => {
-    const segment = this.segment
-    if (segment === null) return
-    const now = Number.isFinite(time) ? time : this.scheduler?.now() ?? 0
-    segment.frame = null
-
-    if (this.drifted(segment)) {
-      this.cancel()
-      return
-    }
-
-    const elapsed = Math.max(0, now - segment.startedAt)
-    const progress = Math.min(1, elapsed / this.duration)
-    const max = Math.max(0, segment.scroller.scrollHeight - segment.scroller.clientHeight)
-    const next = Math.max(0, Math.min(
-      max,
-      hermitePosition(segment.from, segment.to, segment.velocity, progress, this.duration),
-    ))
-    segment.scroller.scrollTop = next
-    segment.lastWritten = segment.scroller.scrollTop
-
-    if (progress >= 1) {
-      this.cancel()
-      return
-    }
-    this.schedule()
-  }
 }
 
 /**
@@ -483,133 +278,93 @@ function isTerminalTarget(target: Element | null): boolean {
 }
 
 /**
- * 处理一次 keydown；命中时消费按键并把翻页交给动画控制器。
+ * 通知 Chat 滚动口这是一次读者滚动，先释放保留中的历史锚点与进行中的跟随动画。
+ *
+ * Chat 只在 keydown 经过 `[data-conversation-scroll]` 捕获层时才把它当作读者手势：
+ * 焦点在 `<body>` 时事件不经过滚动口，焦点在 composer 时 Chat 又主动忽略该 keydown。
+ * 历史页消费完留下的锚点于是会在每次写入之后把位置写回原位，看起来完全滚不动。
+ * `beforematch` 是 Chat 阅读手势集合中的事件类型（上游 inspector 也在程序化滚动前
+ * 用它释放锚点）；派发在滚动口自身且不冒泡，隐藏行自己的 reveal 监听不会被触发。
+ * @param scroller - 本次翻页的消息滚动口。
+ */
+function releaseReaderAnchor(scroller: HTMLElement): void {
+  if (typeof scroller.dispatchEvent !== 'function') return
+  scroller.dispatchEvent(new Event(READER_INTENT_TYPE))
+}
+
+/**
+ * 处理一次 keydown；命中时消费按键并直接写入翻页位置。
  *
  * 只在 window 捕获阶段调用。Space 命中且没有内层可滚动容器时吞掉按键但不滚动；
  * PageUp/PageDown 在到达顶部 / 底部时返回 pass，让浏览器自行处理边界与滚动链。
  * 焦点在其它分栏的滚动口里时整次按键交回原生，由浏览器滚动焦点所在的滚动口。
- * 其它按键会取消尚未完成的翻页动画，读者一接管就不再和页面抢滚动。
+ * 真正翻页前先派发阅读手势，释放 Chat 在历史页消费期间保留的锚点。
+ * 其它按键不处理，也不拦截。
  */
-export function handlePagingKeydown(event: KeyboardEvent, animator: PagingAnimator): void {
+export function handlePagingKeydown(event: KeyboardEvent): void {
   if (event.type !== 'keydown') return
 
   const key = pagingKeyFrom(event)
-  if (key === undefined) {
-    animator.cancel()
-    return
-  }
-  if (event.defaultPrevented || event.isComposing) {
-    animator.cancel()
-    return
-  }
-  if (modified(event)) {
-    animator.cancel()
-    return
-  }
+  if (key === undefined) return
+  if (event.defaultPrevented || event.isComposing) return
+  if (modified(event)) return
 
   const target = pressElement(event)
-  if (isTerminalTarget(target)) {
-    animator.cancel()
-    return
-  }
+  if (isTerminalTarget(target)) return
   if (target !== null) {
-    if (target.closest(MODAL_SELECTOR) !== null) {
-      animator.cancel()
-      return
-    }
+    if (target.closest(MODAL_SELECTOR) !== null) return
     const owner = key === 'Space' ? SPACE_OWNER_SELECTOR : PAGE_OWNER_SELECTOR
-    if (target.closest(owner) !== null) {
-      animator.cancel()
-      return
-    }
+    if (target.closest(owner) !== null) return
   }
-  if (modalOpen()) {
-    animator.cancel()
-    return
-  }
+  if (modalOpen()) return
 
   const scroller = resolvePagingScroller(target)
-  if (scroller === null) {
-    animator.cancel()
-    return
-  }
+  if (scroller === null) return
   // 焦点在别的分栏滚动口里：那一栏自己滚。原生按焦点找滚动口，交给它比在这里
   // 猜「读者想看正文」更准；消息滚动口自己的内层滚动区不在此列。
-  if (foreignScrollPort(event, scroller) !== null) {
-    animator.cancel()
-    return
-  }
+  if (foreignScrollPort(event, scroller) !== null) return
   const composer = scroller.querySelector<HTMLElement>(COMPOSER_SELECTOR)
-  if (composer === null) {
-    animator.cancel()
-    return
-  }
+  if (composer === null) return
   const composerHeight = composer.offsetHeight
-  if (!(composerHeight > 0)) {
-    animator.cancel()
-    return
-  }
+  if (!(composerHeight > 0)) return
 
   const direction = key === 'PageUp' ? -1 : 1
-  if (innerScrollableCanConsume(event, scroller, direction)) {
-    animator.cancel()
-    return
-  }
+  if (innerScrollableCanConsume(event, scroller, direction)) return
 
-  // 连按时以动画终点为基准，才能把新的一页继续叠上去，而不是从半路重新算。
-  const base = animator.targetFor(scroller)
   const decision = decidePaging(key, {
     clientHeight: scroller.clientHeight,
     composerHeight,
-    scrollTop: base,
+    scrollTop: scroller.scrollTop,
     scrollHeight: scroller.scrollHeight,
   })
-  if (decision.type === 'pass') {
-    // 动画还没到边界时，边界这一按也要拦住原生翻页，否则浏览器会直接跳到边界，
-    // 与控制器抢 scrollTop。动画结束后 base 与当前位置相等，再交回浏览器处理滚动链。
-    if (base !== scroller.scrollTop) event.preventDefault()
-    return
-  }
+  if (decision.type === 'pass') return
 
   event.preventDefault()
-  if (decision.type === 'block') {
-    animator.cancel()
-    return
-  }
-  animator.page(scroller, decision.top)
+  if (decision.type === 'block') return
+  // 先告诉 Chat 这是读者滚动：历史页消费期间保留的锚点会在每次滚动后写回原位，
+  // 不释放的话这次写入会被立刻撤销，读者看到的就是「翻页没反应」。
+  releaseReaderAnchor(scroller)
+  scroller.scrollTop = decision.top
 }
 
 /**
  * 安装消息滚动口的翻页补偿；随插件 scope 卸载。
  *
- * 没有 `window`（Node 侧测试、SSR）时只登记一个空释放函数，不碰任何全局。滚轮、
- * 触摸与指针按下都视为读者接管，取消进行中的翻页动画；卸载时同时摘掉监听并停帧。
+ * 没有 `window`（Node 侧测试、SSR）时只登记一个空释放函数，不碰任何全局；卸载时
+ * 摘掉 window 捕获监听即可 —— 本模块不持有动画帧或滚动占用。
  */
-export function installChatPaging(
-  ctx: Pick<Context, 'inject'>,
-  animator: PagingAnimator = new PagingAnimator(),
-): void {
+export function installChatPaging(ctx: Pick<Context, 'inject'>): void {
   // 空依赖注入：本模块不依赖任何服务，但沿 Cordis 的 scope 生命周期注册监听，
   // 这样插件卸载时监听随 scope 一起释放；也兼容测试里的假上下文（只有 scope.effect）。
   ctx.inject([], (scope) => {
     scope.effect(() => {
       if (typeof window === 'undefined') return () => {}
       const onKeydown = (event: KeyboardEvent): void => {
-        handlePagingKeydown(event, animator)
-      }
-      const onGesture = (): void => {
-        animator.cancel()
+        handlePagingKeydown(event)
       }
       window.addEventListener('keydown', onKeydown, true)
-      window.addEventListener('wheel', onGesture, true)
-      window.addEventListener('touchstart', onGesture, true)
-      window.addEventListener('pointerdown', onGesture, true)
       return () => {
         window.removeEventListener('keydown', onKeydown, true)
-        window.removeEventListener('wheel', onGesture, true)
-        window.removeEventListener('touchstart', onGesture, true)
-        window.removeEventListener('pointerdown', onGesture, true)
-        animator.cancel()
       }
     }, `${name}: chat paging`)
   })
