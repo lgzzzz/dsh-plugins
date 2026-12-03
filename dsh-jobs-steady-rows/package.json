@@ -1,0 +1,42 @@
+{
+  "name": "dsh-jobs-steady-rows",
+  "version": "1.0.0",
+  "private": true,
+  "engines": {
+    "dsh": "^0.2.3-alpha.3"
+  },
+  "description": "后台任务里跑过 3 秒的行才出现；已展开的输出不因任务转入已结束而跳动。",
+  "type": "module",
+  "exports": {
+    ".": {
+      "default": "./index.ts"
+    },
+    "./client": {
+      "default": "./lib/client.js"
+    },
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "dsh": {
+    "client": {
+      "platform": "web",
+      "immediately": true
+    },
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "scripts": {
+    "build": "tsdown",
+    "typecheck": "tsc --noEmit",
+    "check:css": "node ../scripts/check-css.mjs",
+    "check": "node --check lib/client.js && node --check index.ts",
+    "test": "node test/run-all.mjs"
+  },
+  "devDependencies": {
+    "@deepseek-ai/cordis": "~4.2.0-alpha.2",
+    "tsdown": "^0.23.5",
+    "typescript": "^5.9.3"
+  }
+}

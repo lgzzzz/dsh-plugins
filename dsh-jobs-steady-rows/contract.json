@@ -1,0 +1,113 @@
+{
+  "description": "dsh-jobs-steady-rows 依赖的 DSH 前端稳定契约：客户端 jobs 服务把 roster 模型挂在 `ctx.jobs.state` 上（`{ getSnapshot, subscribe }`，按 useSyncExternalStore 的契约读），后台任务分区与标题圆点读的就是这一份；roster 是每帧全量替换的快照；行状态用 `running` / `stopping` 区分是否还在跑。DOM 侧依赖会话面板 `[data-session-panel]` 是 `overflow-y: auto` 的滚动口、分区根 `[data-jobs-section]`、行身 `[data-job-row]`、行内展开按钮的 `aria-expanded`、详情里的终端卡片 `[data-terminal]`。check-css.mjs 逐条验证这些事实仍存在于上游构建产物中：服务换名时门控挂不上去（瞬时命令照旧闪）；模型不再暴露 getSnapshot/subscribe 时包不上；分区或锚点改名时找不到要钉的输出块；面板不再是滚动口时改 scrollTop 没有效果。",
+  "checks": [
+    {
+      "id": "jobs-state-model",
+      "plugin": "dsh-jobs-steady-rows",
+      "token": "state=model",
+      "paths": [
+        "dsh-api-job-controller/lib"
+      ],
+      "hint": "客户端 jobs 服务不再把 roster 模型挂在 `state` 上：3 秒门包不住分区读的那份快照源"
+    },
+    {
+      "id": "jobs-state-getsnapshot",
+      "plugin": "dsh-jobs-steady-rows",
+      "pattern": "getSnapshot\\(\\)\\{",
+      "paths": [
+        "dsh-api-job-controller/lib"
+      ],
+      "hint": "roster 模型不再对外暴露 getSnapshot：面板读快照的入口变了，门控失效"
+    },
+    {
+      "id": "jobs-state-subscribe",
+      "plugin": "dsh-jobs-steady-rows",
+      "pattern": "subscribe\\(listener\\)\\{",
+      "paths": [
+        "dsh-api-job-controller/lib"
+      ],
+      "hint": "roster 模型不再对外暴露 subscribe：门控到期后叫不醒订阅者，行要到下一次上游推送才出现"
+    },
+    {
+      "id": "jobs-roster-frame",
+      "plugin": "dsh-jobs-steady-rows",
+      "token": "rowsReplaced(sessionId,jobs){",
+      "paths": [
+        "dsh-api-job-controller/lib"
+      ],
+      "hint": "roster 不再是「整组替换」的帧：按会话过滤的前提不成立"
+    },
+    {
+      "id": "jobs-ui-reads-state",
+      "plugin": "dsh-jobs-steady-rows",
+      "token": "jobs:ctx.jobs.state",
+      "paths": [
+        "dsh-client-ui-jobs/lib"
+      ],
+      "hint": "后台任务分区与标题圆点不再读 `ctx.jobs.state`：包装了也影响不到面板"
+    },
+    {
+      "id": "jobs-status-running",
+      "plugin": "dsh-jobs-steady-rows",
+      "pattern": "status===`running`",
+      "paths": [
+        "dsh-client-ui-jobs/lib"
+      ],
+      "hint": "上游不再用 `running` 这个状态字面量表示正在运行：门控认不出「还在跑」的行"
+    },
+    {
+      "id": "jobs-section-root",
+      "plugin": "dsh-jobs-steady-rows",
+      "token": "data-jobs-section",
+      "paths": [
+        "dsh-client-ui-jobs/lib"
+      ],
+      "hint": "后台任务分区根不再打 data-jobs-section：找不到展开行所在的分区"
+    },
+    {
+      "id": "jobs-row-line",
+      "plugin": "dsh-jobs-steady-rows",
+      "token": "data-job-row",
+      "paths": [
+        "dsh-client-ui-jobs/lib"
+      ],
+      "hint": "任务行不再打 data-job-row：认不出展开按钮属于哪一行"
+    },
+    {
+      "id": "jobs-row-toggle",
+      "plugin": "dsh-jobs-steady-rows",
+      "pattern": "\"aria-expanded\":expanded",
+      "paths": [
+        "dsh-client-ui-jobs/lib"
+      ],
+      "hint": "行内展开按钮不再带 aria-expanded：认不出哪一行是展开的，输出锚定无从下手"
+    },
+    {
+      "id": "jobs-detail-terminal",
+      "plugin": "dsh-jobs-steady-rows",
+      "token": "[data-terminal]",
+      "paths": [
+        "dsh-client-ui-jobs/lib"
+      ],
+      "hint": "详情里不再用 [data-terminal] 标命令输出块：找不到要钉住位置的输出块"
+    },
+    {
+      "id": "panel-root",
+      "plugin": "dsh-jobs-steady-rows",
+      "token": "data-session-panel",
+      "paths": [
+        "dsh-client-ui-session-panel/lib"
+      ],
+      "hint": "会话面板根不再打 data-session-panel：找不到补滚动位置的那个口"
+    },
+    {
+      "id": "panel-scroller",
+      "plugin": "dsh-jobs-steady-rows",
+      "pattern": "overflow-y:\\s*auto",
+      "paths": [
+        "dsh-client-ui-session-panel/lib"
+      ],
+      "hint": "会话面板不再是 overflow-y:auto 的滚动口：改 scrollTop 没有效果，输出照样跳"
+    }
+  ]
+}

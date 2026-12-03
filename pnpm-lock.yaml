@@ -204,6 +204,18 @@ importers:
         specifier: ^5.9.3
         version: 5.9.3
 
+  dsh-jobs-steady-rows:
+    devDependencies:
+      '@deepseek-ai/cordis':
+        specifier: ~4.2.0-alpha.2
+        version: 4.2.0-alpha.2(@deepseek-ai/cordis-plugin-include@1.2.0-alpha.2)(@deepseek-ai/cordis-plugin-loader@1.2.0-alpha.2)
+      tsdown:
+        specifier: ^0.23.5
+        version: 0.23.5(typescript@5.9.3)
+      typescript:
+        specifier: ^5.9.3
+        version: 5.9.3
+
   dsh-keyboard-bridge:
     devDependencies:
       '@deepseek-ai/cordis':
