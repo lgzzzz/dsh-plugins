@@ -292,10 +292,6 @@
   font-size: 14px;
 }
 
-.usageRow[data-today='true'] {
-  border: .5px solid var(--dsw-alias-brand-primary);
-}
-
 .usageDate {
   display: flex;
   flex: none;
