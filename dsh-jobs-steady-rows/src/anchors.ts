@@ -6,7 +6,7 @@
  * | 锚点 | 元素 | 用途 |
  * | --- | --- | --- |
  * | `[data-session-panel]` | `<aside>` 会话面板 | 整块面板唯一的滚动口（`overflow-y: auto`）；只改它的 `scrollTop` |
- * | `[data-jobs-section]` | 后台任务分区的 `<ul>` | 只在分区里找展开行，别的分区的 `aria-expanded` 不算 |
+ * | `[data-jobs-section]` | 任务列表的 `<ul>`（后台任务、前台任务各一个） | 只在任务列表里找展开行，别的分区的 `aria-expanded` 不算；**两个列表都要扫** |
  * | `[data-job-row]` | 一行的行身 | 展开按钮的行内锚点：只有行里的按钮才是任务行的开关 |
  * | `button[aria-expanded]` | 行里的展开按钮 | 它带 `aria-expanded="true"` 时这一行是展开的 |
  * | `[data-terminal]` | 详情里的终端卡片 | 命令输出块：要钉住位置的就是它 |
@@ -81,18 +81,21 @@ export function expandedOutputOf(query: AnchorQuery): OutputAnchor | undefined {
   const panel = query.querySelector(PANEL_SELECTOR)
   if (panel === null || panel === undefined) return undefined
   if ((panel.clientHeight ?? 0) <= 0) return undefined
-  const section = panel.querySelector?.(SECTION_SELECTOR)
-  if (section === null || section === undefined) return undefined
-  const toggles = section.querySelectorAll?.(TOGGLE_SELECTOR)
-  if (toggles === undefined) return undefined
-  for (let index = 0; index < toggles.length; index += 1) {
-    const toggle = toggles[index]
-    if (toggle.getAttribute('aria-expanded') !== 'true') continue
-    if (toggle.closest?.(ROW_LINE_SELECTOR) == null) continue
-    const item = toggle.closest?.(ITEM_SELECTOR)
-    const terminal = item?.querySelector?.(TERMINAL_SELECTOR)
-    if (terminal === null || terminal === undefined) continue
-    return { panel, terminal, identity: toggle.getAttribute('aria-label') ?? '' }
+  // 「后台任务」与「前台任务」各有一个列表，两边都可能有展开着的输出。
+  const lists = panel.querySelectorAll?.(SECTION_SELECTOR)
+  if (lists === undefined) return undefined
+  for (let listIndex = 0; listIndex < lists.length; listIndex += 1) {
+    const toggles = lists[listIndex].querySelectorAll?.(TOGGLE_SELECTOR)
+    if (toggles === undefined) continue
+    for (let index = 0; index < toggles.length; index += 1) {
+      const toggle = toggles[index]
+      if (toggle.getAttribute('aria-expanded') !== 'true') continue
+      if (toggle.closest?.(ROW_LINE_SELECTOR) == null) continue
+      const item = toggle.closest?.(ITEM_SELECTOR)
+      const terminal = item?.querySelector?.(TERMINAL_SELECTOR)
+      if (terminal === null || terminal === undefined) continue
+      return { panel, terminal, identity: toggle.getAttribute('aria-label') ?? '' }
+    }
   }
   return undefined
 }

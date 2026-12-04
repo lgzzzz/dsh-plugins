@@ -1,36 +1,89 @@
 /**
- * 浏览器半部：两件事，都只为「阅读后台任务时别被打断」。
+ * 浏览器半部：把「后台任务」拆成两栏，并保证阅读不被打断。
  *
- *   1. **3 秒门**（`roster.ts`）：跑不满 3 秒的行不进面板视野——前台命令会先登记成 job、完成
- *      后再删掉，于是会「闪一下就没」；门槛把这一闪挡在视野之外。
- *   2. **输出锚定**（`pin.ts`）：任务转入已结束后，行从运行中组搬到已结束组；如果读者正展开
- *      看着它的输出，就把面板 `scrollTop` 补回来，让输出块停在屏幕原处。
+ * 1. **事实**（`facts-index.ts`）：从每个会话的事件窗口里读 `tool/call` / `job/registered` /
+ *    `job/settled`，得出每条任务是前台还是后台、以及真实终态。
+ * 2. **后台任务分区**（`roster.ts`）：共享 roster 只放行后台行——前台任务不再混在里面。
+ * 3. **前台任务分区**（`foreground.ts` / `foreground-source.ts` / `section.tsx`）：跑满 1 秒才出现，
+ *    条目至少停留 1 秒，结束行用真实终态合成；行组件复用上游那一份。
+ * 4. **输出锚定**（`pin.ts`）：展开着的输出在行搬家 / 上方行增减时停在屏幕原处（两个分区都适用）。
  *
- * 两处都只作用于浏览器里这一份视图：不碰上游产物、不改 profile、不碰模型的 job 语义。
+ * 全部只作用于浏览器里这一份视图：不改上游产物、不改 profile、不碰模型的 job 语义。
  */
+
 import type { Context } from '@deepseek-ai/cordis'
+import type {} from '@deepseek-ai/dsh-api-session-controller/client'
+import type {} from '@deepseek-ai/dsh-client-locale/client'
+import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { AnchorQuery } from './anchors.ts'
-import { HOLD_MS } from './constants.ts'
+import { CLASSIFY_GIVE_UP_MS } from './constants.ts'
+import type { SessionBindingFace } from './facts-index.ts'
+import { createFactsHub } from './facts-index.ts'
+import { createForegroundSource } from './foreground-source.ts'
+import { NS, en, zh } from './locales.ts'
 import type { MutationObserverLike, MutationRecordLike, PinEnvironment } from './pin.ts'
 import { installOutputPin } from './pin.ts'
-import type { JobsStateFace } from './roster.ts'
-import { installRosterGate } from './roster.ts'
+import { installBackgroundRoster } from './roster.ts'
+import { installForegroundSection } from './section.tsx'
+import type { JobsSourceFace, RosterSnapshot } from './types.ts'
 
 export const name = 'dsh-jobs-steady-rows'
 
-/** 需要客户端 jobs 服务：门控包装的就是它暴露给分区的那份快照源。 */
-export const inject = ['jobs']
+/** 需要的客户端服务：job roster、会话（事件窗口）、面板分区槽、字典。 */
+export const inject = ['jobs', 'sessions', 'slots', 'locale']
+
+/** 上游 client jobs 服务里本插件用到的几项。 */
+interface JobsServiceFace {
+  readonly state: JobsSourceFace<RosterSnapshot>
+  watchRows(sessionId: SessionId): () => void
+  observe(sessionId: SessionId | undefined, id: string): () => void
+  kill(sessionId: SessionId, id: string): Promise<{ readonly ok: boolean }>
+}
+
+/** 上游客户端会话服务里本插件用到的一项。 */
+interface SessionsServiceFace {
+  binding(id: string): unknown
+}
 
 /**
- * 浏览器插件主体：装上 3 秒门与输出锚定，各自随插件卸载复原。
+ * 浏览器插件主体：抓原方法、建事实中心、装前台源 / 后台过滤 / 前台分区 / 输出锚定。
  * @param ctx - 浏览器半部的 Client Context。
  */
 export function apply(ctx: Context): void {
-  const jobs = ctx.get('jobs') as { readonly state?: JobsStateFace } | undefined
-  const state = jobs?.state
-  if (state !== undefined) {
-    ctx.effect(() => installRosterGate(state, { holdMs: HOLD_MS }), `${name}: roster gate`)
+  const jobs = ctx.get('jobs') as JobsServiceFace | undefined
+  const sessions = ctx.get('sessions') as SessionsServiceFace | undefined
+  if (jobs === undefined || sessions === undefined) return
+
+  ctx.effect(() => ctx.locale.register(NS, { zh, en }), `${name}: dictionaries`)
+
+  // 原方法先**绑定**抓下来：共享源马上会被改成「只放行后台」，前台那一栏只能读这两个原方法；
+  // 若这里晚绑定成 `() => jobs.state.getSnapshot()`，前台源读到的会是过滤后的快照（自己把自己挡掉）。
+  const raw: JobsSourceFace<RosterSnapshot> = {
+    getSnapshot: jobs.state.getSnapshot.bind(jobs.state),
+    subscribe: jobs.state.subscribe.bind(jobs.state),
   }
+
+  const facts = createFactsHub({
+    binding: id => sessions.binding(id) as SessionBindingFace | undefined,
+  })
+  ctx.effect(() => () => { facts.dispose() }, `${name}: facts`)
+
+  const foreground = createForegroundSource({ raw, facts })
+  ctx.effect(() => () => { foreground.dispose() }, `${name}: foreground source`)
+
+  ctx.effect(() => installBackgroundRoster(jobs.state, {
+    raw,
+    facts,
+    giveUpMs: CLASSIFY_GIVE_UP_MS,
+  }), `${name}: background roster`)
+
+  ctx.effect(() => installForegroundSection(ctx, {
+    source: foreground,
+    watchRows: sessionId => jobs.watchRows(sessionId),
+    observe: (sessionId, id) => jobs.observe(sessionId, id),
+    killJob: async (sessionId, jobId) => (await jobs.kill(sessionId, jobId)).ok,
+  }), `${name}: foreground section`)
+
   if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     ctx.effect(() => installOutputPin(browserEnvironment()), `${name}: output pin`)
   }

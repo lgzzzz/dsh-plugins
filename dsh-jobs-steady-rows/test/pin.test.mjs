@@ -31,7 +31,9 @@ function buildDom({ expanded = true } = {}) {
   const terminal = fakeElement({ tag: 'div', attributes: { 'data-terminal': '' }, rect: { top: 300, height: 120 } })
   const doc = fakeDocument({ '[data-session-panel]': panel })
 
-  panel.attach('[data-jobs-section]', section)
+  // 两个分区各有一个任务列表：面板上按 [data-jobs-section] 查是一组。
+  panel.chain(section)
+  panel.register('[data-jobs-section]', [section])
   section.chain(item)
   item.chain(rowLine)
   rowLine.chain(toggle)
@@ -225,6 +227,51 @@ function environmentOf(doc) {
   observer.fire([{ target: dom.section }])
   frames.flush()
   check('卸载后：不再写滚动位置', dom.panel.scrollTop, 0)
+}
+
+// 11. 两个分区：展开的输出在前台任务那一栏也要被锚定
+{
+  const panel = fakeElement({
+    tag: 'aside',
+    attributes: { 'data-session-panel': 'docked' },
+    rect: { top: 0, height: 800 },
+    scroll: { scrollTop: 0, clientHeight: 600, scrollHeight: 1_200 },
+  })
+  const backgroundList = fakeElement({ tag: 'ul', attributes: { 'data-jobs-section': '' } })
+  const foregroundList = fakeElement({ tag: 'ul', attributes: { 'data-jobs-section': '' } })
+  const item = fakeElement({ tag: 'li' })
+  const rowLine = fakeElement({ tag: 'div', attributes: { 'data-job-row': '' } })
+  const toggle = fakeElement({
+    tag: 'button',
+    attributes: { 'aria-expanded': 'true', 'aria-label': '收起 sleep 3 的实时输出' },
+  })
+  const terminal = fakeElement({ tag: 'div', attributes: { 'data-terminal': '' }, rect: { top: 300, height: 120 } })
+  const doc = fakeDocument({ '[data-session-panel]': panel })
+
+  panel.chain(backgroundList)
+  panel.chain(foregroundList)
+  panel.register('[data-jobs-section]', [backgroundList, foregroundList])
+  foregroundList.chain(item)
+  item.chain(rowLine)
+  rowLine.chain(toggle)
+  item.attach('[data-terminal]', terminal)
+  foregroundList.register('button[aria-expanded]', [toggle])
+  // 后台那一栏里有个「已结束 N」分组开关，也带 aria-expanded：不能被误认成展开的任务行。
+  const groupToggle = fakeElement({ tag: 'button', attributes: { 'aria-expanded': 'true' } })
+  backgroundList.register('button[aria-expanded]', [groupToggle])
+
+  const { env, frames, observer } = environmentOf(doc)
+  const dispose = installOutputPin(env)
+  observer.fire([{ target: foregroundList }])
+  frames.flush()
+  check('第二个分区：先取基线', panel.scrollTop, 0)
+
+  terminal.rect.top += 44
+  observer.fire([{ target: foregroundList }])
+  frames.flush()
+  check('第二个分区里的展开输出同样被锚定', panel.scrollTop, 44)
+  check('输出块回到屏幕原位置', terminal.getBoundingClientRect().top, 300)
+  dispose()
 }
 
 finish()

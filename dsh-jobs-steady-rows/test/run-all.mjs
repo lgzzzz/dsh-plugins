@@ -12,7 +12,15 @@ import { dirname, join } from 'node:path'
 const here = dirname(fileURLToPath(import.meta.url))
 
 // 先纯计算，再几何，接着数据层与锚定，最后构建产物。
-const ORDER = ['gate.test.mjs', 'plan.test.mjs', 'roster.test.mjs', 'pin.test.mjs', 'artifact-client.test.mjs']
+const ORDER = [
+  'facts.test.mjs',
+  'foreground.test.mjs',
+  'plan.test.mjs',
+  'roster.test.mjs',
+  'foreground-source.test.mjs',
+  'pin.test.mjs',
+  'artifact-client.test.mjs',
+]
 
 const filters = process.argv.slice(2)
 const all = readdirSync(here).filter((name) => name.endsWith('.test.mjs'))

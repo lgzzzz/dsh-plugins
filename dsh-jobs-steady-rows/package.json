@@ -5,7 +5,7 @@
   "engines": {
     "dsh": "^0.2.3-alpha.3"
   },
-  "description": "后台任务里跑过 3 秒的行才出现；已展开的输出不因任务转入已结束而跳动。",
+  "description": "前台任务单独一栏、跑过 1 秒才出现；后台任务只放后台；展开的输出不跳动。",
   "type": "module",
   "exports": {
     ".": {
@@ -36,6 +36,15 @@
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "~4.2.0-alpha.2",
+    "@deepseek-ai/dsh-api-session-controller": "^0.2.3-alpha.3",
+    "@deepseek-ai/dsh-client-locale": "^0.2.3-alpha.3",
+    "@deepseek-ai/dsh-client-store": "^0.2.3-alpha.3",
+    "@deepseek-ai/dsh-client-ui-renderer": "^0.2.3-alpha.3",
+    "@deepseek-ai/dsh-client-ui-session-panel": "^0.2.3-alpha.3",
+    "@deepseek-ai/dsh-client-ui-slots": "^0.2.3-alpha.3",
+    "@deepseek-ai/dsh-session": "^0.2.3-alpha.3",
+    "@types/react": "~19.3",
+    "react": "^19.3.1",
     "tsdown": "^0.23.5",
     "typescript": "^5.9.3"
   }

@@ -1,5 +1,5 @@
 {
-  "description": "dsh-jobs-steady-rows 依赖的 DSH 前端稳定契约：客户端 jobs 服务把 roster 模型挂在 `ctx.jobs.state` 上（`{ getSnapshot, subscribe }`，按 useSyncExternalStore 的契约读），后台任务分区与标题圆点读的就是这一份；roster 是每帧全量替换的快照；行状态用 `running` / `stopping` 区分是否还在跑。DOM 侧依赖会话面板 `[data-session-panel]` 是 `overflow-y: auto` 的滚动口、分区根 `[data-jobs-section]`、行身 `[data-job-row]`、行内展开按钮的 `aria-expanded`、详情里的终端卡片 `[data-terminal]`。check-css.mjs 逐条验证这些事实仍存在于上游构建产物中：服务换名时门控挂不上去（瞬时命令照旧闪）；模型不再暴露 getSnapshot/subscribe 时包不上；分区或锚点改名时找不到要钉的输出块；面板不再是滚动口时改 scrollTop 没有效果。",
+  "description": "dsh-jobs-steady-rows 依赖的 DSH 前端与事件契约。数据层：客户端 jobs 服务把 roster 模型挂在 `ctx.jobs.state` 上（`{ getSnapshot, subscribe }`，按 useSyncExternalStore 的契约读），后台任务分区与标题圆点读的就是这一份；roster 是每帧全量替换的快照；行状态用 `running` / `stopping` 区分是否还在跑。分类层：会话日志里的 `job/registered` / `job/settled` 带 `jobId` 与 `toolCall`，`tool/call` 带工具名与参数，两者 join 才能判出「前台还是后台」；`dsh-tool-bash` 的前台调用在 settle 后会 `registry.remove`，所以结束行只能靠 `job/settled` 合成。分区层：上游「后台任务」分区的注册 id 是 `background-jobs`，本插件从账本取它那一份行组件复用；组件依赖 `cleared` / `settledOpen` / `unfolded` 三个 store 键。DOM 层：面板 `[data-session-panel]` 是 `overflow-y: auto` 的滚动口，任务列表根（后台、前台各一个）打 `[data-jobs-section]`，行身 `[data-job-row]`、行内展开按钮的 `aria-expanded`、详情里的终端卡片 `[data-terminal]`。check-css.mjs 逐条验证这些事实仍存在于上游构建产物中：事件改名时分类失效（前台任务会被当成后台）；分区 id 改名时取不到行组件、整节不注册；store 键改名时复用组件读不到状态；锚点改名时找不到要钉的输出块。",
   "checks": [
     {
       "id": "jobs-state-model",
@@ -8,16 +8,16 @@
       "paths": [
         "dsh-api-job-controller/lib"
       ],
-      "hint": "客户端 jobs 服务不再把 roster 模型挂在 `state` 上：3 秒门包不住分区读的那份快照源"
+      "hint": "客户端 jobs 服务不再把 roster 模型挂在 `state` 上：后台过滤与前台源都包不住分区读的那份快照源"
     },
     {
       "id": "jobs-state-getsnapshot",
       "plugin": "dsh-jobs-steady-rows",
-      "pattern": "getSnapshot\\(\\)\\{",
+      "token": "getSnapshot(){",
       "paths": [
         "dsh-api-job-controller/lib"
       ],
-      "hint": "roster 模型不再对外暴露 getSnapshot：面板读快照的入口变了，门控失效"
+      "hint": "roster 模型不再对外暴露 getSnapshot：面板读快照的入口变了，包装失效"
     },
     {
       "id": "jobs-state-subscribe",
@@ -26,7 +26,7 @@
       "paths": [
         "dsh-api-job-controller/lib"
       ],
-      "hint": "roster 模型不再对外暴露 subscribe：门控到期后叫不醒订阅者，行要到下一次上游推送才出现"
+      "hint": "roster 模型不再对外暴露 subscribe：包装后的快照变化传不到面板"
     },
     {
       "id": "jobs-roster-frame",
@@ -53,7 +53,88 @@
       "paths": [
         "dsh-client-ui-jobs/lib"
       ],
-      "hint": "上游不再用 `running` 这个状态字面量表示正在运行：门控认不出「还在跑」的行"
+      "hint": "上游不再用 `running` 表示正在运行：前台时间线认不出「还在跑」的行"
+    },
+    {
+      "id": "jobs-lifecycle-registered",
+      "plugin": "dsh-jobs-steady-rows",
+      "token": "job/registered",
+      "paths": [
+        "dsh-jobs-local/lib"
+      ],
+      "hint": "任务登记不再写会话事件：拿不到 jobId → toolCall 的对应关系，前台 / 后台无法分类"
+    },
+    {
+      "id": "jobs-lifecycle-settled",
+      "plugin": "dsh-jobs-steady-rows",
+      "token": "job/settled",
+      "paths": [
+        "dsh-jobs-local/lib"
+      ],
+      "hint": "任务结束不再写会话事件：前台任务的结束行没有真实终态可合成"
+    },
+    {
+      "id": "jobs-event-toolcall",
+      "plugin": "dsh-jobs-steady-rows",
+      "token": "toolCall",
+      "paths": [
+        "dsh-jobs/src"
+      ],
+      "hint": "任务生命周期事件不再带创建调用：分类拿不到 callId"
+    },
+    {
+      "id": "session-tool-call-event",
+      "plugin": "dsh-jobs-steady-rows",
+      "token": "'tool/call'",
+      "paths": [
+        "dsh-session/src"
+      ],
+      "hint": "会话不再记录 `tool/call` 事件：拿不到工具名与参数，判不出 run_in_background"
+    },
+    {
+      "id": "bash-background-arg",
+      "plugin": "dsh-jobs-steady-rows",
+      "token": "run_in_background",
+      "paths": [
+        "dsh-tool-bash/src"
+      ],
+      "hint": "bash 工具不再有 run_in_background 参数：前台 / 后台的判定规则不再成立"
+    },
+    {
+      "id": "bash-foreground-removal",
+      "plugin": "dsh-jobs-steady-rows",
+      "token": "registry.remove(",
+      "paths": [
+        "dsh-tool-bash/src"
+      ],
+      "hint": "前台调用不再在 settle 后删除记录：本插件「合成结束行」的前提（记录会消失）不成立"
+    },
+    {
+      "id": "jobs-section-entry",
+      "plugin": "dsh-jobs-steady-rows",
+      "pattern": "id:`background-jobs`",
+      "paths": [
+        "dsh-client-ui-jobs/lib"
+      ],
+      "hint": "上游「后台任务」分区的注册 id 变了：账本里取不到那一份行组件，前台分区不会注册"
+    },
+    {
+      "id": "jobs-store-keys",
+      "plugin": "dsh-jobs-steady-rows",
+      "token": "settledOpened",
+      "paths": [
+        "dsh-client-ui-jobs/lib"
+      ],
+      "hint": "复用组件调用的 store action 改名：本插件自备的 store 座位对不上，行的开合 / 清空会失效"
+    },
+    {
+      "id": "jobs-store-unfolded",
+      "plugin": "dsh-jobs-steady-rows",
+      "token": "unfoldedSet",
+      "paths": [
+        "dsh-client-ui-jobs/lib"
+      ],
+      "hint": "复用组件调用的折叠 action 改名：本插件自备的 store 座位对不上"
     },
     {
       "id": "jobs-section-root",
@@ -62,7 +143,7 @@
       "paths": [
         "dsh-client-ui-jobs/lib"
       ],
-      "hint": "后台任务分区根不再打 data-jobs-section：找不到展开行所在的分区"
+      "hint": "任务列表根不再打 data-jobs-section：找不到展开行所在的列表（两个分区都靠它）"
     },
     {
       "id": "jobs-row-line",
