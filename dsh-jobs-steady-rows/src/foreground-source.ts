@@ -7,12 +7,12 @@
  * 三件事：
  * 1. 每个被观察会话按需接上事件窗口（`facts.sync`），事实到位后通知重算；
  * 2. 时间线全在纯函数 `projectForeground` 里，这里只负责「什么时候重算」——用**一个**定时器盯
- *    最早的门槛 / 停留到期；
+ *    最早的门槛到期；
  * 3. 快照按 `(上游快照引用, 版本号)` 缓存，同一版本内返回同一个对象（React 的
  *    `useSyncExternalStore` 要求）。
  */
 
-import { FOREGROUND_KEEP_MS, FOREGROUND_SHOW_AFTER_MS } from './constants.ts'
+import { FOREGROUND_SHOW_AFTER_MS } from './constants.ts'
 import type { FactsHub } from './facts-index.ts'
 import type { ForegroundClock } from './foreground.ts'
 import { projectForeground } from './foreground.ts'
@@ -68,7 +68,7 @@ export function createForegroundSource(options: ForegroundSourceOptions): Foregr
   let stopFacts: (() => void) | undefined
   let disposed = false
 
-  /** 盯最早的门槛 / 停留到期；没有待办就不留定时器。 */
+  /** 盯最早的门槛到期；没有待办就不留定时器。 */
   function arm(deadline: number | undefined): void {
     cancelTimer?.()
     cancelTimer = undefined
@@ -105,13 +105,9 @@ export function createForegroundSource(options: ForegroundSourceOptions): Foregr
       const projection = projectForeground({
         rows: raw.rows[sessionId] ?? [],
         clocks: clocksOf(sessionId),
-        factOf: (id) => ({
-          cls: sessionFacts?.classify(id) ?? 'pending',
-          job: sessionFacts?.job(id),
-        }),
+        classOf: id => sessionFacts?.classify(id) ?? 'pending',
         now: now(),
         showAfterMs: FOREGROUND_SHOW_AFTER_MS,
-        keepMs: FOREGROUND_KEEP_MS,
       })
       clocks.set(sessionId, projection.clocks)
       if (projection.rows.length > 0) rows[sessionId] = projection.rows

@@ -1,12 +1,11 @@
 /**
- * `src/foreground.ts` 的行为测试：门槛、停留、终态合成与事件滞后的兜底。
+ * `src/foreground.ts` 的行为测试：1 秒门槛、露面后一直显示、结束即消失。
  * 时间全部显式传入，不依赖真实时钟。
  */
 import { projectForeground } from '../src/foreground.ts'
 import { check, finish } from './helpers.mjs'
 
 const SHOW = 1_000
-const KEEP = 1_000
 
 const row = (id, status = 'running', extra = {}) => ({
   id,
@@ -18,34 +17,20 @@ const row = (id, status = 'running', extra = {}) => ({
   ...extra,
 })
 
-const settledFact = (id, finishedAt, extra = {}) => ({
-  id,
-  kind: 'bash',
-  label: 'ls -la',
-  startedAt: 1_000,
-  settled: { status: 'completed', finishedAt, detail: 'exit code: 0' },
-  ...extra,
-})
-
 /**
  * 造一次投影。
  * @param {object} options
  * @param {any[]} options.rows roster 候选行
  * @param {Map<string, any>} [options.clocks] 上次时间账
  * @param {Record<string, any>} [options.classes] jobId → 分类（默认前台）
- * @param {Record<string, any>} [options.jobs] jobId → 事实
  * @param {number} options.now 当前时刻
  */
-const project = ({ rows, clocks = new Map(), classes = {}, jobs = {}, now }) => projectForeground({
+const project = ({ rows, clocks = new Map(), classes = {}, now }) => projectForeground({
   rows,
   clocks,
-  factOf: (id) => ({
-    cls: classes[id] ?? 'foreground',
-    job: jobs[id],
-  }),
+  classOf: (id) => classes[id] ?? 'foreground',
   now,
   showAfterMs: SHOW,
-  keepMs: KEEP,
 })
 
 const ids = (projection) => projection.rows.map((item) => item.id)
@@ -76,30 +61,24 @@ const shownClocks = (extra = {}) => {
   check('露面后没有再待到期的定时器', ready.nextDeadline, undefined)
 }
 
-// 2. 停留：从「首次出现」与「结束」取较晚者再停 1 秒
+// 2. 结束即消失：roster 里那一行转成完成态，下一帧就不显示
 {
-  const settled = { j1: settledFact('j1', 5_000) }
-  const atSettle = project({ rows: [], clocks: shownClocks(), jobs: settled, now: 5_000 })
-  check('结束时用真实终态合成一行', ids(atSettle), ['j1'])
-  check('合成行的状态是真的', atSettle.rows[0]?.status, 'completed')
-  check('合成行带真实结束时刻', atSettle.rows[0]?.finishedAt, 5_000)
-  check('停留到期时刻 = 结束时刻 + 1 秒', atSettle.nextDeadline, 6_000)
-
-  const justBefore = project({ rows: [], clocks: atSettle.clocks, jobs: settled, now: 5_999 })
-  check('到期前还在', ids(justBefore), ['j1'])
-
-  const gone = project({ rows: [], clocks: justBefore.clocks, jobs: settled, now: 6_000 })
-  check('到期后消失', ids(gone), [])
-  check('消失后清掉时间账', gone.clocks.size, 0)
+  const settled = project({
+    rows: [row('j1', 'completed', { finishedAt: 2_000 })],
+    clocks: shownClocks(),
+    now: 2_000,
+  })
+  check('完成的行立刻不再显示', ids(settled), [])
+  check('也不留下时间账', settled.clocks.size, 0)
+  check('不需要再等定时器', settled.nextDeadline, undefined)
 }
 
-// 3. 不到 1 秒就结束的任务：从不出现
+// 3. 不到 1 秒就结束的任务：从不出现，也不留时间账
 {
   const atStart = project({ rows: [row('j1')], now: 0 })
   const quick = project({
-    rows: [],
+    rows: [row('j1', 'completed', { finishedAt: 50 })],
     clocks: atStart.clocks,
-    jobs: { j1: settledFact('j1', 50) },
     now: 60,
   })
   check('短命任务不出现', ids(quick), [])
@@ -117,55 +96,23 @@ const shownClocks = (extra = {}) => {
   check('也不给它们留时间账', projection.clocks.size, 0)
 }
 
-// 5. 终态事件比移除来得晚：先用最后一帧撑住
+// 5. 已露面的行离开 roster（上游在 settle 后删记录）：直接消失，不合成结束行
 {
-  const registered = { id: 'j1', kind: 'bash', label: 'ls -la', startedAt: 1_000 }
-  const lag = project({ rows: [], clocks: shownClocks(), jobs: { j1: registered }, now: 1_050 })
-  check('事件没到时先用最后一帧撑住', ids(lag), ['j1'])
-  check('撑到停留期限', lag.nextDeadline, SHOW + KEEP)
-
-  const expired = project({ rows: [], clocks: lag.clocks, jobs: { j1: registered }, now: SHOW + KEEP })
-  check('撑不住就放弃，不无限显示', ids(expired), [])
+  const gone = project({ rows: [], clocks: shownClocks(), now: 5_000 })
+  check('离开 roster 就不再显示', ids(gone), [])
+  check('离开后清掉时间账', gone.clocks.size, 0)
+  check('没有待办定时器', gone.nextDeadline, undefined)
 }
 
-// 6. 合成行带上最后一次在线快照的输出坐标（展开着的输出不会在结束时丢掉）
+// 6. 两个前台任务各自计时：晚到的那个还没到门槛
 {
-  const settled = project({
-    rows: [],
-    clocks: shownClocks({ output: { total: 2_048, earliest: 0 } }),
-    jobs: { j1: settledFact('j1', 2_000, { settled: { status: 'killed', finishedAt: 2_000, exitCode: 143 } }) },
-    now: 2_000,
-  })
-  check('合成行保留输出坐标', settled.rows[0]?.output, { total: 2_048, earliest: 0 })
-  check('合成行带上真实退出码', settled.rows[0]?.exitCode, 143)
-  check('合成行状态是 killed', settled.rows[0]?.status, 'killed')
-}
+  const early = project({ rows: [row('early')], now: 0 })
+  const both = project({ rows: [row('early'), row('late')], clocks: early.clocks, now: SHOW })
+  check('早到的出现、晚到的还在门槛内', ids(both), ['early'])
+  check('下一个到期时刻盯的是晚到的那个', both.nextDeadline, SHOW + SHOW)
 
-// 7. 已结束但还在 roster 里的行：按停留期限收尾
-{
-  const stillListed = project({
-    rows: [row('j1', 'completed', { finishedAt: 1_500 })],
-    clocks: shownClocks(),
-    now: 1_500,
-  })
-  check('roster 里的结束行照常显示', ids(stillListed), ['j1'])
-  check('停留到期时刻 = 结束时刻 + 1 秒', stillListed.nextDeadline, 2_500)
-}
-
-// 8. 同一个时间账重复投影：已结束的行第二次不再显示
-{
-  const once = project({
-    rows: [row('j1', 'completed', { finishedAt: 1_200 })],
-    clocks: shownClocks(),
-    now: 1_200,
-  })
-  const twice = project({
-    rows: [row('j1', 'completed', { finishedAt: 1_200 })],
-    clocks: once.clocks,
-    now: 2_200,
-  })
-  check('第一次显示', ids(once), ['j1'])
-  check('到期后不再显示', ids(twice), [])
+  const later = project({ rows: [row('early'), row('late')], clocks: both.clocks, now: SHOW + SHOW })
+  check('晚到的满 1 秒后一起显示', ids(later), ['early', 'late'])
 }
 
 finish()

@@ -1,13 +1,12 @@
 /**
  * `src/foreground-source.ts` 的时序测试：真实事件中心 + 替身 roster 与假时钟，走一遍
- * 「1 秒门槛 → 出现 → 结束 → 停留 1 秒 → 消失」。
+ * 「1 秒门槛 → 出现 → 结束即消失」。
  */
 import { createFactsHub } from '../src/facts-index.ts'
 import { createForegroundSource } from '../src/foreground-source.ts'
 import { check, finish, fakeClock } from './helpers.mjs'
 
 const SHOW = 1_000
-const KEEP = 1_000
 
 const row = (id, status = 'running', extra = {}) => ({
   id,
@@ -114,7 +113,7 @@ const setup = (rows) => {
   stop()
 }
 
-// 2. 结束：用真实终态合成，停留到「结束 + 1 秒」
+// 2. 结束：立刻消失，不合成结束行
 {
   const { sessions, raw, clock, source, stop } = setup({ s1: [row('j1')] })
   sessions.push(call('c1', 'bash'))
@@ -125,14 +124,11 @@ const setup = (rows) => {
   // 前台 job 结束时上游会删掉记录：先删行，再补终态事件。
   raw.setRows({ s1: [] })
   sessions.push(settled('j1', 'c1', 5_000))
-  check('结束后仍显示', ids(source), ['j1'])
-  check('显示的是真实终态', source.getSnapshot().rows.s1[0].status, 'completed')
-  check('合成行带真实的宿主结束时刻', source.getSnapshot().rows.s1[0].finishedAt, 5_000)
+  check('结束后立刻消失', ids(source), undefined)
+  check('不合成已结束行', source.getSnapshot().rows.s1, undefined)
 
-  clock.advance(KEEP - 1)
-  check('停留到期前还在', ids(source), ['j1'])
-  clock.advance(1)
-  check('停留到期后消失', ids(source), undefined)
+  clock.advance(60_000)
+  check('再等也不会冒出来', ids(source), undefined)
   stop()
 }
 
