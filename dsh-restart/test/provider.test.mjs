@@ -25,29 +25,58 @@ assert.deepEqual(plugin.default.inject, inject, '默认导出带 inject')
 assert.equal(provider.name, name, 'provider 名与插件名一致（注册表按它查重）')
 
 const candidates = await provider.list({})
-assert.equal(candidates.length, 1, '只提供一条候选')
-const [candidate] = candidates
-assert.equal(candidate.name, 'dsh-restart', '技能名保持 kebab-case')
-assert.equal(candidate.provider, provider.name, '候选的 provider 字段必须等于 provider 名，否则注册表拒收')
-assert.equal(candidate.source, 'bundled', '来源记为 bundled')
-assert.deepEqual(candidate.invocation, { modelInvocable: true, userInvocable: true }, '模型与用户都可调用')
-assert.ok(candidate.description.length > 0, '描述非空：注册表把空描述当错误')
-assert.equal(candidate.rank, BUNDLED_SKILL_RANK, 'rank 取 BUNDLED_SKILL_RANK，不自己编数字')
+assert.equal(candidates.length, 2, '提供两条候选：重启技能与本地适配技能')
 
-const assetPath = fileURLToPath(new URL('../assets/dsh-restart.md', import.meta.url))
-const assetBytes = await readFile(assetPath, 'utf8')
-assert.ok((await stat(assetPath)).size > 0, '正文资产存在且非空')
+/** 按名字取候选，缺失时直接失败。 */
+function candidateOf(skillName) {
+  const found = candidates.find(entry => entry.name === skillName)
+  if (found === undefined) throw new Error(`缺少候选: ${skillName}`)
+  return found
+}
 
-const skill = await provider.get(candidate, {})
-assert.equal(skill.name, candidate.name, '取回的技能名与候选一致')
-assert.equal(skill.provider, provider.name, '取回的 provider 名与候选一致')
-assert.equal(skill.content, assetBytes, '正文逐字来自资产，没有第二份副本')
-assert.ok(skill.content.startsWith('# 重启 DSH Web'), '正文从正文标题开始，不带 frontmatter')
-assert.equal(skill.content.includes('name: dsh-restart'), false, 'frontmatter 的 name 没有漏进正文')
-assert.equal(skill.resourceBase?.kind, 'directory', '相对资源指向插件自带的 assets/ 目录')
+for (const candidate of candidates) {
+  assert.equal(candidate.provider, provider.name, '候选的 provider 字段必须等于 provider 名，否则注册表拒收')
+  assert.equal(candidate.source, 'bundled', '来源记为 bundled')
+  assert.ok(candidate.description.length > 0, '描述非空：注册表把空描述当错误')
+  assert.equal(candidate.rank, BUNDLED_SKILL_RANK, 'rank 取 BUNDLED_SKILL_RANK，不自己编数字')
+  assert.equal(candidate.resourceBase?.kind, 'directory', '相对资源指向插件自带的 assets/ 目录')
+}
+
+const restart = candidateOf('dsh-restart')
+assert.deepEqual(restart.invocation, { modelInvocable: true, userInvocable: true }, '重启技能：模型与用户都可调用')
+
+const adapt = candidateOf('ds-local-adapt')
+assert.deepEqual(
+  adapt.invocation,
+  { modelInvocable: false, userInvocable: true },
+  '本地适配技能只给用户：模型目录里不可见，唯一入口是 /ds-local-adapt',
+)
+
+/** 读一条候选的正文资产，并核对与候选身份一致。 */
+async function bodyOf(candidate, assetName) {
+  const assetPath = fileURLToPath(new URL(`../assets/${assetName}`, import.meta.url))
+  const assetBytes = await readFile(assetPath, 'utf8')
+  assert.ok((await stat(assetPath)).size > 0, `正文资产存在且非空: ${assetName}`)
+  const skill = await provider.get(candidate, {})
+  assert.equal(skill.name, candidate.name, '取回的技能名与候选一致')
+  assert.equal(skill.provider, provider.name, '取回的 provider 名与候选一致')
+  assert.deepEqual(skill.invocation, candidate.invocation, '调用策略原样带回')
+  assert.equal(skill.content, assetBytes, '正文逐字来自资产，没有第二份副本')
+  assert.equal(skill.content.startsWith('---'), false, '正文不带 frontmatter')
+  return skill.content
+}
+
+assert.ok((await bodyOf(restart, 'dsh-restart.md')).startsWith('# 重启 DSH Web'), '重启技能正文标题')
+assert.ok((await bodyOf(adapt, 'ds-local-adapt.md')).startsWith('# 把 ds 脚本适配到本机'), '适配技能正文标题')
 
 await assert.rejects(
-  provider.get(candidate, { signal: AbortSignal.abort() }),
+  provider.get(candidateOf('dsh-restart'), { signal: AbortSignal.abort() }),
   { name: 'AbortError' },
   '已中止的查询中止在磁盘读取上，不照常返回正文',
+)
+
+await assert.rejects(
+  provider.get({ ...restart, name: 'unknown-skill' }, {}),
+  /未知技能/,
+  '未声明的技能名直接报错，不回落到第一条正文',
 )

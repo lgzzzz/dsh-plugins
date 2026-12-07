@@ -1,0 +1,600 @@
+#!/usr/bin/env bash
+# ds — dsh web 的一体化启停脚本（由 ~/start-dsh-web.sh 与 ~/stop-dsh-web.sh 合并而来）
+#
+# 用法:
+#   ds start [-f]        后台启动 dsh web；-f 启动后在前台跟随日志（Ctrl-C 只结束跟随，服务继续）
+#   ds stop              停止服务：先 SIGINT（等同 Ctrl+C），不响应再 SIGTERM，最后 SIGKILL
+#   ds restart [-f]      后台重启：命令立刻返回，停止+启动在脱离终端的后台进程里完成；
+#                        -f 在前台跟随重启进度（Ctrl-C 只结束跟随，重启继续）
+#   ds restart-log [-f]  查看后台重启日志；-f 持续跟随
+#   ds status            查看运行状态
+#   ds log [-f]          查看服务日志；-f 持续跟随
+#   ds help              显示本帮助
+#
+# 说明:
+#   - 不带命令运行 ds 只显示帮助和当前状态，不会启动服务
+#   - restart 之后其余参数会原样传给 dsh web，例如: ds restart --port 3099
+#   - restart 的后台 worker 运行在独立进程组里，stdin 接 /dev/null，nohup 忽略 SIGHUP：
+#     即使发起命令的终端退出，重启也会正常跑完
+#   - 可用环境变量覆盖: DSH_WEB_PID_FILE / DSH_WEB_LOG_FILE / DSH_WEB_BIN /
+#                       DSH_WEB_RESTART_LOG / DSH_WEB_RESTART_LOCK
+set -euo pipefail
+
+PID_FILE="${DSH_WEB_PID_FILE:-$HOME/.dsh-web.pid}"
+LOG_FILE="${DSH_WEB_LOG_FILE:-$HOME/.dsh-web.log}"
+RESTART_LOG="${DSH_WEB_RESTART_LOG:-$HOME/.dsh-web-restart.log}"
+RESTART_LOCK="${DSH_WEB_RESTART_LOCK:-$HOME/.dsh-web-restart.lock}"
+DSH_BIN="${DSH_WEB_BIN:-dsh}"
+
+# 后台 worker 要能再次执行本脚本：把自身路径解析成绝对路径
+SELF="${BASH_SOURCE[0]}"
+if [[ "$SELF" == */* ]]; then
+  SELF="$(cd -- "$(dirname -- "$SELF")" && pwd)/$(basename -- "$SELF")"
+elif [[ -f "$SELF" ]]; then
+  SELF="$(pwd)/$SELF"
+else
+  SELF="$(command -v -- "$SELF" 2>/dev/null || true)"
+fi
+[[ -n "$SELF" ]] || SELF="$0"
+
+usage() {
+  cat <<'EOF'
+用法: ds <命令> [选项]
+
+命令:
+  ds start              后台启动 dsh web（已在运行则只提示）
+  ds stop               优雅停止（SIGINT → SIGTERM → SIGKILL）
+  ds restart            后台重启 dsh web（命令立刻返回，关掉终端也会完成）
+  ds restart-log        查看后台重启日志（默认最后 50 行）
+  ds status             查看运行状态
+  ds log                查看日志（默认最后 50 行）
+  ds help               显示本帮助
+
+选项（start）:
+  -f, --follow          启动后在前台跟随日志；Ctrl-C 只结束跟随，服务继续在后台运行
+
+选项（restart）:
+  -f, --follow          在前台跟随重启进度；Ctrl-C 只结束跟随，重启继续在后台完成
+  其余参数原样传给 dsh web，例如: ds restart --port 3099
+
+日志选项（log / restart-log）:
+  -f, --follow          持续跟随日志
+
+不带命令运行 ds 只显示本帮助和当前状态，不会启动服务。
+
+文件:
+  PID 文件    ~/.dsh-web.pid
+  服务日志    ~/.dsh-web.log
+  重启日志    ~/.dsh-web-restart.log
+  重启锁      ~/.dsh-web-restart.lock
+
+环境变量:
+  DSH_WEB_PID_FILE       覆盖 PID 文件路径
+  DSH_WEB_LOG_FILE       覆盖服务日志路径
+  DSH_WEB_RESTART_LOG    覆盖重启日志路径
+  DSH_WEB_RESTART_LOCK   覆盖重启锁路径
+  DSH_WEB_BIN            覆盖启动命令（默认 dsh）
+EOF
+}
+
+die() {
+  printf 'ds: %s\n' "$*" >&2
+  exit 1
+}
+
+# 取进程命令行；取不到（ps 不可用）时输出为空
+proc_cmd() { # $1=PID
+  ps -o command= -p "$1" 2>/dev/null || true
+}
+
+# 进程是否是 dsh web；无法取到命令行时按“是”处理，避免误判
+is_dsh_web() { # $1=PID
+  local cmd base
+  cmd="$(proc_cmd "$1")"
+  if [[ -z "$cmd" ]]; then
+    return 0
+  fi
+  base="${DSH_BIN##*/}"
+  case "$cmd" in
+    *dsh*|*"$base"*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+# 打印正在运行的 dsh web PID；没有则返回 1
+pid_of_running_instance() {
+  local pid
+  [[ -f "$PID_FILE" ]] || return 1
+  pid="$(cat "$PID_FILE" 2>/dev/null || true)"
+  [[ -n "$pid" ]] || return 1
+  [[ "$pid" =~ ^[0-9]+$ ]] || return 1
+  kill -0 "$pid" 2>/dev/null || return 1
+  is_dsh_web "$pid" || return 1
+  printf '%s\n' "$pid"
+}
+
+# PID 文件丢失时的兜底：按命令行找残留的 dsh web
+find_stray_pids() {
+  pgrep -f 'bin\.js web --no-open|dsh web --no-open' 2>/dev/null || true
+}
+
+# 从日志里取启动地址（dsh web: http://...）
+log_url() {
+  local url
+  [[ -f "$LOG_FILE" ]] || return 1
+  url="$(grep -a '^dsh web: ' "$LOG_FILE" 2>/dev/null | tail -n 1 | awk '{print $3}')"
+  [[ -n "$url" ]] || return 1
+  printf '%s\n' "$url"
+}
+
+# 等服务打印出访问地址：0=成功(已打印地址) 1=进程已退出 2=超时
+wait_ready() { # $1=PID $2=超时秒数
+  local pid="$1" deadline=$(( $(date +%s) + ${2:-15} )) url
+  while :; do
+    if url="$(log_url)"; then
+      printf '%s\n' "$url"
+      return 0
+    fi
+    if ! kill -0 "$pid" 2>/dev/null; then
+      return 1
+    fi
+    if (( $(date +%s) >= deadline )); then
+      return 2
+    fi
+    sleep 0.2
+  done
+}
+
+show_info() { # $1=PID
+  local url
+  printf 'dsh web 运行中 (PID %s)\n' "$1"
+  if url="$(log_url)"; then
+    printf '  地址: %s\n' "$url"
+  fi
+  printf '  日志: %s\n' "$LOG_FILE"
+  printf '  停止: ds stop\n'
+}
+
+follow_log() {
+  if [[ ! -f "$LOG_FILE" ]]; then
+    printf '日志文件不存在: %s\n' "$LOG_FILE"
+    return 1
+  fi
+  printf '下面持续跟随日志；Ctrl-C 只结束跟随，服务继续在后台运行。\n\n'
+  # 先接管 INT，这样 tail 结束后还能打印结束提示
+  trap ':' INT
+  tail -n +1 -F "$LOG_FILE" || true
+  printf '\n已停止跟随日志。\n'
+  printf '  再看日志: ds log -f\n'
+  printf '  停止服务: ds stop\n'
+}
+
+check_bin() {
+  command -v "$DSH_BIN" >/dev/null 2>&1 \
+    || die "找不到命令 ${DSH_BIN}，请先安装 dsh 或设置 DSH_WEB_BIN"
+}
+
+# 向整个进程组发信号，效果与终端 Ctrl+C 一致
+signal_group() { # $1=信号名 $2=PGID
+  kill -"$1" -- -"$2" 2>/dev/null || true
+}
+
+group_alive() { # $1=PGID
+  kill -0 -- -"$1" 2>/dev/null
+}
+
+stop_pid() { # $1=PID
+  local pid="$1" pgid i
+  pgid="$(ps -o pgid= -p "$pid" 2>/dev/null | tr -d ' ' || true)"
+  [[ -n "$pgid" ]] || pgid="$pid"
+
+  printf '正在停止 dsh web (PID %s, 进程组 %s)...\n' "$pid" "$pgid"
+
+  # 1) 与 Ctrl+C 完全一致：先向整个进程组发 SIGINT，等待优雅退出
+  signal_group INT "$pgid"
+  for i in $(seq 1 15); do
+    if ! group_alive "$pgid"; then
+      printf 'dsh web 已优雅停止（SIGINT，等同 Ctrl+C）\n'
+      return 0
+    fi
+    sleep 1
+  done
+
+  # 2) 兜底：未响应 SIGINT 才升级
+  printf '未响应 Ctrl+C(SIGINT)，升级 SIGTERM...\n'
+  signal_group TERM "$pgid"
+  for i in $(seq 1 10); do
+    if ! group_alive "$pgid"; then
+      printf 'dsh web 已停止（SIGTERM）\n'
+      return 0
+    fi
+    sleep 0.3
+  done
+
+  printf '仍无响应，强制 SIGKILL...\n'
+  signal_group KILL "$pgid"
+  printf 'dsh web 已被强制停止\n'
+  return 0
+}
+
+do_start() {
+  local follow=0 arg pid url rc=0
+  local extra=()
+  for arg in "$@"; do
+    case "$arg" in
+      -f|--follow) follow=1 ;;
+      *) extra+=("$arg") ;;
+    esac
+  done
+
+  check_bin
+
+  # 后台重启进行中：避免和 worker 抢着启动，出现两个实例
+  if [[ "${DSH_RESTART_WORKER:-}" != "1" ]]; then
+    local owner
+    if owner="$(restart_in_progress)"; then
+      die "后台重启正在进行中 (worker PID ${owner})，稍等即可；进度: ds restart-log -f"
+    fi
+  fi
+
+  # 已有实例：直接告知，不再启动第二个
+  if pid="$(pid_of_running_instance)"; then
+    printf 'dsh web 已在运行 (PID %s)，无需重复启动。\n' "$pid"
+    show_info "$pid"
+    return 0
+  fi
+
+  # 清理过期 PID 文件（进程已退出，或 PID 被别的进程复用）
+  if [[ -f "$PID_FILE" ]]; then
+    local old
+    old="$(cat "$PID_FILE" 2>/dev/null || true)"
+    if [[ -n "$old" ]] && kill -0 "$old" 2>/dev/null; then
+      printf '提示: PID 文件里的 %s 已被其他进程占用（不是 dsh web），清理过期记录。\n' "$old" >&2
+    fi
+    rm -f "$PID_FILE"
+  fi
+
+  mkdir -p -- "$(dirname "$PID_FILE")" "$(dirname "$LOG_FILE")"
+
+  # 每次启动写一份新日志：脚本与 tail 读同一份文件
+  : >"$LOG_FILE"
+
+  # 独立进程组 + nohup + 与终端解耦：
+  #   - set -m 让后台 job 拥有自己的进程组，终端的 Ctrl-C 打不到它；
+  #   - nohup 让它忽略 SIGHUP，关闭终端不影响；
+  #   - stdin 接 /dev/null，stdout/stderr 只写日志文件，不再持有终端。
+  set -m
+  nohup "$DSH_BIN" web --no-open "${extra[@]+"${extra[@]}"}" </dev/null >>"$LOG_FILE" 2>&1 &
+  pid=$!
+  set +m
+  printf '%s\n' "$pid" >"$PID_FILE"
+
+  url="$(wait_ready "$pid" 15)" || rc=$?
+
+  if (( rc == 1 )); then
+    printf 'dsh web 启动失败：进程已退出。日志尾部：\n' >&2
+    tail -n 20 "$LOG_FILE" >&2 || true
+    rm -f "$PID_FILE"
+    return 1
+  fi
+
+  if (( rc == 2 )); then
+    printf 'dsh web 已启动 (PID %s)，但 %s 秒内没等到访问地址。\n' "$pid" 15
+    printf '  可能仍在初始化，用 ds log -f 查看进展，或 ds status 确认。\n'
+  else
+    printf 'dsh web 已启动 (PID %s)\n' "$pid"
+    printf '  地址: %s\n' "$url"
+  fi
+  printf '  日志: %s\n' "$LOG_FILE"
+  printf '  停止: ds stop    重启: ds restart\n'
+
+  if (( follow )); then
+    printf '\n'
+    follow_log
+  fi
+  return 0
+}
+
+do_stop() {
+  local pid stale strays p
+
+  # 后台重启进行中：此时“停”会和 worker 的“启动”交错，先明确拒绝
+  if [[ "${DSH_RESTART_WORKER:-}" != "1" ]]; then
+    local owner
+    if owner="$(restart_in_progress)"; then
+      die "后台重启正在进行中 (worker PID ${owner})，等它结束后再停止；进度: ds restart-log -f"
+    fi
+  fi
+
+  if pid="$(pid_of_running_instance)"; then
+    stop_pid "$pid"
+    rm -f "$PID_FILE"
+    return 0
+  fi
+
+  # PID 文件存在但进程已不在，或被别的进程复用
+  if [[ -f "$PID_FILE" ]]; then
+    stale="$(cat "$PID_FILE" 2>/dev/null || true)"
+    if [[ -n "$stale" ]] && kill -0 "$stale" 2>/dev/null; then
+      printf '提示: PID %s 已被其他进程占用（不是 dsh web），只清理 PID 文件。\n' "$stale" >&2
+    else
+      printf '进程 %s 已不在运行，清理过期 PID 文件。\n' "${stale:-?}"
+    fi
+    rm -f "$PID_FILE"
+  fi
+
+  # 兜底：清理没记录在 PID 文件里的残留进程
+  strays="$(find_stray_pids)"
+  if [[ -n "$strays" ]]; then
+    printf '发现未记录在 PID 文件的 dsh web 进程: %s\n' "$(printf '%s' "$strays" | tr '\n' ' ')"
+    for p in $strays; do
+      stop_pid "$p"
+    done
+    return 0
+  fi
+
+  printf 'dsh web 未在运行\n'
+  return 0
+}
+
+# ---- 重启锁：同一时间只允许一个后台重启 ----
+
+restart_lock_owner() {
+  local pid
+  [[ -d "$RESTART_LOCK" ]] || return 1
+  pid="$(cat "$RESTART_LOCK/pid" 2>/dev/null || true)"
+  [[ -n "$pid" ]] || return 1
+  printf '%s\n' "$pid"
+}
+
+# 正在后台重启的 worker PID；没有则返回 1
+restart_in_progress() {
+  local pid
+  pid="$(restart_lock_owner)" || return 1
+  kill -0 "$pid" 2>/dev/null || return 1
+  printf '%s\n' "$pid"
+}
+
+acquire_restart_lock() {
+  # 原子创建锁目录，避免两个 ds restart 同时跑
+  if mkdir -- "$RESTART_LOCK" 2>/dev/null; then
+    printf '%s\n' "$$" >"$RESTART_LOCK/pid"
+    return 0
+  fi
+  if restart_in_progress >/dev/null; then
+    return 1
+  fi
+  # 上次重启异常退出留下的过期锁：清理后重试一次
+  printf '提示: 清理上次重启残留的锁 (%s)\n' "$RESTART_LOCK" >&2
+  rm -f -- "$RESTART_LOCK/pid"
+  rmdir -- "$RESTART_LOCK" 2>/dev/null || true
+  mkdir -- "$RESTART_LOCK" 2>/dev/null || return 1
+  printf '%s\n' "$$" >"$RESTART_LOCK/pid"
+  return 0
+}
+
+release_restart_lock() { # $1=期望的持有者 PID；不匹配就不动，避免误删别人的锁
+  local want="${1:-}" owner
+  [[ -n "$RESTART_LOCK" && -d "$RESTART_LOCK" ]] || return 0
+  owner="$(cat "$RESTART_LOCK/pid" 2>/dev/null || true)"
+  [[ "$owner" == "$want" ]] || return 0
+  rm -f -- "$RESTART_LOCK/pid"
+  rmdir -- "$RESTART_LOCK" 2>/dev/null || true
+  return 0
+}
+
+# ---- 重启：前台只负责“派活”，真正的停止+启动在后台 worker 里完成 ----
+
+do_restart() {
+  local follow=0 arg worker old
+  local extra=()
+  for arg in "$@"; do
+    case "$arg" in
+      -f|--follow) follow=1 ;;
+      *) extra+=("$arg") ;;
+    esac
+  done
+
+  check_bin
+
+  if ! acquire_restart_lock; then
+    old="$(restart_lock_owner || true)"
+    die "已有重启正在进行中 (PID ${old:-?})，用 ds status 或 ds restart-log -f 查看进度"
+  fi
+
+  mkdir -p -- "$(dirname "$RESTART_LOG")"
+  : >"$RESTART_LOG"
+
+  old="$(pid_of_running_instance || true)"
+
+  # 关键：worker 进入独立进程组，stdin 接 /dev/null、输出只写重启日志，
+  # 并用 nohup 忽略 SIGHUP。这样终端退出/关闭不会打断“停止 + 启动”。
+  set -m
+  DSH_RESTART_WORKER=1 nohup "$SELF" __restart_worker "${extra[@]+"${extra[@]}"}" </dev/null >>"$RESTART_LOG" 2>&1 &
+  worker=$!
+  set +m
+  printf '%s\n' "$worker" >"$RESTART_LOCK/pid"
+  disown "$worker" 2>/dev/null || true
+
+  # worker 起来就失败（例如脚本不可执行）时给出提示，而不是假装成功
+  sleep 0.2
+  if ! kill -0 "$worker" 2>/dev/null; then
+    printf 'ds: 后台重启进程启动失败，日志：\n' >&2
+    tail -n 20 "$RESTART_LOG" >&2 || true
+    release_restart_lock "$worker"
+    return 1
+  fi
+
+  printf '重启已在后台开始 (worker PID %s)\n' "$worker"
+  if [[ -n "$old" ]]; then
+    printf '  旧实例: PID %s\n' "$old"
+  fi
+  printf '  进度日志: %s\n' "$RESTART_LOG"
+  printf '  跟随进度: ds restart -f\n'
+  printf '  查看状态: ds status\n'
+  printf '  (关掉本终端不影响重启)\n'
+
+  if (( follow )); then
+    printf '\n'
+    follow_restart_worker "$worker"
+  fi
+  return 0
+}
+
+follow_restart_worker() { # $1=worker PID
+  local worker="$1" tailpid interrupted=0
+  # 先接管 INT：Ctrl-C 只结束跟随，不打断后台重启
+  trap 'interrupted=1' INT
+  printf '下面跟随重启进度；Ctrl-C 只结束跟随，重启继续在后台完成。\n\n'
+  tail -n +1 -F "$RESTART_LOG" 2>/dev/null &
+  tailpid=$!
+  while (( ! interrupted )) && kill -0 "$worker" 2>/dev/null; do
+    # Ctrl-C 会顺带打断 sleep；这里吞掉非零状态，否则 set -e 会让脚本直接退出
+    sleep 0.3 || true
+  done
+  sleep 0.2 || true
+  kill "$tailpid" 2>/dev/null || true
+  wait "$tailpid" 2>/dev/null || true
+  trap - INT
+  if (( interrupted )); then
+    printf '\n已停止跟随；重启仍在后台继续。\n'
+    printf '  之后查看: ds restart-log  /  ds status\n'
+    return 0
+  fi
+  printf '\n重启流程已结束。\n'
+  do_status || true
+  return 0
+}
+
+# 后台 worker 的主流程：真正的“停止 → 启动”
+do_restart_worker() {
+  trap 'release_restart_lock "$$"' EXIT
+  printf '=== ds restart 开始 %s (worker PID %s) ===\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$$"
+  printf '工作目录: %s\n' "$(pwd)"
+  if [[ $# -gt 0 ]]; then
+    printf '传给 dsh web 的参数: %s\n' "$*"
+  fi
+
+  do_stop
+  if do_start "$@"; then
+    printf '=== ds restart 完成 %s ===\n' "$(date '+%Y-%m-%d %H:%M:%S')"
+    return 0
+  fi
+  printf '=== ds restart 失败 %s ===\n' "$(date '+%Y-%m-%d %H:%M:%S')"
+  return 1
+}
+
+do_restart_log() {
+  local follow=0
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      -f|--follow) follow=1 ;;
+      *) die "restart-log 不支持参数: $1" ;;
+    esac
+    shift
+  done
+
+  if [[ ! -f "$RESTART_LOG" ]]; then
+    printf '重启日志不存在: %s\n' "$RESTART_LOG"
+    return 1
+  fi
+  if (( follow )); then
+    printf '下面持续跟随重启日志；Ctrl-C 只结束跟随。\n\n'
+    trap ':' INT
+    tail -n +1 -F "$RESTART_LOG" || true
+    printf '\n已停止跟随重启日志。\n'
+  else
+    tail -n 50 "$RESTART_LOG"
+  fi
+}
+
+do_status() {
+  local pid owner
+  if pid="$(pid_of_running_instance)"; then
+    show_info "$pid"
+    if owner="$(restart_in_progress)"; then
+      printf '  后台重启进行中 (worker PID %s)，旧实例将被替换\n' "$owner"
+    fi
+    return 0
+  fi
+  printf 'dsh web 未在运行\n'
+  if owner="$(restart_in_progress)"; then
+    printf '  后台重启进行中 (worker PID %s)，稍候即可\n' "$owner"
+    printf '  进度日志: ds restart-log -f\n'
+  fi
+  if [[ -f "$PID_FILE" ]]; then
+    printf '  (PID 文件 %s 记录的是 %s，已失效)\n' "$PID_FILE" "$(cat "$PID_FILE" 2>/dev/null || echo '?')"
+  fi
+  return 1
+}
+
+do_log() {
+  local follow=0
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      -f|--follow) follow=1 ;;
+      *) die "log 不支持参数: $1" ;;
+    esac
+    shift
+  done
+
+  if [[ ! -f "$LOG_FILE" ]]; then
+    printf '日志文件不存在: %s\n' "$LOG_FILE"
+    return 1
+  fi
+  if (( follow )); then
+    follow_log
+  else
+    tail -n 50 "$LOG_FILE"
+  fi
+}
+
+# 校验命令不接受多余参数，例如 ds stop xxx 属于用错
+require_no_args() { # $1=命令名，其余为多给的参数
+  local name="$1"
+  shift
+  if [[ $# -gt 0 ]]; then
+    die "$name 不接受参数: $*"
+  fi
+}
+
+main() {
+  local cmd="${1:-}"
+  if [[ $# -gt 0 ]]; then
+    shift
+  fi
+
+  case "$cmd" in
+    start)   do_start "$@" ;;
+    stop)
+      require_no_args stop "$@"
+      do_stop
+      ;;
+    restart) do_restart "$@" ;;
+    restart-log|restartlog) do_restart_log "$@" ;;
+    __restart_worker) do_restart_worker "$@" ;;
+    status)
+      require_no_args status "$@"
+      do_status
+      ;;
+    log|logs) do_log "$@" ;;
+    help|-h|--help)
+      usage
+      exit 0
+      ;;
+    "")
+      # 不带命令：只显示帮助和当前状态，不启动服务
+      usage
+      printf '\n'
+      do_status || true
+      printf '\n启动服务用: ds start\n'
+      exit 0
+      ;;
+    *)
+      usage >&2
+      die "未知命令: ${cmd}（可用: start / stop / restart / restart-log / status / log / help）"
+      ;;
+  esac
+}
+
+main "$@"

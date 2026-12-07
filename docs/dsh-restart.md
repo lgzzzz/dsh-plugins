@@ -36,26 +36,47 @@
 
 | 输入 | 结果 |
 | --- | --- |
-| `ds restart`、`  ds restart  `、`/opt/homebrew/bin/ds restart` | 认领 |
+| `ds restart`、`  ds restart  `、`/opt/homebrew/bin/ds restart`、`<插件>/bin/ds restart` | 认领 |
 | `ds restart --port 3099`、`ds restart --port=3099 --host 127.0.0.1` | 认领（透传参数只许 `[\w.:=/,@+-]`） |
 | `ds restart && rm -rf ~`、`;`、`\|\|`、管道、重定向、`$(...)`、反引号 | 交还应答链 |
 | `sudo ds restart`、`cd /x && ds restart`、`bash -c "ds restart"`、`echo ds restart` | 交还应答链 |
 | `ds restart -f` / `--follow` | 交还应答链（跟随会阻塞到重启结束，而重启必然带走跟随者） |
-| `ds stop`、`ds start`、`/usr/local/bin/ds restart` | 交还应答链 |
+| `ds stop`、`ds start`、`/usr/local/bin/ds restart`、`~/bin/ds restart` | 交还应答链 |
 | 换行、反斜杠续行 | 交还应答链 |
 
 判定只看结构与命令文本，不解析模型写的 `justification` 文案：文案由模型自由生成，不可作为
 授权依据。
 
-## 4. 技能
+## 4. 两个技能
 
-正文唯一来源是 `dsh-restart/assets/dsh-restart.md`（无 frontmatter，描述写在 `index.ts` 的
-`SKILL_DESCRIPTION`），经 `ctx.skills.registerProvider` 注册为 `bundled` 候选、`rank` 取
-`BUNDLED_SKILL_RANK`。因此用户目录 `$DSH_HOME/skills/dsh-restart` 若存在同名的旧副本，
-生效的是**那一份**——升级到插件版时要把它删掉，否则插件这份被覆盖。
+正文唯一来源是 `assets/*.md`（无 frontmatter，描述写在 `index.ts`），经
+`ctx.skills.registerProvider` 注册为 `bundled` 候选、`rank` 取 `BUNDLED_SKILL_RANK`。因此用户目录
+`$DSH_HOME/skills/` 若存在同名旧副本，生效的是**那一份**——升级到插件版时要把它删掉。
 
-正文覆盖：预授权的调用形态、仍会弹卡的形态、重启必然中断本轮调用、四条成功判据、
-失败处置表，以及「哪些改动其实不需要重启」。
+| 技能 | 调用面 | 正文 | 内容 |
+| --- | --- | --- | --- |
+| `dsh-restart` | 模型 + 用户 | `assets/dsh-restart.md` | 预授权的调用形态、仍会弹卡的形态、重启必然中断本轮调用、四条成功判据、失败处置表 |
+| `ds-local-adapt` | **仅用户**（`modelInvocable: false`） | `assets/ds-local-adapt.md` | 把 `bin/ds` 适配到本机：改哪些变量、怎么干跑、怎么装回 PATH、怎么回滚 |
+
+`ds-local-adapt` 不在模型目录里，`skill` 工具也取不到它；唯一入口是用户消息里的
+`/ds-local-adapt`（客户端 `/` 菜单会把它标成仅限用户）。理由：它会改本机启动脚本、替换
+`PATH` 上的 `ds`，属于系统级改动，不该由模型自主发起。
+
+## 4.1 自带的 `bin/ds`
+
+插件里的 `bin/ds` 是 `ds` 脚本的唯一真源，取自本机原脚本并按字节原样收录（`sha256`
+`eb7b8c0e…d47ff4`，与 `/opt/homebrew/bin/ds` 一致）。它承担两件事：
+
+- 免授权判定把 `<插件>/bin/ds restart` 也算作合法入口（见第 3 节），直接跑插件副本不会弹卡；
+- `ds-local-adapt` 以它为蓝本做本机适配，再 symlink 到 `PATH`（`ln -sfn <插件>/bin/ds
+  /opt/homebrew/bin/ds`），从此脚本只有一份、改动可回滚。
+
+上游脚本更新后的同步方式：
+
+```bash
+diff -u /opt/homebrew/bin/ds.bak.* <(git show HEAD:dsh-restart/bin/ds)   # 看差在哪
+cp -p /opt/homebrew/bin/ds dsh-restart/bin/ds                            # 重新收录
+```
 
 ## 5. 模型体验
 

@@ -22,6 +22,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type {
   SkillCandidate,
   SkillDefinition,
+  SkillInvocationPolicy,
   SkillLookupOptions,
   SkillProvider,
   SkillResourceBase,
@@ -38,46 +39,81 @@ export const name = 'dsh-restart'
 /** 依赖的宿主服务：技能注册表就绪前不挂载。 */
 export const inject = ['skills']
 
-/** 技能名：模型加载与用户显式调用都按它寻址。 */
-const SKILL_NAME = 'dsh-restart'
+/** 重启技能：模型与用户都能调用。 */
+const RESTART_SKILL = 'dsh-restart'
 
-/** 发现阶段给模型看的路由描述。 */
-const SKILL_DESCRIPTION =
+/** 本地适配技能：只给用户，模型目录里看不到它。 */
+const ADAPT_SKILL = 'ds-local-adapt'
+
+/** 重启技能的路由描述。 */
+const RESTART_SKILL_DESCRIPTION =
   '重启本机 dsh web 时使用：改端口或启动参数、更新插件或配置后要生效、服务卡死、会话异常。给出免授权的 '
   + '`ds restart` 调用形态、预期断连、重启后的验证口径与失败处置。只做重启与验证，不改 dsh 的配置内容。'
 
+/** 本地适配技能的路由描述（只有用户界面的 `/` 菜单会用到）。 */
+const ADAPT_SKILL_DESCRIPTION =
+  '把插件自带的 bin/ds 适配到本机并装回 PATH：dsh 可执行文件、监听端口、PID 与日志路径、平台相关命令。'
+  + '只应由用户触发，因为它会改本机启动脚本。'
+
 /** 正文资产与相对资源根：按模块 URL 解析，因此与进程 cwd 无关。 */
-const SKILL_BODY_URL = new URL('./assets/dsh-restart.md', import.meta.url)
 const RESOURCE_BASE: SkillResourceBase = {
   kind: 'directory',
   path: fileURLToPath(new URL('./assets/', import.meta.url)),
 }
 
-/** 唯一候选：只声明身份与调用策略，正文留在 `get()` 里读。 */
-const CANDIDATE: SkillCandidate = {
-  name: SKILL_NAME,
-  description: SKILL_DESCRIPTION,
-  invocation: { modelInvocable: true, userInvocable: true },
+/** 一条自带技能：身份、调用策略与正文资产。 */
+interface BundledSkill {
+  readonly name: string
+  readonly description: string
+  readonly invocation: SkillInvocationPolicy
+  readonly bodyUrl: URL
+}
+
+/** 本插件带的两个技能。 */
+const SKILLS: readonly BundledSkill[] = [
+  {
+    name: RESTART_SKILL,
+    description: RESTART_SKILL_DESCRIPTION,
+    invocation: { modelInvocable: true, userInvocable: true },
+    bodyUrl: new URL('./assets/dsh-restart.md', import.meta.url),
+  },
+  {
+    name: ADAPT_SKILL,
+    description: ADAPT_SKILL_DESCRIPTION,
+    // 改本机启动脚本与 PATH 这类事只有用户能发起：模型目录与 skill 工具都看不到它，
+    // 唯一入口是用户消息里的 `/ds-local-adapt`。
+    invocation: { modelInvocable: false, userInvocable: true },
+    bodyUrl: new URL('./assets/ds-local-adapt.md', import.meta.url),
+  },
+]
+
+/** 发现阶段只声明身份与调用策略，正文留在 `get()` 里读。 */
+const CANDIDATES: readonly SkillCandidate[] = SKILLS.map(skill => ({
+  name: skill.name,
+  description: skill.description,
+  invocation: skill.invocation,
   provider: name,
   source: 'bundled',
   rank: BUNDLED_SKILL_RANK,
   resourceBase: RESOURCE_BASE,
-  locator: SKILL_BODY_URL,
-}
+  locator: skill.bodyUrl,
+}))
 
 /** 自带技能的 provider；正文按调用方给的 signal 按需读。 */
 export const provider: SkillProvider = {
   name,
-  list: () => Promise.resolve([CANDIDATE]),
-  async get(_candidate, options: SkillLookupOptions): Promise<SkillDefinition> {
+  list: () => Promise.resolve([...CANDIDATES]),
+  async get(candidate, options: SkillLookupOptions): Promise<SkillDefinition> {
+    const skill = SKILLS.find(item => item.name === candidate.name)
+    if (skill === undefined) throw new Error(`dsh-restart: 未知技能 "${candidate.name}"`)
     return {
-      name: CANDIDATE.name,
-      description: CANDIDATE.description,
-      invocation: CANDIDATE.invocation,
-      provider: CANDIDATE.provider,
-      source: CANDIDATE.source,
+      name: skill.name,
+      description: skill.description,
+      invocation: skill.invocation,
+      provider: name,
+      source: 'bundled',
       resourceBase: RESOURCE_BASE,
-      content: await readFile(SKILL_BODY_URL, { encoding: 'utf8', signal: options.signal }),
+      content: await readFile(skill.bodyUrl, { encoding: 'utf8', signal: options.signal }),
     }
   },
 }
@@ -88,8 +124,14 @@ const CLAIMED_TOOL = 'bash'
 /** 沙箱升级请求的 reason 前缀（由 `@deepseek-ai/dsh-sandbox` 的 `approveEscalation` 拼出）。 */
 const ESCALATION_PREFIX = 'escalate sandbox to '
 
-/** 允许的可执行文件名：`ds` 本身或它在本机的绝对路径。 */
-const DS_BINARIES: readonly string[] = ['ds', '/opt/homebrew/bin/ds']
+/** 插件自带的脚本路径：唯一的真源，`bin/ds` 随插件分发。 */
+export const bundledScriptPath = fileURLToPath(new URL('./bin/ds', import.meta.url))
+
+/**
+ * 允许的可执行文件：`ds`、本机安装位置、以及插件自带的 `bin/ds`。
+ * 换成别的路径（例如 `~/bin/ds`）就不在名单里，会照常弹授权卡。
+ */
+const DS_BINARIES: readonly string[] = ['ds', '/opt/homebrew/bin/ds', bundledScriptPath]
 
 /** 出现任意一个就判定为「不是单条 ds restart」——夹带、串联、替换、重定向。 */
 const SHELL_SYNTAX = /[;&|<>`$(){}\n\r\\]/u

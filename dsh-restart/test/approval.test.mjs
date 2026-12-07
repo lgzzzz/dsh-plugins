@@ -8,7 +8,7 @@
  */
 import assert from 'node:assert/strict'
 import { createHarness, dispatch, listenerOf } from './helpers.mjs'
-import { isRestartCommand } from '../index.ts'
+import { bundledScriptPath, isRestartCommand } from '../index.ts'
 
 const ALLOW = { kind: 'allow' }
 
@@ -20,6 +20,8 @@ const allowed = [
   '/opt/homebrew/bin/ds restart',
   'ds restart --port 3099',
   'ds restart --port=3099 --host 127.0.0.1',
+  `${bundledScriptPath} restart`,
+  `${bundledScriptPath} restart --port 3099`,
 ]
 for (const command of allowed) {
   assert.equal(isRestartCommand(command), true, `应认领: ${JSON.stringify(command)}`)
@@ -47,6 +49,8 @@ const rejected = [
   'echo ds restart',
   'dsr restart',
   '/usr/local/bin/ds restart',
+  '/Users/lz/bin/ds restart',
+  '/opt/homebrew/bin/dsx restart',
 ]
 for (const command of rejected) {
   assert.equal(isRestartCommand(command), false, `不应认领: ${JSON.stringify(command)}`)
