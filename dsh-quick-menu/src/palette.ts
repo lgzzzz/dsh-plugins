@@ -32,7 +32,7 @@ export const PAGE_SIZE = 10
  * 上游把命令 id 品牌化成 `ShortcutCommandId`，品牌只在类型层；运行期仍是这个字符串，
  * 这里在常量声明处一次性标记，后续注册与目录比对全程沿用上游类型。
  */
-export const MODEL_SWITCH_ID: ShortcutCommandId = 'dsh-model-quick-switch.model-switch' as ShortcutCommandId
+export const MODEL_SWITCH_ID: ShortcutCommandId = 'dsh-quick-menu.model-switch' as ShortcutCommandId
 
 /**
  * 模型浮层的逻辑组合：`primary+alt+U`。
@@ -132,7 +132,7 @@ export interface PaletteView {
   readonly domId: string
   /** 根节点的 DOM 标记属性名。 */
   readonly rootAttr: string
-  /** 面板标题。 */
+  /** 面板的无障碍名称；菜单本身不显示标题（顶部就是输入框）。 */
   readonly title: string
   /** 计数单位，如「个模型」。 */
   readonly unit: string
@@ -144,7 +144,7 @@ export interface PaletteView {
   readonly emptyMatchHint: string
   /** 列表的 aria-label。 */
   readonly listLabel: string
-  /** 标题位置那个输入框的 aria-label。 */
+  /** 顶部那个输入框的 aria-label。 */
   readonly searchLabel: string
   /** 底栏的确认提示，如「Enter 切换模型」。 */
   readonly enterHint: string

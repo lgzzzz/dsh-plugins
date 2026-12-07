@@ -74,11 +74,11 @@ function renderOverlay(palette, data, query = createQueryStore()) {
 function rowsOf(html) {
   return [...html.matchAll(/<button[^>]*aria-selected="(true|false)"[^>]*>(.*?)<\/button>/gs)].map(([, selected, body]) => ({
     selected,
-    title: /dsh-model-quick-switch-name">([^<]*)</.exec(body)?.[1],
-    subtitle: /dsh-model-quick-switch-path">([^<]*)</.exec(body)?.[1],
-    current: body.includes('dsh-model-quick-switch-current'),
-    badge: /dsh-model-quick-switch-badge[^>]*>([^<]*)</.exec(body)?.[1],
-    enter: body.includes('dsh-model-quick-switch-enter'),
+    title: /dsh-quick-menu-name">([^<]*)</.exec(body)?.[1],
+    subtitle: /dsh-quick-menu-path">([^<]*)</.exec(body)?.[1],
+    current: body.includes('dsh-quick-menu-current'),
+    badge: /dsh-quick-menu-badge[^>]*>([^<]*)</.exec(body)?.[1],
+    enter: body.includes('dsh-quick-menu-enter'),
   }))
 }
 
@@ -106,10 +106,11 @@ console.log('--- O② 打开:候选、当前角标、目录外角标、选中行
   checkTrue('行带稳定身份', html.includes('data-palette-key='))
   check('行身份是完整选择(JSON 数组)', JSON.parse(html.match(/data-palette-key="([^"]*)"/)[1].replaceAll('&quot;', '"')), ['deepseek', 'deepseek-chat', ''])
   checkTrue('行带候选标记', html.includes(`${PALETTE_OPTION_ATTR}=""`))
-  check('标题与计数', [MODEL_VIEW.title, html.includes('3 个模型')], ['快捷菜单', true])
-  check('标题位置是筛选输入框(占位符就是标题)', [html.includes(`${PALETTE_QUERY_ATTR}=""`), html.includes('placeholder="快捷菜单"')], [true, true])
-  check('没输入时输入框不激活', html.includes('data-active="false"'), true)
-  check('输入框挂成 combobox 并指向列表', [html.includes('role="combobox"'), html.includes('aria-controls="dsh-model-quick-switch-list"')], [true, true])
+  check('计数', [MODEL_VIEW.title, html.includes('3 个模型')], ['快捷菜单', true])
+  check('顶部是空的筛选输入框(没有标题、没有占位符)', [html.includes(`${PALETTE_QUERY_ATTR}=""`), html.includes('placeholder='), html.includes('value=""')], [true, false, true])
+  check('可见文本里没有标题', html.includes('>快捷菜单<'), false)
+  check('没有筛选词时 data-active 为 false', html.includes('data-active="false"'), true)
+  check('输入框挂成 combobox 并指向列表', [html.includes('role="combobox"'), html.includes('aria-controls="dsh-quick-menu-list"')], [true, true])
   check('底栏提示', ['输入筛选', '↑ ↓ 选择', 'Enter 切换模型', 'Esc 关闭'].map((text) => html.includes(text)), [true, true, true, true])
 }
 
@@ -135,7 +136,7 @@ console.log('--- O②b 入口行:角标、当前面板与 Enter 打开提示 ---
   check('计数把入口与模型分开报', html.includes('1 个模型 · 2 个入口'), true)
 }
 
-console.log('--- O②c 输入筛选:标题换成输入框、计数与空态跟着过滤 ---')
+console.log('--- O②c 输入筛选:空输入框、计数与空态跟着过滤 ---')
 {
   const data = makeData()
   const state = data.getSnapshot()
@@ -146,19 +147,19 @@ console.log('--- O②c 输入筛选:标题换成输入框、计数与空态跟�
   palette.open(() => {}, 0)
   query.set('chat')
   const filtered = renderOverlay(palette, data, query)
-  check('输入后输入框激活', filtered.includes('data-active="true"'), true)
+  check('输入后 data-active 为 true', filtered.includes('data-active="true"'), true)
   check('输入框显示查询词', filtered.includes('value="chat"'), true)
   check('只剩命中的模型', rowsOf(filtered).map((row) => row.title), ['DeepSeek Chat'])
   check('计数按命中数报', filtered.includes('1 个模型'), true)
   check('底栏的 Esc 提示换成清除筛选', [filtered.includes('Esc 清除筛选'), filtered.includes('Esc 关闭')], [true, false])
-  check('标题文字仍在占位符里', filtered.includes('placeholder="快捷菜单"'), true)
+  check('输入框没有占位符', filtered.includes('placeholder='), false)
 
   palette.sync(filterRows(all, 'zzzz'))
   query.set('zzzz')
   const empty = renderOverlay(palette, data, query)
   check('没有命中时计数写明', empty.includes('没有匹配'), true)
   check('没有命中时的空态文案', empty.includes('没有匹配的条目'), true)
-  check('没有命中时不显示原来的空态', empty.includes('在「设置 → 模型快速切换」里添加'), false)
+  check('没有命中时不显示原来的空态', empty.includes('在「设置 → 快捷菜单」里添加'), false)
   check('没有候选行', rowsOf(empty).length, 0)
 }
 
@@ -183,12 +184,12 @@ console.log('--- O④ 空列表与错误 / 进行中提示 ---')
   const data = makeData({ choices: [] })
   const palette = makePalette(data, { index: 0 })
   const html = renderOverlay(palette, data)
-  checkTrue('空态提示', html.includes('在「设置 → 模型快速切换」里添加要在这里出现的模型。'))
+  checkTrue('空态提示', html.includes('在「设置 → 快捷菜单」里添加要在这里出现的模型。'))
   checkTrue('计数换成空态文案', html.includes('列表里还没有模型'))
   check('没有候选行', rowsOf(html).length, 0)
   // 状态区始终渲染（空闲 / 进行中 / 出错都是同一个定高容器），否则切换工作树或团队协作时
   // 浮层会因这一行的出现与消失改变高度、在居中的视口里上下跳一下。
-  checkTrue('空闲时状态区也在', html.includes('dsh-model-quick-switch-status'))
+  checkTrue('空闲时状态区也在', html.includes('dsh-quick-menu-status'))
 
   data.set({ error: '切换失败：session/writer-held: 会话被占用' })
   checkTrue('错误行带 role=alert', renderOverlay(palette, data).includes('role="alert"'))
@@ -295,7 +296,7 @@ console.log('--- O⑦ 设置页:列表、当前、只读、目录错误与不可
   const actions = { loadCatalog: async () => {}, add: async () => {}, remove: async () => {} }
   const html = renderToStaticMarkup(React.createElement(ModelSettingsSection, { data, actions }))
   checkTrue('设置页根标记', html.includes(`${SETTINGS_ROOT_ATTR}=""`))
-  checkTrue('标题', html.includes('模型快速切换'))
+  checkTrue('标题', html.includes('快捷菜单'))
   checkTrue('快捷键说明', html.includes('⌘⌥U') && html.includes('Ctrl+Alt+U'))
   checkTrue('当前会话', html.includes('当前会话：DeepSeek Chat · DeepSeek · High'))
   checkTrue('三个已添加项', html.includes('3 个'))

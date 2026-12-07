@@ -1,5 +1,5 @@
 /**
- * dsh-model-quick-switch 的测试装置：断言、假服务、假 Cordis 上下文、最小 document / window 替身。
+ * dsh-quick-menu 的测试装置：断言、假服务、假 Cordis 上下文、最小 document / window 替身。
  *
  * 浮层与设置页用**真的 React** 渲染（react-dom/server 的 `renderToStaticMarkup`），所以不需要
  * React 替身；组件里的 `useEffect` 在服务端渲染下不会跑，涉及按键 / 滚轮的用例单独驱动

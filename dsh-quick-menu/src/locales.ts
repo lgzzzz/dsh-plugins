@@ -11,7 +11,7 @@ import type { ModelTexts } from './model.ts'
 import type { PanelTexts } from './panels.ts'
 
 /** 本插件拥有的 locale 命名空间。 */
-export const NS = 'dsh-model-quick-switch'
+export const NS = 'dsh-quick-menu'
 
 /** 本插件命名空间的类型形态（供注册项 `locale:` 与 `t` 座位使用）。 */
 export type ModelLocaleNS = typeof NS
@@ -21,7 +21,7 @@ export const zh = {
   modelTitle: '快捷菜单',
   modelUnit: '个模型',
   modelEmptyCount: '列表里还没有模型',
-  modelEmptyHint: '在「设置 → 模型快速切换」里添加要在这里出现的模型。',
+  modelEmptyHint: '在「设置 → 快捷菜单」里添加要在这里出现的模型。',
   modelEmptyMatch: '没有匹配的条目：按退格清除筛选，Esc 清空后关闭。',
   modelListLabel: '入口、操作与模型',
   modelSearchLabel: '筛选入口、操作与模型',
@@ -63,11 +63,11 @@ export const zh = {
   panelCurrent: '当前面板',
   effortSubtitle: '思考等级',
   outsideBadge: '目录外',
-  settingsTitle: '模型快速切换',
-  settingsIntro: '按 ⌘⌥U（Windows / Linux 上是 Ctrl+Alt+U）打开快捷菜单：顶部两行是「新建工作树」与「团队协作」开关，生效于当前会话；接着是左侧栏的全部入口（插件、自动化任务、代码评审等，跟着已装插件自动出现），选一行就切到那个面板；最后是模型列表，先选模型，模型公布了思考等级时再选一档，最后切换当前会话使用的模型。打开后直接在标题位置打字即可筛选，中文与英文都能匹配。下面这份列表就是模型候选，顺序与浮层一致。',
+  settingsTitle: '快捷菜单',
+  settingsIntro: '按 ⌘⌥U（Windows / Linux 上是 Ctrl+Alt+U）打开快捷菜单：顶部两行是「新建工作树」与「团队协作」开关，生效于当前会话；接着是左侧栏的全部入口（插件、自动化任务、代码评审等，跟着已装插件自动出现），选一行就切到那个面板；最后是模型列表，先选模型，模型公布了思考等级时再选一档，最后切换当前会话使用的模型。打开后在顶部输入框里打字即可筛选，中文与英文都能匹配。下面这份列表就是模型候选，顺序与浮层一致。',
   settingsModelsTitle: '浮层里的模型',
   settingsCount: '{count} 个',
-  settingsUnavailable: '当前 DSH 没有提供本插件的设置命名空间（dsh-model-quick-switch 未启用或被组合排除），无法保存模型列表。',
+  settingsUnavailable: '当前 DSH 没有提供本插件的设置命名空间（dsh-quick-menu 未启用或被组合排除），无法保存模型列表。',
   settingsLoading: '正在读取设置…',
   settingsEmpty: '还没有添加模型。点下面的「添加模型」从当前模型目录里挑，添加后按快捷键就能选它。',
   settingsReadonly: '当前设置文档是只读的，添加与删除已禁用。',
@@ -102,8 +102,8 @@ export const zh = {
   errSettingsUnavailable: '设置服务不可用，无法保存模型列表。',
   errSettingsRejected: 'Host 拒绝了这次写入：设置不可写，或列表没有通过校验。',
   errSaveFailed: '保存失败：{message}',
-  fixedLabel: '模型快速切换',
-  settingsLabel: '模型快速切换',
+  fixedLabel: '快捷菜单',
+  settingsLabel: '快捷菜单',
 }
 
 /** 本插件的 locale 键联合。 */
@@ -114,7 +114,7 @@ export const en = {
   modelTitle: 'Quick menu',
   modelUnit: 'models',
   modelEmptyCount: 'No models in the list',
-  modelEmptyHint: 'Add models in Settings → Model quick switch, then they appear here.',
+  modelEmptyHint: 'Add models in Settings → Quick menu, then they appear here.',
   modelEmptyMatch: 'No matching rows: press Backspace to clear the filter, Esc to clear and close.',
   modelListLabel: 'Entries, actions and models',
   modelSearchLabel: 'Filter entries, actions and models',
@@ -156,11 +156,11 @@ export const en = {
   panelCurrent: 'Current panel',
   effortSubtitle: 'Reasoning effort',
   outsideBadge: 'Not in catalog',
-  settingsTitle: 'Model quick switch',
-  settingsIntro: 'Press ⌘⌥U (Ctrl+Alt+U on Windows / Linux) to open the quick menu: the top rows toggle "New worktree" and "Agent team" for the current session; next come every sidebar entry (Plugins, Automation tasks, Code review and whatever else is installed), and picking one switches to that panel; below is the model list. Pick a model, then an effort when the model publishes one, and the current session switches. Type straight into the title position to filter, in Chinese or English. This list is the quick-menu candidates, in the same order.',
+  settingsTitle: 'Quick menu',
+  settingsIntro: 'Press ⌘⌥U (Ctrl+Alt+U on Windows / Linux) to open the quick menu: the top rows toggle "New worktree" and "Agent team" for the current session; next come every sidebar entry (Plugins, Automation tasks, Code review and whatever else is installed), and picking one switches to that panel; below is the model list. Pick a model, then an effort when the model publishes one, and the current session switches. Type into the input at the top to filter, in Chinese or English. This list is the quick-menu candidates, in the same order.',
   settingsModelsTitle: 'Models in the quick menu',
   settingsCount: '{count}',
-  settingsUnavailable: 'This DSH does not provide the plugin settings namespace (dsh-model-quick-switch is disabled or excluded), so the model list cannot be saved.',
+  settingsUnavailable: 'This DSH does not provide the plugin settings namespace (dsh-quick-menu is disabled or excluded), so the model list cannot be saved.',
   settingsLoading: 'Loading settings…',
   settingsEmpty: 'No models added yet. Use "Add model" below to pick one from the current model catalog; after that the shortcut selects it.',
   settingsReadonly: 'The settings document is read-only, so adding and removing are disabled.',
@@ -195,8 +195,8 @@ export const en = {
   errSettingsUnavailable: 'The settings service is unavailable, so the model list cannot be saved.',
   errSettingsRejected: 'The Host rejected this write: settings are not writable, or the list failed validation.',
   errSaveFailed: 'Save failed: {message}',
-  fixedLabel: 'Model quick switch',
-  settingsLabel: 'Model quick switch',
+  fixedLabel: 'Quick menu',
+  settingsLabel: 'Quick menu',
 } satisfies Record<ModelKey, string>
 
 /** locale 服务缺席时的翻译座位：按简体中文字典与 `{name}` 占位符取值。 */
@@ -247,6 +247,6 @@ export const ZH_MODEL_TEXTS: ModelTexts = modelTextsOf(translateZh)
 declare module '@deepseek-ai/dsh-client-ui-slots' {
   interface LocaleNamespaceMap {
     /** 本插件的字典命名空间。 */
-    'dsh-model-quick-switch': ModelKey
+    'dsh-quick-menu': ModelKey
   }
 }

@@ -5,21 +5,21 @@
  *
  *   - `dsh-settings` 的 `describe()` 只投影带 volatile 字段的插件配置，于是设置文档里能读到、
  *     也能按路径写回（不需要重挂插件）；
- *   - 浏览器半部经 `ctx.configForms.get('dsh-model-quick-switch')` 读同一个命名空间，浮层候选与
+ *   - 浏览器半部经 `ctx.configForms.get('dsh-quick-menu')` 读同一个命名空间，浮层候选与
  *     设置页里的增删都落在这一份上；
  *   - 没有这条字段时 `describe()` 里根本不会出现本插件，设置页与浮层都会是空的。
  *
  * `apply` 只做一件事：告诉 `dsh-settings` 本插件自带页面（`auto: false`），别再为它生成一张
  * 按 schema 自动排布的通用表单页 —— 真正编辑这个列表的是客户端注册进 `settings.section` 的
- * 「模型快速切换」页。
+ * 「快捷菜单」页。
  *
- * 键位、启用方式与已知边界见 docs/dsh-model-quick-switch.md。
+ * 键位、启用方式与已知边界见 docs/dsh-quick-menu.md。
  */
 import z from '@deepseek-ai/schemastery'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-settings'
 
-export const name = 'dsh-model-quick-switch'
+export const name = 'dsh-quick-menu'
 
 /** 一条可选模型：提供方路由 + 提供方持有的模型 id（可选推理强度）。 */
 export interface ModelChoiceConfig {

@@ -11,7 +11,7 @@ import { check, checkTrue, finish } from './helpers.mjs'
 
 console.log('--- H① 命名空间与默认值 ---')
 {
-  check('包名就是命名空间', name, 'dsh-model-quick-switch')
+  check('包名就是命名空间', name, 'dsh-quick-menu')
   check('默认空列表', Config({}).models.get(), [])
   check('收下合法列表', Config({
     models: [

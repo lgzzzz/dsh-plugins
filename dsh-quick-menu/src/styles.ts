@@ -1,14 +1,16 @@
 /**
  * 本插件注入的样式表文本：浮层与设置页各一段。
  *
- * 只用自己的类名（`.dsh-model-quick-switch-*`），不依赖上游的类名或 DOM 结构；颜色 / 圆角 /
+ * 只用自己的类名（`.dsh-quick-menu-*`），不依赖上游的类名或 DOM 结构；颜色 / 圆角 /
  * 阴影走主题令牌 `--dsw-*` / `--dsh-*`（多数带回退值，`--dsw-font-family` 没有回退），亮色与
  * 深色主题自动跟随。浮层那一份的结构与 `dsh-workspace-quick-switch` 一致，排查时两边可以对照。
  */
 
 /** 浮层的样式（面板、候选行、空态、错误行、底栏）。 */
 export const PALETTE_CSS = `
-.dsh-model-quick-switch-overlay {
+.dsh-quick-menu-overlay {
+  /* 筛选输入框与候选行的字号用同一个来源：输入的字号和被搜索的条目保持一致。 */
+  --dsh-quick-menu-item-font-size: 14px;
   pointer-events: none;
   position: fixed;
   inset: 0;
@@ -19,14 +21,14 @@ export const PALETTE_CSS = `
   padding: max(24px, var(--dsh-frame-overlay-top)) 24px 24px;
   font-family: var(--dsw-font-family);
 }
-.dsh-model-quick-switch-backdrop {
+.dsh-quick-menu-backdrop {
   pointer-events: auto;
   position: absolute;
   inset: 0;
   background: var(--dsw-alias-bg-mask-1);
   backdrop-filter: var(--dsw-mask-blur);
 }
-.dsh-model-quick-switch-panel {
+.dsh-quick-menu-panel {
   pointer-events: auto;
   box-sizing: border-box;
   position: relative;
@@ -40,10 +42,10 @@ export const PALETTE_CSS = `
   background: var(--dsw-alias-bg-layer-2);
   box-shadow: var(--dsw-elevation-prominent);
 }
-.dsh-model-quick-switch-panel:focus {
+.dsh-quick-menu-panel:focus {
   outline: none;
 }
-.dsh-model-quick-switch-head {
+.dsh-quick-menu-head {
   flex: none;
   display: flex;
   align-items: baseline;
@@ -51,49 +53,36 @@ export const PALETTE_CSS = `
   gap: 12px;
   padding: 16px 18px 10px;
 }
-.dsh-model-quick-switch-query {
+.dsh-quick-menu-query {
   flex: 1 1 auto;
   box-sizing: border-box;
   min-width: 0;
   height: 22px;
-  /* 负外边距把文字拉回原来的标题位置：未输入时看起来就是标题，输入后框向左多包一点。 */
-  margin: 0 0 0 -6px;
-  padding: 0 6px;
-  border: 0.5px solid transparent;
-  border-radius: var(--dsw-radius-sm);
+  margin: 0;
+  padding: 0;
+  border: none;
   background: transparent;
   color: var(--dsw-alias-label-primary);
   font: inherit;
-  font-size: 14px;
-  font-weight: 500;
+  font-size: var(--dsh-quick-menu-item-font-size);
+  font-weight: 400;
   line-height: 21px;
 }
-.dsh-model-quick-switch-query::placeholder {
-  color: var(--dsw-alias-label-primary);
-  opacity: 1;
-}
-.dsh-model-quick-switch-query:focus {
+.dsh-quick-menu-query:focus {
   outline: none;
 }
-/* 一开始打字就成框：未输入时边框透明，看起来仍是原来的标题；边框常驻让高度不跳。 */
-.dsh-model-quick-switch-query[data-active='true'] {
-  border-color: var(--dsw-alias-border-l2);
-}
-.dsh-model-quick-switch-query[data-active='true']:focus {
-  border-color: var(--dsw-alias-brand-primary);
-}
-.dsh-model-quick-switch-subhead {
+.dsh-quick-menu-subhead {
   flex: none;
   padding: 0 18px 8px;
   font-size: 12px;
   line-height: 18px;
   color: var(--dsw-alias-label-tertiary);
 }
-.dsh-model-quick-switch-count {
+.dsh-quick-menu-count {
   font-size: 12px;
   color: var(--dsw-alias-label-tertiary);
 }
-.dsh-model-quick-switch-list {
+.dsh-quick-menu-list {
   flex: 1 1 auto;
   min-height: 0;
   display: flex;
@@ -104,7 +93,7 @@ export const PALETTE_CSS = `
   list-style: none;
   overflow-y: auto;
 }
-.dsh-model-quick-switch-option {
+.dsh-quick-menu-option {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -119,48 +108,48 @@ export const PALETTE_CSS = `
   text-align: left;
   cursor: pointer;
 }
-.dsh-model-quick-switch-option[data-active='true'] {
+.dsh-quick-menu-option[data-active='true'] {
   background: var(--dsw-alias-interactive-bg-hover);
 }
-.dsh-model-quick-switch-option[data-action] .dsh-model-quick-switch-name {
+.dsh-quick-menu-option[data-action] .dsh-quick-menu-name {
   font-weight: 500;
 }
-.dsh-model-quick-switch-option[data-action] .dsh-model-quick-switch-badge {
+.dsh-quick-menu-option[data-action] .dsh-quick-menu-badge {
   color: var(--dsw-alias-state-business-primary);
 }
-.dsh-model-quick-switch-option:hover:not([data-active='true']) {
+.dsh-quick-menu-option:hover:not([data-active='true']) {
   background: var(--dsw-alias-interactive-bg-hover);
 }
-.dsh-model-quick-switch-option:focus {
+.dsh-quick-menu-option:focus {
   outline: none;
 }
-.dsh-model-quick-switch-index {
+.dsh-quick-menu-index {
   flex: none;
   width: 20px;
   font-size: 12px;
   font-variant-numeric: tabular-nums;
   color: var(--dsw-alias-label-tertiary);
 }
-.dsh-model-quick-switch-texts {
+.dsh-quick-menu-texts {
   display: flex;
   flex-direction: column;
   gap: 2px;
   flex: 1;
   min-width: 0;
 }
-.dsh-model-quick-switch-label {
+.dsh-quick-menu-label {
   display: flex;
   align-items: center;
   gap: 6px;
   min-width: 0;
-  font-size: 14px;
+  font-size: var(--dsh-quick-menu-item-font-size);
 }
-.dsh-model-quick-switch-name {
+.dsh-quick-menu-name {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.dsh-model-quick-switch-current {
+.dsh-quick-menu-current {
   flex: none;
   padding: 0 6px;
   border-radius: 999px;
@@ -169,7 +158,7 @@ export const PALETTE_CSS = `
   font-size: 11px;
   line-height: 18px;
 }
-.dsh-model-quick-switch-badge {
+.dsh-quick-menu-badge {
   flex: none;
   padding: 0 6px;
   border-radius: 999px;
@@ -178,25 +167,25 @@ export const PALETTE_CSS = `
   font-size: 11px;
   line-height: 17px;
 }
-.dsh-model-quick-switch-path {
+.dsh-quick-menu-path {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: 12px;
   color: var(--dsw-alias-label-tertiary);
 }
-.dsh-model-quick-switch-enter {
+.dsh-quick-menu-enter {
   flex: none;
   font-size: 11px;
   color: var(--dsw-alias-label-tertiary);
 }
-.dsh-model-quick-switch-empty {
+.dsh-quick-menu-empty {
   padding: 8px 18px 18px;
   font-size: 13px;
   line-height: 20px;
   color: var(--dsw-alias-label-tertiary);
 }
-.dsh-model-quick-switch-status {
+.dsh-quick-menu-status {
   flex: none;
   box-sizing: border-box;
   min-height: 23px;
@@ -204,13 +193,13 @@ export const PALETTE_CSS = `
   font-size: 12px;
   line-height: 18px;
 }
-.dsh-model-quick-switch-error {
+.dsh-quick-menu-error {
   color: var(--dsw-alias-state-error-primary);
 }
-.dsh-model-quick-switch-pending {
+.dsh-quick-menu-pending {
   color: var(--dsw-alias-label-tertiary);
 }
-.dsh-model-quick-switch-foot {
+.dsh-quick-menu-foot {
   flex: none;
   display: flex;
   gap: 14px;
@@ -225,19 +214,19 @@ export const PALETTE_CSS = `
  * 10 行累计把最后一行挤出视口。
  */
 @media (max-height: 860px) {
-  .dsh-model-quick-switch-head {
+  .dsh-quick-menu-head {
     padding: 12px 18px 8px;
   }
-  .dsh-model-quick-switch-option {
+  .dsh-quick-menu-option {
     padding: 5px 10px;
   }
-  .dsh-model-quick-switch-name {
+  .dsh-quick-menu-name {
     line-height: 18px;
   }
-  .dsh-model-quick-switch-path {
+  .dsh-quick-menu-path {
     line-height: 15px;
   }
-  .dsh-model-quick-switch-foot {
+  .dsh-quick-menu-foot {
     padding: 8px 18px 10px;
   }
 }
@@ -245,7 +234,7 @@ export const PALETTE_CSS = `
 
 /** 设置页的样式。 */
 export const SETTINGS_CSS = `
-.dsh-model-quick-switch-settings {
+.dsh-quick-menu-settings {
   display: flex;
   flex-direction: column;
   gap: 18px;
@@ -253,56 +242,56 @@ export const SETTINGS_CSS = `
   font-size: 14px;
   line-height: 22px;
 }
-.dsh-model-quick-switch-settings-title {
+.dsh-quick-menu-settings-title {
   margin: 0;
   font-size: 16px;
   font-weight: 500;
   line-height: 24px;
 }
-.dsh-model-quick-switch-settings-intro {
+.dsh-quick-menu-settings-intro {
   margin: 6px 0 0;
   font-size: 12px;
   line-height: 18px;
   color: var(--dsw-alias-label-secondary);
 }
-.dsh-model-quick-switch-settings-heading {
+.dsh-quick-menu-settings-heading {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
   gap: 12px;
 }
-.dsh-model-quick-switch-settings-subtitle {
+.dsh-quick-menu-settings-subtitle {
   margin: 0;
   font-size: 14px;
   font-weight: 500;
   line-height: 22px;
 }
-.dsh-model-quick-switch-settings-hint {
+.dsh-quick-menu-settings-hint {
   font-size: 12px;
   line-height: 18px;
   color: var(--dsw-alias-label-tertiary);
 }
-.dsh-model-quick-switch-settings-list {
+.dsh-quick-menu-settings-list {
   margin: 0;
   padding: 0;
   list-style: none;
   border-top: 0.5px solid var(--dsw-alias-border-l2);
 }
-.dsh-model-quick-switch-settings-row {
+.dsh-quick-menu-settings-row {
   display: flex;
   align-items: center;
   gap: 16px;
   padding: 12px 0;
   border-bottom: 0.5px solid var(--dsw-alias-border-l2);
 }
-.dsh-model-quick-switch-settings-texts {
+.dsh-quick-menu-settings-texts {
   display: flex;
   flex-direction: column;
   gap: 2px;
   flex: 1;
   min-width: 0;
 }
-.dsh-model-quick-switch-settings-name {
+.dsh-quick-menu-settings-name {
   display: flex;
   align-items: center;
   gap: 6px;
@@ -310,13 +299,13 @@ export const SETTINGS_CSS = `
   font-size: 14px;
   line-height: 22px;
 }
-.dsh-model-quick-switch-settings-name-text {
+.dsh-quick-menu-settings-name-text {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--dsw-alias-label-primary);
 }
-.dsh-model-quick-switch-settings-id {
+.dsh-quick-menu-settings-id {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -324,7 +313,7 @@ export const SETTINGS_CSS = `
   line-height: 18px;
   color: var(--dsw-alias-label-tertiary);
 }
-.dsh-model-quick-switch-settings-badge {
+.dsh-quick-menu-settings-badge {
   flex: none;
   padding: 0 6px;
   border-radius: 999px;
@@ -333,7 +322,7 @@ export const SETTINGS_CSS = `
   font-size: 11px;
   line-height: 17px;
 }
-.dsh-model-quick-switch-settings-current {
+.dsh-quick-menu-settings-current {
   flex: none;
   padding: 0 6px;
   border-radius: 999px;
@@ -342,7 +331,7 @@ export const SETTINGS_CSS = `
   font-size: 11px;
   line-height: 18px;
 }
-.dsh-model-quick-switch-settings-button {
+.dsh-quick-menu-settings-button {
   flex: none;
   box-sizing: border-box;
   min-height: 28px;
@@ -355,73 +344,73 @@ export const SETTINGS_CSS = `
   font-size: 12px;
   cursor: pointer;
 }
-.dsh-model-quick-switch-settings-button:hover:not(:disabled) {
+.dsh-quick-menu-settings-button:hover:not(:disabled) {
   background: var(--dsw-alias-interactive-bg-hover);
 }
-.dsh-model-quick-switch-settings-button:disabled {
+.dsh-quick-menu-settings-button:disabled {
   cursor: default;
   opacity: 0.5;
 }
-.dsh-model-quick-switch-settings-button:focus-visible {
+.dsh-quick-menu-settings-button:focus-visible {
   outline: 2px solid var(--dsw-alias-brand-primary);
   outline-offset: 1px;
 }
-.dsh-model-quick-switch-settings-button-danger {
+.dsh-quick-menu-settings-button-danger {
   color: var(--dsw-alias-state-error-primary);
 }
-.dsh-model-quick-switch-settings-actions {
+.dsh-quick-menu-settings-actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
 }
-.dsh-model-quick-switch-settings-note,
-.dsh-model-quick-switch-settings-empty {
+.dsh-quick-menu-settings-note,
+.dsh-quick-menu-settings-empty {
   margin: 0;
   padding: 12px 0;
   font-size: 12px;
   line-height: 18px;
   color: var(--dsw-alias-label-tertiary);
 }
-.dsh-model-quick-switch-settings-error {
+.dsh-quick-menu-settings-error {
   margin: 0;
   font-size: 12px;
   line-height: 18px;
   color: var(--dsw-alias-state-error-primary);
 }
-.dsh-model-quick-switch-settings-catalog {
+.dsh-quick-menu-settings-catalog {
   display: flex;
   flex-direction: column;
   gap: 14px;
   border-top: 0.5px solid var(--dsw-alias-border-l2);
   padding-top: 14px;
 }
-.dsh-model-quick-switch-settings-group {
+.dsh-quick-menu-settings-group {
   display: flex;
   flex-direction: column;
   gap: 2px;
 }
-.dsh-model-quick-switch-settings-group-title {
+.dsh-quick-menu-settings-group-title {
   margin: 0 0 4px;
   font-size: 12px;
   font-weight: 500;
   line-height: 18px;
   color: var(--dsw-alias-label-secondary);
 }
-.dsh-model-quick-switch-settings-model {
+.dsh-quick-menu-settings-model {
   display: flex;
   align-items: center;
   gap: 12px;
   padding: 6px 0;
 }
-.dsh-model-quick-switch-settings-model-texts {
+.dsh-quick-menu-settings-model-texts {
   display: flex;
   flex-direction: column;
   gap: 1px;
   flex: 1;
   min-width: 0;
 }
-.dsh-model-quick-switch-settings-model-name {
+.dsh-quick-menu-settings-model-name {
   display: flex;
   align-items: center;
   gap: 6px;
@@ -429,13 +418,13 @@ export const SETTINGS_CSS = `
   font-size: 13px;
   line-height: 20px;
 }
-.dsh-model-quick-switch-settings-model-name-text {
+.dsh-quick-menu-settings-model-name-text {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--dsw-alias-label-primary);
 }
-.dsh-model-quick-switch-settings-model-id {
+.dsh-quick-menu-settings-model-id {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

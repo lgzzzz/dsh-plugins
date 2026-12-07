@@ -27,7 +27,7 @@ import { check, checkTrue, checkUndefined, finish } from './helpers.mjs'
 
 console.log('--- A① 固定行:逻辑 primary+alt+U 与按平台展开的键帽 ---')
 {
-  check('浮层 id', MODEL_SWITCH_ID, 'dsh-model-quick-switch.model-switch')
+  check('浮层 id', MODEL_SWITCH_ID, 'dsh-quick-menu.model-switch')
   check('逻辑组合是 primary+alt+U', [MODEL_SWITCH_BINDING.code, MODEL_SWITCH_BINDING.modifiers], ['KeyU', ['primary', 'alt']])
   check('macOS 键帽是 ⌘⌥U', modelSwitchKeys('macos'), ['⌘', '⌥', 'U'])
   check('Windows 键帽是 Ctrl+Alt+U', modelSwitchKeys('windows'), ['Ctrl', 'Alt', 'U'])

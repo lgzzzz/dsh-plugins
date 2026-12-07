@@ -11,16 +11,16 @@ import { actionRowCount } from './actions.ts'
 import { panelRowCount } from './panels.ts'
 
 /** 浮层根节点的 DOM 标记（人工排查与自动化验证都读它）。 */
-export const PALETTE_ROOT_ATTR = 'data-model-quick-switch'
+export const PALETTE_ROOT_ATTR = 'data-quick-menu'
 
 /** 浮层里一行候选的 DOM 标记。 */
-export const PALETTE_OPTION_ATTR = 'data-model-quick-switch-option'
+export const PALETTE_OPTION_ATTR = 'data-quick-menu-option'
 
-/** 标题位置那个筛选输入框的 DOM 标记。 */
-export const PALETTE_QUERY_ATTR = 'data-model-quick-switch-query'
+/** 顶部那个筛选输入框的 DOM 标记。 */
+export const PALETTE_QUERY_ATTR = 'data-quick-menu-query'
 
 /** 设置页根节点的 DOM 标记。 */
-export const SETTINGS_ROOT_ATTR = 'data-model-quick-switch-settings'
+export const SETTINGS_ROOT_ATTR = 'data-quick-menu-settings'
 
 /** 本插件的翻译座位。 */
 export type ModelTranslate = TranslateNS<ModelLocaleNS>

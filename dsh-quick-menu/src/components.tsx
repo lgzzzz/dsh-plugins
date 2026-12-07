@@ -53,7 +53,7 @@ import {
 export interface OverlayProps {
   readonly store: PaletteStore
   readonly data: ModelDataStore
-  /** 标题位置那个筛选输入框的状态。 */
+  /** 顶部那个筛选输入框的状态。 */
   readonly query: QueryStore
   readonly view: PaletteView
   /** 第二步（选思考等级）的文案；缺席时复用 `view`。 */
@@ -61,7 +61,7 @@ export interface OverlayProps {
   /** 第二步按 `Esc` 时退回第一步。 */
   readonly onBack?: () => void
   /** 本插件字典的翻译函数；省略时用简体中文。 */
-  readonly t?: TranslateNS<'dsh-model-quick-switch'>
+  readonly t?: TranslateNS<'dsh-quick-menu'>
 }
 
 /** 设置页里可执行的动作。 */
@@ -79,7 +79,7 @@ export interface SettingsProps {
   readonly data: ModelDataStore
   readonly actions: SettingsActions
   /** 本插件字典的翻译函数；省略时用简体中文。 */
-  readonly t?: TranslateNS<'dsh-model-quick-switch'>
+  readonly t?: TranslateNS<'dsh-quick-menu'>
 }
 
 /**
@@ -110,7 +110,7 @@ function optionElement({
   readonly index: number
   readonly active: boolean
   readonly refocus: () => void
-  readonly t: TranslateNS<'dsh-model-quick-switch'>
+  readonly t: TranslateNS<'dsh-quick-menu'>
 }): ReactElement {
   const label = entry.title === '' ? entry.key : entry.title
   const badges = entry.badges ?? []
@@ -122,7 +122,7 @@ function optionElement({
       type="button"
       id={optionDomId(view, index)}
       role="option"
-      className="dsh-model-quick-switch-option"
+      className="dsh-quick-menu-option"
       aria-selected={active}
       {...{ [PALETTE_OPTION_ATTR]: '' }}
       // 稳定身份（列表项的复合 key）：人工排查与自动化验证按它定位行。
@@ -138,22 +138,22 @@ function optionElement({
         refocus()
       }}
     >
-      <span className="dsh-model-quick-switch-index">{`${index + 1}`}</span>
-      <span className="dsh-model-quick-switch-texts">
-        <span className="dsh-model-quick-switch-label">
-          <span className="dsh-model-quick-switch-name">{label}</span>
+      <span className="dsh-quick-menu-index">{`${index + 1}`}</span>
+      <span className="dsh-quick-menu-texts">
+        <span className="dsh-quick-menu-label">
+          <span className="dsh-quick-menu-name">{label}</span>
           {entry.current === true
-            ? <span className="dsh-model-quick-switch-current">{t('currentBadge')}</span>
+            ? <span className="dsh-quick-menu-current">{t('currentBadge')}</span>
             : null}
           {badges.map(badge => (
-            <span key={`badge:${badge}`} className="dsh-model-quick-switch-badge" data-badge={badge}>
+            <span key={`badge:${badge}`} className="dsh-quick-menu-badge" data-badge={badge}>
               {badge}
             </span>
           ))}
         </span>
-        <span className="dsh-model-quick-switch-path">{entry.subtitle}</span>
+        <span className="dsh-quick-menu-path">{entry.subtitle}</span>
       </span>
-      {active ? <span className="dsh-model-quick-switch-enter">{t('footerEnter')}</span> : null}
+      {active ? <span className="dsh-quick-menu-enter">{t('footerEnter')}</span> : null}
     </button>
   )
 }
@@ -171,7 +171,7 @@ export function ModelOverlay({
   const state = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot)
   const dataState = useSyncExternalStore(data.subscribe, data.getSnapshot, data.getSnapshot)
   const queryText = useSyncExternalStore(query.subscribe, query.getSnapshot, query.getSnapshot)
-  // 有筛选词时标题位置显示输入框，没有时退回标题的占位显示。
+  // 顶部就是一个筛选输入框；有筛选词时它显示查询词，没有时是空的。
   const filtering = queryText.trim() !== ''
   const stage = dataState.stage
   const view = stage === 'efforts' && effortView !== undefined ? effortView : modelView
@@ -278,24 +278,23 @@ export function ModelOverlay({
   if (!open) return null
 
   return (
-    <div ref={rootRef} className="dsh-model-quick-switch-overlay" {...{ [view.rootAttr]: '' }}>
-      <div className="dsh-model-quick-switch-backdrop" />
+    <div ref={rootRef} className="dsh-quick-menu-overlay" {...{ [view.rootAttr]: '' }}>
+      <div className="dsh-quick-menu-backdrop" />
       <div
         ref={panelRef}
-        className="dsh-model-quick-switch-panel"
+        className="dsh-quick-menu-panel"
         tabIndex={-1}
         role="dialog"
         aria-modal="true"
         aria-label={view.title}
       >
-        <div className="dsh-model-quick-switch-head">
-          {/* 标题位置就是筛选输入框：没输入时只是标题的样子（占位符），一开始打字就成框。 */}
+        <div className="dsh-quick-menu-head">
+          {/* 菜单没有标题：顶部直接是一个空的筛选输入框，输入内容只来自用户自己。 */}
           <input
             ref={inputRef}
-            className="dsh-model-quick-switch-query"
+            className="dsh-quick-menu-query"
             type="text"
             value={queryText}
-            placeholder={view.title}
             aria-label={view.searchLabel}
             role="combobox"
             aria-expanded="true"
@@ -312,7 +311,7 @@ export function ModelOverlay({
               query.set(event.target.value)
             }}
           />
-          <span className="dsh-model-quick-switch-count">
+          <span className="dsh-quick-menu-count">
             {entries.length === 0
               ? (filtering ? t('countNoMatch') : view.emptyCount)
               : paletteCountLabel(view, entries, offset, t)}
@@ -321,13 +320,13 @@ export function ModelOverlay({
         {stagePresentation === undefined
           ? null
           : (
-            <div className="dsh-model-quick-switch-subhead">
+            <div className="dsh-quick-menu-subhead">
               {t('subhead', { title: stagePresentation.title, subtitle: stagePresentation.subtitle })}
             </div>
           )}
         {entries.length === 0
           ? (
-            <div className="dsh-model-quick-switch-empty">
+            <div className="dsh-quick-menu-empty">
               {filtering ? view.emptyMatchHint : view.emptyHint}
             </div>
           )
@@ -335,7 +334,7 @@ export function ModelOverlay({
             <div
               ref={listRef}
               id={listDomId(view)}
-              className="dsh-model-quick-switch-list"
+              className="dsh-quick-menu-list"
               role="listbox"
               aria-label={view.listLabel}
             >
@@ -353,18 +352,18 @@ export function ModelOverlay({
         {/* 状态区始终占一行高：切换工作树 / 团队协作时浮层不增不减，面板不会因这一行出现
             或消失而在视口里上下跳一下（浮层是居中的，高度一变整块就平移）。快捷操作不显示
             中间态：开关成功与否只用行上的角标与副标题体现，状态区只留给模型切换、目录等待与错误。 */}
-        <div className="dsh-model-quick-switch-status">
+        <div className="dsh-quick-menu-status">
           {dataState.pending
-            ? <span className="dsh-model-quick-switch-pending">{t('pendingModel')}</span>
+            ? <span className="dsh-quick-menu-pending">{t('pendingModel')}</span>
             : null}
           {!dataState.pending && waitingCatalog
-            ? <span className="dsh-model-quick-switch-pending">{t('pendingCatalog')}</span>
+            ? <span className="dsh-quick-menu-pending">{t('pendingCatalog')}</span>
             : null}
           {dataState.error === null
             ? null
-            : <span className="dsh-model-quick-switch-error" role="alert">{dataState.error}</span>}
+            : <span className="dsh-quick-menu-error" role="alert">{dataState.error}</span>}
         </div>
-        <div className="dsh-model-quick-switch-foot">
+        <div className="dsh-quick-menu-foot">
           <span>{t('footerType')}</span>
           <span>{t('footerMove')}</span>
           {entries.length > PAGE_SIZE ? <span>{t('footerPage')}</span> : null}
@@ -429,22 +428,22 @@ function choiceSettingsRow({
     && state.current.model === choice.model
     && (choice.reasoningEffort === undefined || choice.reasoningEffort === state.current.reasoningEffort)
   return (
-    <li key={choiceKey(choice)} className="dsh-model-quick-switch-settings-row">
-      <div className="dsh-model-quick-switch-settings-texts">
-        <span className="dsh-model-quick-switch-settings-name">
-          <span className="dsh-model-quick-switch-settings-name-text">{presentation.title}</span>
+    <li key={choiceKey(choice)} className="dsh-quick-menu-settings-row">
+      <div className="dsh-quick-menu-settings-texts">
+        <span className="dsh-quick-menu-settings-name">
+          <span className="dsh-quick-menu-settings-name-text">{presentation.title}</span>
           {isCurrent
-            ? <span className="dsh-model-quick-switch-settings-current">{t('currentBadge')}</span>
+            ? <span className="dsh-quick-menu-settings-current">{t('currentBadge')}</span>
             : null}
           {catalogReady && !presentation.known
-            ? <span className="dsh-model-quick-switch-settings-badge">{t('outsideBadge')}</span>
+            ? <span className="dsh-quick-menu-settings-badge">{t('outsideBadge')}</span>
             : null}
         </span>
-        <span className="dsh-model-quick-switch-settings-id">{presentation.subtitle}</span>
+        <span className="dsh-quick-menu-settings-id">{presentation.subtitle}</span>
       </div>
       <button
         type="button"
-        className="dsh-model-quick-switch-settings-button dsh-model-quick-switch-settings-button-danger"
+        className="dsh-quick-menu-settings-button dsh-quick-menu-settings-button-danger"
         disabled={disabled}
         aria-label={t('settingsDeleteAria', { title: presentation.title })}
         onClick={() => {
@@ -498,36 +497,36 @@ function catalogPicker(
   if (groups.length === 0) {
     const message = status === 'loading' ? t('settingsCatalogLoading') : t('settingsCatalogEmpty')
     return (
-      <div className="dsh-model-quick-switch-settings-catalog">
-        <p className="dsh-model-quick-switch-settings-note">{message}</p>
+      <div className="dsh-quick-menu-settings-catalog">
+        <p className="dsh-quick-menu-settings-note">{message}</p>
       </div>
     )
   }
   return (
-    <div className="dsh-model-quick-switch-settings-catalog">
+    <div className="dsh-quick-menu-settings-catalog">
       {groups.map(group => (
-        <div key={group.id} className="dsh-model-quick-switch-settings-group">
-          <h4 className="dsh-model-quick-switch-settings-group-title">{group.name ?? group.id}</h4>
+        <div key={group.id} className="dsh-quick-menu-settings-group">
+          <h4 className="dsh-quick-menu-settings-group-title">{group.name ?? group.id}</h4>
           {group.models.length === 0
-            ? <p className="dsh-model-quick-switch-settings-note">{t('settingsNoProviderModels')}</p>
+            ? <p className="dsh-quick-menu-settings-note">{t('settingsNoProviderModels')}</p>
             : group.models.map((model) => {
               const presentation = choicePresentation({ provider: group.id, model: model.id }, catalog)
               const added = choices.some(choice => choice.provider === group.id && choice.model === model.id)
               return (
-                <div key={model.id} className="dsh-model-quick-switch-settings-model">
-                  <div className="dsh-model-quick-switch-settings-model-texts">
-                    <span className="dsh-model-quick-switch-settings-model-name">
-                      <span className="dsh-model-quick-switch-settings-model-name-text">{presentation.title}</span>
+                <div key={model.id} className="dsh-quick-menu-settings-model">
+                  <div className="dsh-quick-menu-settings-model-texts">
+                    <span className="dsh-quick-menu-settings-model-name">
+                      <span className="dsh-quick-menu-settings-model-name-text">{presentation.title}</span>
                       {model.badge === undefined
                         ? null
                         // 上游 0.2.2-rc.2 的角标是 `{ text, tone }` 结构，本设置的展示槽只画一行文本。
-                        : <span className="dsh-model-quick-switch-settings-badge">{badgeText(model.badge)}</span>}
+                        : <span className="dsh-quick-menu-settings-badge">{badgeText(model.badge)}</span>}
                     </span>
-                    <span className="dsh-model-quick-switch-settings-model-id">{modelSubtitle(model)}</span>
+                    <span className="dsh-quick-menu-settings-model-id">{modelSubtitle(model)}</span>
                   </div>
                   <button
                     type="button"
-                    className="dsh-model-quick-switch-settings-button"
+                    className="dsh-quick-menu-settings-button"
                     disabled={disabled || added}
                     onClick={() => {
                       void actions.add({ provider: group.id, model: model.id })
@@ -570,27 +569,27 @@ export function ModelSettingsSection({ data, actions, t = translateZh }: Setting
   const catalogReady = state.catalogStatus === 'ready'
 
   return (
-    <div className="dsh-model-quick-switch-settings" {...{ [SETTINGS_ROOT_ATTR]: '' }}>
+    <div className="dsh-quick-menu-settings" {...{ [SETTINGS_ROOT_ATTR]: '' }}>
       <div>
-        <h2 className="dsh-model-quick-switch-settings-title">{t('settingsTitle')}</h2>
-        <p className="dsh-model-quick-switch-settings-intro">{t('settingsIntro')}</p>
-        <p className="dsh-model-quick-switch-settings-intro">{currentLine(state, currentPresentation, t)}</p>
+        <h2 className="dsh-quick-menu-settings-title">{t('settingsTitle')}</h2>
+        <p className="dsh-quick-menu-settings-intro">{t('settingsIntro')}</p>
+        <p className="dsh-quick-menu-settings-intro">{currentLine(state, currentPresentation, t)}</p>
       </div>
       <div>
-        <div className="dsh-model-quick-switch-settings-heading">
-          <h3 className="dsh-model-quick-switch-settings-subtitle">{t('settingsModelsTitle')}</h3>
-          <span className="dsh-model-quick-switch-settings-hint">
+        <div className="dsh-quick-menu-settings-heading">
+          <h3 className="dsh-quick-menu-settings-subtitle">{t('settingsModelsTitle')}</h3>
+          <span className="dsh-quick-menu-settings-hint">
             {t('settingsCount', { count: state.choices.length })}
           </span>
         </div>
         {state.configStatus === 'unavailable'
-          ? <p className="dsh-model-quick-switch-settings-empty">{t('settingsUnavailable')}</p>
+          ? <p className="dsh-quick-menu-settings-empty">{t('settingsUnavailable')}</p>
           : state.configStatus === 'loading'
-            ? <p className="dsh-model-quick-switch-settings-empty">{t('settingsLoading')}</p>
+            ? <p className="dsh-quick-menu-settings-empty">{t('settingsLoading')}</p>
             : state.choices.length === 0
-              ? <p className="dsh-model-quick-switch-settings-empty">{t('settingsEmpty')}</p>
+              ? <p className="dsh-quick-menu-settings-empty">{t('settingsEmpty')}</p>
               : (
-                <ul className="dsh-model-quick-switch-settings-list">
+                <ul className="dsh-quick-menu-settings-list">
                   {state.choices.map(choice => choiceSettingsRow({
                     choice,
                     state,
@@ -603,13 +602,13 @@ export function ModelSettingsSection({ data, actions, t = translateZh }: Setting
               )}
         {state.writable
           ? null
-          : <p className="dsh-model-quick-switch-settings-note">{t('settingsReadonly')}</p>}
+          : <p className="dsh-quick-menu-settings-note">{t('settingsReadonly')}</p>}
       </div>
       <div>
-        <div className="dsh-model-quick-switch-settings-actions">
+        <div className="dsh-quick-menu-settings-actions">
           <button
             type="button"
-            className="dsh-model-quick-switch-settings-button"
+            className="dsh-quick-menu-settings-button"
             aria-expanded={addOpen ? 'true' : 'false'}
             onClick={() => setAddOpen(!addOpen)}
           >
@@ -617,7 +616,7 @@ export function ModelSettingsSection({ data, actions, t = translateZh }: Setting
           </button>
           <button
             type="button"
-            className="dsh-model-quick-switch-settings-button"
+            className="dsh-quick-menu-settings-button"
             disabled={busy || state.catalogStatus === 'loading' || state.catalogRefreshing}
             onClick={() => {
               void actions.loadCatalog()
@@ -629,11 +628,11 @@ export function ModelSettingsSection({ data, actions, t = translateZh }: Setting
           </button>
           {state.catalogError === null
             ? null
-            : <span className="dsh-model-quick-switch-settings-error" role="alert">{state.catalogError}</span>}
+            : <span className="dsh-quick-menu-settings-error" role="alert">{state.catalogError}</span>}
         </div>
         {state.writeError === null
           ? null
-          : <p className="dsh-model-quick-switch-settings-error" role="alert">{state.writeError}</p>}
+          : <p className="dsh-quick-menu-settings-error" role="alert">{state.writeError}</p>}
         {addOpen
           ? catalogPicker(groups, state.catalog, state.choices, state.catalogStatus, disabled, actions, t)
           : null}

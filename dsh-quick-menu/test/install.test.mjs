@@ -129,9 +129,9 @@ function rowsOf(html) {
   if (!html.includes(`${PALETTE_ROOT_ATTR}=""`)) return []
   return [...html.matchAll(/<button[^>]*aria-selected="(true|false)"[^>]*>(.*?)<\/button>/gs)].map(([, selected, body]) => ({
     selected,
-    title: /dsh-model-quick-switch-name">([^<]*)</.exec(body)?.[1],
-    current: body.includes('dsh-model-quick-switch-current'),
-    badge: /dsh-model-quick-switch-badge[^>]*>([^<]*)</.exec(body)?.[1],
+    title: /dsh-quick-menu-name">([^<]*)</.exec(body)?.[1],
+    current: body.includes('dsh-quick-menu-current'),
+    badge: /dsh-quick-menu-badge[^>]*>([^<]*)</.exec(body)?.[1],
   }))
 }
 
@@ -154,7 +154,7 @@ console.log('--- C① 固定行、浮层与设置页都挂上了 ---')
   check('交出去的是组件本体', [typeof overlay.component, typeof section.component], ['function', 'function'])
   check('浮层业务 props', Object.keys(overlay.options.inject()), ['store', 'data', 'query', 'view', 'effortView', 'onBack', 't'])
   check('设置页业务 props', Object.keys(section.options.inject()), ['data', 'actions', 't'])
-  check('设置页标题渲染', section.options.label(), '模型快速切换')
+  check('设置页标题渲染', section.options.label(), '快捷菜单')
   check('未打开时浮层不渲染', renderSlotEntry(overlay), '')
 }
 
@@ -988,7 +988,7 @@ console.log('--- C⑩d 快捷操作不显示中间态,只有结果与错误 ---'
   fixture.data.set({ actionPending: null, pending: true })
   await tick()
   check('模型切换的进行中提示仍然保留', fixture.html().includes('正在切换模型…'), true)
-  check('状态区始终在（高度稳定）', fixture.html().includes('dsh-model-quick-switch-status'), true)
+  check('状态区始终在（高度稳定）', fixture.html().includes('dsh-quick-menu-status'), true)
 }
 
 console.log('--- C⑮ 左侧栏入口:排在操作之后、模型之前,当前面板带角标 ---')
@@ -1217,7 +1217,7 @@ console.log('--- C⑬ 设置页首屏:列表、当前与说明 ---')
   fixture.sectionProps.data.set({ groups: DEFAULT_CATALOG.value.groups })
   const html = fixture.settingsHtml()
   checkTrue('设置页根标记', html.includes(`${SETTINGS_ROOT_ATTR}=""`))
-  checkTrue('标题', html.includes('模型快速切换'))
+  checkTrue('标题', html.includes('快捷菜单'))
   checkTrue('列表里两项', html.includes('DeepSeek Chat') && html.includes('DeepSeek V4.1 Flash'))
   checkTrue('当前会话标出来', html.includes('当前会话：DeepSeek Chat · DeepSeek · High'))
   check('浮层文案单位', MODEL_VIEW.unit, '个模型')

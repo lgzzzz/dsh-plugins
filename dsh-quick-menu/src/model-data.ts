@@ -124,7 +124,7 @@ export function createModelDataStore(): ModelDataStore {
         try {
           listener()
         } catch (error) {
-          console.warn('[dsh-model-quick-switch] data listener failed:', error)
+          console.warn('[dsh-quick-menu] data listener failed:', error)
         }
       }
     })

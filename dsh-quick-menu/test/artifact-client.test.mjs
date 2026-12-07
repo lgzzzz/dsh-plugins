@@ -109,16 +109,16 @@ function setup(plugin, { platform = 'windows' } = {}) {
 
 /** 从浮层 HTML 里读候选行标题。 */
 function rowTitles(html) {
-  return [...html.matchAll(/dsh-model-quick-switch-name">([^<]*)</g)].map(([, title]) => title)
+  return [...html.matchAll(/dsh-quick-menu-name">([^<]*)</g)].map(([, title]) => title)
 }
 
 console.log('--- D① 模块表注册与声明 ---')
 const { registration, plugin, requested } = loadArtifact()
 {
   checkTrue('有注册项', registration !== null)
-  check('模块 id', registration.id, 'dsh-model-quick-switch')
+  check('模块 id', registration.id, 'dsh-quick-menu')
   check('只向模块表要 react 与 JSX 运行时', requested, ['react', 'react/jsx-runtime'])
-  check('插件名', plugin.name, 'dsh-model-quick-switch')
+  check('插件名', plugin.name, 'dsh-quick-menu')
   check('inject 声明', plugin.inject, ['slots', 'shortcuts', 'locale'])
   check('导出了浮层文案', plugin.MODEL_VIEW.title, '快捷菜单')
   check('导出了按键解码', plugin.paletteAction({ key: 'Enter' }), 'confirm')
@@ -127,11 +127,11 @@ const { registration, plugin, requested } = loadArtifact()
 console.log('--- D② 产物装配:固定行、浮层、设置页、候选与切换 ---')
 {
   const fixture = setup(plugin)
-  check('固定行', fixture.shortcuts.commands.map((command) => command.id), ['dsh-model-quick-switch.model-switch'])
+  check('固定行', fixture.shortcuts.commands.map((command) => command.id), ['dsh-quick-menu.model-switch'])
   check('固定行键帽', fixture.shortcuts.commands[0].keys, ['Ctrl', 'Alt', 'U'])
   check('浮层与设置页注册', fixture.slots.registered.map((entry) => entry.options.name), ['shell.overlay', 'settings.section'])
   check('未打开时为空', fixture.html(), '')
-  check('设置页有标题', fixture.settingsHtml().includes('模型快速切换'), true)
+  check('设置页有标题', fixture.settingsHtml().includes('快捷菜单'), true)
 
   fixture.shortcuts.fire(fixedKeydown())
   await tick()

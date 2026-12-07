@@ -1,6 +1,6 @@
-# dsh-model-quick-switch
+# dsh-quick-menu
 
-按 **`⌘⌥U`**（Windows / Linux 上是 `Ctrl+Alt+U`；逻辑组合 `primary+alt+U`，与仓库其它固定键一致）弹出**快捷菜单**：顶部是作用于**当前主视图会话**的「新建工作树」与「团队协作」开关（工作区不是 Git 仓库时工作树那一行不显示），接着是**左侧栏的全部入口**（插件、自动化任务、代码评审、分流路由、反向代理……跟着已装插件自动出现），下面才是**设置里维护的模型列表**。**打开后直接打字就能筛选**：菜单标题位置会变成输入框，中文与英文都按模糊匹配留下命中的行（详见[输入筛选](#输入筛选菜单标题位置)）。`Enter` / 点击一行：入口行切到那个面板，模型行选中模型；模型公布了思考等级时浮层原地换成第二步，选一档后把当前会话切换到「模型 + 强度」。浮层与 [`dsh-workspace-quick-switch`](dsh-workspace-quick-switch.md) 同一套面板 —— 一屏 10 行、窗口连续滑动、滚轮一格一行、`←` / `→` 滑一整屏；列表循环，两端继续走会绕回另一端。退出浮层（`Esc` 关闭或确认成功）后焦点自动回到输入框，可以直接接着打字（**导航到入口不算**，见下）。设置页「模型快速切换」从 Host 模型目录里按提供方浏览、添加，也能删除；列表保存在本插件的即时配置里，增删立刻反映到浮层。
+按 **`⌘⌥U`**（Windows / Linux 上是 `Ctrl+Alt+U`；逻辑组合 `primary+alt+U`，与仓库其它固定键一致）弹出**快捷菜单**：顶部是作用于**当前主视图会话**的「新建工作树」与「团队协作」开关（工作区不是 Git 仓库时工作树那一行不显示），接着是**左侧栏的全部入口**（插件、自动化任务、代码评审、分流路由、反向代理……跟着已装插件自动出现），下面才是**设置里维护的模型列表**。**菜单没有标题，顶部就是一行空的筛选输入**：打开后直接打字，中文与英文都按模糊匹配留下命中的行（详见[输入筛选](#输入筛选菜单顶部)）。`Enter` / 点击一行：入口行切到那个面板，模型行选中模型；模型公布了思考等级时浮层原地换成第二步，选一档后把当前会话切换到「模型 + 强度」。浮层与 [`dsh-workspace-quick-switch`](dsh-workspace-quick-switch.md) 同一套面板 —— 一屏 10 行、窗口连续滑动、滚轮一格一行、`←` / `→` 滑一整屏；列表循环，两端继续走会绕回另一端。退出浮层（`Esc` 关闭或确认成功）后焦点自动回到输入框，可以直接接着打字（**导航到入口不算**，见下）。设置页「快捷菜单」从 Host 模型目录里按提供方浏览、添加，也能删除；列表保存在本插件的即时配置里，增删立刻反映到浮层。
 
 -----
 
@@ -16,13 +16,13 @@
 
 ## 它做什么
 
-### 输入筛选（菜单标题位置）
+### 输入筛选（菜单顶部）
 
-- **标题位置就是输入框**：打开菜单时它显示标题本身（占位符），看起来和普通标题一样；一旦开始打字，同一位置变成带边框的输入框，标题让位给查询词。退格清空后回到标题的样子。
+- **菜单没有标题、输入框没有边框**：顶部直接是一行筛选输入，没有标题文字、没有占位提示、也没有边框或底色，字号与候选条目一致；里面只有你自己输入的内容（打开菜单时一定是空的，退格清空后也回到空输入）。
 - **中英文都能匹配**：标题本身当然参与匹配（入口与快捷操作是中文名，模型名通常是英文）；英文还能命中行的副标题与稳定 key —— 入口行的副标题是面板 id（`plugins` / `proxy`……），模型行的副标题与 key 带 provider、模型 id 与强度。不做拼音转换：拼音要等输入法上屏后按中文匹配。大小写不敏感，全角空格按空白处理。
 - **匹配是逐词 + 模糊的**：查询按空白切成若干词（中文通常只有一个词），每个词都要在某一行的某个字段里命中，这一行才留下。命中优先级是整词 > 前缀 > 子串 > **子序列**（字符按顺序出现、允许中间跳过），所以 `dsk` 也能找到 `DeepSeek Chat`。
 - **角标也能搜**：行的角标同样参与匹配 —— 输入「入口」列出全部左侧栏入口，输入「操作」列出两个快捷开关，「当前面板」只留下正在查看的那个面板。
-- **过滤不改顺序**：仍是「快捷操作 → 左侧栏入口 → 模型」，不按相关度重排；选中行跳到第一条命中。标题右侧的计数只报命中数（例如「1 个入口」），没有命中时显示「没有匹配」和一句清除提示。
+- **过滤不改顺序**：仍是「快捷操作 → 左侧栏入口 → 模型」，不按相关度重排；选中行跳到第一条命中。输入框右侧的计数只报命中数（例如「1 个入口」），没有命中时显示「没有匹配」和一句清除提示。
 - **`Esc` 先清筛选、再退出**：有查询词时按 `Esc` 只清空输入（菜单不关，底栏提示变成「Esc 清除筛选」）；没有查询词时才是退回上一步 / 关闭。组字过程中的 `Esc` 归输入法，不会误清筛选。
 - **打开即聚焦，点完一行回来**：焦点一打开就在输入框里；点过某一行（例如切换了一个开关，菜单不关）之后焦点也会回到输入框，下一次按键仍然是在筛选。焦点万一被丢回页面（点面板留白），第一个可打印字符会先把它送回输入框。`Enter`、`↑` / `↓`、`←` / `→`、滚轮仍然归菜单。
 - **换步骤 / 重开都会清空**：进入思考等级那一步、从第二步退回、关闭后重开都会清掉查询词 —— 上一屏的词是拿来找模型的，不该把思考等级过滤没。
@@ -52,7 +52,7 @@
 - **两步选择**：第一步列设置里的模型；确认后，如果模型目录公布了这个模型的思考等级，候选原地换成这个模型公布的各档强度（标题「选择思考等级」，下面一行带模型名；**不再提供「默认」档**），再确认才真正切换。模型没有公布强度（或目录不可用）时第一步确认直接切换。
 - **思考等级默认高亮最大一档**：进入第二步时选中模型目录里强度最大的一档（上游适配器按强度从低到高公布目录的 `efforts`，取最后一个候选）；设置行固定的强度与会话当前强度都不改变选中行，会话当前强度只用来标「当前」角标。直接按 `Enter` 就切到最大强度，要换别的强度用 `↑` / `↓` 移动。第二步按 `Esc` 退回模型列表并回到刚才那一行，再按 `Esc` 关闭。
 - **目录刷新不挡确认**：打开浮层时只在**后台**刷新目录 —— 已有目录时 `catalogStatus` 保持就绪、自动刷新距上次成功不足一分钟就不再请求；确认模型直接用手里这份读数，不等刷新回来。只有**一份目录都没有**时才会等，等待期间状态区显示「正在读取模型目录…」。后台刷新失败保留上一次目录，只把原因记在设置页「刷新模型目录」旁边：一次断线不会让已加载的行变成「目录外」。
-- **候选 = 设置里保存的列表**：顺序照抄列表（先添加的在前），不排序、不截断；一屏只渲染连续 10 行，标题右侧显示「n 个模型 · m 个操作」（只有模型时才是原来的「n 个模型 · 显示 a–b」），装得下时退化成「n 个模型」。
+- **候选 = 设置里保存的列表**：顺序照抄列表（先添加的在前），不排序、不截断；一屏只渲染连续 10 行，顶部右侧显示「n 个模型 · m 个操作」（只有模型时才是原来的「n 个模型 · 显示 a–b」），装得下时退化成「n 个模型」。
 - **窗口连续滑动**：滚轮一格就滑一行（1–10 → 2–11），与滚轮幅度无关；`←` / `→` 滑一整屏，`↑` / `↓` 移选中行并在它离开窗口时把窗口贴到边上。**列表循环**：末行再 ↓ 回到首行、首行再 ↑ 到末行，`←` / `→` 与滚轮到两端同样绕回。
 - **当前模型会被标出来**：读主视图会话的 `modelSelection` 投影（没有显式选择时用模型目录里的默认值），同一提供方 + 模型的行带「当前」角标，打开时默认选中它。
 - **`Enter` / 点击一行 = 切换模型**：调 `session.selectModel({ sessionId, provider, model, reasoningEffort? })`。成功后关闭浮层；失败时浮层**留在原地**，底部显示 Host 的 `code: message`（例如会话被另一个 DSH 占用的 `session/writer-held`）。
@@ -62,7 +62,7 @@
 - **随处都能按**：插件在 window 捕获阶段还挂了一条打开键监听，命中即吞掉这一按再开浮层。它覆盖 composer、设置页、终端（终端会 `stopPropagation`，固定通道的 window 冒泡收不到），捕获先跑，固定通道不会收到同一按、不会开两次。
 - **退出后焦点回到输入框**：`Esc` 关闭、或在第一步 / 第二步确认成功导致浮层关闭后，浮层自动把键盘焦点交还**当前主视图会话**的输入框（走上游 `SessionInput.focus()`，连上次的选区一起交还），不用再点一下输入框才能接着输入。第二步按 `Esc` 退回模型列表**不算退出**，浮层还开着就不抢焦点；两步之间重开浮层同样不交还。没有打开的会话、或组合里没装会话 UI（`conversation` 服务缺席）时静默跳过，不会因此报错。
 
-### 设置页「模型快速切换」
+### 设置页「快捷菜单」
 
 - **位置**：设置面板左侧导航，排在「模型」与「插件」之间。
 - **列表**：显示浮层里的全部模型（模型名 + 提供方 · 推理强度 + 可选「目录外」标），每行一个「删除」按钮。
@@ -77,16 +77,16 @@
 先构建浏览器半部，再把包挂进 web profile。
 
 ```bash
-cd dsh-model-quick-switch
+cd dsh-quick-menu
 pnpm install          # 首次：把 react / react-dom / @types/* 落进仓库根 node_modules
 pnpm build            # 或 ../node_modules/.bin/tsdown
 
-dsh plugin --profile web add /Users/lz/dsh-plugins/dsh-model-quick-switch
+dsh plugin --profile web add /Users/lz/dsh-plugins/dsh-quick-menu
 ```
 
 挂载后不需要重启 `dsh web`，也不用刷新浏览器：web profile 默认启用 HMR，装载会立即重组合，已打开的页面随客户端图更新加载本插件（`dsh.client.platform=web` + `immediately` 只决定页面启动时的预取，不决定能否热挂）。生效链路与例外见[插件挂载、卸载与生效](plugin-mounting.md)。
 
-第一次打开时列表为空。进入「设置 → 模型快速切换 → 添加模型」，从当前模型目录里挑几个；之后 `⌘⌥U`（Windows / Linux 上是 `Ctrl+Alt+U`）就能切换。菜单顶部的快捷操作要求 profile 里同时装有 forge bundle（`remote.forgePanel`）与带 `agentTeams` 的远程链路；缺哪一条，对应行就直接不显示。
+第一次打开时列表为空。进入「设置 → 快捷菜单 → 添加模型」，从当前模型目录里挑几个；之后 `⌘⌥U`（Windows / Linux 上是 `Ctrl+Alt+U`）就能切换。菜单顶部的快捷操作要求 profile 里同时装有 forge bundle（`remote.forgePanel`）与带 `agentTeams` 的远程链路；缺哪一条，对应行就直接不显示。
 
 -----
 
@@ -94,11 +94,11 @@ dsh plugin --profile web add /Users/lz/dsh-plugins/dsh-model-quick-switch
 
 | 关注点 | 做法 |
 | --- | --- |
-| 快捷键 | 注册一条**固定行**（group `application`）：`dsh-model-quick-switch.model-switch` 占逻辑组合 `primary+alt+U`（macOS 上是 `⌘⌥U`，Windows / Linux 上是 `Ctrl+Alt+U`），键帽按同一平台展开；经 `observeFixedInput` 的固定通道收键，命中时立刻 `consume()`（适配器就是 `preventDefault`）—— 固定行只「占住」组合键，不消费的话平台会把同一次按键再当一次自己的快捷键 |
+| 快捷键 | 注册一条**固定行**（group `application`）：`dsh-quick-menu.model-switch` 占逻辑组合 `primary+alt+U`（macOS 上是 `⌘⌥U`，Windows / Linux 上是 `Ctrl+Alt+U`），键帽按同一平台展开；经 `observeFixedInput` 的固定通道收键，命中时立刻 `consume()`（适配器就是 `preventDefault`）—— 固定行只「占住」组合键，不消费的话平台会把同一次按键再当一次自己的快捷键 |
 | 打开键的捕获兜底 | 固定通道挂在 window 冒泡上，页面里任何一处 `stopPropagation`（终端、模态、编辑器）都会让它收不到；所以另挂 window 捕获阶段 `keydown` 监听，判定与固定通道共用 `ownedModelSwitch`，命中即 `preventDefault()+stopPropagation()` 再开浮层。捕获先跑，固定通道收不到同一按，不会开两次 |
 | 浮层 | 注册进 `shell.overlay`（`order: 70`），等 ui-layout 声明该槽后再注册；业务 props 只由 `options.inject: () => ({ store, data, query, view, effortView, onBack, t })` 交出来，注册的第二个参数是组件本体 |
-| 列表的真源 | 宿主 Config 的 `models` 字段（`z.array(...).volatile()`）：`dsh-settings` 只投影带 volatile 的命名空间，设置文档因此能读到、也能按路径写回；浏览器半部经 `ctx.configForms.get('dsh-model-quick-switch')` 读同一份快照并订阅变化 |
-| 设置页 | 注册进 `settings.section`（id `dsh-model-quick-switch`，`order: 70`，label「模型快速切换」）；Host 半部用 `settings.configure({ auto: false })` 关掉按 schema 自动生成的通用表单页，避免出现两张编辑同一字段的页面 |
+| 列表的真源 | 宿主 Config 的 `models` 字段（`z.array(...).volatile()`）：`dsh-settings` 只投影带 volatile 的命名空间，设置文档因此能读到、也能按路径写回；浏览器半部经 `ctx.configForms.get('dsh-quick-menu')` 读同一份快照并订阅变化 |
+| 设置页 | 注册进 `settings.section`（id `dsh-quick-menu`，`order: 70`，label「快捷菜单」）；Host 半部用 `settings.configure({ auto: false })` 关掉按 schema 自动生成的通用表单页，避免出现两张编辑同一字段的页面 |
 | 写入 | `form.mutate([{ op: 'set', path: ['models'], value }])` 整份替换（不是字段级 `set`，因为值是一个数组）；写入状态与 `writeError` 放在数据快照里，页面据此禁用按钮并显示原因 |
 | 当前选择 | 读 `sessions.list` 快照里主视图会话（`retainedBy.mainView > 0`）的 `projectionValues.modelSelection.next ?? lastUsed`；没有显式选择时回退到模型目录的 `default` |
 | 快捷操作行 | `src/actions.ts` 把 forge 面板流的 `worktree` 与 `projectionValues.agentTeam` 收窄成两种事实，投影成 `PaletteRow`（`key` 是 `action:worktree` / `action:team`），排在模型行前面。两行都在「有会话 + 对应服务可用」时出现（工作树额外要求 `checkout` 不是 `none`），副标题只报开启 / 关闭，角标只有「操作」。`syncRows` 重投影时按 key 找回选中行，避免前插操作行后选中行跳到「新建工作树」上 |
@@ -112,13 +112,13 @@ dsh plugin --profile web add /Users/lz/dsh-plugins/dsh-model-quick-switch
 | 模型目录 | `remote.models.catalog()`（DSH 0.2.3-alpha.4 起目录由设置控制器提供，不再挂在 `remote.session`）：打开浮层、进入设置页时拉取，并发调用共用一次请求。**已经有目录时只做后台刷新**：`catalogStatus` 保持 `ready`，`catalogRefreshing` 标记在途，自动刷新有 60 秒新鲜窗口（`CATALOG_FRESH_MS`），刷新失败保留上一次目录、只写 `catalogError`；**一份目录都没有时**才进入 `loading` 并让确认等待（状态区显示「正在读取模型目录…」）。设置页的「刷新模型目录」用 `force` 跳过去抖窗口。`groups` 展开成设置页的分组与浮层的显示名，`failures` 原样显示 |
 | 思考等级 | `remote.models.catalog()` 里每个模型的 `reasoning.efforts` 展开成各档强度，不再生成「默认」档；行身份是 `[provider, model, effort]`。`initialEffortIndex` 取目录里最后一个候选（最大一档）；模型没有公布强度时候选为空，第一步确认直接切换。投影规则在 `src/model.ts` 的 `effortChoices` / `effortRows` / `initialEffortIndex` |
 | 候选投影 | 列表顺序照抄；`matchesCurrent` 里「没写推理强度」的选择覆盖同模型的任意强度，「写了强度」的要求强度相等；目录里找不到的行加「目录外」角标。规则在 `src/model.ts`，设置页与浮层共用 |
-| 筛选输入 | 标题位置是一个真实的 `<input>`（占位符 = 标题），打开菜单就聚焦，没输入时边框透明、看起来仍是标题，有输入后成框。查询词存在 `src/search.ts` 的 `QueryStore` 里（`search.ts` 同时提供 `filterRows` / `matchScore` / `escapeAction`），组件只把 `onChange` 交给它 |
+| 筛选输入 | 菜单顶部是一个真实的 `<input>`（没有标题、没有占位符、没有边框，打开菜单就聚焦），字号与候选行共用 `--dsh-quick-menu-item-font-size`。查询词存在 `src/search.ts` 的 `QueryStore` 里（`search.ts` 同时提供 `filterRows` / `matchScore` / `escapeAction`），组件只把 `onChange` 交给它 |
 | 过滤时机 | 在行投影处过滤：`syncRows` 对「操作 + 入口 + 模型」、`projectPalette` / `enterEfforts` 对思考等级行统一走 `filterRows`。浮层 store 仍只管「给什么列什么」，所以索引、翻页、确认都不用知道筛选 |
 | 筛选后的选中与退回 | 查询词一变就把选中行放回第一条命中；进入思考等级时清空查询词，退回模型列表时**按行的稳定 key** 找回刚才确认的那一行（不能用筛选时的下标，那时列表已经被筛过） |
 | 输入焦点 | 打开菜单时聚焦输入框；行的 `onClick` 在动作执行后把焦点交还输入框；document 捕获阶段再兜一条：焦点不在输入框时，第一个可打印字符先把焦点送回去（不 `preventDefault`，字符照常落进输入框） |
 | 浮层内的按键 | 在 document 捕获阶段接管 `Esc` / `Enter` / `↑` / `↓`（选行）与 `←` / `→`（滑一整屏），带修饰键的按键一律放行；确认**不**预先关闭浮层，失败时它要留着显示错误。`Esc` 交给 `escapeAction` 决定：有查询词先清筛选，否则第二步退回、第一步关闭 |
 | 退出浮层后的焦点 | 订阅浮层 store 的「开 → 关」边沿统一收口（覆盖 `Esc` 关闭与切换成功两条关闭路径；两步之间退回 / 重开不算关闭），经 `sessions.scope(id).get('conversation').input.for(actx).focus()` 把键盘与上次的选区交还当前主视图会话的输入框。**中央栏停在入口面板上（`layout.panelInfo.activePanelId !== null`）或本次关闭来自入口导航时跳过**（没有可见的输入框，也不该抢焦点）。没有会话 / `conversation` 服务缺席时静默跳过；`for()` 抛错（会话正在换代）只记一条警告 |
-| 状态区与高度稳定 | 「正在切换模型…」「正在读取模型目录…」与错误文案放在一个**常驻的定高状态区**里（`.dsh-model-quick-switch-status`，`min-height` + `box-sizing: border-box`）。浮层在视口里垂直居中，高度一变整块会上下跳一下；常驻状态区让面板高度保持不动。快捷操作**不显示**「正在设置工作树…」/「正在保存团队协作设置…」这类中间态，只用行上的角标与副标题体现结果 |
+| 状态区与高度稳定 | 「正在切换模型…」「正在读取模型目录…」与错误文案放在一个**常驻的定高状态区**里（`.dsh-quick-menu-status`，`min-height` + `box-sizing: border-box`）。浮层在视口里垂直居中，高度一变整块会上下跳一下；常驻状态区让面板高度保持不动。快捷操作**不显示**「正在设置工作树…」/「正在保存团队协作设置…」这类中间态，只用行上的角标与副标题体现结果 |
 | 滚轮 | 监听挂在浮层根节点上（`passive: false`），每次都 `preventDefault()`；`wheelStep` 只看方向（非零即 ±1），所以一格固定滑一行；`ctrlKey` 的捏合手势放行 |
 | 服务晚到 | 只等 `slots` / `shortcuts`；`configForms`、`sessions`、`remote`、`layout` 各用等待子 fiber 接上（设置文档、会话目录、远程链路、布局服务都可能比本插件激活晚）。缺席时浮层照常能开，表现为空列表、没有会话提示、入口行整族不出现，或可读的服务不可用错误 |
 | 样式 | 插件自己的 `<style>`（随 fiber 卸载移除），只用自己的类名与主题令牌 `--dsw-*` / `--dsh-*`，亮 / 暗主题自动跟随 |
@@ -132,13 +132,13 @@ dsh plugin --profile web add /Users/lz/dsh-plugins/dsh-model-quick-switch
 ## 验证
 
 ```bash
-cd dsh-model-quick-switch
+cd dsh-quick-menu
 pnpm typecheck                 # tsc --noEmit
 pnpm check:css                 # 上游槽位 / 主题令牌契约校验（--dsh-root / $DSH_ROOT 可指定 DSH 根）
 node test/run-all.mjs          # 九个测试文件
 ```
 
-`scripts/check-css.mjs` 按本包清单逐条校验 `shell.overlay` / `settings.section` 两个槽位，以及样式表消费的全部主题令牌；清单在 [`css-contract.json`](../dsh-model-quick-switch/css-contract.json)，上游改名 / 删 token 时显式失败。
+`scripts/check-css.mjs` 按本包清单逐条校验 `shell.overlay` / `settings.section` 两个槽位，以及样式表消费的全部主题令牌；清单在 [`css-contract.json`](../dsh-quick-menu/css-contract.json)，上游改名 / 删 token 时显式失败。
 
 | 测试文件 | 覆盖 |
 | --- | --- |
@@ -148,7 +148,7 @@ node test/run-all.mjs          # 九个测试文件
 | `test/actions.test.mjs` | 快捷操作行的纯投影：forge 面板 `worktree` / `agentTeam` 事实收窄（坏形状 → null）、写前旧值与写入目标的同值比较、面板流里的 Git 检查结果、工作树 / 团队行在各种状态下的副标题与角标（工作树只报开启 / 关闭，非 Git 仓库不出行）、操作行计数与「第一行模型」下标（跳过操作行与入口行） |
 | `test/panels.test.mjs` | 左侧栏入口的纯投影：`panel:` key 的解码 / 判定、入口行的顺序与副标题、`入口` 与 `当前面板` 角标、空列表与可替换文案、入口计数 |
 | `test/host.test.mjs` | 宿主 Config：默认空列表、必填字段校验、`models` 带 `volatile`（设置文档才会投影它）、`apply` 只声明 `auto: false` |
-| `test/overlay.test.mjs` | 真 React 渲染：候选 / 当前角标 / 目录外角标 / 选中行、入口行的角标与「Enter 打开」提示、计数把入口与模型分开报、标题位置的筛选输入框（占位符 / 是否激活 / combobox 标记）、输入后只剩命中行且计数与空态跟着变、空态、错误与进行中提示、一屏 10 行与 2–11 窗口、六键接管（含第二步 `Esc` 返回）、滚轮、设置页的列表 / 只读 / 目录错误 / 不可用状态 |
+| `test/overlay.test.mjs` | 真 React 渲染：候选 / 当前角标 / 目录外角标 / 选中行、入口行的角标与「Enter 打开」提示、计数把入口与模型分开报、菜单顶部的空筛选输入框（无标题 / 无占位符 / combobox 标记）、输入后只剩命中行且计数与空态跟着变、空态、错误与进行中提示、一屏 10 行与 2–11 窗口、六键接管（含第二步 `Esc` 返回）、滚轮、设置页的列表 / 只读 / 目录错误 / 不可用状态 |
 | `test/install.test.mjs` | 装配：固定行与两个槽位、`primary+alt+U` 打开并消费、顶部快捷操作（↑ 到操作行、`Enter` 请求 / 取消工作树、切换团队协作、关闭再打开保留刚写入的状态、换会话不沿用上一条会话的覆盖、失败留在浮层、已创建工作树 / 缺服务 / 没有会话 / 非 Git 仓库整行隐藏、不显示中间态）、左侧栏入口（排在操作之后 / 模型之前、`Enter` 走 `layout.selectPanel` 并关闭、导航成功不抢 composer 焦点、当前面板角标跟着别处切换、注册项晚到 / 变化后补上、`layout` 晚到后才出现、确认时面板已被卸载则错误留在浮层）、输入筛选（中文 / 英文过滤三类行、选中回到第一行、筛选后 `Enter` 确认命中的那一行、进入思考等级与重开都清空查询词、退回模型列表按 key 找回原来那一行）、两步选择（模型 → 思考等级，默认高亮最大一档）与 `Esc` 返回、目录后台刷新在途时确认不等它（并保持 `ready`）、无目录时才等待并显示「正在读取模型目录…」、新鲜窗口内重开不重复重建、后台刷新失败保留上一次目录、候选来自设置与目录、`Enter` 走 `selectModel` 并在成功后关闭、失败留在浮层、没有会话 / 没有远程 / 设置服务晚到、全局捕获（终端 / 页面）与卸载清理、固定行被挤掉时两条通路都不抢、macOS 上认 ⌘⌥U 而不认 Ctrl+Alt+U、设置页增删与写入被拒、退出浮层后焦点交还输入框（`Esc` 关闭 / 切换成功都交还，第二步退回不交还，无会话与 `conversation` 服务缺席时静默跳过） |
 | `test/artifact-client.test.mjs` | 产物：模块 id / 插件名 / `inject`、只向模块表要 `react`、浮动行 + 浮层 + 设置页、候选与切换、设置页写入随产物发布、依赖缺失时只是不安装 |
 
@@ -177,5 +177,5 @@ node test/palette.test.mjs && node test/search.test.mjs && node test/model.test.
 - **不做拖拽排序**：列表顺序就是添加顺序；要调整顺序只能改 profile 里的 `models` 数组。候选多时靠筛选、滚轮 / `←` / `→` 滑动。
 - **一次只列 10 行、不做虚拟滚动**：窗口一次渲染连续 10 行；视口矮于约 800px 时列表内部滚动，键盘选中行会自动滚进可见区。
 - **设置页只在 Web 客户端出现**：它注册进 `settings.section`，由 ui-settings-general 渲染；没有该外壳的组合里浮层仍可用，但列表只能通过 profile patch 编辑。
-- **改键位要改源码**：固定行不可在快捷键设置里改。键位声明在 [`src/palette.ts`](../dsh-model-quick-switch/src/palette.ts) 的 `MODEL_SWITCH_BINDING` / `modelSwitchKeys`，改完重建即可（宿主按产物 stat 轮询替换，无需重启）。这里用的是逻辑 `primary`（与 `dsh-workspace-quick-switch`、`dsh-keyboard-bridge` 的固定键同一套规则）：macOS 上落成 `⌘⌥U`，Windows / Linux 上是 `Ctrl+Alt+U`。注意 `⌘⌥U` 同时是 Safari / Chrome 的「查看网页源代码」：在浏览器里它可能先被浏览器截走、页面收不到；在 DSH 桌面端里没有这个冲突。
+- **改键位要改源码**：固定行不可在快捷键设置里改。键位声明在 [`src/palette.ts`](../dsh-quick-menu/src/palette.ts) 的 `MODEL_SWITCH_BINDING` / `modelSwitchKeys`，改完重建即可（宿主按产物 stat 轮询替换，无需重启）。这里用的是逻辑 `primary`（与 `dsh-workspace-quick-switch`、`dsh-keyboard-bridge` 的固定键同一套规则）：macOS 上落成 `⌘⌥U`，Windows / Linux 上是 `Ctrl+Alt+U`。注意 `⌘⌥U` 同时是 Safari / Chrome 的「查看网页源代码」：在浏览器里它可能先被浏览器截走、页面收不到；在 DSH 桌面端里没有这个冲突。
 - **不消费其它组合键**：只有 `primary+alt+U` 被本插件接管；别的组合键（含 `⌘⌥M`、`⌘⌥I`、`⌘H`）照旧归平台与浏览器。

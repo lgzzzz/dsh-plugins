@@ -1,7 +1,7 @@
 /**
  * 快捷菜单的搜索：查询词状态（`QueryStore`）与模糊匹配规则。
  *
- * 菜单打开时标题位置就是一个输入框（见 `components.tsx`），用户直接打字：
+ * 菜单打开时顶部就是一个输入框（见 `components.tsx`），用户直接打字：
  * 查询词按空白切成若干**词**，每个词都要在某一行的某个字段里命中，这一行才留下；
  * 一行都没命中时菜单显示「没有匹配」。匹配是**子序列**级别的模糊匹配 —— 先认整词、前缀、
  * 子串，再退到「按顺序出现、允许中间跳过字符」，所以 `dsk` 也能找到 `DeepSeek Chat`。
@@ -145,7 +145,7 @@ export function filterRows(rows: readonly PaletteRow[], query: string): readonly
   return rows.filter((row) => rowScore(row, terms) >= 0)
 }
 
-/** 菜单标题位置那个输入框的状态。 */
+/** 菜单顶部那个输入框的状态。 */
 export interface QueryStore {
   /** 当前查询词（输入框里原样的文本）。 */
   getSnapshot(): string

@@ -8,11 +8,11 @@
  *     `Enter` / 点击一行把中央栏切到那个面板（`layout.selectPanel`）；最后是本插件设置里保存
  *     的模型列表，`Enter` / 点击一行切换当前会话使用的模型（`session.selectModel`），成功后
  *     关闭浮层，失败则把 Host 的错误留在浮层底部。
- *   - **筛选**：浮层打开后焦点就在标题位置的输入框里，直接打字（中文或英文）按模糊匹配
+ *   - **筛选**：浮层打开后焦点就在顶部的输入框里，直接打字（中文或英文）按模糊匹配
  *     留下命中的行，候选顺序不变；`Esc` 先清筛选，再退回 / 关闭。查询词状态与匹配规则在
  *     `search.ts`。
- *   - **设置页**：注册进 `settings.section`（「模型快速切换」）。列表从 Host 模型目录里按提供方
- *     浏览、添加，也能删除；写入走 `ctx.configForms.get('dsh-model-quick-switch')` 的
+ *   - **设置页**：注册进 `settings.section`（「快捷菜单」）。列表从 Host 模型目录里按提供方
+ *     浏览、添加，也能删除；写入走 `ctx.configForms.get('dsh-quick-menu')` 的
  *     `mutate({ op: 'set', path: ['models'] })`，整份列表原子替换。
  *
  * 浮层交互与 `dsh-workspace-quick-switch` 同一套（一屏 10 行、窗口连续滑动、滚轮一格一行、
@@ -30,7 +30,7 @@
  *   - **左侧栏入口**从槽位表读（`sidebar.panellist` 的 `id` / `order` / `label`），导航走
  *     `layout.selectPanel`；`layout` 比本插件晚到位也能补上，缺席时入口行整族不出现。
  *   - **浮层内的按键**由本插件在 document 捕获阶段取走（Esc / Enter / ↑ / ↓ / ← / →）。
- *   - **打字**直接落进浮层标题位置的输入框，输入框内容一变就重投影（见 `search.ts`）；
+ *   - **打字**直接落进浮层顶部的输入框，输入框内容一变就重投影（见 `search.ts`）；
  *     浮层内没有别的输入框，所以不需要区分「正在输入 / 正在导航」两种模式。
  *   - **打开键的捕获兜底**：另挂一条 window 捕获阶段 keydown，命中就吞掉这一按并开浮层。
  *     它覆盖 composer、设置页与终端（终端会 stopPropagation，固定通道的 window 冒泡收不到），
@@ -434,7 +434,7 @@ export function apply(ctx: Context): void {
 
     const data = createModelDataStore()
     const palette = createPaletteStore()
-    /** 标题位置那个筛选输入框里的查询词；过滤在行投影里做，浮层本身仍是「给什么列什么」。 */
+    /** 顶部那个筛选输入框里的查询词；过滤在行投影里做，浮层本身仍是「给什么列什么」。 */
     const query = createQueryStore()
     let form: ConfigForm<unknown> | undefined
     // `remote.models` / `remote.session` 是生成出来的命名空间：没在 fiber 的 inject 里声明就
