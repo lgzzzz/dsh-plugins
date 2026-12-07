@@ -1,0 +1,7 @@
+# dsh-restart 的挂载行：随 dsh.profile.bundles 自动挂载。
+# 宿主半部 index.ts（Node Type Stripping 直载，无客户端产物）：把 assets/dsh-restart.md
+# 作为 bundled 技能注册进技能注册表，并在 approval/request 上认领 `ds restart` 的沙箱升级审批。
+# 包名 / patch id / patch name / 导出 name 五者的分工见 docs/plugin-naming.md。
+- insert:
+    - id: dsh-restart
+      name: dsh-restart
