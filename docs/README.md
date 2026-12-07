@@ -34,6 +34,7 @@
 | `dsh-keyboard-scroll-paging` | 消息滚动口翻页补偿：PageUp/PageDown 按可见消息带翻页、Space 的原生翻页被屏蔽；焦点落在左栏 / 右栏自己的滚动口里时整次让位，由原生滚那一栏 | [说明](dsh-keyboard-scroll-paging.md) |
 | `dsh-skill-technical-doc-writing` | 把「通用技术文档与文案标准」技能打包成插件自带资产（`technical-doc`，source `bundled`），宿主与用户两处都可调用 | [说明](dsh-skill-technical-doc-writing.md) |
 | `dsh-restart` | 让 `ds restart` 免授权执行：`tools/pre-execute` 记下 `callId → 命令`，`approval/request` 认领这次沙箱升级并直接回 `allowed-once`，但只认单独一条 `ds restart`（串联、管道、`sudo`、`-f` 都照常询问）。同时把「重启 DSH Web」技能作为 `bundled` 资产分发 | [说明](dsh-restart.md) |
+| `dsh-auto-resume-card-off` | 官方「会话续跑」照常恢复被中断的会话，但窗口右上角的恢复卡片不再渲染（在 `shell.overlay` 里用更低的 priority 占住上游卡片的同一个单元格并渲染空）；本包 patch 同时把上游 `policy` / `unsettledPolicy` 覆盖成 `resume`，安装即生效，不用手改 profile patch | [说明](dsh-auto-resume-card-off.md) |
 | `dsh-ui-layout-pins` | 布局固定：左右栏 / 右栏文件列表 / 主对话正文宽度都不可拖动改宽（含固定 280px 与宽度把手隐藏）；会话面板常开、停靠探针与固定宽高、层级抬高，启动期恢复被历史关掉的面板；左栏只允许因窗口变窄自动收起（守卫、按钮隐藏与官方绑定清空）；「本地变更」「变更请求」文件列表 280px | [说明](dsh-ui-layout-pins.md) |
 | `dsh-ui-typography` | 字号统一 14px：右栏预览 / 文档 / 计划、对话卡片、触发条、后台任务区、子智能体会话树、过程组成员区、改动文件卡片、侧栏时间戳、命令结果行、授权卡小字与会话面板整棵子树，以及「本地变更」「变更请求」两页 | [说明](dsh-ui-typography.md) |
 | `dsh-ui-motion-off` | 关闭动画：开关左右栏不做轨道动画、右栏打开 / 关闭不做滑入滑出、左栏列表的行排序不再播放 FLIP 位移与淡入淡出（包住 `Element.prototype.animate`） | [说明](dsh-ui-motion-off.md) |

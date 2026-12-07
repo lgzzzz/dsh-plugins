@@ -1,0 +1,45 @@
+{
+  "name": "dsh-auto-resume-card-off",
+  "version": "1.0.0",
+  "private": true,
+  "description": "「会话续跑」照常续跑被中断的会话，但右上角那张恢复卡片不再渲染。",
+  "engines": {
+    "dsh": "^0.2.3-alpha.4"
+  },
+  "type": "module",
+  "exports": {
+    ".": {
+      "default": "./index.ts"
+    },
+    "./client": {
+      "default": "./lib/client.js"
+    },
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "dsh": {
+    "client": {
+      "platform": "web",
+      "immediately": true
+    },
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "scripts": {
+    "build": "tsdown",
+    "typecheck": "tsc --noEmit",
+    "check": "node --check lib/client.js && node --check index.ts",
+    "test": "node test/run-all.mjs"
+  },
+  "devDependencies": {
+    "@deepseek-ai/cordis": "~4.2.0-alpha.3",
+    "@deepseek-ai/dsh-client-ui-layout": "^0.2.3-alpha.4",
+    "@deepseek-ai/dsh-client-ui-renderer": "^0.2.3-alpha.4",
+    "@deepseek-ai/dsh-client-ui-slots": "^0.2.3-alpha.4",
+    "@types/react": "~19.3",
+    "tsdown": "^0.23.5",
+    "typescript": "^5.9.3"
+  }
+}

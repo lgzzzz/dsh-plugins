@@ -1,0 +1,17 @@
+# dsh-auto-resume-card-off 的 web bundle 挂载行：随 dsh.profile.bundles 自动挂载。
+# 宿主半部是空实现；浏览器半部在 shell.overlay 里用更低的 priority 占住
+# 「会话续跑」卡片的同一个单元格并渲染空，自动续跑本身一行不动。
+# 包名 / patch id / patch name / 导出 name 四者写成同一个字符串，约定见 docs/plugin-naming.md。
+- insert:
+    - id: dsh-auto-resume-card-off
+      name: dsh-auto-resume-card-off
+
+# 安装即生效的续跑策略：卡片不渲染之后，ask 出来的会话没人决定，所以这里把上游行的
+# config 整份设成 resume / resume（省略的字段取 schema 默认值）。本层排在
+# @deepseek-ai/dsh-session-auto-resume 之后，装好就生效，不需要再改 profile patch；
+# 用户自己在 profile patch 里写的值在更后面一层，仍然优先。
+- id: session-auto-resume
+  name: '@deepseek-ai/dsh-session-auto-resume'
+  config:
+    policy: resume
+    unsettledPolicy: resume
