@@ -150,27 +150,24 @@ console.log('--- M⑤ 一行候选:标题、副标题、目录外与当前 ---')
   check('目录默认强度同样算当前', defaultRow[0].current, true)
 }
 
-console.log('--- M⑥ 思考等级:默认行、目录强度、当前标记与初始选中(最大档) ---')
+console.log('--- M⑥ 思考等级:目录强度、当前标记与初始选中(最大档) ---')
 {
   const catalog = flattenCatalog(orderCatalogGroups(GROUPS))
   const chat = findCatalogModel(catalog, { provider: 'deepseek', model: 'deepseek-chat' })
-  const efforts = effortChoices({ provider: 'deepseek', model: 'deepseek-chat' }, chat)
-  check('默认行在最前', efforts[0].title, '默认')
-  check('默认行副标题带目录默认值', efforts[0].subtitle, '跟随目录默认 · Low')
-  check('目录强度按顺序展开', efforts.slice(1).map((effort) => [effort.reasoningEffort, effort.title]), [['low', 'Low'], ['high', 'High']])
-  check('没有强度时只剩默认行', effortChoices({ provider: 'deepseek', model: 'deepseek-chat' }, undefined).length, 1)
-  check('没有目录默认值时副标题不冒充', effortChoices({ provider: 'x', model: 'y' }, undefined)[0].subtitle, '跟随模型目录的默认强度')
+  const efforts = effortChoices(chat)
+  check('候选只有目录强度,没有默认档', efforts.map((effort) => [effort.reasoningEffort, effort.title]), [['low', 'Low'], ['high', 'High']])
+  check('没有强度时没有候选', effortChoices(undefined).length, 0)
 
   const rows = effortRows(
     { provider: 'deepseek', model: 'deepseek-chat' },
     efforts,
     { provider: 'deepseek', model: 'deepseek-chat', reasoningEffort: 'high' },
   )
-  check('行身份带强度', rows[2].key, choiceKey({ provider: 'deepseek', model: 'deepseek-chat', reasoningEffort: 'high' }))
-  check('当前强度打标', rows.map((row) => row.current === true), [false, false, true])
-  check('别的模型的当前选择不算', effortRows({ provider: 'deepseek', model: 'deepseek-chat' }, efforts, { provider: 'deepseek', model: 'deepseek-v4.1-flash', reasoningEffort: 'high' })[2].current, undefined)
+  check('行身份带强度', rows[1].key, choiceKey({ provider: 'deepseek', model: 'deepseek-chat', reasoningEffort: 'high' }))
+  check('当前强度打标', rows.map((row) => row.current === true), [false, true])
+  check('别的模型的当前选择不算', effortRows({ provider: 'deepseek', model: 'deepseek-chat' }, efforts, { provider: 'deepseek', model: 'deepseek-v4.1-flash', reasoningEffort: 'high' })[1].current, undefined)
 
-  check('初始选中目录里最大的一档', initialEffortIndex(efforts), 2)
+  check('初始选中目录里最大的一档', initialEffortIndex(efforts), 1)
 
   // 目录顺序就是强度顺序：DeepSeek 的 off / low / high / max，最大是最后一档。
   const deepRow = {
@@ -186,20 +183,19 @@ console.log('--- M⑥ 思考等级:默认行、目录强度、当前标记与初
     ],
     defaultEffort: 'high',
   }
-  const deepEfforts = effortChoices({ provider: 'deepseek', model: 'deepseek-reasoner' }, deepRow)
+  const deepEfforts = effortChoices(deepRow)
   check('四档时选中最后一档 Max', deepEfforts[initialEffortIndex(deepEfforts)].reasoningEffort, 'max')
   const currentLow = effortRows(
     { provider: 'deepseek', model: 'deepseek-chat' },
     efforts,
     { provider: 'deepseek', model: 'deepseek-chat', reasoningEffort: 'low' },
   )
-  check('「当前」角标仍标在会话当前强度上', currentLow.map((row) => row.current === true), [false, true, false])
+  check('「当前」角标仍标在会话当前强度上', currentLow.map((row) => row.current === true), [true, false])
   check('高亮与「当前」解耦,仍选最大一档', currentLow[initialEffortIndex(efforts)].key, choiceKey({ provider: 'deepseek', model: 'deepseek-chat', reasoningEffort: 'high' }))
-  check('只剩默认行时选中它', initialEffortIndex([{ title: '默认', subtitle: '跟随模型目录的默认强度' }]), 0)
   check('没有候选时为 0', initialEffortIndex([]), 0)
 
-  check('默认行写回不带强度', selectionOfEffort({ provider: 'deepseek', model: 'deepseek-chat' }, efforts[0]), { provider: 'deepseek', model: 'deepseek-chat' })
-  check('强度行写回带强度', selectionOfEffort({ provider: 'deepseek', model: 'deepseek-chat' }, efforts[2]), { provider: 'deepseek', model: 'deepseek-chat', reasoningEffort: 'high' })
+  check('低强度写回带强度', selectionOfEffort({ provider: 'deepseek', model: 'deepseek-chat' }, efforts[0]), { provider: 'deepseek', model: 'deepseek-chat', reasoningEffort: 'low' })
+  check('高强度写回带强度', selectionOfEffort({ provider: 'deepseek', model: 'deepseek-chat' }, efforts[1]), { provider: 'deepseek', model: 'deepseek-chat', reasoningEffort: 'high' })
 }
 
 finish()

@@ -922,8 +922,8 @@ export function apply(ctx: Context): void {
       }
       // 等目录期间用户可能已经切会话或关掉/重开浮层：这次确认只属于发起时的会话与那一代浮层。
       if (epoch !== paletteEpoch || data.getSnapshot().sessionId !== sessionId) return
-      const efforts = effortChoices(choice, findCatalogModel(data.getSnapshot().catalog, choice), modelTexts)
-      if (efforts.length <= 1) {
+      const efforts = effortChoices(findCatalogModel(data.getSnapshot().catalog, choice), modelTexts)
+      if (efforts.length === 0) {
         const selected = await selectChoice(choice)
         if (selected && epoch === paletteEpoch && data.getSnapshot().sessionId === sessionId) closePalette()
         return

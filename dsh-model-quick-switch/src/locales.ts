@@ -49,9 +49,6 @@ export const zh = {
   teamOn: '已开启',
   teamOff: '已关闭',
   actionBadge: '操作',
-  defaultTitle: '默认',
-  defaultSubtitle: '跟随模型目录的默认强度',
-  defaultFollow: '跟随目录默认 · {value}',
   effortSubtitle: '思考等级',
   outsideBadge: '目录外',
   settingsTitle: '模型快速切换',
@@ -132,9 +129,6 @@ export const en = {
   teamOn: 'On',
   teamOff: 'Off',
   actionBadge: 'Action',
-  defaultTitle: 'Default',
-  defaultSubtitle: 'Follow the catalog default effort',
-  defaultFollow: 'Follow catalog default · {value}',
   effortSubtitle: 'Reasoning effort',
   outsideBadge: 'Not in catalog',
   settingsTitle: 'Model quick switch',
@@ -201,9 +195,6 @@ export function quickActionTextsOf(t: TranslateNS<ModelLocaleNS>): QuickActionTe
 /** 模型/思考等级行的文案面（默认简体中文）。 */
 export function modelTextsOf(t: TranslateNS<ModelLocaleNS>): ModelTexts {
   return {
-    defaultTitle: t('defaultTitle'),
-    defaultSubtitle: t('defaultSubtitle'),
-    defaultFollow: value => t('defaultFollow', { value }),
     effortSubtitle: t('effortSubtitle'),
     outsideBadge: t('outsideBadge'),
   }

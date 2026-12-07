@@ -30,12 +30,6 @@ import type { PaletteRow } from './palette.ts'
 
 /** 模型 / 思考等级行的可见文案；默认取简体中文字典。 */
 export interface ModelTexts {
-  /** 思考等级第一行「默认」的标题。 */
-  readonly defaultTitle: string
-  /** 目录没有默认强度时的副标题。 */
-  readonly defaultSubtitle: string
-  /** 目录给出默认强度时的副标题模板。 */
-  readonly defaultFollow: (value: string) => string
   /** 思考等级与 id 不同的行副标题。 */
   readonly effortSubtitle: string
   /** 目录里找不到的模型角标。 */
@@ -82,7 +76,6 @@ export interface CatalogModelRow {
   /** 上游目录模型上的角标（`ModelCatalogModel['badge']`），设置页原样交给渲染方。 */
   readonly badge?: CatalogModelBadge
   readonly efforts: readonly CatalogEffort[]
-  readonly defaultEffort?: string
 }
 
 /** 浮层行要显示的三段文字。 */
@@ -237,7 +230,6 @@ export function flattenCatalog(groups: readonly CatalogGroup[]): CatalogModelRow
         modelName: model.name ?? model.id,
         ...model.badge === undefined ? {} : { badge: model.badge },
         efforts: model.reasoning?.efforts ?? [],
-        ...model.reasoning?.defaultEffort === undefined ? {} : { defaultEffort: model.reasoning.defaultEffort },
       })
     }
   }
@@ -328,8 +320,8 @@ export function selectionOfChoice(choice: ModelChoice): ModelSelectionLike {
 
 /** 思考等级浮层里的一行（「当前」标记由 {@link effortRows} 投影）。 */
 export interface EffortChoice {
-  /** 强度 id；缺席表示「默认」（不写 reasoningEffort，交给 Host 的默认值）。 */
-  readonly reasoningEffort?: string
+  /** 强度 id；写回 Host 时一并带上。 */
+  readonly reasoningEffort: string
   /** 主标题。 */
   readonly title: string
   /** 副标题。 */
@@ -337,26 +329,19 @@ export interface EffortChoice {
 }
 
 /**
- * 一个模型可选的思考等级：第一行固定是「默认」，后面是模型目录公布的每个强度。
+ * 一个模型可选的思考等级：模型目录公布的每个强度，不含「默认」档。
  *
- * 目录缺席（还没加载完或加载失败）与「模型不公布强度」都只得到「默认」一行 —— 调用方据此
- * 判断要不要进入第二步（长度 ≤ 1 就直接切换）。
- * @param choice - 用户在模型浮层里选中的那一行。
+ * 目录缺席（还没加载完或加载失败）与「模型不公布强度」都得到空数组 —— 调用方据此判断
+ * 要不要进入第二步（没有候选就直接切换模型）。
  * @param row - 这个模型在展开后的目录里的那一行；找不到时为 undefined。
+ * @param texts - 行文案；默认取简体中文字典。
  * @returns 思考等级候选。
  */
 export function effortChoices(
-  choice: ModelSelectionLike,
   row: CatalogModelRow | undefined,
   texts: ModelTexts = ZH_MODEL_TEXTS,
 ): EffortChoice[] {
-  const fallback = row?.defaultEffort === undefined ? undefined : effortName(row, row.defaultEffort)
-  const choices: EffortChoice[] = [
-    {
-      title: texts.defaultTitle,
-      subtitle: fallback === undefined ? texts.defaultSubtitle : texts.defaultFollow(fallback),
-    },
-  ]
+  const choices: EffortChoice[] = []
   for (const effort of row?.efforts ?? []) {
     // 上游把 `name` 声明为必填，但目录缺席时的读数与测试替身可能只带 id：运行时仍按缺席处理，
     // 这里收成可选字符串再判，不上游类型更窄而改掉兜底行为。
@@ -389,7 +374,7 @@ export function effortRows(
     key: choiceKey({
       provider: choice.provider,
       model: choice.model,
-      ...effort.reasoningEffort === undefined ? {} : { reasoningEffort: effort.reasoningEffort },
+      reasoningEffort: effort.reasoningEffort,
     }),
     title: effort.title,
     subtitle: effort.subtitle,
@@ -398,27 +383,23 @@ export function effortRows(
 }
 
 /**
- * 进入思考等级浮层时应该选中哪一行：目录里强度最大的一档。
+ * 进入思考等级浮层时应该选中哪一行：目录里强度最大的一档，也就是最后一行。
  *
  * 目录的 `efforts` 按强度从低到高排列（上游适配器公布的就是这个顺序，例如 DeepSeek 的
- * `off / low / high / max`），所以最后一个带 `reasoningEffort` 的候选就是最大强度。
- * 设置行固定的强度与会话当前强度都不参与选中；会话当前强度只由 {@link effortRows} 标成
- * 「当前」角标。
+ * `off / low / high / max`）。设置行固定的强度与会话当前强度都不参与选中；会话当前强度
+ * 只由 {@link effortRows} 标成「当前」角标。
  * @param efforts - 思考等级候选。
- * @returns 候选下标；没有强度（只剩「默认」）或没有候选时为 0。
+ * @returns 候选下标；没有候选时为 0（浮层为空，store 会收成 -1）。
  */
 export function initialEffortIndex(efforts: readonly EffortChoice[]): number {
-  for (let index = efforts.length - 1; index > 0; index -= 1) {
-    if (efforts[index]?.reasoningEffort !== undefined) return index
-  }
-  return 0
+  return efforts.length === 0 ? 0 : efforts.length - 1
 }
 
-/** 一条思考等级选择折成写回 Host 的形状（默认行不带 reasoningEffort）。 */
+/** 一条思考等级选择折成写回 Host 的形状。 */
 export function selectionOfEffort(choice: ModelSelectionLike, effort: EffortChoice): ModelSelectionLike {
   return {
     provider: choice.provider,
     model: choice.model,
-    ...effort.reasoningEffort === undefined ? {} : { reasoningEffort: effort.reasoningEffort },
+    reasoningEffort: effort.reasoningEffort,
   }
 }
