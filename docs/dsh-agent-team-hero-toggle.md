@@ -27,6 +27,7 @@
 | 写入 | 注册项 `inject(sessionId)` 交出的 `setEnabled`，最终调 `remote.agentTeams.setEnabled` |
 | 默认值 | 每次写入同时成为**新会话的默认值**（宿主半部，见下一节）；开关本身的即时行为不变 |
 | 隐藏条件 | 子代理会话（血缘或会话目录 `origin === 'subagent'` 任一成立）、`agentTeam` 投影缺席、`remote.agentTeams` 链路缺席（整项不注册） |
+| 手机端 | 宽度 ≤767px（与上游窄标题栏、左栏抽屉同一档）时整颗芯片 `display: none`：这一行在手机上本来就窄，28px 芯片会把工作区名挤掉；桌面与平板（≥768）保持原样。只隐藏显示，组件照常挂载，写默认值的宿主半部不受影响。同一断点下「新建工作树」芯片由 `dsh-ui-layout-pins` 隐藏，开始页这一行只剩工作区名 |
 | 失败反馈 | 开关旁出现红色 `!`，`title` 变成 `mode.failed` 同款文案，Console 打一次 `[dsh-agent-team-hero-toggle]` 告警；勾选态保持在投影值上，不假装成功 |
 
 三个决定行为的事实：

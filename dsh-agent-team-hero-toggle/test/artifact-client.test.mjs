@@ -123,6 +123,7 @@ check('字典语言', Object.keys(localeRegistrations[0]?.dictionaries ?? {}), [
 check('字典有 label', typeof localeRegistrations[0]?.dictionaries?.zh?.label, 'string')
 check('样式注入一次', styleTags.length, 1)
 check('样式标记', styleTags[0]?.dataset?.pluginCss, 'dsh-agent-team-hero-toggle/hero-toggle.css')
+checkTrue('手机端(<=767)隐藏芯片', /@media \(max-width: 767px\)[\s\S]*?\.dsh-agent-team-hero-toggle\s*\{\s*display:\s*none/.test(styleTags[0]?.textContent ?? ''))
 check('等待远程链路', injectedDeps, [['remote', 'remote.agentTeams']])
 check('注入 hero 槽', injections, ['conversation.hero.options'])
 check('只注册一项（A2 不遮蔽菜单旧行）', registrations.length, 1)

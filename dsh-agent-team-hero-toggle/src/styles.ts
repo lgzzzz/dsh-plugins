@@ -78,6 +78,14 @@ const CSS = `
   color: var(--dsw-alias-state-error-primary);
   font-weight: 700;
 }
+/* 手机端不显示:这条开关只在空白新会话的 hero 行有意义,而手机上那一行本来就窄,
+   28px 芯片会把工作区名与其它入口挤掉。断点与上游窄标题栏一致(max-width: 767px),
+   即左栏走抽屉、标题栏收起文字的那一段;桌面与平板(>=768)保持原样。 */
+@media (max-width: 767px) {
+  .${CLASS.chip} {
+    display: none;
+  }
+}
 @media (prefers-reduced-motion: reduce) {
   .${CLASS.track},
   .${CLASS.thumb} {
