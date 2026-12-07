@@ -1,8 +1,10 @@
 /**
- * 关闭动画的样式规则：开关左右栏时不做轨道动画、右栏打开 / 关闭不做滑入滑出。
+ * 关闭动画的样式规则：开关左右栏时不做轨道动画、右栏打开 / 关闭不做滑入滑出、
+ * 左栏开关不做内容动画、窄屏抽屉式左栏开合不做滑入滑出。
  *
  * 左栏列表的行排序动画是 JS 侧（`Element.prototype.animate`），见同包 `src/motion.ts`；
- * 本文件只处理能用 CSS 关掉的过渡。两组规则都只改过渡属性，稳态布局与最终位置不动。
+ * 本文件只处理能用 CSS 关掉的过渡与关键帧动画。每段规则都只改过渡 / 动画本身，
+ * 稳态布局、最终位置与稳态样式不动。
  *
  * 锚点清单见同目录 `css-contract.json`，构建后由 `../scripts/check-css.mjs` 逐条校验。
  */
@@ -52,6 +54,69 @@ export const CSS = `
 [data-sidebar-right-panel] [data-dockkit-host="dock"],
 [data-sidebar-right-panel] [data-dockkit-empty],
 [data-sidebar-right-panel] [data-dockkit-divider] {
+  transition: none !important;
+}
+
+/* 左栏开关时不做内容动画:展开态的内容淡入(wide-in)、收起时内容先淡出(fading 的
+   opacity 过渡)、图标轨道与面板列表的滑入(rail-in / rail-fade-in)一起停掉。
+   上游 SidebarRoot.module.css 与 workspace 的模块 CSS 在 prefers-reduced-motion:
+   reduce 下对这组元素写的就是 transition:none + animation:none —— sidebar 那条把
+   .wide / .fading>* / .railIn 的 iconButton / panelList / footArea / regionArea
+   并列进同一个声明块,workspace 的 .wide 也单独 animation:none。这里把同一组声明
+   常开,不依赖系统设置。
+   三段的来源与实测(headless Chrome,900×1000,真实 GUI):
+   - .wide 在展开态挂在左栏根以及 brand / newSessionLabel / panelTitle /
+     sectionLabel / iconButton / treeBody 上,动画是 200ms 的 wide-in 淡入;展开一按
+     起来,brand / newSessionLabel / panelTitle / sectionLabel / iconButton / treeBody
+     六类元素同时起这组淡入。
+   - .fading 只在上游把展开态收成图标轨道的 150ms 里挂在根上(COLLAPSE_SETTLE_MS),
+     子元素被置为 opacity:0 并带 150ms 的 opacity 过渡;收起一按起来会同时起 4 条
+     150ms 的 CSSTransition(logoRow / newSessionRow / scrollRegion / footArea)。
+   - .railIn 在轨道内容出现后挂在根上,iconButton / panelList / regionArea /
+     footArea 播放 150ms 的 rail-in / rail-fade-in 滑入;收起时另有 5 条 150ms 的
+     CSSAnimation。注意这个类在轨道态会一直保留(不只是过渡的那一帧),所以这里只关
+     animation、不关 transition —— 轨道按钮自己的悬停过渡照旧。
+   选择器用类名片段 [class*="_wide"] 等锚定,与 motion.ts 的 _exits 是同一套写法:
+   哈希前缀每版构建都变、局部名不变。作用域限定在左栏槽位里 —— 设置页等其它位置的
+   同名局部类不在槽位内,不受影响。只关动画:宽 / 轨道的布局与悬停过渡保持原样。
+   上游改掉这三个局部名、或把开关动画改挂到别的类上时规则整条落空、淡入淡出与滑入
+   回来,由 css-contract.json 的 sidebar-wide-class / sidebar-content-wide-class /
+   sidebar-fading-class / sidebar-rail-in-class / sidebar-reduced-motion-rule 五条
+   契约在构建后报失效。 */
+[data-slot="sidebar"] [class*="_wide"] {
+  animation: none !important;
+}
+
+[data-slot="sidebar"] [class*="_fading"] > * {
+  animation: none !important;
+  transition: none !important;
+}
+
+[data-slot="sidebar"] [class*="_railIn"] * {
+  animation: none !important;
+}
+
+/* 窄屏(<768)的抽屉式左栏:开合不做 transform 滑入滑出,遮罩不做淡入淡出。
+   上游 AppFrame 给抽屉列挂 transition:transform 300ms(收起态再加
+   visibility 0s linear 300ms)、给遮罩挂 transition:opacity 300ms;抽屉打开时
+   列从 translate(-100%) 滑进来、遮罩同时淡入,关闭时反向。上游的
+   prefers-reduced-motion 块同样把这两块置为 transition:none。
+   这两块都不在左栏槽位里(列是槽位的父节点),所以单独锚:
+   - 抽屉列没有稳定属性,用 :has(> [data-slot="sidebar"]) 从子槽位反选 —— 槽位
+     包装是 AppFrame 里 renderSlot(sidebar) 的直接子节点,列是帧的直接子节点;
+   - 遮罩带 data-sidebar-mask="true"。
+   置 none 后 transform / visibility / opacity 直接落到当前状态的声明值:打开时列
+   立刻贴到 inset:0、遮罩立刻 opacity:1;收起时列立刻 translate(-100%)、遮罩立刻
+   opacity:0。只关过渡,不碰这三条稳态值。
+   实测(headless Chrome,600×1000,真实 GUI):未装补丁时打开抽屉,sidebarCol 的
+   transform 逐帧 -280 → -278 → -256 → -115 → -22 → 0(300ms)、遮罩 opacity 0 → 1;
+   装上后同一次开合的首帧就是稳态(none / 1),document.getAnimations() 里不再有这两条
+   CSSTransition。
+   上游把抽屉列的结构或遮罩属性改名、或不再用这两条过渡时规则落空、滑入滑出回来,
+   由 sidebar-drawer-attr / sidebar-mask-attr / sidebar-drawer-slide-rule /
+   sidebar-drawer-mask-transition 四条契约在构建后报失效。 */
+[data-sidebar-drawer] > div:has(> [data-slot="sidebar"]),
+[data-sidebar-drawer] [data-sidebar-mask] {
   transition: none !important;
 }
 `

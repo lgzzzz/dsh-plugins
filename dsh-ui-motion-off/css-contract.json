@@ -1,5 +1,5 @@
 {
-  "description": "dsh-ui-motion-off 的构建后契约：轨道动画、右栏滑入滑出与左栏行排序动画依赖的上游过渡规则、槽位与 AnimatedRows 实现细节。",
+  "description": "dsh-ui-motion-off 的构建后契约：轨道动画、右栏滑入滑出、左栏开关内容动画与抽屉开合、左栏行排序动画依赖的上游过渡规则、槽位与实现细节。",
   "checks": [
     {
       "id": "animating-attr",
@@ -80,6 +80,87 @@
         "dsh-client-ui-primitives"
       ],
       "hint": "AnimatedRows 的退场浮层局部类名不再以 _exits 结尾：移除行的 100ms 淡出不会被压成 0，删除 / 过滤行时仍有淡出",
+      "plugin": "dsh-ui-motion-off"
+    },
+    {
+      "id": "sidebar-wide-class",
+      "pattern": "\"wide\":`[A-Za-z0-9_-]+_wide`",
+      "paths": [
+        "dsh-client-ui-sidebar/lib"
+      ],
+      "hint": "SidebarRoot 的展开态局部类不再叫 wide：左栏槽位里 [class*=\"_wide\"] 的规则整条落空，展开左栏时 brand / panelTitle / toggle 等 6 处内容重新播 200ms 的 wide-in 淡入",
+      "plugin": "dsh-ui-motion-off"
+    },
+    {
+      "id": "sidebar-content-wide-class",
+      "pattern": "\"wide\":`[A-Za-z0-9_-]+_wide`",
+      "paths": [
+        "dsh-client-ui-workspace/lib"
+      ],
+      "hint": "workspace 的展开态局部类不再叫 wide：左栏槽位里的会话树 / 区块标题重新播 200ms 的 wide-in 淡入（SidebarRoot 那条管不到它）",
+      "plugin": "dsh-ui-motion-off"
+    },
+    {
+      "id": "sidebar-fading-class",
+      "pattern": "\"fading\":`[A-Za-z0-9_-]+_fading`",
+      "paths": [
+        "dsh-client-ui-sidebar/lib"
+      ],
+      "hint": "SidebarRoot 收起时给根挂的 fading 类改名：收起左栏时直接子元素重新播 150ms 的 opacity 淡出",
+      "plugin": "dsh-ui-motion-off"
+    },
+    {
+      "id": "sidebar-rail-in-class",
+      "pattern": "\"railIn\":`[A-Za-z0-9_-]+_railIn`",
+      "paths": [
+        "dsh-client-ui-sidebar/lib"
+      ],
+      "hint": "SidebarRoot 轨道态的 railIn 类改名：收起左栏时 iconButton / panelList / regionArea / footArea 重新播 150ms 的 rail-in / rail-fade-in 滑入",
+      "plugin": "dsh-ui-motion-off"
+    },
+    {
+      "id": "sidebar-reduced-motion-rule",
+      "pattern": "_fading>\\*[^{}]*\\{transition:none;animation:none",
+      "paths": [
+        "dsh-client-ui-sidebar/lib"
+      ],
+      "hint": "上游把「左栏开关的内容动画」从 reduced-motion 的这组选择器里挪走或改了写法：本插件「常开 reduced-motion 行为」的前提变了，需按新的动画来源复核三条 [class*=\"_\"] 规则",
+      "plugin": "dsh-ui-motion-off"
+    },
+    {
+      "id": "sidebar-drawer-attr",
+      "pattern": "\"data-sidebar-drawer\":drawer",
+      "paths": [
+        "dsh-client-ui-layout/lib"
+      ],
+      "hint": "帧上的 data-sidebar-drawer 标记改名：窄屏抽屉式左栏的列过渡与遮罩过渡关不掉，开合时重新滑入滑出 300ms",
+      "plugin": "dsh-ui-motion-off"
+    },
+    {
+      "id": "sidebar-mask-attr",
+      "pattern": "\"data-sidebar-mask\":true",
+      "paths": [
+        "dsh-client-ui-layout/lib"
+      ],
+      "hint": "抽屉遮罩的 data-sidebar-mask 标记改名：遮罩的 opacity 过渡关不掉，抽屉开合时遮罩重新淡入淡出 300ms",
+      "plugin": "dsh-ui-motion-off"
+    },
+    {
+      "id": "sidebar-drawer-slide-rule",
+      "pattern": "\\[data-sidebar-drawer\\] \\.[A-Za-z0-9_-]+_sidebarCol\\{[^{}]*transition:transform var\\(--ds-transition-duration-slow\\)",
+      "paths": [
+        "dsh-client-ui-layout/lib"
+      ],
+      "hint": "抽屉列不再用 transform + 300ms 过渡做滑入滑出（或列不再是 [data-sidebar-drawer] 的直接子节点）：:has(> [data-slot=\"sidebar\"]) 反选与 transition:none 可能已无作用，需按新机制复核",
+      "plugin": "dsh-ui-motion-off"
+    },
+    {
+      "id": "sidebar-drawer-mask-transition",
+      "pattern": "\\.[A-Za-z0-9_-]+_drawerMask\\{[^{}]*transition:opacity var\\(--ds-transition-duration-slow\\)",
+      "paths": [
+        "dsh-client-ui-layout/lib"
+      ],
+      "hint": "抽屉遮罩不再用 opacity + 300ms 过渡（动画改由别处播放或遮罩不再常驻）：[data-sidebar-mask] 的 transition:none 可能已无作用，确认后更新本契约",
       "plugin": "dsh-ui-motion-off"
     }
   ]
