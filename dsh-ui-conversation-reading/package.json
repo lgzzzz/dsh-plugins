@@ -5,7 +5,7 @@
   "engines": {
     "dsh": "^0.2.3-alpha.4"
   },
-  "description": "对话区阅读辅助：轮次导航常显、过程组平铺、提问卡片整条标题栏可点、隐藏工具行体量后缀。",
+  "description": "对话区阅读辅助：轮次轨道常显、手机端换三枚轮次按钮、过程组平铺、提问卡片整条标题栏可点、隐藏工具行体量后缀。",
   "type": "module",
   "exports": {
     ".": {
@@ -36,6 +36,7 @@
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "~4.2.0-alpha.3",
+    "@deepseek-ai/dsh-client-locale": "^0.2.3-alpha.4",
     "dsh-dom-anchor-utils": "workspace:*",
     "tsdown": "^0.23.5",
     "typescript": "^5.9.3"

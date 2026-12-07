@@ -1,12 +1,14 @@
 /**
- * 对话区阅读相关的样式规则：轮次导航轨道常显、过程组展开体平铺、提问卡片整条标题栏可点、
- * 编辑 / 写入 / apply_patch 工具行不再显示体量后缀。
+ * 对话区阅读相关的样式规则：轮次导航轨道常显、手机端轨道换成三枚轮次按钮、过程组展开体平铺、
+ * 提问卡片整条标题栏可点、编辑 / 写入 / apply_patch 工具行不再显示体量后缀。
  *
- * 只调整呈现（显示与否、可点击区域、内层限高），不改字号与布局宽度：字号在 `dsh-ui-typography`，
- * 宽度与面板在 `dsh-ui-layout-pins`。
+ * 只调整呈现（显示与否、可点击区域、内层限高、手机端按钮外观），不改字号与布局宽度：
+ * 字号在 `dsh-ui-typography`，宽度与面板在 `dsh-ui-layout-pins`。
  *
  * 锚点清单见同目录 `css-contract.json`，构建后由 `../scripts/check-css.mjs` 逐条校验。
  */
+import { TOUCH_QUERY } from './rail.ts'
+
 export const CSS = `
 /* 编辑 / 写入 / apply_patch 的工具行不再显示体量后缀(「4KB」)。
    上游 FileMutationRow 把工具参数里正在流式生成或已经落定的正文(content / old_string /
@@ -117,5 +119,79 @@ export const CSS = `
 [data-conversation-scroll] nav[class*="_frame"],
 [class*="_slot"] > nav[class*="_frame"] {
   display: block !important;
+}
+
+/* 手机端轮次按钮的容器:桌面不参与(display:none),只在下面的媒体块里打开。
+   turn-controls.ts 只在手机档安装它,所以这条兜底只防「样式在、脚本没装」的残影。 */
+[data-turn-controls] {
+  display: none;
+}
+
+/* 手机 / 平板(粗指针且 ≤1023px):轮次轨道整条看不见,三枚 44px 按钮接管轮次跳转。
+   刻度只有 28px 宽、10px 高、间距 10px,手指要命中 10px 的竖格只能靠猜;三枚按钮
+   (上一轮 / 折叠中间步骤 / 下一轮)把「选轮」变成大方块。
+   轨道只是**看不见**,不是 display:none:刻度由虚拟列表渲染,没有高度就一个刻度都不渲染,
+   而按钮正是点这些刻度完成跳转(与桌面点轨道同一条路径,未加载轮次照常翻页)。
+   visibility:hidden 同时让轨道不可点、不进 Tab、不进无障碍树,它原来的占位与层级一个不变。
+   控件容器挂在 ChatView 浮动层(div.frame)的第一个子位置,与轨道同层:sticky + 零高,
+   内层竖排贴在滚动口中线(轨道原来的位置),不占正文。按钮只在媒体条件内显示与安装,
+   细指针与 ≥1024 的触屏设备看到的仍是今天的轨道。
+   媒体条件与 rail.ts 的 TOUCH_QUERY 是同一个常量;轨道选择器与上面的常显规则同一组,
+   上游改掉 nav[class*="_frame"] 时两条一起落空。
+   上游锚点:data-chat-flow(ChatView 消息列)、div.frame(ChatView 浮动层,契约钉住)、
+   --dsh-conversation-viewport-height / --dsh-composer-height(ConversationRoot 在滚动口上
+   发布,轨道自己的居中算式也用这两个变量)。 */
+@media ${TOUCH_QUERY} {
+  [data-conversation-scroll] nav[class*="_frame"],
+  [class*="_slot"] > nav[class*="_frame"] {
+    visibility: hidden;
+  }
+
+  [data-turn-controls] {
+    position: sticky;
+    top: 0;
+    z-index: 7;
+    display: block;
+    height: 0;
+    pointer-events: none;
+  }
+
+  [data-turn-controls-stack] {
+    position: absolute;
+    top: calc((var(--dsh-conversation-viewport-height, 100dvh) - var(--dsh-composer-height, 152px)) / 2);
+    left: 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    transform: translateY(-50%);
+    pointer-events: auto;
+  }
+
+  [data-turn-controls] button {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    box-sizing: border-box;
+    width: 44px;
+    height: 44px;
+    padding: 0;
+    border: 0;
+    border-radius: 100px;
+    color: var(--dsw-alias-label-primary);
+    background: var(--dsw-alias-button-floating-fill);
+    box-shadow: var(--dsw-elevation-panel);
+    touch-action: manipulation;
+    cursor: pointer;
+  }
+
+  [data-turn-controls] button:disabled {
+    opacity: 0.4;
+    cursor: default;
+  }
+
+  [data-turn-controls] button:focus-visible {
+    outline: 2px solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+    outline-offset: 2px;
+  }
 }
 `

@@ -1,5 +1,5 @@
 {
-  "description": "dsh-ui-conversation-reading 的构建后契约：轮次导航、过程组平铺、提问卡片热区与工具行体量后缀隐藏依赖的上游锚点与局部类名。",
+  "description": "dsh-ui-conversation-reading 的构建后契约：轮次导航（含手机端三按钮）、过程组平铺、提问卡片热区与工具行体量后缀隐藏依赖的上游锚点、局部类名与布局变量。",
   "checks": [
     {
       "id": "tool-name-attr",
@@ -143,6 +143,60 @@
         "dsh-client-ui-chat/lib"
       ],
       "hint": "上游窄容器隐藏轨道的规则变了（阈值 / 选择器 / 声明）：「轨道常显」这条补丁可能已无作用或需要按新规则重写，确认后更新本契约",
+      "plugin": "dsh-ui-conversation-reading"
+    },
+    {
+      "id": "turn-rail-mark-index",
+      "token": "\"data-index\":index",
+      "paths": [
+        "dsh-client-ui-chat/lib"
+      ],
+      "hint": "轨道的刻度不再是带 data-index 的按钮：手机端「上一轮 / 下一轮」靠 data-index 找相邻刻度，找不到就两个方向都置灰（轨道本身仍然隐藏），需要改用新的序号来源",
+      "plugin": "dsh-ui-conversation-reading"
+    },
+    {
+      "id": "turn-rail-mark-current",
+      "token": "\"aria-current\":active?`true`",
+      "paths": [
+        "dsh-client-ui-chat/lib"
+      ],
+      "hint": "刻度不再用 aria-current=\"true\" 标当前轮：手机端读不到「现在在第几轮」，上一轮 / 下一轮会一直置灰，需要改用新的当前轮标记",
+      "plugin": "dsh-ui-conversation-reading"
+    },
+    {
+      "id": "chat-column-attr",
+      "token": "\"data-chat-flow\":",
+      "paths": [
+        "dsh-client-ui-chat/lib"
+      ],
+      "hint": "会话里不再输出 data-chat-flow（消息列与过程组内容都带这个标记，控件从中取「最近的 div.frame」作为挂载点）：手机端整组按钮不出现（轨道仍按手机档隐藏），需要改用新的视图锚点",
+      "plugin": "dsh-ui-conversation-reading"
+    },
+    {
+      "id": "chat-frame-class",
+      "pattern": "\"src/client/chat/ChatView\\.module\\.css\":\\{text:context=>`[^`]*?\\.[A-Za-z0-9_-]+_frame\\{",
+      "paths": [
+        "dsh-client-ui-chat/lib"
+      ],
+      "hint": "ChatView 的浮动层局部类名不再叫 frame（生成名形如 eGxaPq_frame）：控件靠 [data-chat-flow] 的祖先 [class*=\"_frame\"] 找挂载点，找不到就不出现，需要按新的浮动层锚点重写",
+      "plugin": "dsh-ui-conversation-reading"
+    },
+    {
+      "id": "conversation-viewport-height-var",
+      "token": "--dsh-conversation-viewport-height",
+      "paths": [
+        "dsh-client-ui-conversation/lib"
+      ],
+      "hint": "会话内容盒不再发布 --dsh-conversation-viewport-height：手机端三按钮的垂直居中算式退回 100dvh 兜底，按钮可能压在输入框上或偏上",
+      "plugin": "dsh-ui-conversation-reading"
+    },
+    {
+      "id": "composer-height-var",
+      "token": "--dsh-composer-height",
+      "paths": [
+        "dsh-client-ui-conversation/lib"
+      ],
+      "hint": "输入框座位的实测高度变量 --dsh-composer-height 改名或不再发布：手机端三按钮的居中算式退回 152px 兜底，输入框长高时按钮会偏离可见带",
       "plugin": "dsh-ui-conversation-reading"
     }
   ]

@@ -22,6 +22,9 @@
  * 锚点(`(0,2,0)`)压过它、但刻意不带 `!important`。这里用面板真实的 `.panel` 规则搭一个停靠态
  * 面板,在同一个面板上把 `--dsh-composer-height` 从 130px 改到 400px,量两次限高;同时量
  * 承载面板的侧边层与一个空侧边层的 `z-index`,确认只有前者被抬到 10。
+ * 手机端轮次按钮同理:dsh-ui-conversation-reading 在「粗指针且 ≤1023px」时把轨道整条
+ * `visibility: hidden` 并打开三枚 44px 按钮;细指针与 ≥1024 的触屏设备必须保持轨道可见、
+ * 按钮不显示——这组断言就是「电脑 web 表现不受影响」的证据;媒体特性由触摸仿真切换。
  *
  * 依赖本机安装的 DSH(与 check-css 同一套解析)与 Chrome/Chromium(可用 $CHROME_PATH 指定)。
  * 任一缺失时跳过并以 0 退出;设置 DSH_CSS_STRICT=1 可让跳过也报失败。
@@ -661,6 +664,15 @@ ${panel.panelCss}
 <div style="position:relative;width:1200px">
   <div class="${rail.hash}_slot"><nav id="rail-frame-wide" class="${rail.hash}_frame"></nav></div>
 </div>
+<!-- 手机端轮次按钮:轨道藏起来之后三枚按钮的外形与位置。容器靠 sticky 停在可见带中段,
+     位置读轨道用的同一对变量(这里给 924 − 152 = 772,中线 386px),按钮是 44px 圆钮。 -->
+<div style="--dsh-conversation-viewport-height:924px;--dsh-composer-height:152px">
+  <div id="turn-controls" data-turn-controls>
+    <div id="turn-stack" data-turn-controls-stack>
+      <button id="turn-next" type="button"></button>
+    </div>
+  </div>
+</div>
 <!-- 右栏滑入滑出:面板根带 data-sidebar-right-panel(push / fullscreen 都输出该属性)。
      打开态:上游 [data-sidebar-right-open] 把三块 dockkit 内容的 transform 改回 none;
      关闭态:transform:translateX(720px) + visibility:hidden。插件只压过渡,不改这两个稳态。
@@ -912,6 +924,48 @@ ${panel.panelCss}
     check('插件生效:1600px 视口面板开关仍隐藏', withPlugin.panelToggle, 'none')
     check('上游单独作用:1600px 视口 forge 工作树芯片默认显示', upstreamOnly.forgeWorktree, 'inline')
     check('插件生效:1600px 视口 forge 工作树芯片仍显示', withPlugin.forgeWorktree, 'inline')
+
+    // 手机端轮次按钮:dsh-ui-conversation-reading 只在「粗指针且 ≤1023px」时把轨道整条
+    // visibility:hidden(刻度留在 DOM 里供按钮点)并打开三枚 44px 按钮;细指针与 ≥1024 的
+    // 触屏设备必须保持轨道可见、按钮不显示,否则电脑上的轮次导航会被换掉。
+    const readTurnControls = async () => {
+      const outcome = await chrome.send('Runtime.evaluate', {
+        expression: `(() => {
+          const style = (id) => getComputedStyle(document.getElementById(id))
+          return {
+            railVisibility: style('rail-frame').visibility,
+            controlsDisplay: style('turn-controls').display,
+            controlsPosition: style('turn-controls').position,
+            stackLeft: style('turn-stack').left,
+            stackTop: style('turn-stack').top,
+            buttonSize: [style('turn-next').width, style('turn-next').height],
+          }
+        })()`,
+        returnByValue: true,
+      })
+      if (outcome.exceptionDetails) throw new Error(outcome.exceptionDetails.exception?.description ?? '轮次按钮测量脚本抛错')
+      return outcome.result.value
+    }
+    const desktopControls = await readTurnControls()
+    check('桌面(细指针,1600px):轨道可见', desktopControls.railVisibility, 'visible')
+    check('桌面(细指针,1600px):不显示手机端按钮', desktopControls.controlsDisplay, 'none')
+    // `(pointer: coarse)` 由触摸仿真决定(实测:只改 Emulation.setEmulatedMedia 不影响它)。
+    await chrome.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 })
+    const wideTouchControls = await readTurnControls()
+    check('触屏但 ≥1024:轨道仍可见', wideTouchControls.railVisibility, 'visible')
+    check('触屏但 ≥1024:仍不显示手机端按钮', wideTouchControls.controlsDisplay, 'none')
+    await chrome.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true })
+    const phoneControls = await readTurnControls()
+    check('手机(粗指针,390px):轨道整条不可见', phoneControls.railVisibility, 'hidden')
+    check('手机(粗指针,390px):按钮容器显示且 sticky', [phoneControls.controlsDisplay, phoneControls.controlsPosition], ['block', 'sticky'])
+    check('手机(粗指针,390px):按钮竖排在左缘 8px', phoneControls.stackLeft, '8px')
+    check('手机(粗指针,390px):按可见带中线居中(924 − 152 的一半)', phoneControls.stackTop, '386px')
+    check('手机(粗指针,390px):按钮 44×44', phoneControls.buttonSize, ['44px', '44px'])
+    await chrome.send('Emulation.setTouchEmulationEnabled', { enabled: false })
+    await chrome.send('Emulation.setDeviceMetricsOverride', { width: 1600, height: 1000, deviceScaleFactor: 1, mobile: false })
+    const restoredControls = await readTurnControls()
+    check('恢复桌面态:轨道回到可见', restoredControls.railVisibility, 'visible')
+    check('恢复桌面态:手机端按钮再次隐藏', restoredControls.controlsDisplay, 'none')
 
   } finally {
     await chrome.dispose()

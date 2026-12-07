@@ -1,21 +1,80 @@
 /**
- * 浏览器半部：只挂一条样式表（`css-reading.ts`）。
+ * 浏览器半部：挂一条样式表（`css-reading.ts`），并在手机档装上轮次按钮（`turn-controls.ts`）。
  *
- * 四条规则都是纯呈现调整：轮次导航轨道常显、过程组展开体平铺、提问卡片整条标题栏可点、
- * 编辑 / 写入 / apply_patch 工具行的体量后缀隐藏。没有服务依赖与运行时状态。
+ * 样式表里的四条规则是纯呈现调整：轮次导航轨道常显、过程组展开体平铺、提问卡片整条标题栏
+ * 可点、编辑 / 写入 / apply_patch 工具行的体量后缀隐藏；另一条只在手机档（粗指针且
+ * ≤1023px）把轨道整条藏起来、把三枚按钮交给轮次控件。
+ *
+ * 轮次控件只在手机档安装：桌面（细指针或 ≥1024 触屏）既不挂按钮也不挂观察器。折叠能力来自
+ * `dsh-turn-process-collapse` 的客户端服务，插件被关掉时服务消失、中间按钮置灰。
  */
 import type { Context } from '@deepseek-ai/cordis'
+import type {} from '@deepseek-ai/dsh-client-locale/client'
 import { installStyleTag } from 'dsh-dom-anchor-utils/style.ts'
 import type { StyleDocumentLike } from 'dsh-dom-anchor-utils/style.ts'
+import type { TurnProcessCollapseFace } from './collapse.ts'
 import { CSS } from './css-reading.ts'
+import { en, NS, zh } from './locales.ts'
+import { TOUCH_QUERY } from './rail.ts'
 import { name } from './runtime.ts'
+import { installTurnControls } from './turn-controls.ts'
+import type { TurnControlDocumentLike, TurnControls } from './turn-controls.ts'
 
 export { name }
 
-/** 客户端插件主体：装上样式表，卸载时移除。 */
+/** 客户端插件主体：装样式表；手机档再装轮次按钮，卸载时一起摘掉。 */
 export function apply(ctx?: Context): void {
   if (typeof document === 'undefined') return
-  const doc = document as unknown as StyleDocumentLike
-  if (typeof ctx?.effect === 'function') ctx.effect(() => installStyleTag(doc, name, CSS))
-  else installStyleTag(doc, name, CSS)
+  const doc = document as unknown as StyleDocumentLike & TurnControlDocumentLike
+  if (typeof ctx?.effect !== 'function') {
+    installStyleTag(doc, name, CSS)
+    return
+  }
+  ctx.effect(() => installStyleTag(doc, name, CSS), `${name}: styles`)
+
+  let collapse: TurnProcessCollapseFace | null = null
+  let controls: TurnControls | null = null
+  const resync = (): void => { controls?.sync() }
+
+  // 折叠能力来自 dsh-turn-process-collapse 的客户端服务；那个插件没启用时服务永远不就绪，
+  // 中间按钮保持置灰。
+  ctx.inject(['turnProcessCollapse'], (scope) => {
+    scope.effect(() => {
+      collapse = (scope.get('turnProcessCollapse') as TurnProcessCollapseFace | undefined) ?? null
+      resync()
+      return () => {
+        collapse = null
+        resync()
+      }
+    }, `${name}: collapse service`)
+  })
+
+  // 文案：字典注册后按当前语言取按钮名；语言切换时页面会重排，按钮文案在下次同步里跟上。
+  ctx.inject(['locale'], (scope) => {
+    scope.effect(() => scope.locale.register(NS, { zh, en }), `${name}: dictionaries`)
+    const t = scope.locale.bind(NS)
+    scope.effect(() => {
+      const media = typeof matchMedia === 'function' ? matchMedia(TOUCH_QUERY) : null
+      if (media === null) return () => {}
+      let installed: TurnControls | null = null
+      const update = (): void => {
+        if (media.matches && installed === null) {
+          installed = installTurnControls({ doc, t, collapse: () => collapse })
+          controls = installed
+        } else if (!media.matches && installed !== null) {
+          installed.dispose()
+          installed = null
+          controls = null
+        }
+      }
+      if (typeof media.addEventListener === 'function') media.addEventListener('change', update)
+      update()
+      return () => {
+        if (typeof media.removeEventListener === 'function') media.removeEventListener('change', update)
+        installed?.dispose()
+        installed = null
+        controls = null
+      }
+    }, `${name}: turn controls`)
+  })
 }

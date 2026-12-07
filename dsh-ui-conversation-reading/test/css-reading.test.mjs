@@ -1,9 +1,11 @@
 /**
- * 对话区阅读辅助的样式表：四个锚点组都在，且不碰字号与布局宽度。
+ * 对话区阅读辅助的样式表：五组锚点都在，手机端只在媒体条件内藏轨道 + 给三枚按钮定形，
+ * 且整张表不碰字号与布局宽度。
  *
  * 运行：`node test/css-reading.test.mjs`（或 pnpm test）。
  */
 import { CSS } from '../src/css-reading.ts'
+import { CONTROLS_ATTRIBUTE, CONTROLS_STACK_ATTRIBUTE, RAIL_QUERY, TOUCH_QUERY } from '../src/rail.ts'
 
 let failures = 0
 function check(label, actual, expected) {
@@ -12,6 +14,9 @@ function check(label, actual, expected) {
   console.log(`${ok ? 'ok  ' : 'FAIL'} ${label}${ok ? '' : ` — 期望 ${JSON.stringify(expected)},实得 ${JSON.stringify(actual)}`}`)
 }
 function checkTrue(label, value) { check(label, value === true, true) }
+
+/** 去注释、压空白：中文注释里的引号与换行不参与比较。 */
+const normalize = (text) => text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\s+/g, ' ').trim()
 
 const declarations = CSS.replace(/\/\*[\s\S]*?\*\//g, '')
 for (const [label, needle] of [
@@ -26,6 +31,49 @@ checkTrue('过程组取消内层限高', declarations.includes('max-height: none
 checkTrue('不碰字号', !/font-size\s*:/.test(declarations))
 checkTrue('不碰正文限宽', !declarations.includes('--dsh-chat-content-width'))
 checkTrue('不碰左右栏宽度', !declarations.includes('[data-side="sidebar"]'))
+
+// 控件容器的兜底：媒体条件外一律不显示（桌面档连脚本都不装，这条只防残影）。
+checkTrue('控件容器默认不显示', /\[data-turn-controls\] \{\s*display: none;?\s*\}/.test(declarations))
+
+// 手机端媒体块：藏轨道 + 把三枚按钮定成 44px 的竖排浮动层。
+const mediaAt = CSS.indexOf(`@media ${TOUCH_QUERY}`)
+checkTrue('手机端媒体条件（粗指针且 ≤1023px）', mediaAt !== -1)
+
+if (mediaAt === -1) {
+  console.log(failures === 0 ? '\n全部通过' : `\n${failures} 项失败`)
+  process.exitCode = 1
+} else {
+  const block = CSS.slice(mediaAt)
+  const open = block.indexOf('{')
+  let depth = 0
+  let outerClose = -1
+  for (let index = open; index >= 0 && index < block.length; index += 1) {
+    if (block[index] === '{') depth += 1
+    if (block[index] === '}') {
+      depth -= 1
+      if (depth === 0) { outerClose = index; break }
+    }
+  }
+  checkTrue('手机端媒体块闭合', open !== -1 && outerClose !== -1)
+  const body = normalize(block.slice(open + 1, outerClose === -1 ? undefined : outerClose))
+
+  // 轨道：整条不可见（不是 display:none —— 刻度还要留在 DOM 里给按钮点）。
+  check('手机端轨道选择器与常显规则同一组', body.includes(normalize(RAIL_QUERY)), true)
+  check('手机端轨道只藏不拆', body.includes('visibility: hidden'), true)
+  check('手机端轨道不用 display:none', /display: none/.test(body), false)
+
+  // 控件：sticky 零高容器 + 竖排三按钮，位置读轨道用的同一个「可见带」。
+  check('控件容器 sticky 零高', body.includes(`${CONTROLS_ATTRIBUTE}] { position: sticky`), true)
+  check('控件竖排在左缘中段', body.includes(`${CONTROLS_STACK_ATTRIBUTE}] { position: absolute`), true)
+  check('竖排方向', body.includes('flex-direction: column'), true)
+  check('左缘偏移', body.includes('left: 8px'), true)
+  check('按可见带垂直居中', body.includes('var(--dsh-conversation-viewport-height, 100dvh)')
+    && body.includes('var(--dsh-composer-height, 152px)'), true)
+  check('按钮 44×44', body.includes('width: 44px') && body.includes('height: 44px'), true)
+  check('按钮用浮动色与面板阴影', body.includes('var(--dsw-alias-button-floating-fill)')
+    && body.includes('var(--dsw-elevation-panel)'), true)
+  check('媒体块内不碰字号', !/font-size\s*:/.test(body), true)
+}
 
 console.log(failures === 0 ? '\n全部通过' : `\n${failures} 项失败`)
 process.exitCode = failures === 0 ? 0 : 1

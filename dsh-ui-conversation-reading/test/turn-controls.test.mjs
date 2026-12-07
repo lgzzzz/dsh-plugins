@@ -1,0 +1,323 @@
+/**
+ * 手机端轮次按钮的 DOM 控制器：挂载位置、置灰规则、点击路径、React 重排后的回位与卸载。
+ *
+ * 用假 DOM 复刻 ChatView 的浮动层（`div.frame` > `[data-chat-flow]` + 轨道 `nav`），断言：
+ * 每个聊天视图只挂一份控件、容器始终是浮动层第一个子节点（sticky 的前提）、上一轮 / 下一轮
+ * 点的是相邻刻度、折叠按钮调用插件服务、服务消失 / 到边界 / 没有当前轮时置灰。
+ *
+ * 真实媒体条件与样式级联由 dsh-ui-layout-pins 的 cascade 测试在 Chrome 里验证。
+ */
+import { COLLAPSE_SERVICE_NAME as CONSUMER_SERVICE_NAME } from '../src/collapse.ts'
+import { installTurnControls } from '../src/turn-controls.ts'
+import { COLLAPSE_SERVICE_NAME as PROVIDER_SERVICE_NAME } from '../../dsh-turn-process-collapse/src/service.ts'
+import {
+  CHAT_COLUMN_QUERY,
+  CHAT_FRAME_SELECTOR,
+  CONTROLS_ATTRIBUTE,
+  RAIL_QUERY,
+} from '../src/rail.ts'
+
+let failures = 0
+function check(label, actual, expected) {
+  const ok = JSON.stringify(actual) === JSON.stringify(expected)
+  if (!ok) failures += 1
+  console.log(`${ok ? 'ok  ' : 'FAIL'} ${label}${ok ? '' : ` — 期望 ${JSON.stringify(expected)},实得 ${JSON.stringify(actual)}`}`)
+}
+
+const DICT = {
+  'turn.group': '轮次',
+  'turn.previous': '上一轮',
+  'turn.collapse': '折叠中间步骤',
+  'turn.next': '下一轮',
+}
+
+/** 假元素：只实现控制器用到的成员。 */
+class FakeElement {
+  constructor(tag) {
+    this.tag = tag
+    this.parent = null
+    this.children = []
+    this.attrs = new Map()
+    this.listeners = new Map()
+    this.disabled = false
+    this.innerHTML = ''
+    this.className = ''
+    this.isConnected = true
+    this.removed = false
+  }
+
+  setAttribute(name, value) { this.attrs.set(name, String(value)) }
+  hasAttribute(name) { return this.attrs.has(name) }
+  getAttribute(name) { return this.attrs.has(name) ? this.attrs.get(name) : null }
+
+  appendChild(child) {
+    child.parent = this
+    this.children.push(child)
+    return child
+  }
+
+  insertBefore(child, reference) {
+    child.parent = this
+    const index = reference === null || reference === undefined ? -1 : this.children.indexOf(reference)
+    if (index < 0) this.children.push(child)
+    else this.children.splice(index, 0, child)
+    return child
+  }
+
+  get firstElementChild() { return this.children[0] ?? null }
+
+  remove() {
+    this.removed = true
+    this.isConnected = false
+    if (this.parent !== null) this.parent.children = this.parent.children.filter(child => child !== this)
+  }
+
+  addEventListener(type, listener) {
+    const list = this.listeners.get(type) ?? []
+    list.push(listener)
+    this.listeners.set(type, list)
+  }
+
+  click() {
+    for (const listener of this.listeners.get('click') ?? []) listener()
+  }
+
+  closest(selector) {
+    for (let node = this; node !== null; node = node.parent) {
+      if (matches(node, selector)) return node
+    }
+    return null
+  }
+
+  querySelector(selector) { return this.querySelectorAll(selector)[0] ?? null }
+
+  querySelectorAll(selector) {
+    const found = []
+    const walk = (node) => {
+      for (const child of node.children) {
+        if (matches(child, selector)) found.push(child)
+        walk(child)
+      }
+    }
+    walk(this)
+    return found
+  }
+}
+
+/** 只认控制器用到的那几个选择器。 */
+function matches(element, selector) {
+  if (selector === RAIL_QUERY) return element.rail === true
+  if (selector === CHAT_COLUMN_QUERY) return element.hasAttribute('data-chat-flow')
+  if (selector === CHAT_FRAME_SELECTOR) return element.className.includes('_frame')
+  if (selector === 'button[data-index]') return element.tag === 'button' && element.hasAttribute('data-index')
+  return false
+}
+
+/** 假文档：查询从 body 往下走。 */
+class FakeDocument {
+  constructor(body) { this.body = body }
+  createElement(tag) { return new FakeElement(tag) }
+  querySelectorAll(selector) { return this.body.querySelectorAll(selector) }
+}
+
+/** 装一层控制器；`service` 决定折叠按钮是否可用。 */
+function harness({ service = null } = {}) {
+  const body = new FakeElement('body')
+  const doc = new FakeDocument(body)
+  let serviceValue = service
+  let scheduled = null
+  let scheduledId = null
+  let nextId = 0
+  const canceled = []
+  let notify = null
+  const controls = installTurnControls({
+    doc,
+    t: key => DICT[key],
+    collapse: () => serviceValue,
+    subscribe: (listener) => {
+      notify = listener
+      return () => { notify = null }
+    },
+    raf: (callback) => {
+      scheduled = callback
+      nextId += 1
+      scheduledId = nextId
+      return scheduledId
+    },
+    cancelRaf: (id) => {
+      canceled.push(id)
+      if (id === scheduledId) scheduled = null
+      scheduledId = null
+    },
+  })
+  const flush = () => {
+    const callback = scheduled
+    scheduled = null
+    if (callback !== null) callback()
+  }
+  const mutate = () => {
+    if (notify !== null) notify()
+    flush()
+  }
+  return {
+    body,
+    controls,
+    mutate,
+    flush,
+    canceled,
+    setService: (value) => { serviceValue = value },
+  }
+}
+
+/** 一个聊天视图：浮动层 > 正文列 + 轨道；轨道里挂 `turns` 个刻度，`current` 标当前轮。 */
+function chat(body, { turns = [0, 1, 2], current = 1 } = {}) {
+  const frame = body.appendChild(new FakeElement('div'))
+  frame.className = 'Xabcd_frame'
+  const root = frame.appendChild(new FakeElement('div'))
+  root.className = 'Xabcd_root'
+  const column = new FakeElement('div')
+  column.setAttribute('data-chat-flow', '')
+  root.appendChild(column)
+  const rail = frame.appendChild(new FakeElement('nav'))
+  rail.rail = true
+  const marks = turns.map((index) => {
+    const mark = new FakeElement('button')
+    mark.setAttribute('data-index', String(index))
+    if (index === current) mark.setAttribute('aria-current', 'true')
+    mark.clicks = 0
+    mark.click = () => { mark.clicks += 1 }
+    rail.appendChild(mark)
+    return mark
+  })
+  return { frame, root, column, rail, marks }
+}
+
+/** 浮动层里的控件根。 */
+function controlsRoot(frame) {
+  return frame.children.find(child => child.hasAttribute(CONTROLS_ATTRIBUTE)) ?? null
+}
+
+/** 控件根里的三枚按钮（顺序：上一轮 / 折叠 / 下一轮）。 */
+function buttonsOf(root) {
+  return root.children[0].children
+}
+
+check('服务名与提供方一致', CONSUMER_SERVICE_NAME, PROVIDER_SERVICE_NAME)
+
+console.log('--- C① 挂载：一个聊天视图一份控件，容器是浮动层第一个子节点 ---')
+{
+  const env = harness()
+  const { frame } = chat(env.body)
+  env.controls.sync()
+  const root = controlsRoot(frame)
+  check('挂上了控件根', root !== null, true)
+  check('容器在浮动层第一个子节点', frame.children[0] === root, true)
+  check('工具栏分组', [root.children[0].getAttribute('role'), root.children[0].getAttribute('aria-label')], ['toolbar', '轮次'])
+  const buttons = buttonsOf(root)
+  check('三个按钮的文案', buttons.map(button => button.getAttribute('aria-label')), ['上一轮', '折叠中间步骤', '下一轮'])
+  check('按钮类型与动作键', buttons.map(button => [button.getAttribute('type'), button.getAttribute('data-turn-step')]), [
+    ['button', 'previous'],
+    ['button', 'collapse'],
+    ['button', 'next'],
+  ])
+  env.controls.dispose()
+}
+
+console.log('--- C② 置灰：边界、没有当前轮、折叠服务缺席 ---')
+{
+  const env = harness()
+  const first = chat(env.body, { turns: [0, 1, 2], current: 0 })
+  env.controls.sync()
+  let buttons = buttonsOf(controlsRoot(first.frame))
+  check('首轮：上一轮置灰', [buttons[0].disabled, buttons[2].disabled], [true, false])
+
+  const last = chat(env.body, { turns: [0, 1, 2], current: 2 })
+  env.controls.sync()
+  buttons = buttonsOf(controlsRoot(last.frame))
+  check('末轮：下一轮置灰', [buttons[0].disabled, buttons[2].disabled], [false, true])
+
+  const middle = chat(env.body, { turns: [0, 1, 2], current: 1 })
+  env.controls.sync()
+  buttons = buttonsOf(controlsRoot(middle.frame))
+  check('中间轮：两头都可用', [buttons[0].disabled, buttons[2].disabled], [false, false])
+  check('没有折叠服务：中间置灰', buttons[1].disabled, true)
+
+  // 当前轮消失（例如滚动到两条消息之间）：两个方向都置灰。
+  middle.marks[1].attrs.delete('aria-current')
+  env.controls.sync()
+  check('没有当前轮：两个方向都置灰', [buttons[0].disabled, buttons[2].disabled], [true, true])
+  env.controls.dispose()
+}
+
+console.log('--- C③ 点击：上一轮 / 下一轮点相邻刻度，折叠调用服务 ---')
+{
+  const calls = []
+  const service = { collapse: (target) => { calls.push(target); return 1 } }
+  const env = harness({ service })
+  const view = chat(env.body, { turns: [0, 1, 2], current: 1 })
+  env.controls.sync()
+  const root = controlsRoot(view.frame)
+  const buttons = buttonsOf(root)
+  check('有折叠服务：中间可用', buttons[1].disabled, false)
+
+  buttons[2].click()
+  check('下一轮点了后一个刻度', view.marks.map(mark => mark.clicks), [0, 0, 1])
+  buttons[0].click()
+  check('上一轮点了前一个刻度', view.marks.map(mark => mark.clicks), [1, 0, 1])
+
+  buttons[1].click()
+  check('折叠调用了服务一次', calls.length, 1)
+  check('折叠交给的是按钮本身（目标决定会话）', calls[0] === buttons[1], true)
+
+  env.setService(null)
+  env.controls.sync()
+  check('服务消失后中间置灰', buttons[1].disabled, true)
+  const before = calls.length
+  buttons[1].click()
+  check('置灰后再点不再调用', calls.length, before)
+
+  env.controls.dispose()
+}
+
+console.log('--- C④ 生命周期：React 重排回位、视图消失清理、多视图各一份 ---')
+{
+  const env = harness()
+  const view = chat(env.body)
+  env.controls.sync()
+  const root = controlsRoot(view.frame)
+  const foreign = new FakeElement('div')
+  view.frame.insertBefore(foreign, view.frame.firstElementChild)
+  check('控件被挤到第二个位置', view.frame.children[0] === foreign, true)
+  env.controls.sync()
+  check('同步后回到第一个位置', view.frame.children[0] === root, true)
+
+  const second = chat(env.body, { turns: [0, 1], current: 0 })
+  env.controls.sync()
+  check('第二个视图也有自己的控件', controlsRoot(second.frame) !== null, true)
+  check('两个视图互不共用容器', controlsRoot(view.frame) !== controlsRoot(second.frame), true)
+
+  second.frame.remove()
+  env.mutate()
+  check('视图消失后控件被移除', root !== null && controlsRoot(view.frame) !== null, true)
+  check('被移除的视图不再有控件根', second.frame.children.some(child => child.hasAttribute(CONTROLS_ATTRIBUTE)), false)
+
+  env.controls.dispose()
+  check('卸载后主视图也没有控件根', view.frame.children.some(child => child.hasAttribute(CONTROLS_ATTRIBUTE)), false)
+}
+
+console.log('--- C⑤ 卸载：停帧、断开通知 ---')
+{
+  const env = harness()
+  chat(env.body)
+  env.controls.sync()
+  // 点击一次让控制器排一帧，再卸载：帧必须被取消，通知也必须断开。
+  buttonsOf(controlsRoot(env.body.children[0]))[2].click()
+  env.controls.dispose()
+  check('卸载取消了待执行的那一帧', env.canceled.length, 1)
+  check('卸载后不再有控件根', env.body.querySelectorAll('[data-turn-controls]').length, 0)
+  env.mutate()
+  check('卸载后通知已断开（再派发也不抛错、不重建）', env.body.querySelectorAll('[data-turn-controls]').length, 0)
+}
+
+console.log(failures === 0 ? '\n全部通过' : `\n${failures} 项失败`)
+process.exitCode = failures === 0 ? 0 : 1
