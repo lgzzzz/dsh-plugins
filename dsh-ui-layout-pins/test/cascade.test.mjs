@@ -12,8 +12,8 @@
  * 排除出去,display 的计算值由浏览器给出。
  * 正文限宽那条也是同一类问题:静态契约只能证明 280 / 1024 / 348 / 52 / 滚动条还在,
  * 证明不了 `min(100vw − 687px, V − 104px)` 的三段取值(参考态、右栏占轨、左栏收起)
- * 以及探针随正文宽度的 1px / 0px 翻转。这里用一份最小 DOM(内容盒 + 聊天框 + 列 +
- * 上游探针公式桩)在浏览器里改 V 与视口,量计算宽度。
+ * 以及窄视口(<1024)面板让位后的 `V − 104px` 与探针 1px / 0px 的翻转。这里用一份最小
+ * DOM(内容盒 + 聊天框 + 列 + 上游探针公式桩)在浏览器里改 V 与视口,量计算宽度。
  * 右栏的滑入 / 滑出同理:上游给 dockkit 的 host / empty / divider 挂的是
  * `transform + visibility` 过渡,插件用 `transition: none !important` 压掉;过渡属性算不算
  * `none`、稳态位移有没有被误改,只有浏览器知道。这里用右栏真实的模块 CSS 搭一个打开态 +
@@ -443,13 +443,16 @@ const LAYOUT_MEASURE = `(() => {
   return { normal, squeezed, sidebarClosed }
 })()`
 
-/** 视口 800(<1024,参考左栏 0)下同一棵树:最大宽度 = 100vw − 407px。 */
-const LAYOUT_NARROW_MEASURE = `(() => {
+/**
+ * 窄视口下同一棵树：面板预留归零后正文恒取 `V − 104px`，探针必须回到 0px（面板让位）。
+ * @param viewport 滚动口宽 V（px）；正文宽与探针都读它。
+ */
+const narrowMeasure = (viewport) => `(() => {
   const content = document.getElementById('layout-content')
   const column = document.getElementById('layout-column')
   const probe = document.getElementById('layout-probe')
-  content.style.setProperty('--dsh-conversation-viewport-width', '793px')
-  content.style.width = '793px'
+  content.style.setProperty('--dsh-conversation-viewport-width', '${viewport}px')
+  content.style.width = '${viewport}px'
   return {
     column: Math.round(column.getBoundingClientRect().width),
     probe: getComputedStyle(probe).width,
@@ -648,8 +651,8 @@ ${panel.panelCss}
   </div>
   <div id="sp-aside-empty" data-chat-aside></div>
 </div>
-<!-- 正文限宽:100vw 由 Emulation 固定成 1600/800,内容盒宽度模拟滚动口 V;列照上游
-     用 width:100% + max-width 取正文宽度,探针桩读同一组变量。 -->
+<!-- 正文限宽:100vw 由 Emulation 固定成 1600 / 1023 / 800 / 768 / 767 / 700,内容盒宽度模拟
+     滚动口 V;列照上游用 width:100% + max-width 取正文宽度,探针桩读同一组变量。 -->
 <div data-slot="main.conversation">
   <div id="layout-content" data-conversation-content
     style="--dsh-conversation-viewport-width:1313px;width:1313px">
@@ -744,14 +747,27 @@ ${panel.panelCss}
     check('正文限宽:左栏收起(V=1593)正文停在 913px', layout.sidebarClosed.column, 913)
     check('正文限宽:左栏收起探针仍 1px', layout.sidebarClosed.probe, '1px')
 
-    // 窄视口:参考左栏取 0,最大宽度 = 800 − 407 = 393。
-    await chrome.send('Emulation.setDeviceMetricsOverride', { width: 800, height: 1000, deviceScaleFactor: 1, mobile: false })
-    await new Promise((resolve) => setTimeout(resolve, 50))
-    const narrowOutcome = await chrome.send('Runtime.evaluate', { expression: LAYOUT_NARROW_MEASURE, returnByValue: true })
-    if (narrowOutcome.exceptionDetails) throw new Error(narrowOutcome.exceptionDetails.exception?.description ?? '窄视口正文限宽测量脚本抛错')
-    const narrow = narrowOutcome.result.value
-    check('正文限宽:800px 视口(V=793)正文 393px(100vw − 407)', narrow.column, 393)
-    check('正文限宽:800px 视口探针 1px', narrow.probe, '1px')
+    // 窄视口(<1024):面板预留归零,正文恒取 V − 104px(左右各 52px),探针回到 0px ——
+    // 面板在这段窗口里一直 hidden,把滚动口让给正文。V 取该宽度下真实的滚动口:
+    // 768–1023 扣掉 56px 图标轨道与 7px(滚动条 5 + 偏移 2),<768 的抽屉不占列宽。
+    const narrowBands = [
+      { width: 1023, viewport: 960, column: 856, label: '1023px 视口(V=960)正文 856px(V − 104)' },
+      { width: 800, viewport: 737, column: 633, label: '800px 视口(V=737)正文 633px(V − 104)' },
+      { width: 768, viewport: 705, column: 601, label: '768px 视口(V=705)正文 601px(V − 104)' },
+      { width: 767, viewport: 760, column: 656, label: '767px 视口(V=760,抽屉)正文 656px(V − 104)' },
+      { width: 700, viewport: 693, column: 589, label: '700px 视口(V=693,抽屉)正文 589px(V − 104)' },
+    ]
+    let narrow = null
+    for (const band of narrowBands) {
+      await chrome.send('Emulation.setDeviceMetricsOverride', { width: band.width, height: 1000, deviceScaleFactor: 1, mobile: false })
+      await new Promise((resolve) => setTimeout(resolve, 50))
+      const outcome = await chrome.send('Runtime.evaluate', { expression: narrowMeasure(band.viewport), returnByValue: true })
+      if (outcome.exceptionDetails) throw new Error(outcome.exceptionDetails.exception?.description ?? '窄视口正文限宽测量脚本抛错')
+      const measured = outcome.result.value
+      check(`正文限宽:${band.label}`, measured.column, band.column)
+      check(`正文限宽:${band.width}px 视口探针 0px(面板让位)`, measured.probe, '0px')
+      if (band.width === 800) narrow = measured
+    }
 
     // 停靠面板的限高:上游随输入框座位高度变矮(770 → 500),插件两种高度下都是 900;
     // 承载面板的侧边层抬到 10,没有停靠面板的侧边层不跟着抬。

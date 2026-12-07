@@ -119,8 +119,11 @@ export const CSS = `
            − 正文列左缘 52(32 滚动框内边距 + 20 居中余量)− 滚动条 5
            (--dsh-scrollbar-width)− 2(滚动框的 2px 偏移)
    左栏参考宽度按 AppFrame 的 SIDEBAR_AUTO_COLLAPSE(1024)取:≥1024 左栏正常展开,本插件
-   已把它钉在 280,参考值取 280;低于 1024 时上游会自动收起左栏(抽屉 / 图标轨道),
-   参考值取 0,最大宽度 = 100vw − 407。
+   已把它钉在 280,参考值取 280;低于 1024 时上游自动收起左栏,参考值取 0。
+   面板预留是独立的一段:≥1024 取 348px(40 净空 + 8 边距 + 300 面板),<1024 归零。窄窗口里
+   左栏自动收起、其内容整体消失,会话面板同时让位:尾部空档只剩 52px,停靠探针回报 0px、
+   面板 hidden,不再 docked 抢占正文的空间;正文改为取 V − 104px,左右各留 52px,把左栏与
+   面板让出的宽度还给正文。窗口放回 ≥1024 时两段一起复原,面板按 pinned 偏好自动回到 docked。
    正文列实际宽度取 min(最大宽度, 滚动口宽 V − 104):右栏占轨把中心列压窄时,正文跟着
    滚动口收窄,只留左右各 52;滚动口比参考状态宽(左栏收起 / 窗口更宽)时,正文停在最大
    宽度,多余空间留在两侧,不再随左栏收起继续变宽。窗口极窄、最大宽度或 V − 104 算成
@@ -131,12 +134,14 @@ export const CSS = `
    **停靠探针与正文宽度**:上游探针宽度 = max(尾部空档 − 348 + 1px, reserve-room),
    reserve-room 由 reserve-max = V − 正文宽 − 32 与面板请求的 348 比较得出,尾部空档
    = (V − 正文宽) / 2 + 末端 inset / 2。正文停在本规则的最大宽度时 reserve-max = 368px
-   (左栏收起时 648px)≥ 348,探针回报 1px、面板 docked;右栏占轨时正文通常退到 V − 104,
-   reserve-max = 72px、尾部空档 52px,探针回报 0;左栏收起释放的空间大于右栏时正文仍可
-   停在最大宽度,但尾部空档不足 348px、reserve-max 也低于 348,探针同样回报 0、面板 hidden。
+   (左栏收起时 648px)≥ 348,探针回报 1px、面板 docked;右栏占轨、或窄窗口把正文放到
+   V − 104 时 reserve-max = 72px、尾部空档 52px,探针两项都算 0、面板 hidden;左栏收起
+   释放的空间大于右栏时正文仍可停在最大宽度,但尾部空档不足 348px、reserve-max 也低于
+   348,探针同样回报 0、面板 hidden。
    所以面板是否停靠只由正文宽度与预留空间决定,没有单独的右栏开关:右栏一占轨,正文要么
    退到 V − 104,要么尾部空档不足以停靠面板,探针归零、面板让位;右栏关闭、正文回到最大
-   宽度,探针恢复、面板重新 docked。
+   宽度,探针恢复、面板重新 docked。窗口宽于 1024 时面板才可能停靠:窄窗口的预留归零后
+   正文恒取 V − 104,探针没有 348px 可报。
    居中:正文列沿用上游 .column 的 margin: 0 auto(本插件不再把它改成左对齐),最大宽度
    留下多余空间时列在聊天框里居中;输入卡片同样居中,宽度为正文 + 32px、比正文每侧宽
    16px,两者始终同轴。左缘 52 = 滚动框 32 + 居中余量 20 在内容框恰为正文 + 40px 的状态
@@ -155,8 +160,10 @@ export const CSS = `
    下面「开关不做轨道动画」那条另由 animating-attr 契约钉住。 */
 [data-slot="main.conversation"] [data-conversation-content] {
   --dsh-chat-ref-sidebar: 280px;
+  /* 面板在正文末端申请的排版预留;窄窗口归零(见下面的 <1024 规则)。 */
+  --dsh-chat-panel-reserve: 348px;
   --dsh-chat-content-cap: calc(
-    100vw - var(--dsh-chat-ref-sidebar) - 348px - 52px
+    100vw - var(--dsh-chat-ref-sidebar) - var(--dsh-chat-panel-reserve) - 52px
       - var(--dsh-scrollbar-width, 5px) - 2px
   );
   --dsh-chat-content-width-resolved: min(
@@ -166,9 +173,14 @@ export const CSS = `
   --dsh-chat-content-width: var(--dsh-chat-content-width-resolved) !important;
 }
 
+/* 窄窗口(<1024):左栏自动收起、其内容整体消失,面板预留跟着归零,会话面板不再参与排版。
+   尾部空档因此只剩 52px,探针拿不到 348px 的停靠空间、面板 hidden;正文上限里也去掉了
+   348,min(上限, V − 104) 恒取 V − 104,左右各留 52px,把左栏与面板让出的宽度还给正文。
+   参考左栏一并取 0:上限此时不约束宽度,留着 280 反而会把正文压到 W − 339。 */
 @media (width < 1024px) {
   [data-slot="main.conversation"] [data-conversation-content] {
     --dsh-chat-ref-sidebar: 0px;
+    --dsh-chat-panel-reserve: 0px;
   }
 }
 
