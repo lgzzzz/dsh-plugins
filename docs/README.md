@@ -17,7 +17,7 @@
 | --- | --- | --- |
 | `dsh-model-quick-switch` | 快捷菜单：`⌘⌥U`（Windows / Linux 上是 `Ctrl+Alt+U`，与其它固定键同用逻辑 `primary`）弹出与工作区浮层同一套面板；顶部是作用于当前会话的「新建工作树」「团队协作」开关（两行格式一致：角标只有「操作」、副标题只报开启 / 关闭；无会话或对应服务缺席时隐藏，工作区不是 Git 仓库时工作树行隐藏；工作树在发送首条消息时创建），下面选设置页「模型快速切换」里维护的模型，模型公布思考等级时第二步原地换成各档强度（不含「默认」档，默认高亮最大一档），选完把当前会话切到「模型 + 强度」（成功关闭、失败留在浮层显示 Host 错误）；退出浮层后焦点自动回到输入框；设置页从 Host 模型目录按提供方添加、删除，列表存在插件即时配置里 | [说明](dsh-model-quick-switch.md) |
 | `dsh-workspace-quick-switch` | 两张浮层：`⌘⌥M`（macOS）/ `Ctrl+Alt+M`（Windows）按左侧栏顺序列出工作区、`Enter` 在该工作区新建会话；`⌘⌥I` / `Ctrl+Alt+I` 按左侧栏「单列表 + 最近更新 + 隐藏已归档」的顺序列出会话、`Enter` 打开该会话。都是一屏 10 个、窗口连续滑动（滚轮滚一格 1–10 → 2–11、`←/→` 滑一整屏、`↑/↓` 移选中行，两端停住）；鼠标点一行即确认（焦点在终端里时同样生效） | [说明](dsh-workspace-quick-switch.md) |
-| `dsh-workspace-activity-sort` | 宿主半部：最近有会话活动、任务完成、大模型请求重试耗尽，或正在等用户处理（工具审批、提问、计划确认）的工作区自动浮到最前；审批 / 提问两条 waterfall 上只观察、原样把请求交还应答链。浏览器半部：某个工作区被排到第一位时，把左侧栏的工作区列表滚回最上面 | [说明](dsh-workspace-activity-sort.md) |
+| `dsh-workspace-activity-sort` | 宿主半部：最近有会话活动、任务完成、大模型请求重试耗尽、正在等用户处理（工具审批、提问、计划确认），或新会话落位的工作区自动浮到最前；审批 / 提问两条 waterfall 上只观察、原样把请求交还应答链。浏览器半部：某个工作区被排到第一位、有会话活动，或发生一次新建会话 / fork / 选择工作区时，把左侧栏的工作区列表滚回最上面——「新建会话」复用了已有空白会话也算 | [说明](dsh-workspace-activity-sort.md) |
 | `dsh-skill-list-model-first` | `/` 技能列表按调用面分段：模型也能看到的技能排在前半段，仅限用户触发的技能排在后半段；两段内部保持宿主顺序，不改条目内容、搜索打分与模型侧目录 | [说明](dsh-skill-list-model-first.md) |
 | `dsh-stats-ttft` | 在输入框下方的性能统计按钮上直接显示会话平均首 token 时长（只显示 `2.3秒` 这样的裸时长，不带标签）：按 id 遮蔽 `activity` 条目并只改写按钮第一段的译文 | [说明](dsh-stats-ttft.md) |
 | `dsh-agent-team-hero-toggle` | 空白新会话行的「新建工作树」右侧加「团队协作」开关：读 `agentTeam` 投影、写 `remote.agentTeams.setEnabled`，模型菜单旧入口保留（A2）；首轮后随 hero 行消失。宿主半部把每次开关写入记成新会话默认值（`volatile` 配置，写回 profile patch），之后新建与恢复后仍空白的会话自动带上，直到再次关闭 | [说明](dsh-agent-team-hero-toggle.md) |
@@ -96,7 +96,7 @@
 | `dsh-desktop-notify` | [`css-contract.json`](../dsh-desktop-notify/css-contract.json) | `settings.general.item` 槽 + `--dsw-alias-*` 设计令牌 |
 | `dsh-workspace-quick-switch` | [`css-contract.json`](../dsh-workspace-quick-switch/css-contract.json) | `shell.overlay` 槽 + `--dsw-*` / `--dsh-*` 主题令牌 |
 | `dsh-model-quick-switch` | [`css-contract.json`](../dsh-model-quick-switch/css-contract.json) | `shell.overlay` / `settings.section` 槽 + `--dsw-*` / `--dsh-*` 主题令牌 |
-| `dsh-workspace-activity-sort` | [`css-contract.json`](../dsh-workspace-activity-sort/css-contract.json) | 侧栏区块滚动容器 `data-sidebar-list-area` + 工作区分组行 `data-row-key` 的 `workspace:` 前缀（排除单列表 / 搜索 / 收起成 rail） |
+| `dsh-workspace-activity-sort` | [`css-contract.json`](../dsh-workspace-activity-sort/css-contract.json) | 侧栏两级滚动容器 `data-sidebar-scrollport` + `data-sidebar-list-area` + 工作区分组行 `data-row-key` 的 `workspace:` 前缀（排除单列表 / 搜索 / 收起成 rail） |
 | `dsh-directory-picker-browse` | [`contract.json`](../dsh-directory-picker-browse/contract.json) | 三个目录流位置（hero / 左栏 / `workspace.picker`）+ 应用内浏览工厂 `directory.browser.web` + 浏览后端服务 `directoryPicker`（共 5 条） |
 | `dsh-git-guard` | [`contract.json`](../dsh-git-guard/contract.json) | `tools/pre-execute` 与 `PreToolDecision` 的 ask 形状 + 提示词区段 `getSectionOrder` / `TEAM_POLICY` + 沙箱策略服务与 `danger-full-access` + 工作目录服务（共 7 条） |
 | `dsh-plugin-manager-auto-approve` | [`contract.json`](../dsh-plugin-manager-auto-approve/contract.json) | `tools/pre-execute` / `approval/request` 事件 + `plugin_manager` 工具名与 `approvedBuilds` 字段 + 提示词区段排序 + `allowed-once` 结果字面量（共 7 条） |

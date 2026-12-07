@@ -9,10 +9,12 @@ import {
   DRAG_GRACE_MS,
   DRAG_STALE_MS,
   SECTION_SCROLLER_SELECTOR,
+  SIDEBAR_SCROLLPORT_SELECTOR,
   WORKSPACE_ROW_SELECTOR,
   frontArrival,
   scrollWorkspaceSectionToTop,
   sectionScroller,
+  sidebarScrollport,
   workspaceRowOf,
 } from '../src/scroll.ts'
 import { createSidebarDom, otherDragTarget, workspaceDragTarget } from './client-helpers.mjs'
@@ -20,6 +22,7 @@ import { createSidebarDom, otherDragTarget, workspaceDragTarget } from './client
 // 上游锚点保持与 check-css 契约一致
 
 assert.equal(SECTION_SCROLLER_SELECTOR, '[data-sidebar-list-area]', '滚动容器锚点是上游 listArea 的 data 标记')
+assert.equal(SIDEBAR_SCROLLPORT_SELECTOR, '[data-sidebar-scrollport]', '外层滚动容器锚点是上游 scrollArea 的 data 标记')
 assert.equal(WORKSPACE_ROW_SELECTOR, '[data-row-key^="workspace:"]', '分组行锚点按上游行 key 前缀匹配')
 
 // 重排到最前
@@ -50,10 +53,54 @@ assert.equal(WORKSPACE_ROW_SELECTOR, '[data-row-key^="workspace:"]', '分组行�
 {
   const dom = createSidebarDom({ scrollTop: 240 })
   assert.equal(sectionScroller(dom.document), dom.area, '找得到侧栏区块的滚动容器')
+  assert.equal(sidebarScrollport(dom.document), dom.viewport, '找得到侧栏外层滚动容器')
   assert.equal(scrollWorkspaceSectionToTop(dom.document), true, '有分组行、有滚动余量时写回最上面')
   assert.equal(dom.area.scrollTop, 0, '写入后 scrollTop 归零')
   assert.equal(scrollWorkspaceSectionToTop(dom.document), false, '已经在最上面时不再写')
   assert.equal(dom.area.scrollTop, 0, '重复调用仍停在最上面')
+}
+
+// 两级滚动容器：外层把导航滚走、停到尽头，工作区区块才顶在侧栏顶部
+
+{
+  const dom = createSidebarDom({ scrollTop: 240, viewportTop: 120 })
+  assert.equal(scrollWorkspaceSectionToTop(dom.document), true, '两级都在中途：写')
+  assert.equal(dom.area.scrollTop, 0, '内层归零')
+  assert.equal(dom.viewport.scrollTop, 200, '外层推到尽头（导航滚走、区块顶到侧栏顶部）')
+}
+
+{
+  // 用户往下翻的前半段记在外层：内层仍是 0，只看内层会判成「已经在最上面」。
+  const dom = createSidebarDom({ scrollTop: 0, viewportTop: 120 })
+  assert.equal(scrollWorkspaceSectionToTop(dom.document), true, '内层本来就在最上面，外层在半路时也要滚')
+  assert.equal(dom.viewport.scrollTop, 200, '外层推到尽头')
+}
+
+{
+  const dom = createSidebarDom({ scrollTop: 0, viewportTop: 0 })
+  assert.equal(scrollWorkspaceSectionToTop(dom.document), true, '侧栏本来停在最上面：也顶到侧栏顶部')
+  assert.equal(dom.viewport.scrollTop, 200, '外层推到尽头，导航被滚走')
+  assert.equal(dom.area.scrollTop, 0, '内层仍在顶部')
+}
+
+{
+  const dom = createSidebarDom({ scrollTop: 0, viewportTop: 200 })
+  assert.equal(scrollWorkspaceSectionToTop(dom.document), false, '两级都已在目标位置：什么都不写')
+}
+
+{
+  const dom = createSidebarDom({ scrollTop: 240, viewportTop: 200 })
+  assert.equal(scrollWorkspaceSectionToTop(dom.document), true, '外层已在尽头：内层仍要归零')
+  assert.equal(dom.area.scrollTop, 0, '内层归零')
+  assert.equal(dom.viewport.scrollTop, 200, '外层保持在尽头，不重复写')
+  assert.equal(scrollWorkspaceSectionToTop(dom.document), false, '两级都已到位：不再写')
+}
+
+{
+  const dom = createSidebarDom({ scrollTop: 240, scrollport: false })
+  assert.equal(sidebarScrollport(dom.document), undefined, '收起成 rail 时没有外层容器')
+  assert.equal(scrollWorkspaceSectionToTop(dom.document), true, '只有内层时照常滚')
+  assert.equal(dom.area.scrollTop, 0, '内层归零')
 }
 
 {

@@ -1,8 +1,8 @@
 /**
  * 产物装配：`lib/client.js` 作为独立 bundle 注册正确的模块 id / 插件名 / `inject`，装配后在
- * 顺序变化时真的把侧栏滚回最上面，并在本地拖拽与没有分组行时不动。装配用的是浏览器加载器
- * 给出的那份工厂（`factory(require)`），`require` 在这里一被调用就失败——本插件的产物不请求
- * 任何外部模块。
+ * 顺序变化、会话活动、新建会话动作时真的把侧栏滚回最上面，并在本地拖拽与没有分组行时不动。
+ * 装配用的是浏览器加载器给出的那份工厂（`factory(require)`），`require` 在这里一被调用就
+ * 失败——本插件的产物不请求任何外部模块。
  *
  * 运行：`node test/artifact-client.test.mjs`（需要先构建 `lib/client.js`）。
  */
@@ -14,6 +14,7 @@ import {
   createClientContext,
   createSessionSource,
   createSidebarDom,
+  createUiWorkspace,
   createWorkspaceSource,
   installFrameEnvironment,
   workspaceDragTarget,
@@ -141,6 +142,28 @@ function loadPlugin() {
     assert.equal(env.pending(), 1, '产物里的活动通路：会话活动排一帧')
     env.flush()
     assert.equal(dom.area.scrollTop, 0, '产物里的活动通路：滚回最上面')
+  } finally {
+    dispose()
+    env.restore()
+  }
+}
+
+// 装配后的动作事实通路（新建会话本身就要上浮，哪怕宿主看不到这次请求）
+
+{
+  const plugin = loadPlugin()
+  const workspaces = createWorkspaceSource(['a', 'b'])
+  const uiWorkspace = createUiWorkspace()
+  const dom = createSidebarDom({ scrollTop: 240 })
+  const env = installFrameEnvironment(dom.document)
+  const { ctx, dispose } = createClientContext(workspaces, { uiWorkspace: uiWorkspace.navigation })
+  try {
+    plugin.apply(ctx)
+    void uiWorkspace.navigation.openWorkspace('b')
+    assert.deepEqual(workspaces.moves(), [['b', 'a']], '产物里的动作通路：新建会话把工作区写回最前')
+    assert.equal(env.pending(), 1, '产物里的动作通路：排一帧')
+    env.flush()
+    assert.equal(dom.area.scrollTop, 0, '产物里的动作通路：滚回最上面')
   } finally {
     dispose()
     env.restore()

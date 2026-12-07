@@ -1,11 +1,12 @@
 /**
- * 浏览器半部的测试夹具：假工作区控制器、假会话目录、假会话 UI 服务、假客户端 ctx、假侧栏
- * DOM，以及可控的帧队列与时钟。
+ * 浏览器半部的测试夹具：假工作区控制器、假会话目录、假会话 UI 服务、假导航服务、假客户端
+ * ctx、假侧栏 DOM，以及可控的帧队列与时钟。
  *
  * 假控制器只复刻插件读的两件事：`list.getSnapshot()` 给出宿主权威顺序（快照里的 `items` 已按
- * 该顺序排好）与投影状态 `state`，`list.subscribe()` 在顺序、视图或状态变化后同步通知。假侧栏
- * 只复刻两个上游锚点（`[data-sidebar-list-area]` 滚动容器与 `[data-row-key^="workspace:"]`
- * 分组行）以及插件注册的 document 级拖拽监听。
+ * 该顺序排好）与投影状态 `state`，`list.subscribe()` 在顺序、视图或状态变化后同步通知；
+ * `insertBefore` 与上游同语义（移到锚点之前，乐观改快照再通知）并记下每次写入。假侧栏只复刻
+ * 两个上游锚点（`[data-sidebar-list-area]` 滚动容器与 `[data-row-key^="workspace:"]` 分组行）
+ * 以及插件注册的 document 级拖拽监听。
  *
  * 帧队列把 `requestAnimationFrame` / `cancelAnimationFrame` 换成本地登记表，`Date.now` 换成可
  * 推进的假时钟：测试自己决定「排了一帧」「帧跑到」「拖拽结束后过了多久」三个时刻。
@@ -25,6 +26,7 @@ export function createWorkspaceSource(order = [], sessions = {}) {
   const view = (id) => workspaceView(id, sessions[id] ?? [])
   let items = order.map(view)
   let state = 'idle'
+  const moves = []
   const listeners = new Set()
   const notify = () => {
     for (const listener of [...listeners]) listener()
@@ -73,13 +75,30 @@ export function createWorkspaceSource(order = [], sessions = {}) {
       state = 'idle'
       notify()
     },
+    /**
+     * 一次顺序写入（与上游 `insertBefore` 同语义：移到锚点之前）：乐观改快照再通知。
+     * 记录下被调用的移动，供用例断言「插件有没有写顺序」。
+     */
+    insertBefore(workspaceId, beforeWorkspaceId) {
+      const ids = items.map((item) => String(item.workspaceId))
+      const id = String(workspaceId)
+      const anchor = beforeWorkspaceId === undefined ? undefined : String(beforeWorkspaceId)
+      moves.push([id, anchor])
+      const without = ids.filter((existing) => existing !== id)
+      const at = anchor === undefined ? without.length : without.indexOf(anchor)
+      items = [...without.slice(0, at), id, ...without.slice(at)].map(view)
+      notify()
+      return Promise.resolve()
+    },
+    /** 已发生的顺序写入（`insertBefore` 的调用记录）。 */
+    moves: () => moves,
     /** 仍然挂着的订阅数（验证卸载退订）。 */
     listenerCount: () => listeners.size,
   }
 }
 
 /**
- * 假客户端 ctx：`workspaces` 是必选服务，`sessions` / `uiSession` 按用例给。
+ * 假客户端 ctx：`workspaces` 是必选服务，`sessions` / `uiSession` / `uiWorkspace` 按用例给。
  *
  * 复刻插件用到的三个口子：`effect`（登记卸载函数）、`inject(deps, callback)`（可选服务齐了
  * 就同步跑一遍回调，齐不了就跳过）与 `get(name)`（取服务）。
@@ -195,19 +214,60 @@ export function createUiSession() {
 }
 
 /**
- * 假侧栏。
- * `workspaceRows` 为 false 模拟单列表视图 / 搜索中 / 收起成 rail：滚动容器还在，但没有分组行。
+ * 假导航服务（`ctx.uiWorkspace`）：只复刻插件要包的两个入口。
+ * `calls` 记录每次动作的动作名与参数；`reject` 指定某个入口返回拒绝，模拟创建 / fork 失败。
  */
-export function createSidebarDom({ scrollTop = 240, workspaceRows = true, area = true } = {}) {
+export function createUiWorkspace({ reject } = {}) {
+  const calls = []
+  const navigation = {
+    openWorkspace(workspaceId, beforeOpen, options) {
+      calls.push({ action: 'openWorkspace', workspaceId: String(workspaceId), beforeOpen, options })
+      return reject === 'openWorkspace' ? Promise.reject(new Error('creation refused')) : Promise.resolve()
+    },
+    forkSession(sessionId, onCreated, options) {
+      calls.push({ action: 'forkSession', sessionId: String(sessionId), onCreated, options })
+      return reject === 'forkSession'
+        ? Promise.reject(new Error('fork refused'))
+        : Promise.resolve(`forked-${sessionId}`)
+    },
+  }
+  return {
+    navigation,
+    calls,
+    /** 某个动作最后一次被调用时的参数。 */
+    last: (action) => calls.filter((call) => call.action === action).at(-1),
+  }
+}
+
+/**
+ * 假侧栏。复刻展开态的两级滚动容器：外层 viewport（`[data-sidebar-scrollport]`）与内层区块
+ * （`[data-sidebar-list-area]`）。
+ * `workspaceRows` 为 false 模拟单列表视图 / 搜索中 / 收起成 rail：滚动容器还在，但没有分组行。
+ * `area` / `scrollport` 为 false 模拟对应容器尚未渲染。
+ */
+export function createSidebarDom({
+  scrollTop = 240,
+  viewportTop = 0,
+  viewportHeight = 300,
+  viewportScrollHeight = 500,
+  workspaceRows = true,
+  area = true,
+  scrollport = true,
+} = {}) {
   const element = {
     scrollTop,
     querySelector: (selector) =>
       workspaceRows && selector === '[data-row-key^="workspace:"]' ? {} : null,
   }
+  const viewport = { scrollTop: viewportTop, clientHeight: viewportHeight, scrollHeight: viewportScrollHeight }
   /** document 级监听：插件只挂拖拽相关事件。 */
   const listeners = new Map()
   const document = {
-    querySelector: (selector) => (area && selector === '[data-sidebar-list-area]' ? element : null),
+    querySelector: (selector) => {
+      if (area && selector === '[data-sidebar-list-area]') return element
+      if (scrollport && selector === '[data-sidebar-scrollport]') return viewport
+      return null
+    },
     addEventListener: (type, listener) => {
       const bucket = listeners.get(type) ?? new Set()
       bucket.add(listener)
@@ -220,6 +280,8 @@ export function createSidebarDom({ scrollTop = 240, workspaceRows = true, area =
   return {
     /** 滚动容器本身。 */
     area: element,
+    /** 外层 viewport。 */
+    viewport,
     document,
     /** 派发一次 document 级事件（只认插件注册过的监听器）。 */
     dispatch(type, event = {}) {

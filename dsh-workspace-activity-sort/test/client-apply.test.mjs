@@ -10,6 +10,10 @@
  * 判定，开始等用户按待答交互表判定；没有工作区归属的会话、目录补齐的新行与目录的第一份完整
  * 投影都不滚；两条新通路同样受拖拽静默窗口约束，卸载时退订。
  *
+ * 动作事实（新建会话 / 选择工作区 / fork）：动作本身就要求上浮，与是否真的建出新会话对象无关；
+ * 目标工作区不在第一位时由浏览器自己写回顺序，已在第一位时只滚；创建失败、拖拽静默窗口与载体
+ * 失联各自的取舍也在这里固定；卸载还原被包的导航入口。
+ *
  * 运行：`node test/client-apply.test.mjs`。
  */
 import assert from 'node:assert/strict'
@@ -20,6 +24,7 @@ import {
   createSessionSource,
   createSidebarDom,
   createUiSession,
+  createUiWorkspace,
   createWorkspaceSource,
   installFrameEnvironment,
   otherDragTarget,
@@ -40,16 +45,18 @@ function scenario(
   {
     order = ['a', 'b', 'c'],
     scrollTop = 240,
+    viewportTop = 0,
     workspaceRows = true,
     document: withDocument = true,
     workspaceSessions = {},
     sessions,
     uiSession,
+    uiWorkspace,
   },
   body,
 ) {
   const workspaces = createWorkspaceSource(order, workspaceSessions)
-  const dom = createSidebarDom({ scrollTop, workspaceRows })
+  const dom = createSidebarDom({ scrollTop, viewportTop, workspaceRows })
   let stored = dom.area.scrollTop
   let writes = 0
   Object.defineProperty(dom.area, 'scrollTop', {
@@ -64,6 +71,7 @@ function scenario(
   const { ctx, dispose } = createClientContext(workspaces, {
     ...sessions === undefined ? {} : { sessions },
     ...uiSession === undefined ? {} : { uiSession },
+    ...uiWorkspace === undefined ? {} : { uiWorkspace: uiWorkspace.navigation },
   })
   try {
     body({
@@ -74,6 +82,7 @@ function scenario(
       dispose,
       sessions,
       uiSession,
+      uiWorkspace,
       scrollTop: () => stored,
       writes: () => writes,
     })
@@ -420,6 +429,160 @@ scenario(
     assert.equal(env.pending(), 1, '判定成立仍然排帧')
     env.flush()
     assert.equal(writes(), 0, '单列表视图没有分组行：不写 scrollTop')
+  },
+)
+
+// 动作事实：新建会话 / 选择工作区本身就要求上浮，哪怕真的没有建出新会话对象
+
+scenario(
+  { order: ['a', 'b', 'c'], uiWorkspace: createUiWorkspace() },
+  ({ ctx, workspaces, uiWorkspace, env, scrollTop, writes }) => {
+    apply(ctx)
+    void uiWorkspace.navigation.openWorkspace('c')
+    assert.deepEqual(workspaces.moves(), [['c', 'a']], '新建会话把目标工作区写回最前')
+    assert.deepEqual(workspaces.order, ['c', 'a', 'b'], '顺序立刻生效')
+    assert.equal(env.pending(), 1, '动作排一帧')
+    env.flush()
+    assert.equal(scrollTop(), 0, '滚回最上面')
+    assert.equal(writes(), 1, '同一帧只写一次')
+  },
+)
+
+// 动作落在已在第一位的工作区：不写顺序，只滚
+
+scenario(
+  { order: ['a', 'b'], uiWorkspace: createUiWorkspace() },
+  ({ ctx, workspaces, uiWorkspace, env, scrollTop }) => {
+    apply(ctx)
+    void uiWorkspace.navigation.openWorkspace('a')
+    assert.deepEqual(workspaces.moves(), [], '已在最前：一次写盘都不做')
+    assert.equal(env.pending(), 1, '仍然排一帧')
+    env.flush()
+    assert.equal(scrollTop(), 0, '已在最前：只滚回最上面')
+  },
+)
+
+// 侧栏外层（导航被滚走）推到尽头：工作区区块顶到左边栏顶部
+
+scenario(
+  { order: ['a', 'b'], viewportTop: 140, uiWorkspace: createUiWorkspace() },
+  ({ ctx, uiWorkspace, dom, env, scrollTop }) => {
+    apply(ctx)
+    void uiWorkspace.navigation.openWorkspace('a')
+    env.flush()
+    assert.equal(scrollTop(), 0, '内层区块归零')
+    assert.equal(dom.viewport.scrollTop, 200, '外层 viewport 推到尽头，工作区顶在侧栏顶部')
+  },
+)
+
+// 侧栏本来停在最上面也照样顶上去（目标位置始终是「工作区贴在侧栏顶部」）
+
+scenario(
+  { order: ['a', 'b'], uiWorkspace: createUiWorkspace() },
+  ({ ctx, uiWorkspace, dom, env, scrollTop }) => {
+    apply(ctx)
+    assert.equal(dom.viewport.scrollTop, 0, '初始停在最上面')
+    void uiWorkspace.navigation.openWorkspace('a')
+    env.flush()
+    assert.equal(scrollTop(), 0, '内层归零')
+    assert.equal(dom.viewport.scrollTop, 200, '外层推到尽头：导航被滚走，工作区贴顶')
+  },
+)
+
+// 动作落在不在投影里的工作区（刚被删掉）：什么都不做
+
+scenario(
+  { order: ['a', 'b'], uiWorkspace: createUiWorkspace() },
+  ({ ctx, workspaces, uiWorkspace, env }) => {
+    apply(ctx)
+    void uiWorkspace.navigation.openWorkspace('gone')
+    assert.deepEqual(workspaces.moves(), [], '不认识的工作区不写顺序')
+    assert.equal(env.pending(), 0, '也不排帧')
+  },
+)
+
+// fork：按源会话所在的工作区上浮
+
+scenario(
+  {
+    order: ['a', 'b'],
+    workspaceSessions: { a: ['s-a'], b: ['s-b'] },
+    uiWorkspace: createUiWorkspace(),
+  },
+  ({ ctx, workspaces, uiWorkspace, env, scrollTop }) => {
+    apply(ctx)
+    void uiWorkspace.navigation.forkSession('s-b')
+    assert.deepEqual(workspaces.moves(), [['b', 'a']], 'fork 上浮源会话所在的工作区')
+    env.flush()
+    assert.equal(scrollTop(), 0, '滚回最上面')
+  },
+)
+
+// fork 的源会话没有工作区归属（Ungrouped / subagent）：不上浮
+
+scenario(
+  { order: ['a', 'b'], uiWorkspace: createUiWorkspace() },
+  ({ ctx, workspaces, uiWorkspace, env, writes }) => {
+    apply(ctx)
+    void uiWorkspace.navigation.forkSession('s-ungrouped')
+    assert.deepEqual(workspaces.moves(), [], '没有归属的 fork 不写顺序')
+    assert.equal(env.pending(), 0, '也不排帧')
+    env.flush()
+    assert.equal(writes(), 0, '没有写 scrollTop')
+  },
+)
+
+// 创建失败（Host 拒绝、预设不合法）：触发即上浮，失败由上游照常提示
+
+scenario(
+  { order: ['a', 'b'], uiWorkspace: createUiWorkspace({ reject: 'openWorkspace' }) },
+  ({ ctx, workspaces, uiWorkspace, env }) => {
+    apply(ctx)
+    void uiWorkspace.navigation.openWorkspace('b').catch(() => {})
+    assert.deepEqual(workspaces.moves(), [['b', 'a']], '创建失败也照样上浮')
+    assert.equal(env.pending(), 1, '创建失败也照样排帧')
+  },
+)
+
+// 动作同样受本地拖拽的静默窗口约束：顺序照写，滚动不抢
+
+scenario(
+  { order: ['a', 'b'], uiWorkspace: createUiWorkspace() },
+  ({ ctx, workspaces, uiWorkspace, dom, env, scrollTop }) => {
+    apply(ctx)
+    dom.dispatch('dragstart', { target: workspaceDragTarget() })
+    void uiWorkspace.navigation.openWorkspace('b')
+    assert.deepEqual(workspaces.moves(), [['b', 'a']], '静默窗口不影响动作写顺序')
+    env.flush()
+    assert.equal(scrollTop(), 240, '拖拽期间不滚')
+  },
+)
+
+// 载体不在 idle（断线）：不写顺序
+
+scenario(
+  { order: ['a', 'b'], uiWorkspace: createUiWorkspace() },
+  ({ ctx, workspaces, uiWorkspace }) => {
+    apply(ctx)
+    workspaces.setState('loading')
+    void uiWorkspace.navigation.openWorkspace('b')
+    assert.deepEqual(workspaces.moves(), [], '载体失联时不写顺序')
+  },
+)
+
+// 卸载：还原被包的入口，之后动作不再起效
+
+scenario(
+  { order: ['a', 'b'], uiWorkspace: createUiWorkspace() },
+  ({ ctx, workspaces, uiWorkspace, dispose, env }) => {
+    const original = uiWorkspace.navigation.openWorkspace
+    apply(ctx)
+    assert.notEqual(uiWorkspace.navigation.openWorkspace, original, '挂载后入口被包住')
+    dispose()
+    assert.equal(uiWorkspace.navigation.openWorkspace, original, '卸载还原入口')
+    void uiWorkspace.navigation.openWorkspace('b')
+    assert.equal(env.pending(), 0, '卸载后动作不再排帧')
+    assert.deepEqual(workspaces.moves(), [], '卸载后不再写顺序')
   },
 )
 

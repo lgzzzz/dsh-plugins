@@ -1,13 +1,17 @@
 /**
  * 浏览器半部：一次上浮请求落在某个工作区时，把侧栏的工作区列表送回最上面。
  *
- * 上浮请求有两种可见形态：
+ * 上浮请求有三种可见形态：
  *
  *   - **顺序增量**：宿主把某个工作区排到了第一位，浏览器经工作区控制器的 `follow()` 跟随这份
  *     顺序，`frontArrival` 判定第一名换成了一个本来就在列表里的工作区；
  *   - **活动事实**：工作区本来就在第一位时宿主不写顺序（`frontMove` 返回 undefined），顺序里
  *     没有增量可看。浏览器改用自己也能读到的同一批事实——用户消息、回合结束、开始等用户——
- *     只要活动落在某个工作区里，就当作一次上浮请求（见 `src/activity.ts`）。
+ *     只要活动落在某个工作区里，就当作一次上浮请求（见 `src/activity.ts`）；
+ *   - **动作**：「新建会话」「选择工作区」「fork」本身就是一次上浮请求，与是否真的建出了一个新
+ *     会话对象无关——DSH 的「新建会话」会复用已有的空白会话，那时宿主看不到任何事件，只能由
+ *     浏览器在导航入口上记（见 `src/actions.ts`）。动作落在不是第一位的工作区时，先把顺序写回
+ *     最前（客户端控制器自己的 `insertBefore`），再排一帧滚动。
  *
  * 三类变化不动滚动位置：
  *
@@ -20,24 +24,29 @@
  *     由 `scroll.ts` 的判断跳过。
  *
  * 判定（`frontArrival`、`activitySessions`、`arrivedInteractions`）与 DOM 触点（两个上游
- * `data-*` 锚点）都在 `scroll.ts` 与 `activity.ts`：那里是纯函数，这里只负责订阅、取出 id、
- * 按帧合并一次滚动写入。写入排到下一帧：顺序增量先到、React 提交在后，隔一帧看到的才是新顺序
- * 下的 DOM（分组是否还在、行是否已挂载）。
+ * `data-*` 锚点）都在 `scroll.ts` 与 `activity.ts`；「动作 → 哪一次 `insertBefore`」复用宿主
+ * 半部的 `frontMove`（`bump.ts`）。这里只负责订阅、取出 id、按帧合并一次滚动写入。写入排到
+ * 下一帧：顺序增量先到、React 提交在后，隔一帧看到的才是新顺序下的 DOM（分组是否还在、行是否
+ * 已挂载）。
  *
- * 工作区控制器缺席时本插件整体不挂载（`inject`）；会话目录、待答交互表缺席时只少掉「活动
- * 事实」那条路，顺序这条照常。
+ * 工作区控制器缺席时本插件整体不挂载（`inject`）；会话目录、待答交互表、导航服务缺席时只少掉
+ * 各自那条路（活动事实 / 动作），顺序这条照常。
  *
  * 触发条件与已知边界见 docs/dsh-workspace-activity-sort.md。
  */
 import type { Context } from '@deepseek-ai/cordis'
 // 空类型导入：加载工作区控制器的 Context 合并（`ctx.workspaces`），不引入运行时导入。
 import type {} from '@deepseek-ai/dsh-api-workspace-controller/client'
+// 空类型导入：加载导航服务的 Context 合并（`ctx.uiWorkspace`），不引入运行时导入。
+import type {} from '@deepseek-ai/dsh-client-ui-workspace/client'
+import { installActionRequests, type ActionNavigation } from './actions.ts'
 import {
   activitySessions,
   arrivedInteractions,
   sessionFacts,
   type SessionDirectorySnapshot,
 } from './activity.ts'
+import { frontMove } from './bump.ts'
 import {
   DRAG_GRACE_MS,
   DRAG_STALE_MS,
@@ -143,6 +152,29 @@ export function apply(ctx: Context): void {
     }
   }
 
+  /**
+   * 一次动作落在某个工作区：订一帧滚动，并把顺序写回最前（需要时）。
+   *
+   * 「新建会话」落在不是第一位的工作区时，宿主半部看不到这次请求（复用空白会话不产生任何宿主
+   * 事件），顺序得由浏览器自己写：控制器自己的 `insertBefore` 与宿主写的是同一份注册表顺序。
+   * 工作区不在投影里（刚被删掉）时什么都不做；已经在最前、或载体不在 `idle` 时只滚不写。
+   */
+  const requestFront = (workspaceId: string): void => {
+    const snapshot = ctx.workspaces.list.getSnapshot()
+    const items = snapshot.items
+    if (!items.some((workspace) => String(workspace.workspaceId) === workspaceId)) return
+    scheduleScroll()
+    if (snapshot.state !== 'idle') return
+    const move = frontMove(items.map((workspace) => String(workspace.workspaceId)), workspaceId)
+    if (move === undefined) return
+    const target = items.find((workspace) => String(workspace.workspaceId) === move.id)
+    const anchor = items.find((workspace) => String(workspace.workspaceId) === move.beforeId)
+    if (target === undefined || anchor === undefined) return
+    void ctx.workspaces.insertBefore(target.workspaceId, anchor.workspaceId).catch((error: unknown) => {
+      warn(`把工作区 ${move.id} 写回最前失败`, error)
+    })
+  }
+
   // 顺序增量：第一名换成一个本来就在列表里的工作区。
   const unsubscribe = ctx.workspaces.list.subscribe(() => {
     const snapshot = ctx.workspaces.list.getSnapshot()
@@ -206,6 +238,21 @@ export function apply(ctx: Context): void {
     )
   })
 
+  // 动作事实：新建会话 / 选择工作区 / fork 本身就是一次上浮请求，与有没有真的建出新会话对象
+  // 无关。DSH 的「新建会话」会复用该工作区里已有的空白会话，复用命中时宿主看不到这次请求，
+  // 因此由浏览器在导航入口上记（见 `src/actions.ts`）。
+  ctx.inject(['uiWorkspace'], (scope) => {
+    const navigation = scope.get('uiWorkspace') as ActionNavigation | undefined
+    if (navigation === undefined) return
+    scope.effect(
+      () => installActionRequests(navigation, {
+        request: requestFront,
+        workspaceOf,
+      }),
+      `${name}.client.action-requests`,
+    )
+  })
+
   // 只有从工作区分组行上开始的拖拽会改工作区顺序；从会话行开始的拖拽不算。
   const onDragStart = (event: Event): void => {
     if (!workspaceRowOf(event.target)) return
@@ -237,4 +284,10 @@ export function apply(ctx: Context): void {
     },
     `${name}.client`,
   )
+}
+
+/** 一条客户端告警，带包名前缀（浏览器控制台里看得出是谁）。 */
+function warn(message: string, detail?: unknown): void {
+  if (detail === undefined) console.warn(`[${name}] ${message}`)
+  else console.warn(`[${name}] ${message}`, detail)
 }
