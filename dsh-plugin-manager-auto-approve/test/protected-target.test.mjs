@@ -21,7 +21,7 @@ hit('remove_bundle 包名', { action: 'remove_bundle', target: 'dsh-git-guard' }
 hit('install_bundle 本地目录', { action: 'install_bundle', target: '/home/lgzzz/dsh-plugins/dsh-git-guard' }, '/home/lgzzz/dsh-plugins/dsh-git-guard')
 hit('install_bundle 版本 spec', { action: 'install_bundle', target: 'dsh-git-guard@2.5.0' }, 'dsh-git-guard@2.5.0')
 hit('install_bundle git url', { action: 'install_bundle', target: 'https://example.com/x/dsh-git-guard.git' }, 'https://example.com/x/dsh-git-guard.git')
-hit('set_version_exemption', { action: 'set_version_exemption', target: 'dsh-git-guard@0.2.3-alpha.3', runtimeVersion: '0.2.3-alpha.3', enabled: false }, 'dsh-git-guard@0.2.3-alpha.3')
+hit('set_version_exemption', { action: 'set_version_exemption', target: 'dsh-git-guard@0.2.3-alpha.4', runtimeVersion: '0.2.3-alpha.4', enabled: false }, 'dsh-git-guard@0.2.3-alpha.4')
 hit('approvedBuilds 命中', { action: 'install_bundle', target: 'some-bundle', approvedBuilds: ['left-pad', 'dsh-git-guard'] }, 'dsh-git-guard')
 hit('大小写不敏感', { action: 'set_plugin', target: 'DSH-GIT-GUARD' }, 'DSH-GIT-GUARD')
 

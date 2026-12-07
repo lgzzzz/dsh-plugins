@@ -286,10 +286,11 @@ export function fakeRemote({
     },
   }
   return {
-    session: {
-      // `catalogGates[n]` 把第 n 次目录请求扣在「等 Host」的窗口里；`catalogResults[n]` 给第 n 次
-      // 请求单独的响应（最后一个重复用），用来稳定复现「后台刷新在途 / 刷新失败」。
-      async modelCatalog() {
+    models: {
+      // 目录在 `remote.models`（设置控制器）：`catalogGates[n]` 把第 n 次目录请求扣在「等 Host」
+      // 的窗口里；`catalogResults[n]` 给第 n 次请求单独的响应（最后一个重复用），用来稳定复现
+      // 「后台刷新在途 / 刷新失败」。
+      async catalog() {
         const index = catalogCalls.length
         catalogCalls.push(undefined)
         const gate = catalogGates?.[index]
@@ -297,6 +298,8 @@ export function fakeRemote({
         if (catalogResults !== undefined) return catalogResults[Math.min(index, catalogResults.length - 1)]
         return catalog ?? defaultCatalog
       },
+    },
+    session: {
       async selectModel(request) {
         selectCalls.push(request)
         // `selectGate` 用来把回包扣在「等 Host」的窗口里，以便在 await 期间切会话 / 重开浮层。
@@ -521,7 +524,7 @@ export function fakeCtx(services) {
   // 真实上下文里 `ctx.remote.session` 这类生成出来的命名空间服务可以单独按名字等到；只
   // provide 了 `remote` 时，也要把本插件 inject 的命名空间同步登记进去，否则等待子 fiber
   // 永远不会启动。新增的 remote 命名空间在这里登记。
-  const remoteNamespaces = () => ['session', 'forgePanel', 'agentTeams']
+  const remoteNamespaces = () => ['models', 'session', 'forgePanel', 'agentTeams']
   const syncRemoteSession = () => {
     const remote = registry.remote
     for (const namespace of remoteNamespaces()) {

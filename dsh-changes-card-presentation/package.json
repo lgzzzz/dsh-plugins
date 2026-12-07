@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "engines": {
-    "dsh": "^0.2.3-alpha.3"
+    "dsh": "^0.2.3-alpha.4"
   },
   "description": "改动卡片呈现：关掉 500ms 悬停浮层，单文件改动也按「已编辑 1 个文件 + 文件行」汇总渲染。",
   "type": "module",
@@ -35,7 +35,7 @@
     "test": "node test/run-all.mjs"
   },
   "devDependencies": {
-    "@deepseek-ai/cordis": "~4.2.0-alpha.2",
+    "@deepseek-ai/cordis": "~4.2.0-alpha.3",
     "tsdown": "^0.23.5",
     "typescript": "^5.9.3"
   }

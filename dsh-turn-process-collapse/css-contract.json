@@ -105,9 +105,10 @@
       "plugin": "dsh-turn-process-collapse",
       "token": "\"data-expandable\":",
       "paths": [
+        "dsh-client-ui-primitives/lib",
         "dsh-client-ui-tool/lib"
       ],
-      "hint": "工具行 / 命令输出的可展开标记消失：完全展开模式下展开着的单步详情不会被快捷键收起"
+      "hint": "工具行 / 命令输出的可展开标记消失：完全展开模式下展开着的单步详情不会被快捷键收起。0.2.3-alpha.4 起该标记由共享的 DisclosureRow（dsh-client-ui-primitives）输出，dsh-client-ui-tool 只复用组件"
     },
     {
       "id": "composer-seat",

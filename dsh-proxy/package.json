@@ -5,7 +5,7 @@
   "type": "module",
   "description": "DSH 分流路由：模型编写、校验并落盘规则，由上游 Xray-core 执行。",
   "engines": {
-    "dsh": "^0.2.3-alpha.3"
+    "dsh": "^0.2.3-alpha.4"
   },
   "exports": {
     ".": "./index.ts",
@@ -29,15 +29,15 @@
     "test": "node test/run-all.mjs"
   },
   "devDependencies": {
-    "@deepseek-ai/cordis": "~4.2.0-alpha.2",
-    "@deepseek-ai/dsh-client-locale": "^0.2.3-alpha.3",
-    "@deepseek-ai/dsh-client-ui-layout": "^0.2.3-alpha.3",
-    "@deepseek-ai/dsh-client-ui-renderer": "^0.2.3-alpha.3",
-    "@deepseek-ai/dsh-client-ui-sidebar": "^0.2.3-alpha.3",
-    "@deepseek-ai/dsh-host-webserver": "^0.2.3-alpha.3",
-    "@deepseek-ai/dsh-skill": "^0.2.3-alpha.3",
-    "@deepseek-ai/dsh-subprocess": "^0.2.3-alpha.3",
-    "@deepseek-ai/dsh-tools": "^0.2.3-alpha.3",
+    "@deepseek-ai/cordis": "~4.2.0-alpha.3",
+    "@deepseek-ai/dsh-client-locale": "^0.2.3-alpha.4",
+    "@deepseek-ai/dsh-client-ui-layout": "^0.2.3-alpha.4",
+    "@deepseek-ai/dsh-client-ui-renderer": "^0.2.3-alpha.4",
+    "@deepseek-ai/dsh-client-ui-sidebar": "^0.2.3-alpha.4",
+    "@deepseek-ai/dsh-host-webserver": "^0.2.3-alpha.4",
+    "@deepseek-ai/dsh-skill": "^0.2.3-alpha.4",
+    "@deepseek-ai/dsh-subprocess": "^0.2.3-alpha.4",
+    "@deepseek-ai/dsh-tools": "^0.2.3-alpha.4",
     "@types/node": "^24.19.2",
     "@types/react": "~19.3",
     "react": "^19.3.1",
@@ -54,7 +54,7 @@
     }
   },
   "dependencies": {
-    "@deepseek-ai/dsh-storage-domain": "0.2.3-alpha.3",
+    "@deepseek-ai/dsh-storage-domain": "0.2.3-alpha.4",
     "zod": "4.6.6"
   }
 }

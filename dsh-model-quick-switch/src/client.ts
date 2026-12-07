@@ -101,7 +101,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { RemoteResult, RemoteStreamHandle } from '@deepseek-ai/dsh-typert-protocol'
-import type { ModelCatalog } from '@deepseek-ai/dsh-api-session-controller/types'
+import type { ModelCatalog } from '@deepseek-ai/dsh-api-settings-controller/types'
 import type { ModelSelectionProjection } from '@deepseek-ai/dsh-agent/types'
 import type { SessionListState, SessionSummary } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { ForgePanelState } from '@deepseek-ai/dsh-experimental-client-ui-forge/types'
@@ -111,11 +111,12 @@ import type { SlotRegistry } from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type { ConfigForm, ConfigForms, ConfigFormSnapshot } from '@deepseek-ai/dsh-client-ui-settings/client'
 import type { SettingsPathOpView } from '@deepseek-ai/dsh-settings/types'
 // 空类型导入：只为加载上游包的模块增强，不产生任何运行时导入 —— `Context.remote` 与
-// `remote.session` / `remote.forgePanel` / `remote.agentTeams` 三个命名空间、ui-layout 声明的
-// `shell.overlay` 槽位键、`retainedBy.mainView` 计数、`agentTeam` 投影键。
+// `remote.models` / `remote.session` / `remote.forgePanel` / `remote.agentTeams` 四个命名空间、
+// ui-layout 声明的 `shell.overlay` 槽位键、`retainedBy.mainView` 计数、`agentTeam` 投影键。
 // （`settings.section` 键、`modelSelection` 投影键随上面同包的命名导入生效。）
 import type {} from '@deepseek-ai/dsh-api-gateway/client'
 import type {} from '@deepseek-ai/dsh-api-session-controller/remote'
+import type {} from '@deepseek-ai/dsh-api-settings-controller/remote'
 import type {} from '@deepseek-ai/dsh-experimental-client-ui-forge/remote'
 import type {} from '@deepseek-ai/dsh-agent-team/remote'
 import type {} from '@deepseek-ai/dsh-agent-team/types'
@@ -141,7 +142,7 @@ export const CONFIG_ENTRY_ID = name
 /**
  * 目录已经在手上时，两次自动刷新之间的最小间隔。
  *
- * 一次 `remote.session.modelCatalog()` 在 Host 上要重建整份目录（每个提供方一次模型列表、
+ * 一次 `remote.models.catalog()` 在 Host 上要重建整份目录（每个提供方一次模型列表、
  * 每个模型一次 `resolveModelInfo`，其中含网络请求），所以打开浮层这种高频动作不能每次都发；
  * 设置页的「刷新模型目录」用 `force` 跳过去抖。
  */
@@ -340,8 +341,10 @@ export function apply(ctx: Context): void {
     const data = createModelDataStore()
     const palette = createPaletteStore()
     let form: ConfigForm<unknown> | undefined
-    // `remote.session` 是生成出来的命名空间：没在 fiber 的 inject 里声明就直接读会抛
-    // 「cannot get property "remote.session" without inject」，所以先等子 fiber 把它接上。
+    // `remote.models` / `remote.session` 是生成出来的命名空间：没在 fiber 的 inject 里声明就
+    // 直接读会抛「cannot get property "remote.models" without inject」，所以先等子 fiber 把它接上。
+    // 模型目录由设置控制器的 `remote.models` 提供，模型选择仍在 `remote.session`。
+    let modelsRemote: Context['remote']['models'] | undefined
     let sessionRemote: Context['remote']['session'] | undefined
     // 快捷操作的两条链路各自晚到：forge 面板负责工作树请求与 Git 检查，团队服务负责 agentTeam 开关。
     let forgePanelRemote: Context['remote']['forgePanel'] | undefined
@@ -631,9 +634,9 @@ export function apply(ctx: Context): void {
     const loadCatalog = (options: { readonly force?: boolean } = {}): Promise<void> => {
       if (catalogInFlight !== undefined) return catalogInFlight
       const background = hasCatalog()
-      const modelCatalog = sessionRemote?.modelCatalog
-      if (sessionRemote === undefined || typeof modelCatalog !== 'function') {
-        // 已经有目录时链路断开的说法由 `remote.session` 的释放回调负责，这里不改写可用目录。
+      const fetchCatalog = modelsRemote?.catalog
+      if (modelsRemote === undefined || typeof fetchCatalog !== 'function') {
+        // 已经有目录时链路断开的说法由 `remote.models` 的释放回调负责，这里不改写可用目录。
         if (background) return Promise.resolve()
         data.set({ catalogStatus: 'error', catalogError: t('errCatalogUnavailable') })
         return Promise.resolve()
@@ -644,7 +647,7 @@ export function apply(ctx: Context): void {
       data.set(background ? { catalogRefreshing: true } : { catalogStatus: 'loading', catalogError: null })
       const operation = (async (): Promise<void> => {
         try {
-          const response: RemoteResult<ModelCatalog> = await modelCatalog.call(sessionRemote)
+          const response: RemoteResult<ModelCatalog> = await fetchCatalog.call(modelsRemote)
           if (!response.ok) {
             const message = describeRemoteFailure(response.error)
             data.set(background
@@ -1162,8 +1165,28 @@ export function apply(ctx: Context): void {
       inner.effect(() => entry.subscribe(publish), `${name}: config form subscription`)
     })
 
-    // 远程命名空间晚到也能补上：模型目录与模型选择都走 `remote.session`。
-    // 只 `scope.get('remote')` 不够 —— `session` 是带 inject 守卫的生成访问器。
+    // 远程命名空间晚到也能补上：模型目录走 `remote.models`，模型选择走 `remote.session`。
+    // 只 `scope.get('remote')` 不够 —— 命名空间是带 inject 守卫的生成访问器。
+    scope.inject(['remote', 'remote.models'], (inner) => {
+      const remote = readRemote(inner)
+      const models = remote?.models
+      if (models === undefined) return
+      modelsRemote = models
+      inner.effect(() => () => {
+        if (modelsRemote !== models) return
+        modelsRemote = undefined
+        // 链路被撤下时别把旧目录当成可用：下一次打开浮层会重新走失败提示。
+        data.set({
+          catalogStatus: 'error',
+          catalogRefreshing: false,
+          catalogError: t('errCatalogDisconnected'),
+        })
+      }, `${name}: remote models release`)
+      // 设置页/浮层可能先因为链路未就绪落到 error：链路一到就补拉一次。新链路可能换了一份
+      // 目录（Host 换代），所以这一拉跳过去抖，不拿旧窗口里的读数当数。
+      if (data.getSnapshot().catalogStatus !== 'ready') void loadCatalog({ force: true })
+    })
+
     scope.inject(['remote', 'remote.session'], (inner) => {
       const remote = readRemote(inner)
       const session = remote?.session
@@ -1172,16 +1195,7 @@ export function apply(ctx: Context): void {
       inner.effect(() => () => {
         if (sessionRemote !== session) return
         sessionRemote = undefined
-        // 链路被撤下时别把旧目录当成可用：下一次打开浮层会重新走失败提示。
-        data.set({
-          catalogStatus: 'error',
-          catalogRefreshing: false,
-          catalogError: t('errCatalogDisconnected'),
-        })
       }, `${name}: remote session release`)
-      // 设置页/浮层可能先因为链路未就绪落到 error：链路一到就补拉一次。新链路可能换了一份
-      // 目录（Host 换代），所以这一拉跳过去抖，不拿旧窗口里的读数当数。
-      if (data.getSnapshot().catalogStatus !== 'ready') void loadCatalog({ force: true })
     })
 
     // 工作树快捷操作走 forge 面板；链路晚到或没装 forge 时整行隐藏（没有 Git 检查就无从判断）。

@@ -13,8 +13,9 @@
  *     这时上游用目录里的 `default`；调用方把 `current ?? defaultSelection` 传进来即可。
  *
  * 本文件不 import React、不碰 DOM，也不读任何上游服务：模型目录、当前选择与目录失败都只是
- * 调用方交进来的值。这些数据契约直接用会话语义包（`@deepseek-ai/dsh-api-session-controller/types`）
- * 的公开类型，本文件只在它们之上加展示用的投影。
+ * 调用方交进来的值。这些数据契约直接使用上游公开类型 —— 目录在设置控制器的
+ * `@deepseek-ai/dsh-api-settings-controller/types`，当前选择在会话语义包的
+ * `@deepseek-ai/dsh-api-session-controller/types` —— 本文件只在它们之上加展示用的投影。
  */
 import type {
   ModelCatalogFailure,
@@ -22,8 +23,8 @@ import type {
   ModelProviderGroup,
   ModelReasoning,
   ModelReasoningEffort,
-  ModelSelection,
-} from '@deepseek-ai/dsh-api-session-controller/types'
+} from '@deepseek-ai/dsh-api-settings-controller/types'
+import type { ModelSelection } from '@deepseek-ai/dsh-api-session-controller/types'
 import { ZH_MODEL_TEXTS } from './locales.ts'
 import type { PaletteRow } from './palette.ts'
 

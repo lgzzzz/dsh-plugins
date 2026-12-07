@@ -24,7 +24,7 @@
 | v2rayA 的 fork 额外提供：独立 DNS 模块（:52353）、`tun-mips` TUN、anytls/juicity/tuic、MultiObservatory | `core/dns`、`core/hint/proxy/*`、`core/main/distro/all` |
 | **上游 xray 已有原生 TUN**（`proxy/tun`，含 darwin/linux/windows/WFP） | XTLS/Xray-core 仓库 `proxy/tun` |
 | 本机 **没有** xray 可执行文件；`brew info xray` 显示可装 26.11.9 | `command -v` / `brew info` |
-| DSH 运行版本 **0.2.3-alpha.3**；Host 侧有 `tools`/`storageDomain`/`subprocess`/`webServer`/`skills`；Client 侧 `main` 是 keyed slot，`sidebar.panellist` 按 id 对应主面板 | `cordis_inspect` 实时查询 |
+| DSH 运行版本 **0.2.3-alpha.4**；Host 侧有 `tools`/`storageDomain`/`subprocess`/`webServer`/`skills`；Client 侧 `main` 是 keyed slot，`sidebar.panellist` 按 id 对应主面板 | `cordis_inspect` 实时查询 |
 
 ## 2. 三种做法与取舍
 
@@ -39,7 +39,7 @@
 ## 3. 架构
 
 ```
-┌──────────────────────────── DSH (0.2.3-alpha.3) ────────────────────────────┐
+┌──────────────────────────── DSH (0.2.3-alpha.4) ────────────────────────────┐
 │                                                                             │
 │  模型/Agent ──proxy_* 工具──┐                                                │
 │                             ├──► 控制面 (Host 插件, TS)                      │
@@ -112,7 +112,7 @@ dsh-proxy-plugin/
   "name": "@local/dsh-proxy",
   "type": "module",
   "exports": { ".": "./index.js", "./client": "./client.js", "./locale/*.json": "./locale/*.json", "./icon": "./icon.svg" },
-  "peerDependencies": { "@deepseek-ai/dsh-storage-domain": "0.2.3-alpha.3", "zod": "^4" },
+  "peerDependencies": { "@deepseek-ai/dsh-storage-domain": "0.2.3-alpha.4", "zod": "^4" },
   "dsh": {
     "bundle": { "patch": "./cordis.patch.yml" },
     "client": { "platform": "web", "immediately": true }
@@ -619,7 +619,7 @@ MVP 合计约 **4–6 人日**。阶段 1 与阶段 2 可并行：前者是纯�
 ## 13. 风险与未决项
 
 1. **本机没有 xray**（`brew info xray` 可装 26.11.9）。先定二进制来源：`brew install xray`、用户自备路径、或显式授权的下载。不解决，"应用规则"只能做到生成配置。
-2. **DSH 处于 alpha**（0.2.3-alpha.3）。`engines.dsh` + peerDependencies 固定版本，升级按 `references/upgrading.md` 回归。
+2. **DSH 处于 alpha**（0.2.3-alpha.4）。`engines.dsh` + peerDependencies 固定版本，升级按 `references/upgrading.md` 回归。
 3. **xray 字段漂移**。xray 用日期版本（26.x），不要写死老的 1.8；以实测版本为下限，`-test` 兜底。
 4. **`protocol` 匹配依赖嗅探**，且嗅探会改写目标地址；仿真结果必须标注这一前提。
 5. **geo 数据体积与来源**（geosite.dat 数 MB）；MVP 只做存在性检测，阶段 4 再解析。

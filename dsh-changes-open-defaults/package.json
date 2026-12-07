@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "engines": {
-    "dsh": "^0.2.3-alpha.3"
+    "dsh": "^0.2.3-alpha.4"
   },
   "description": "改动视图默认呈现：指定入口打开即全屏、其余入口非全屏；审查标签页默认分栏并默认换行。",
   "type": "module",
@@ -35,8 +35,8 @@
     "test": "node test/run-all.mjs"
   },
   "devDependencies": {
-    "@deepseek-ai/cordis": "~4.2.0-alpha.2",
-    "@deepseek-ai/dsh-client-ui-sidebar-right": "^0.2.3-alpha.3",
+    "@deepseek-ai/cordis": "~4.2.0-alpha.3",
+    "@deepseek-ai/dsh-client-ui-sidebar-right": "^0.2.3-alpha.4",
     "dsh-dom-anchor-utils": "workspace:*",
     "tsdown": "^0.23.5",
     "typescript": "^5.9.3"

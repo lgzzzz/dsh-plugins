@@ -3,7 +3,7 @@
   "version": "1.2.0",
   "private": true,
   "engines": {
-    "dsh": "^0.2.3-alpha.3"
+    "dsh": "^0.2.3-alpha.4"
   },
   "description": "点开后台上任务的命令输出后，把这块输出整块滚进会话面板的可视区，并多让一个任务行，让下一条任务整行露出来。",
   "type": "module",
@@ -35,7 +35,7 @@
     "test": "node test/run-all.mjs"
   },
   "devDependencies": {
-    "@deepseek-ai/cordis": "~4.2.0-alpha.2",
+    "@deepseek-ai/cordis": "~4.2.0-alpha.3",
     "tsdown": "^0.23.5",
     "typescript": "^5.9.3"
   }

@@ -928,7 +928,7 @@ console.log('--- C⑩c 快捷操作失败与不可用:留在浮层里给可读�
 }
 {
   const base = fakeRemote({ catalog: DEFAULT_CATALOG })
-  const fixture = setup({ remote: { session: base.session } })
+  const fixture = setup({ remote: { models: base.models, session: base.session } })
   await fixture.open()
   check('缺 forge / 团队链路时两个开关都不显示', fixture.store.getSnapshot().entries.map((row) => row.title), ['DeepSeek Chat', 'DeepSeek V4.1 Flash'])
   check('没有开关行时计数只报模型', fixture.html().includes('2 个模型'), true)

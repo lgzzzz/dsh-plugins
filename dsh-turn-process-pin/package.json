@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "engines": {
-    "dsh": "^0.2.3-alpha.3"
+    "dsh": "^0.2.3-alpha.4"
   },
   "description": "已结束轮次的中间过程锁定为展开：新消息到达或回答结束后不再自动折叠该轮。",
   "type": "module",
@@ -35,9 +35,9 @@
     "test": "node test/run-all.mjs"
   },
   "devDependencies": {
-    "@deepseek-ai/cordis": "~4.2.0-alpha.2",
-    "@deepseek-ai/dsh-client-store": "^0.2.3-alpha.3",
-    "@deepseek-ai/dsh-client-ui-chat": "^0.2.3-alpha.3",
+    "@deepseek-ai/cordis": "~4.2.0-alpha.3",
+    "@deepseek-ai/dsh-client-store": "^0.2.3-alpha.4",
+    "@deepseek-ai/dsh-client-ui-chat": "^0.2.3-alpha.4",
     "dsh-dom-anchor-utils": "workspace:*",
     "dsh-turn-process-utils": "workspace:*",
     "tsdown": "^0.23.5",
