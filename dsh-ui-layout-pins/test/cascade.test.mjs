@@ -402,6 +402,8 @@ const MEASURE = `(() => {
       navPushNarrow: width('nav-push-narrow'),
       navOverlay: width('nav-overlay'),
       navOverlayNarrow: width('nav-overlay-narrow'),
+      sidebarToggle: display('sb-toggle'),
+      sidebarToggleRail: display('sb-toggle-rail'),
       panelMaxShort,
       panelMaxTall,
       asideZ: getComputedStyle(document.getElementById('sp-aside')).zIndex,
@@ -451,6 +453,7 @@ const LAYOUT_NARROW_MEASURE = `(() => {
   return {
     column: Math.round(column.getBoundingClientRect().width),
     probe: getComputedStyle(probe).width,
+    sidebarToggle: getComputedStyle(document.getElementById('sb-toggle')).display,
   }
 })()`
 
@@ -656,6 +659,10 @@ ${panel.panelCss}
     <div id="layout-probe"></div>
   </div>
 </div>
+<!-- 左栏收起按钮:宽窗口展开态隐藏(插件禁用时是按钮默认的 inline-block),窄窗口展开态保留;
+     收起状态的图标轨道在两种宽度下都保留按钮。 -->
+<button id="sb-toggle" data-sidebar-toggle></button>
+<div data-sidebar-collapsed><button id="sb-toggle-rail" data-sidebar-toggle></button></div>
 </body></html>`
 
   const dir = mkdtempSync(join(tmpdir(), 'dsh-cascade-fixture-'))
@@ -755,6 +762,13 @@ ${panel.panelCss}
     check('上游单独作用:侧边层不抬高', upstreamOnly.asideZ, '9')
     check('插件生效:停靠面板所在的侧边层抬到 10', withPlugin.asideZ, '10')
     check('插件生效:没有停靠面板的侧边层不被误伤', withPlugin.asideEmptyZ, '9')
+
+    // 左栏收起按钮:宽窗口展开态由插件隐藏(上游没有这条规则,按钮默认 display);
+    // 收起态的轨道照旧显示;窄窗口(800)展开态也保留,作为「收起侧边栏」入口。
+    check('上游单独作用:宽窗口展开态按钮默认可见', upstreamOnly.sidebarToggle, 'inline-block')
+    check('插件生效:宽窗口展开态没有收起按钮', withPlugin.sidebarToggle, 'none')
+    check('插件生效:宽窗口收起态保留打开按钮', withPlugin.sidebarToggleRail, 'inline-flex')
+    check('插件生效:800px 视口展开态保留收起按钮', narrow.sidebarToggle, 'inline-flex')
 
   } finally {
     await chrome.dispose()
