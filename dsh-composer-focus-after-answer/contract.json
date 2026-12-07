@@ -1,0 +1,41 @@
+{
+  "description": "dsh-composer-focus-after-answer 的构建后契约：待答交互表、三种交互类别与输入面 focus() 的上游落点。",
+  "checks": [
+    {
+      "id": "pending-interactions",
+      "plugin": "dsh-composer-focus-after-answer",
+      "token": "pendingInteractions",
+      "paths": [
+        "dsh-client-ui-session/lib"
+      ],
+      "hint": "待答交互表改名或移除：本插件订阅不到「作答完成」，作答后不再聚焦输入框"
+    },
+    {
+      "id": "approval-kind",
+      "plugin": "dsh-composer-focus-after-answer",
+      "pattern": "readonly kind: 'approval';",
+      "paths": [
+        "dsh-client-ui-approval/lib"
+      ],
+      "hint": "审批的交互类别字面量变了：审批从待答表消失时本插件认不出来，作答后不聚焦"
+    },
+    {
+      "id": "question-kind",
+      "plugin": "dsh-composer-focus-after-answer",
+      "pattern": "readonly kind: 'question' \\| 'plan-review';",
+      "paths": [
+        "dsh-client-ui-user-questions/lib"
+      ],
+      "hint": "提问 / 计划确认的交互类别字面量变了：这两类作答后不再聚焦输入框"
+    },
+    {
+      "id": "session-input-focus",
+      "plugin": "dsh-composer-focus-after-answer",
+      "pattern": "focus\\(\\): void;",
+      "paths": [
+        "dsh-client-ui-conversation/lib/types/client/contract"
+      ],
+      "hint": "输入面的 focus() 不见了：作答后无法把键盘交回输入框（应改用新公开的归还动作）"
+    }
+  ]
+}
