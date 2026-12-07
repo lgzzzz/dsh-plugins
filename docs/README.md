@@ -38,7 +38,7 @@
 | `dsh-ui-motion-off` | 关闭动画：开关左右栏不做轨道动画、右栏打开 / 关闭不做滑入滑出、左栏列表的行排序不再播放 FLIP 位移与淡入淡出（包住 `Element.prototype.animate`） | [说明](dsh-ui-motion-off.md) |
 | `dsh-ui-conversation-reading` | 对话区阅读辅助：轮次导航轨道常显（悬停预览与点击跳转不变）、过程组展开体平铺不内层限高、提问卡片整条标题栏可点、编辑 / 写入 / apply_patch 工具行不显示体量后缀 | [说明](dsh-ui-conversation-reading.md) |
 | `dsh-desktop-notify` | 桌面通知 | — |
-| `dsh-directory-picker-browse` | 应用内目录浏览选择器 | — |
+| `dsh-directory-picker-browse` | 目录选择固定为应用内浏览对话框：停用上游自适应选择器，直接组合浏览后端，并由浏览器半部占用三个目录流位置（空白页、左栏、`workspace.picker` 实例），把入口交给常驻的 `directory.browser.web` 工厂 | [说明](dsh-directory-picker-browse.md) |
 | `dsh-git-guard` | git 操作保护：按可执行名识别 git 调用，`timeout` / `nice` / `xargs` / `ssh` / `docker exec` 等包装也拦得住；会展开被执行的脚本文件（`bash deploy.sh`、`./deploy.sh`）、管道喂给裸 shell 的文本（`printf 'git push' \| sh`）与引号里的远端命令；`echo` / `grep` 里的 git 字样不误判；敏感子命令要求用户授权 | — |
 | `dsh-plugin-manager-auto-approve` | 让 `plugin_manager` 的调用免授权（不再弹卡）；但操作对象是 `dsh-git-guard` 时仍弹一张授权卡，拒绝则不改 profile。宿主半部只挂 `tools/pre-execute` 与 `approval/request`，无客户端半部 | [说明](dsh-plugin-manager-auto-approve.md) |
 | `dsh-reverse-proxy` | 反向代理：监听 `0.0.0.0:8080` 并转发到 `127.0.0.1:3080`；左侧栏入口顶部显示运行状态与最近错误，下面列出本机 / 局域网地址、打开与复制，并可直接修改监听 / 目标端口；保留 DSH 启动令牌登录 | — |

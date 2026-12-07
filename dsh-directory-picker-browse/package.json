@@ -1,20 +1,46 @@
 {
   "name": "dsh-directory-picker-browse",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "engines": {
-    "dsh": "^0.2.3-alpha.3"
+    "dsh": "^0.2.3-alpha.4"
   },
-  "description": "应用内目录选择器固定为 browse 模式，挂载宿主的目录浏览选择器与对应客户端界面。",
+  "description": "目录选择器固定为应用内浏览模式：停用自适应行，挂载浏览后端并占用三个目录流位置。",
   "type": "module",
+  "exports": {
+    ".": {
+      "default": "./index.ts"
+    },
+    "./client": {
+      "default": "./lib/client.js"
+    },
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
   "dsh": {
+    "client": {
+      "platform": "web",
+      "immediately": true
+    },
     "bundle": {
       "patch": "./cordis.patch.yml"
     }
   },
-  "exports": {
-    "./locale/*.json": "./locale/*.json",
-    "./package.json": "./package.json",
-    "./icon": "./icon.svg"
+  "scripts": {
+    "build": "tsdown",
+    "typecheck": "tsc --noEmit",
+    "check:css": "node ../scripts/check-css.mjs",
+    "check": "node --check lib/client.js && node --check index.ts",
+    "test": "node test/run-all.mjs"
+  },
+  "devDependencies": {
+    "@deepseek-ai/cordis": "~4.2.0-alpha.3",
+    "@deepseek-ai/dsh-client-ui-directory-picker-browse": "^0.2.3-alpha.4",
+    "@deepseek-ai/dsh-client-ui-renderer": "^0.2.3-alpha.4",
+    "@deepseek-ai/dsh-client-ui-slots": "^0.2.3-alpha.4",
+    "@deepseek-ai/dsh-client-ui-workspace": "^0.2.3-alpha.4",
+    "tsdown": "^0.23.5",
+    "typescript": "^5.9.3"
   }
 }

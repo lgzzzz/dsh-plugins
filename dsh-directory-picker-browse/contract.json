@@ -1,0 +1,50 @@
+{
+  "description": "dsh-directory-picker-browse 的构建后契约：三个目录流位置、浏览工厂名与浏览后端的服务名。",
+  "checks": [
+    {
+      "id": "hero-flow-hole",
+      "plugin": "dsh-directory-picker-browse",
+      "token": "conversation.hero.workspace.directoryFlow",
+      "paths": [
+        "dsh-client-ui-workspace/lib"
+      ],
+      "hint": "hero 空白页的目录流位置改名：空白页的「添加工作区…」不再打开应用内浏览对话框（该位置无人占用，入口隐藏）"
+    },
+    {
+      "id": "sidebar-flow-hole",
+      "plugin": "dsh-directory-picker-browse",
+      "token": "sidebar.workspaces.directoryFlow",
+      "paths": [
+        "dsh-client-ui-workspace/lib"
+      ],
+      "hint": "左栏浏览区的目录流位置改名：左栏的「添加工作区…」不再打开应用内浏览对话框"
+    },
+    {
+      "id": "picker-flow-hole",
+      "plugin": "dsh-directory-picker-browse",
+      "token": "workspace.picker.directoryFlow",
+      "paths": [
+        "dsh-client-ui-workspace/lib"
+      ],
+      "hint": "`workspace.picker` 工厂实例的目录流位置改名：其它插件借该工厂提供的「添加工作区…」不再打开应用内浏览对话框"
+    },
+    {
+      "id": "browse-factory",
+      "plugin": "dsh-directory-picker-browse",
+      "token": "directory.browser.web",
+      "paths": [
+        "dsh-client-ui-directory-picker-browse/lib"
+      ],
+      "hint": "应用内浏览工厂改名：三个位置的占位渲染 null，目录选择入口全部隐藏"
+    },
+    {
+      "id": "browse-backend-service",
+      "plugin": "dsh-directory-picker-browse",
+      "token": "directoryPicker",
+      "paths": [
+        "dsh-host-directory-picker-browse/lib"
+      ],
+      "hint": "浏览后端不再提供 `directoryPicker` 服务：应用内对话框拿不到目录列表 / 新建目录，选择流程报错"
+    }
+  ]
+}
