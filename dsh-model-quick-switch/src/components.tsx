@@ -37,14 +37,24 @@ import {
   type ModelSelectionLike,
 } from './model.ts'
 import type { ModelDataStore } from './model-data.ts'
+import { escapeAction, type QueryStore } from './search.ts'
 import type { ModelTranslate } from './views.ts'
 import { translateZh } from './locales.ts'
-import { PALETTE_OPTION_ATTR, SETTINGS_ROOT_ATTR, optionDomId, paletteCountLabel } from './views.ts'
+import {
+  PALETTE_OPTION_ATTR,
+  PALETTE_QUERY_ATTR,
+  SETTINGS_ROOT_ATTR,
+  listDomId,
+  optionDomId,
+  paletteCountLabel,
+} from './views.ts'
 
 /** 浮层组件的 props。 */
 export interface OverlayProps {
   readonly store: PaletteStore
   readonly data: ModelDataStore
+  /** 标题位置那个筛选输入框的状态。 */
+  readonly query: QueryStore
   readonly view: PaletteView
   /** 第二步（选思考等级）的文案；缺席时复用 `view`。 */
   readonly effortView?: PaletteView
@@ -81,6 +91,7 @@ export interface SettingsProps {
  * @param props.entry - 候选行。
  * @param props.index - 候选在整个列表里的下标。
  * @param props.active - 是否为选中行。
+ * @param props.refocus - 把焦点交还筛选输入框（点完一行还要能接着打字）。
  * @param props.t - 翻译函数。
  * @returns 行按钮。
  */
@@ -90,6 +101,7 @@ function optionElement({
   entry,
   index,
   active,
+  refocus,
   t,
 }: {
   readonly store: PaletteStore
@@ -97,6 +109,7 @@ function optionElement({
   readonly entry: PaletteRow
   readonly index: number
   readonly active: boolean
+  readonly refocus: () => void
   readonly t: TranslateNS<'dsh-model-quick-switch'>
 }): ReactElement {
   const label = entry.title === '' ? entry.key : entry.title
@@ -121,6 +134,8 @@ function optionElement({
         store.select(index)
         const binding = store.getSnapshot().binding
         if (binding !== null) binding()
+        // 按钮在 mousedown 时会抢走焦点；点完把键盘还给输入框，下一次按键仍然是在筛选。
+        refocus()
       }}
     >
       <span className="dsh-model-quick-switch-index">{`${index + 1}`}</span>
@@ -147,6 +162,7 @@ function optionElement({
 export function ModelOverlay({
   store,
   data,
+  query,
   view: modelView,
   effortView,
   onBack,
@@ -154,6 +170,9 @@ export function ModelOverlay({
 }: OverlayProps): ReactElement | null {
   const state = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot)
   const dataState = useSyncExternalStore(data.subscribe, data.getSnapshot, data.getSnapshot)
+  const queryText = useSyncExternalStore(query.subscribe, query.getSnapshot, query.getSnapshot)
+  // 有筛选词时标题位置显示输入框，没有时退回标题的占位显示。
+  const filtering = queryText.trim() !== ''
   const stage = dataState.stage
   const view = stage === 'efforts' && effortView !== undefined ? effortView : modelView
   const stagePresentation = dataState.stageModel === null
@@ -161,6 +180,7 @@ export function ModelOverlay({
     : choicePresentation(dataState.stageModel, dataState.catalog)
   const rootRef = useRef<HTMLDivElement | null>(null)
   const panelRef = useRef<HTMLDivElement | null>(null)
+  const inputRef = useRef<HTMLInputElement | null>(null)
   const listRef = useRef<HTMLDivElement | null>(null)
   const open = state.open
   const entries = state.entries
@@ -180,9 +200,51 @@ export function ModelOverlay({
   const waitingCatalog = dataState.catalog.length === 0 && dataState.groups.length === 0
     && (dataState.catalogStatus === 'idle' || dataState.catalogStatus === 'loading')
 
+  /** 把键盘交还筛选输入框（浮层打开、点完一行都走这里）。 */
+  const refocusInput = (): void => {
+    const input = inputRef.current
+    if (input !== null) input.focus()
+    else panelRef.current?.focus()
+  }
+
   useEffect(() => {
     if (!open) return
-    panelRef.current?.focus()
+    refocusInput()
+  }, [open])
+
+  // 浮层开着时把焦点留在输入框：应用在会话加载 / 切换后会把焦点还给 composer，那一拍之后
+  // 的按键就会打到背后的输入框里。只在 store 仍然 open 时抢回来 —— 关闭浮层要把焦点交还
+  // composer 的那一拍不算（见 client.ts 的 focusComposer）。
+  useEffect(() => {
+    if (!open) return
+    const onFocusIn = (event: FocusEvent): void => {
+      if (store.getSnapshot().open !== true) return
+      const root = rootRef.current
+      const target = event.target
+      // 焦点本来就在浮层里（行按钮、输入框）就不动它。
+      if (root === null || (target instanceof Node && root.contains(target))) return
+      inputRef.current?.focus()
+    }
+    document.addEventListener('focusin', onFocusIn, true)
+    return () => document.removeEventListener('focusin', onFocusIn, true)
+  }, [open, store])
+
+  // 打字没有落点时的兜底：焦点被行按钮 / 遮罩带走（浏览器把焦点头丢回 body），
+  // 但焦点还在浮层里时，按下的第一个可打印字符应当直接开始筛选。
+  // 不 preventDefault：聚焦发生在这一次按键的派发里，字符会落进刚聚焦的输入框。
+  useEffect(() => {
+    if (!open) return
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.defaultPrevented === true || event.isComposing === true) return
+      if (event.ctrlKey === true || event.altKey === true || event.metaKey === true) return
+      // 只有单字符按键算「打字」；Tab / 方向键 / F1 之类留给原来的归属。
+      if (event.key.length !== 1) return
+      const input = inputRef.current
+      if (input === null || document.activeElement === input) return
+      input.focus()
+    }
+    document.addEventListener('keydown', onKeyDown, true)
+    return () => document.removeEventListener('keydown', onKeyDown, true)
   }, [open])
 
   // 选中行必须留在可见范围：窗口不够高时列表只在内部滚动，键盘把选中行移出视口等于「看不见」。
@@ -192,9 +254,19 @@ export function ModelOverlay({
     keepOptionVisible(activeIndex < 0 ? null : list?.querySelector(`#${optionDomId(view, activeIndex)}`))
   }, [open, activeIndex, view])
 
+  // `Esc` 的优先级：先清筛选（浮层不关），再退回上一步 / 关闭浮层。
   useEffect(
-    () => installPaletteKeys(store, document, undefined, stage === 'efforts' && onBack !== undefined ? { back: onBack } : {}),
-    [store, stage, onBack],
+    () => installPaletteKeys(store, document, undefined, {
+      back: () => {
+        const action = escapeAction(query.getSnapshot(), {
+          canBack: stage === 'efforts' && onBack !== undefined,
+        })
+        if (action === 'clear-filter') query.clear()
+        else if (action === 'back') onBack?.()
+        else store.close()
+      },
+    }),
+    [store, stage, onBack, query],
   )
 
   // 滚轮按行滑动窗口（一格一行），不改选中行；挂在整个浮层上，指针偏到遮罩留白也归浮层。
@@ -217,9 +289,33 @@ export function ModelOverlay({
         aria-label={view.title}
       >
         <div className="dsh-model-quick-switch-head">
-          <span className="dsh-model-quick-switch-title">{view.title}</span>
+          {/* 标题位置就是筛选输入框：没输入时只是标题的样子（占位符），一开始打字就成框。 */}
+          <input
+            ref={inputRef}
+            className="dsh-model-quick-switch-query"
+            type="text"
+            value={queryText}
+            placeholder={view.title}
+            aria-label={view.searchLabel}
+            role="combobox"
+            aria-expanded="true"
+            aria-autocomplete="list"
+            aria-controls={listDomId(view)}
+            aria-activedescendant={activeIndex >= 0 ? optionDomId(view, activeIndex) : undefined}
+            autoComplete="off"
+            autoCorrect="off"
+            autoCapitalize="off"
+            spellCheck={false}
+            {...{ [PALETTE_QUERY_ATTR]: '' }}
+            data-active={filtering ? 'true' : 'false'}
+            onChange={(event) => {
+              query.set(event.target.value)
+            }}
+          />
           <span className="dsh-model-quick-switch-count">
-            {entries.length === 0 ? view.emptyCount : paletteCountLabel(view, entries, offset, t)}
+            {entries.length === 0
+              ? (filtering ? t('countNoMatch') : view.emptyCount)
+              : paletteCountLabel(view, entries, offset, t)}
           </span>
         </div>
         {stagePresentation === undefined
@@ -230,14 +326,18 @@ export function ModelOverlay({
             </div>
           )}
         {entries.length === 0
-          ? <div className="dsh-model-quick-switch-empty">{view.emptyHint}</div>
+          ? (
+            <div className="dsh-model-quick-switch-empty">
+              {filtering ? view.emptyMatchHint : view.emptyHint}
+            </div>
+          )
           : (
             <div
               ref={listRef}
+              id={listDomId(view)}
               className="dsh-model-quick-switch-list"
               role="listbox"
               aria-label={view.listLabel}
-              aria-activedescendant={optionDomId(view, activeIndex)}
             >
               {visible.map((entry, index) => optionElement({
                 store,
@@ -245,6 +345,7 @@ export function ModelOverlay({
                 entry,
                 index: offset + index,
                 active: offset + index === activeIndex,
+                refocus: refocusInput,
                 t,
               }))}
             </div>
@@ -264,10 +365,13 @@ export function ModelOverlay({
             : <span className="dsh-model-quick-switch-error" role="alert">{dataState.error}</span>}
         </div>
         <div className="dsh-model-quick-switch-foot">
+          <span>{t('footerType')}</span>
           <span>{t('footerMove')}</span>
           {entries.length > PAGE_SIZE ? <span>{t('footerPage')}</span> : null}
           <span>{enterHint}</span>
-          <span>{stage === 'efforts' ? t('footerEscBack') : t('footerEscClose')}</span>
+          <span>{filtering
+            ? t('footerEscClear')
+            : stage === 'efforts' ? t('footerEscBack') : t('footerEscClose')}</span>
         </div>
       </div>
     </div>

@@ -140,8 +140,12 @@ export interface PaletteView {
   readonly emptyCount: string
   /** 空态主文案。 */
   readonly emptyHint: string
+  /** 输入了查询词但没有命中时的空态主文案。 */
+  readonly emptyMatchHint: string
   /** 列表的 aria-label。 */
   readonly listLabel: string
+  /** 标题位置那个输入框的 aria-label。 */
+  readonly searchLabel: string
   /** 底栏的确认提示，如「Enter 切换模型」。 */
   readonly enterHint: string
 }
@@ -463,7 +467,8 @@ export function activatePaletteRow(store: PaletteStore, index: number): void {
  * @param store - 浮层状态。
  * @param target - 按键目标，浏览器里是 `document`。
  * @param confirm - 自定义确认动作；缺席时执行 store 里登记的 binding。
- * @param options - `back` 存在时 `Esc` 先执行它（从第二步退回第一步），否则关闭浮层。
+ * @param options - `back` 存在时 `Esc` 一律交给它（调用方自己决定清除筛选 / 退回上一步 /
+ *   关闭浮层），否则直接关闭浮层。
  * @returns 卸载函数。
  */
 export function installPaletteKeys(

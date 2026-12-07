@@ -11,6 +11,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { createPaletteStore, installPaletteKeys, installPaletteWheel, wheelStep } from '../src/palette.ts'
 import { choiceKey, choiceRows, flattenCatalog, orderCatalogGroups } from '../src/model.ts'
 import { panelRows } from '../src/panels.ts'
+import { createQueryStore, filterRows } from '../src/search.ts'
 import { createModelDataStore } from '../src/model-data.ts'
 import { check, checkTrue, finish, installDom, loadClientBundle } from './helpers.mjs'
 
@@ -20,6 +21,7 @@ const {
   ModelOverlay,
   ModelSettingsSection,
   PALETTE_OPTION_ATTR,
+  PALETTE_QUERY_ATTR,
   PALETTE_ROOT_ATTR,
   SETTINGS_ROOT_ATTR,
   countLabel,
@@ -64,8 +66,8 @@ function makePalette(data, { open = true, index } = {}) {
 }
 
 /** 渲染浮层 HTML。 */
-function renderOverlay(palette, data) {
-  return renderToStaticMarkup(React.createElement(ModelOverlay, { store: palette, data, view: MODEL_VIEW }))
+function renderOverlay(palette, data, query = createQueryStore()) {
+  return renderToStaticMarkup(React.createElement(ModelOverlay, { store: palette, data, query, view: MODEL_VIEW }))
 }
 
 /** 从 HTML 里读候选行。 */
@@ -105,7 +107,10 @@ console.log('--- O② 打开:候选、当前角标、目录外角标、选中行
   check('行身份是完整选择(JSON 数组)', JSON.parse(html.match(/data-palette-key="([^"]*)"/)[1].replaceAll('&quot;', '"')), ['deepseek', 'deepseek-chat', ''])
   checkTrue('行带候选标记', html.includes(`${PALETTE_OPTION_ATTR}=""`))
   check('标题与计数', [MODEL_VIEW.title, html.includes('3 个模型')], ['快捷菜单', true])
-  check('底栏提示', ['↑ ↓ 选择', 'Enter 切换模型', 'Esc 关闭'].map((text) => html.includes(text)), [true, true, true])
+  check('标题位置是筛选输入框(占位符就是标题)', [html.includes(`${PALETTE_QUERY_ATTR}=""`), html.includes('placeholder="快捷菜单"')], [true, true])
+  check('没输入时输入框不激活', html.includes('data-active="false"'), true)
+  check('输入框挂成 combobox 并指向列表', [html.includes('role="combobox"'), html.includes('aria-controls="dsh-model-quick-switch-list"')], [true, true])
+  check('底栏提示', ['输入筛选', '↑ ↓ 选择', 'Enter 切换模型', 'Esc 关闭'].map((text) => html.includes(text)), [true, true, true, true])
 }
 
 console.log('--- O②b 入口行:角标、当前面板与 Enter 打开提示 ---')
@@ -128,6 +133,33 @@ console.log('--- O②b 入口行:角标、当前面板与 Enter 打开提示 ---
   checkTrue('行带面板标记', html.includes('data-panel="plugins"'))
   check('选中入口行时提示 Enter 打开', html.includes('Enter 打开'), true)
   check('计数把入口与模型分开报', html.includes('1 个模型 · 2 个入口'), true)
+}
+
+console.log('--- O②c 输入筛选:标题换成输入框、计数与空态跟着过滤 ---')
+{
+  const data = makeData()
+  const state = data.getSnapshot()
+  const all = choiceRows(state.choices, state.catalog, state.current)
+  const query = createQueryStore()
+  const palette = createPaletteStore()
+  palette.sync(filterRows(all, 'chat'))
+  palette.open(() => {}, 0)
+  query.set('chat')
+  const filtered = renderOverlay(palette, data, query)
+  check('输入后输入框激活', filtered.includes('data-active="true"'), true)
+  check('输入框显示查询词', filtered.includes('value="chat"'), true)
+  check('只剩命中的模型', rowsOf(filtered).map((row) => row.title), ['DeepSeek Chat'])
+  check('计数按命中数报', filtered.includes('1 个模型'), true)
+  check('底栏的 Esc 提示换成清除筛选', [filtered.includes('Esc 清除筛选'), filtered.includes('Esc 关闭')], [true, false])
+  check('标题文字仍在占位符里', filtered.includes('placeholder="快捷菜单"'), true)
+
+  palette.sync(filterRows(all, 'zzzz'))
+  query.set('zzzz')
+  const empty = renderOverlay(palette, data, query)
+  check('没有命中时计数写明', empty.includes('没有匹配'), true)
+  check('没有命中时的空态文案', empty.includes('没有匹配的条目'), true)
+  check('没有命中时不显示原来的空态', empty.includes('在「设置 → 模型快速切换」里添加'), false)
+  check('没有候选行', rowsOf(empty).length, 0)
 }
 
 console.log('--- O③ 一屏 10 行:窗口连续滑动的渲染 ---')

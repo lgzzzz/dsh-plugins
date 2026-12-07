@@ -8,6 +8,9 @@
  *     `Enter` / 点击一行把中央栏切到那个面板（`layout.selectPanel`）；最后是本插件设置里保存
  *     的模型列表，`Enter` / 点击一行切换当前会话使用的模型（`session.selectModel`），成功后
  *     关闭浮层，失败则把 Host 的错误留在浮层底部。
+ *   - **筛选**：浮层打开后焦点就在标题位置的输入框里，直接打字（中文或英文）按模糊匹配
+ *     留下命中的行，候选顺序不变；`Esc` 先清筛选，再退回 / 关闭。查询词状态与匹配规则在
+ *     `search.ts`。
  *   - **设置页**：注册进 `settings.section`（「模型快速切换」）。列表从 Host 模型目录里按提供方
  *     浏览、添加，也能删除；写入走 `ctx.configForms.get('dsh-model-quick-switch')` 的
  *     `mutate({ op: 'set', path: ['models'] })`，整份列表原子替换。
@@ -27,6 +30,8 @@
  *   - **左侧栏入口**从槽位表读（`sidebar.panellist` 的 `id` / `order` / `label`），导航走
  *     `layout.selectPanel`；`layout` 比本插件晚到位也能补上，缺席时入口行整族不出现。
  *   - **浮层内的按键**由本插件在 document 捕获阶段取走（Esc / Enter / ↑ / ↓ / ← / →）。
+ *   - **打字**直接落进浮层标题位置的输入框，输入框内容一变就重投影（见 `search.ts`）；
+ *     浮层内没有别的输入框，所以不需要区分「正在输入 / 正在导航」两种模式。
  *   - **打开键的捕获兜底**：另挂一条 window 捕获阶段 keydown，命中就吞掉这一按并开浮层。
  *     它覆盖 composer、设置页与终端（终端会 stopPropagation，固定通道的 window 冒泡收不到），
  *     捕获先跑，所以固定通道不会收到同一按、不会开两次。
@@ -92,6 +97,7 @@ import {
   type PaletteStage,
 } from './model-data.ts'
 import { panelOfKey, panelRows, type PanelEntry } from './panels.ts'
+import { createQueryStore, filterRows } from './search.ts'
 import { PALETTE_CSS, SETTINGS_CSS } from './styles.ts'
 import {
   ModelOverlay,
@@ -428,6 +434,8 @@ export function apply(ctx: Context): void {
 
     const data = createModelDataStore()
     const palette = createPaletteStore()
+    /** 标题位置那个筛选输入框里的查询词；过滤在行投影里做，浮层本身仍是「给什么列什么」。 */
+    const query = createQueryStore()
     let form: ConfigForm<unknown> | undefined
     // `remote.models` / `remote.session` 是生成出来的命名空间：没在 fiber 的 inject 里声明就
     // 直接读会抛「cannot get property "remote.models" without inject」，所以先等子 fiber 把它接上。
@@ -468,7 +476,8 @@ export function apply(ctx: Context): void {
     let stage: PaletteStage = 'models'
     let stageChoice: ModelChoice | null = null
     let stageEfforts: readonly EffortChoice[] = []
-    let stageModelIndex = 0
+    /** 第二步是从哪一行模型进来的（行的稳定 key）：退回时按它找回选中行。 */
+    let stageModelKey: string | null = null
     /**
      * 浮层代次：每次打开、关闭、或从思考等级退回模型列表都 +1。
      *
@@ -701,7 +710,8 @@ export function apply(ctx: Context): void {
         catalogReady: state.catalogStatus === 'ready',
         texts: modelTexts,
       })
-      const rows = [...actions, ...panels, ...models]
+      // 过滤只改「留下谁」，顺序仍是快捷操作 → 左侧栏入口 → 模型。
+      const rows = filterRows([...actions, ...panels, ...models], query.getSnapshot())
       const before = palette.getSnapshot()
       const activeKey = before.open && inRange(before.activeIndex, before.entries.length)
         ? before.entries[before.activeIndex]?.key
@@ -975,7 +985,10 @@ export function apply(ctx: Context): void {
     /** 把当前步骤的候选重新投影进浮层（目录 / 当前选择变化时都走这里）。 */
     const projectPalette = (): void => {
       if (stage === 'efforts' && stageChoice !== null) {
-        palette.sync(effortRows(stageChoice, stageEfforts, data.getSnapshot().current))
+        palette.sync(filterRows(
+          effortRows(stageChoice, stageEfforts, data.getSnapshot().current),
+          query.getSnapshot(),
+        ))
         return
       }
       syncRows()
@@ -988,6 +1001,7 @@ export function apply(ctx: Context): void {
       stage = 'models'
       stageChoice = null
       stageEfforts = []
+      stageModelKey = null
       if (data.getSnapshot().stage !== 'models') data.set({ stage: 'models', stageModel: null })
     }
 
@@ -1015,15 +1029,22 @@ export function apply(ctx: Context): void {
       closePalette()
     }
 
-    /** 进入第二步：候选换成这个模型的思考等级，并选中目录里最大的一档。 */
-    const enterEfforts = (choice: ModelChoice, efforts: readonly EffortChoice[], modelIndex: number): void => {
+    /**
+     * 进入第二步：候选换成这个模型的思考等级，并选中目录里最大的一档。
+     * @param choice - 选中的模型。
+     * @param efforts - 这个模型公布的思考等级。
+     * @param modelKey - 确认的那一行模型的稳定 key（退回时按它找回选中行）。
+     */
+    const enterEfforts = (choice: ModelChoice, efforts: readonly EffortChoice[], modelKey: string): void => {
       stage = 'efforts'
       stageChoice = choice
       stageEfforts = efforts
-      stageModelIndex = modelIndex
+      stageModelKey = modelKey
+      // 上一屏的词是拿来找模型的，留着会把思考等级过滤没了；进入第二步从没有筛选词开始。
+      query.clear()
       const current = data.getSnapshot().current
       data.set({ stage: 'efforts', stageModel: { provider: choice.provider, model: choice.model }, error: null })
-      palette.sync(effortRows(choice, efforts, current))
+      palette.sync(filterRows(effortRows(choice, efforts, current), query.getSnapshot()))
       palette.open(() => {
         void confirmEffort()
       }, initialEffortIndex(efforts))
@@ -1066,7 +1087,7 @@ export function apply(ctx: Context): void {
         if (selected && epoch === paletteEpoch && data.getSnapshot().sessionId === sessionId) closePalette()
         return
       }
-      enterEfforts(choice, efforts, index)
+      enterEfforts(choice, efforts, row.key)
     }
 
     /** 确认思考等级行：把「模型 + 强度」一起写给 Host。 */
@@ -1093,9 +1114,13 @@ export function apply(ctx: Context): void {
       stageEfforts = []
       data.set({ stage: 'models', stageModel: null })
       syncRows()
+      // 按稳定 key 找回来：进入第二步时清过筛选，用当时的候选下标会落到别的行上。
+      const rows = palette.getSnapshot().entries
+      const found = stageModelKey === null ? -1 : rows.findIndex((row) => row.key === stageModelKey)
+      stageModelKey = null
       palette.open(() => {
         void confirmModel()
-      }, stageModelIndex)
+      }, found >= 0 ? found : Math.max(0, firstModelRowIndex(rows)))
     }
 
     /** 打开浮层：总是从模型列表开始，对齐到「当前」那一行，并顺手刷新会话与目录。 */
@@ -1105,6 +1130,9 @@ export function apply(ctx: Context): void {
       stage = 'models'
       stageChoice = null
       stageEfforts = []
+      stageModelKey = null
+      // 每次打开都从没有筛选词开始（上一次可能是带着词被 `Esc` 关掉的）。
+      query.clear()
       data.set({ error: null, stage: 'models', stageModel: null })
       const sessionId = refreshSession()
       syncRows()
@@ -1173,6 +1201,11 @@ export function apply(ctx: Context): void {
 
     // 数据一变就重投影当前步骤的浮层行（设置里增删、目录加载完成、当前会话切换都会走到这里）。
     scope.effect(() => data.subscribe(projectPalette), `${name}: row projection`)
+    // 输入框里每敲一下都重投影，选中行回到筛选后的第一行（词变了，原来那一行可能已经不在）。
+    scope.effect(() => query.subscribe(() => {
+      projectPalette()
+      if (palette.getSnapshot().entries.length > 0) palette.select(0)
+    }), `${name}: query`)
     // 关掉浮层就把键盘交还输入框。按 store 的「开 → 关」边沿统一收口，而不是在每条关闭路径
     // （Esc 直接 store.close()、切换成功后 closePalette()）各写一遍：两步之间退回 / 重开都不算关闭。
     scope.effect(() => {
@@ -1274,7 +1307,7 @@ export function apply(ctx: Context): void {
             id: name,
             order: 70,
             // 业务 props 只能由 inject 交出来：渲染器对条目做的是 jsx(entry.component, props)。
-            inject: () => ({ store: palette, data, view: modelPaletteView, effortView: effortPaletteView, onBack: backToModels, t }),
+            inject: () => ({ store: palette, data, query, view: modelPaletteView, effortView: effortPaletteView, onBack: backToModels, t }),
           },
           ModelOverlay,
         )
@@ -1428,10 +1461,12 @@ export {
   EFFORT_VIEW,
   MODEL_VIEW,
   PALETTE_OPTION_ATTR,
+  PALETTE_QUERY_ATTR,
   PALETTE_ROOT_ATTR,
   SETTINGS_ROOT_ATTR,
   countLabel,
   effortView,
+  listDomId,
   modelView,
   optionDomId,
   paletteCountLabel,

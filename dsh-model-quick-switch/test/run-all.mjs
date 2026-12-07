@@ -14,9 +14,10 @@ import { dirname, join } from 'node:path'
 
 const here = dirname(fileURLToPath(import.meta.url))
 
-// 主题顺序：纯状态 → 投影 → 宿主 schema → 渲染 → 装配 → 产物。
+// 主题顺序：纯状态 → 搜索 → 投影 → 宿主 schema → 渲染 → 装配 → 产物。
 const ORDER = [
   'palette.test.mjs',
+  'search.test.mjs',
   'model.test.mjs',
   'actions.test.mjs',
   'panels.test.mjs',

@@ -51,10 +51,36 @@ export const PALETTE_CSS = `
   gap: 12px;
   padding: 16px 18px 10px;
 }
-.dsh-model-quick-switch-title {
+.dsh-model-quick-switch-query {
+  flex: 1 1 auto;
+  box-sizing: border-box;
+  min-width: 0;
+  height: 22px;
+  /* 负外边距把文字拉回原来的标题位置：未输入时看起来就是标题，输入后框向左多包一点。 */
+  margin: 0 0 0 -6px;
+  padding: 0 6px;
+  border: 0.5px solid transparent;
+  border-radius: var(--dsw-radius-sm);
+  background: transparent;
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
   font-size: 14px;
   font-weight: 500;
+  line-height: 21px;
+}
+.dsh-model-quick-switch-query::placeholder {
   color: var(--dsw-alias-label-primary);
+  opacity: 1;
+}
+.dsh-model-quick-switch-query:focus {
+  outline: none;
+}
+/* 一开始打字就成框：未输入时边框透明，看起来仍是原来的标题；边框常驻让高度不跳。 */
+.dsh-model-quick-switch-query[data-active='true'] {
+  border-color: var(--dsw-alias-border-l2);
+}
+.dsh-model-quick-switch-query[data-active='true']:focus {
+  border-color: var(--dsw-alias-brand-primary);
 }
 .dsh-model-quick-switch-subhead {
   flex: none;

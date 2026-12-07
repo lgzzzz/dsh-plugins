@@ -152,7 +152,7 @@ console.log('--- C① 固定行、浮层与设置页都挂上了 ---')
   check('设置页注册项', [section.options.id, section.options.order], [name, 70])
   check('设置页导航标题', typeof section.options.label, 'function')
   check('交出去的是组件本体', [typeof overlay.component, typeof section.component], ['function', 'function'])
-  check('浮层业务 props', Object.keys(overlay.options.inject()), ['store', 'data', 'view', 'effortView', 'onBack', 't'])
+  check('浮层业务 props', Object.keys(overlay.options.inject()), ['store', 'data', 'query', 'view', 'effortView', 'onBack', 't'])
   check('设置页业务 props', Object.keys(section.options.inject()), ['data', 'actions', 't'])
   check('设置页标题渲染', section.options.label(), '模型快速切换')
   check('未打开时浮层不渲染', renderSlotEntry(overlay), '')
@@ -1099,6 +1099,70 @@ console.log('--- C⑳ 面板在确认时已被卸载:错误留在浮层里,不�
   check('浮层上能看到错误', fixture.html().includes('is not registered'), true)
   check('没有把焦点抢回输入框', fixture.sessions.focusCalls, [])
   off()
+}
+
+console.log('--- C㉑ 输入筛选:中英文都能过滤,选中回到第一行,换步骤 / 重开都清空 ---')
+{
+  const layout = fakeLayout({ panels: PANEL_IDS })
+  const fixture = setup({ layout, panels: PANEL_ENTRIES })
+  await fixture.open()
+  const { query } = fixture.overlayProps
+  const keysOf = () => fixture.store.getSnapshot().entries.map((row) => row.key)
+  check('打开时没有筛选词', query.getSnapshot(), '')
+  check('打开时列出全部候选', fixture.store.getSnapshot().entries.length, 9)
+
+  query.set('插件')
+  await tick()
+  check('中文查询只剩命中的入口', keysOf(), ['panel:plugins'])
+  check('筛选后选中第一行', fixture.store.getSnapshot().activeIndex, 0)
+  check('计数按命中数报', fixture.html().includes('1 个入口'), true)
+
+  query.set('chat')
+  await tick()
+  check('英文查询命中模型名', fixture.store.getSnapshot().entries.map((row) => row.title), ['DeepSeek Chat'])
+  check('没有命中的类别不再出现在计数里', fixture.html().includes('个入口'), false)
+
+  query.set('')
+  await tick()
+  check('清空查询词后候选恢复', fixture.store.getSnapshot().entries.length, 9)
+
+  // 筛选到一行再 Enter:确认的是留下来的那一行，而不是候选原下标那行。
+  query.set('flash')
+  await tick()
+  const off = installPaletteKeys(fixture.store, fixture.dom.document)
+  fixture.dom.pressKey('Enter')
+  await tick()
+  check('筛选后 Enter 确认命中的模型', fixture.remote.selectCalls.map((call) => call.model), ['deepseek-v4.1-flash'])
+  off()
+
+  // 进入第二步（选思考等级）时清掉上一个筛选词，否则等级列表会被它过滤没。
+  fixture.store.close()
+  await fixture.open()
+  query.set('deepseek chat')
+  await tick()
+  check('筛选到带思考等级的模型', fixture.store.getSnapshot().entries.map((row) => row.key).length, 1)
+  const offEfforts = installPaletteKeys(fixture.store, fixture.dom.document)
+  fixture.dom.pressKey('Enter')
+  await tick()
+  check('进入第二步', fixture.data.getSnapshot().stage, 'efforts')
+  check('进入第二步时清空筛选词', query.getSnapshot(), '')
+  check('第二步候选没有被上一个词过滤', fixture.store.getSnapshot().entries.length, 2)
+  offEfforts()
+  // 退回第一步要按稳定 key 找回刚才那一行：进第二步时清过筛选，用下标会落到第一行操作上。
+  const offBack = installPaletteKeys(fixture.store, fixture.dom.document, undefined, { back: fixture.overlayProps.onBack })
+  fixture.dom.pressKey('Escape')
+  await tick()
+  check('第二步 Esc 退回模型列表', [fixture.store.getSnapshot().open, fixture.data.getSnapshot().stage], [true, 'models'])
+  check('退回后仍选中刚才那个模型', fixture.store.getSnapshot().entries[fixture.store.getSnapshot().activeIndex].key, JSON.stringify(['deepseek', 'deepseek-chat', '']))
+  offBack()
+
+  // 带词关掉再打开：从头开始，不残留上一次的词。
+  fixture.store.close()
+  query.set('zzz')
+  await tick()
+  await fixture.open()
+  check('重开时清掉上次的筛选词', query.getSnapshot(), '')
+  check('重开后候选完整', fixture.store.getSnapshot().entries.length, 9)
 }
 
 console.log('--- C⑪ 设置页:添加与删除都写回 models 字段 ---')

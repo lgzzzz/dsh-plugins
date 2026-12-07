@@ -16,6 +16,9 @@ export const PALETTE_ROOT_ATTR = 'data-model-quick-switch'
 /** 浮层里一行候选的 DOM 标记。 */
 export const PALETTE_OPTION_ATTR = 'data-model-quick-switch-option'
 
+/** 标题位置那个筛选输入框的 DOM 标记。 */
+export const PALETTE_QUERY_ATTR = 'data-model-quick-switch-query'
+
 /** 设置页根节点的 DOM 标记。 */
 export const SETTINGS_ROOT_ATTR = 'data-model-quick-switch-settings'
 
@@ -36,7 +39,9 @@ export function modelView(t: ModelTranslate = translateZh): PaletteView {
     unit: t('modelUnit'),
     emptyCount: t('modelEmptyCount'),
     emptyHint: t('modelEmptyHint'),
+    emptyMatchHint: t('modelEmptyMatch'),
     listLabel: t('modelListLabel'),
+    searchLabel: t('modelSearchLabel'),
     enterHint: t('modelEnterHint'),
   }
 }
@@ -55,7 +60,9 @@ export function effortView(t: ModelTranslate = translateZh): PaletteView {
     unit: t('effortUnit'),
     emptyCount: t('effortEmptyCount'),
     emptyHint: t('effortEmptyHint'),
+    emptyMatchHint: t('effortEmptyMatch'),
     listLabel: t('effortListLabel'),
+    searchLabel: t('effortSearchLabel'),
     enterHint: t('effortEnterHint'),
   }
 }
@@ -123,4 +130,13 @@ export function paletteCountLabel(
  */
 export function optionDomId(view: PaletteView, index: number): string {
   return `${view.domId}-option-${index}`
+}
+
+/**
+ * 候选列表的 DOM id（筛选输入框的 `aria-controls` 指向它）。
+ * @param view - 浮层文案。
+ * @returns 列表容器的 DOM id。
+ */
+export function listDomId(view: PaletteView): string {
+  return `${view.domId}-list`
 }
