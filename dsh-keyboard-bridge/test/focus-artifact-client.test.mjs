@@ -2,7 +2,7 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-import { captureWarnings, check, checkTrue, domBody, domComposer, fakeDocument, fakeKeyEvent, FakeElement, fakeSessions, fakeSessionNavigation, fakeShortcuts, fakeSidebar, fakeUiSession, FakeCtx, finish, FULLSCREEN_BINDING, FULLSCREEN_PRESS, gesture, keydown, pluginRoot, row, session, shortcutContext, sidebarTree, withWindowDom, APPROVAL_FIXED_ROWS, approvalPending, questionPending, SESSION_ACTIVE_CYCLE_ID, SESSION_CYCLE_ID, SESSION_NEW_ID, SESSION_NEXT_MAC_PRESS, SESSION_NEXT_PRESS } from './focus-helpers.mjs'
+import { captureWarnings, check, checkTrue, domBody, domComposer, fakeDocument, fakeKeyEvent, FakeElement, fakeSessions, fakeSessionNavigation, fakeShortcuts, fakeSidebar, fakeUiSession, FakeCtx, finish, FULLSCREEN_BINDING, FULLSCREEN_PRESS, gesture, keydown, pluginRoot, row, session, shortcutContext, sidebarTree, withWindowDom, APPROVAL_FIXED_ROWS, approvalPending, questionPending, SESSION_ACTIVE_CYCLE_ID, SESSION_ACTIVE_NEXT_MAC_PRESS, SESSION_CYCLE_ID, SESSION_NEW_ID, SESSION_NEXT_MAC_PRESS, SESSION_NEXT_PRESS } from './focus-helpers.mjs'
 
 console.log('--- G① lib/client.js 注册、声明与端到端装配 ---')
 {
@@ -76,13 +76,27 @@ console.log('--- G① lib/client.js 注册、声明与端到端装配 ---')
 
   // 会话循环桥:按左侧栏前三个工作区当前渲染出来的会话行切换(这里装一段假侧栏 DOM)。
   const previousDocument = globalThis.document
-  globalThis.document = fakeDocument({ root: sidebarTree([{ key: 'w1', sessions: ['s1', 's2'] }]) })
+  // 侧栏两级滚动容器也一并装上:活跃池那一条切换后要把工作区区块顶到顶部。
+  const artifactRoot = new FakeElement('div')
+  const artifactViewport = artifactRoot.append(new FakeElement('div', { 'data-sidebar-scrollport': '' }))
+  artifactViewport.scrollTop = 0
+  artifactViewport.clientHeight = 300
+  artifactViewport.scrollHeight = 500
+  const artifactArea = artifactViewport.append(new FakeElement('div', { 'data-sidebar-list-area': '' }))
+  artifactArea.scrollTop = 120
+  artifactArea.append(sidebarTree([{ key: 'w1', sessions: ['s1', 's2'] }]))
+  globalThis.document = fakeDocument({ root: artifactRoot })
   try {
     checkTrue('产物里两条会话循环固定行都已挂载', [SESSION_CYCLE_ID, SESSION_ACTIVE_CYCLE_ID].every((id) => shortcuts.fixedCatalog.getSnapshot().some((entry) => entry.id === id)))
     const press = keydown(SESSION_NEXT_MAC_PRESS, shortcutContext({ target: domBody }))
     shortcuts.emit(press.input)
     check('产物里会话循环桥接生效', navigation.opened, ['s2'])
     check('产物里会话循环消费按键', press.consumed.count, 1)
+    check('产物里全部候选那一条不碰滚动', [artifactArea.scrollTop, artifactViewport.scrollTop], [120, 0])
+    // 让 s2 也成为活跃会话(状态表按引用读取),再看活跃池那一条切换后的滚动。
+    status.set('s2', { running: true, pendingInteraction: undefined, completionUnread: false })
+    shortcuts.emit(keydown(SESSION_ACTIVE_NEXT_MAC_PRESS, shortcutContext({ target: domBody })).input)
+    check('产物里活跃会话切换后顶到侧栏顶部', [artifactArea.scrollTop, artifactViewport.scrollTop], [0, 200])
   } finally {
     if (previousDocument === undefined) delete globalThis.document
     else globalThis.document = previousDocument

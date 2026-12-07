@@ -31,7 +31,7 @@
 | `dsh-changes-open-defaults` | 改动视图默认呈现：改动卡片标题与会话面板那行「本地变更」打开 changes 页面时默认全屏，其余任何打开右栏的入口默认非全屏；审查标签页按呈现方式默认分栏并默认换行 | [说明](dsh-changes-open-defaults.md) |
 | `dsh-changes-card-presentation` | 改动卡片呈现：关掉卡片 500ms 悬停浮层；宿主启动时给上游产物打一行补丁，让单文件改动卡片也按「已编辑 1 个文件 + 文件行」的汇总形制渲染 | [说明](dsh-changes-card-presentation.md) |
 | `dsh-changes-comment-keys` | 行内评论框键盘：Enter 添加到输入框、Shift+Enter 换行、Esc 取消；输入法组合中与空文本放行 | [说明](dsh-changes-comment-keys.md) |
-| `dsh-keyboard-bridge` | 键盘接管：七条官方命令固定行（`Ctrl+Alt+N` 新会话、`Ctrl+Alt+P` 在本地打开、`Ctrl+Alt+O` 右侧栏、`Ctrl+Alt+\` 工作区文件、`Ctrl+Alt+L` 新建终端、`Ctrl+Alt+Enter` 面板全屏、`Ctrl+Alt+,` 关闭当前页面／窗口，面板全屏与关页在 Web 上焦点不在右栏时回退到活动面板）；免聚焦桥接（`Esc Esc` 停止、审批 `Enter`/`Esc`、提问 `Esc`、全屏右栏 `Esc` 关栏、`⌘⌥J` 聚焦输入框、`⌘⌥K` 聚焦右栏页面、`⌘⌥←/→` 切页、`⌘↑/↓` 与 `⌘⌥↑/↓` 导航会话、`⌘\` 分屏），终端 `.xterm` 内同样生效 | [说明](dsh-keyboard-bridge.md) |
+| `dsh-keyboard-bridge` | 键盘接管：七条官方命令固定行（`Ctrl+Alt+N` 新会话、`Ctrl+Alt+P` 在本地打开、`Ctrl+Alt+O` 右侧栏、`Ctrl+Alt+\` 工作区文件、`Ctrl+Alt+L` 新建终端、`Ctrl+Alt+Enter` 面板全屏、`Ctrl+Alt+,` 关闭当前页面／窗口，面板全屏与关页在 Web 上焦点不在右栏时回退到活动面板）；免聚焦桥接（`Esc Esc` 停止、审批 `Enter`/`Esc`、提问 `Esc`、全屏右栏 `Esc` 关栏、`⌘⌥J` 聚焦输入框、`⌘⌥K` 聚焦右栏页面、`⌘⌥←/→` 切页、`⌘↑/↓` 与 `⌘⌥↑/↓` 导航会话、`⌘\` 分屏），终端 `.xterm` 内同样生效；`⌘⌥↑/↓` 切换活跃会话后把侧栏工作区区块顶到顶部（只滚，不改顺序） | [说明](dsh-keyboard-bridge.md) |
 | `dsh-composer-focus-after-answer` | 作答后把焦点交回输入框：订阅待答交互表，审批「允许 / 拒绝」、提问卡片提交或取消、计划确认（鼠标与键盘作答都算）之后，把键盘与上次的选区还给该会话的输入框；同一回合紧接着的下一个请求不抢，别家插件的浮层收尾也不抢；提问卡片在多个客户端呈现时各管各的 | [说明](dsh-composer-focus-after-answer.md) |
 | `dsh-keyboard-scroll-paging` | 消息滚动口翻页补偿：PageUp/PageDown 按可见消息带翻页、Space 的原生翻页被屏蔽；焦点落在左栏 / 右栏自己的滚动口里时整次让位，由原生滚那一栏 | [说明](dsh-keyboard-scroll-paging.md) |
 | `dsh-skill-technical-doc-writing` | 把「通用技术文档与文案标准」技能打包成插件自带资产（`technical-doc`，source `bundled`），宿主与用户两处都可调用 | [说明](dsh-skill-technical-doc-writing.md) |
@@ -77,7 +77,7 @@
 | `dsh-ui-typography` | [`css-contract.json`](../dsh-ui-typography/css-contract.json) | 14px 覆盖依赖的 `data-*` 锚点、`role` / `aria-label`、CSS 令牌、槽位键 + 两个 forge 字号锚点与反向 `!important`（共 44 条） |
 | `dsh-ui-motion-off` | [`css-contract.json`](../dsh-ui-motion-off/css-contract.json) | 轨道动画 `data-animating` + 右栏面板 / dockkit 过渡锚点 + 左栏 `sidebar` 槽位与 `AnimatedRows` 的导出 / 行查询 / `animate` / `_exits`（共 9 条） |
 | `dsh-ui-conversation-reading` | [`css-contract.json`](../dsh-ui-conversation-reading/css-contract.json) | 轮次导航 frame / slot 与窄容器隐藏规则 + 刻度 `data-index` / `aria-current` + ChatView `data-chat-flow` / 浮动层类名 + 两个布局变量 + 过程组平铺 + 提问卡片热区 + 工具行 summarySuffix / diffStat（共 22 条） |
-| `dsh-keyboard-bridge` | [`css-contract.json`](../dsh-keyboard-bridge/css-contract.json) | 固定行命令 id + 审批 / 提问 / 终端 / 导航 / 分屏 / 聚焦桥接依赖的 DOM 锚点与上游字面量（共 27 条） |
+| `dsh-keyboard-bridge` | [`css-contract.json`](../dsh-keyboard-bridge/css-contract.json) | 固定行命令 id + 审批 / 提问 / 终端 / 导航 / 分屏 / 聚焦桥接依赖的 DOM 锚点与上游字面量 + 会话切换后滚动侧栏的两级容器锚点（共 29 条） |
 | `dsh-keyboard-scroll-paging` | [`css-contract.json`](../dsh-keyboard-scroll-paging/css-contract.json) | 消息滚动口 `data-conversation-scroll` 与 composer 座位 `data-composer-seat`（共 2 条） |
 | `dsh-composer-focus-after-answer` | [`contract.json`](../dsh-composer-focus-after-answer/contract.json) | 待答交互表 `pendingInteractions` + 审批 / 提问 / 计划确认的类别字面量 + 输入面 `focus()`（共 4 条） |
 | `dsh-changes-open-defaults` | [`contract.json`](../dsh-changes-open-defaults/contract.json) | 右栏四个打开入口 / `mounted` / `claim` / `commandTarget` / `isTargetCurrent` / `toggleFullscreen` / 窄窗口断点 + 审查根 / 分栏 / 换行 / review store seed + 会话面板「本地变更」行（共 28 条） |

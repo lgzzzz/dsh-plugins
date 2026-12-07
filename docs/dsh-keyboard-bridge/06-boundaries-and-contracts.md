@@ -80,6 +80,10 @@
 | 「未分组」桶 | 不进候选 | 分组键是空串，不是工作区 |
 | 当前会话不在候选里 | `↓` 落候选首、`↑` 落候选尾 | 当前会话由 `retainedBy.mainView` 给出 |
 | 活跃池为空 / 只剩当前会话 | 不动作，但消费 | 不退回全部候选；常规导航由另一对会话键负责 |
+| 活跃池那一条切换成功 | 侧栏的工作区区块顶到顶部 | 只滚，不写工作区顺序；顺序仍归宿主与 `dsh-workspace-activity-sort` 的上浮口径。两级容器一起动：内层 `[data-sidebar-list-area]` 归零、外层 `[data-sidebar-scrollport]` 推到尽头 |
+| 全部候选那一条（`⌘↑/↓`）切换成功 | 不碰滚动位置 | 只有活跃池那一条会滚（`⌘⌥↑/↓`） |
+| 单列表视图 / 搜索过滤 / 侧栏收起成 rail | 不滚，但仍切换会话 | 区块里没有工作区分组行（`[data-row-key^="workspace:"]`），工作区顺序本来就不可见 |
+| 侧栏两级滚动容器缺席或改名 | 滚动作退化成 no-op，切会话照常 | `css-contract.json` 的 `sidebar-scrollport` / `sidebar-list-area` 在构建后兜住锚点 |
 | 光标键组合在 Web 上被官方标为保留 | 固定键照常收到 | `bindingIssue` 只限制可配置命令；固定行不受限制 |
 | 上游改了 `data-*` 锚点 | 对应桥退化为 no-op 或候选变空 | `../scripts/check-css.mjs` 在构建后逐条 grep 上游产物，缺一条就显式失败并写明退化后果 |
 | 消息滚动口缺 `[data-composer-seat]` / composer 高度为 0 | PageUp/PageDown/Space 不接管，保持原生 | 翻页补偿要求可见消息带 `clientHeight - composerHeight > 0`；`conversation-scroll` / `composer-seat` 两条 DOM 契约兜住锚点 |
@@ -102,7 +106,7 @@
 3. 七条固定行 id 为 `dsh-keyboard-bridge.<command.id>`，五条自挂固定行 id 为 `dsh-keyboard-bridge.focus-composer` / `.focus-page` / `.page-cycle` / `.session-cycle` / `.session-active-cycle`；它们都通过 `registerFixed()` 声明，存在即预约；
 4. `approval.allow` / `approval.reject` 这两条官方固定行与「预约的组合就是审批决定键」的语义；
 5. `pendingInteraction` 槽位可被别的域复用，因此审批桥运行时确认 `kind === 'approval'`、`key` 为字符串、`answerable === true`、`answer` 为函数；提问桥确认 `kind` 为 `question` 或 `plan-review`、带 `dismiss()`；
-6. DOM 锚点：`[data-conversation-session]` / `[data-conversation-region]`（停止归属）、`[data-approval-key]`（审批面板根与让位）、`[data-question-key]` / `[data-plan-review-key]`（提问卡片根）、`[role="dialog"][aria-modal="true"], [data-menu-popup], [role="menu"]`（模态）、`data-dsh-automatic-focus` 与主题的 `outline:none` 规则（无环聚焦）、`.xterm` / `.xterm-helper-textarea`（终端与输入面）、`[data-sidebar-right-session]` / `[data-sidebar-right-panel="fullscreen"]` / `[data-sidebar-right-open]`（右栏）、`[data-conversation-scroll]` / `[data-composer-seat]`（消息滚动口与 composer 座位）、`[data-dockkit-pane]` / `[data-dockkit-float]` / `[data-dockkit-pane-active]` / `[data-dockkit-float-active]` / `[data-dockkit-strip-tabs]` / `[data-dockkit-tab]`（dockkit）、`[data-row-key="workspace:…"]` / `[data-row-key="session:…"]` 与归档行的 `aria-description`（侧栏候选）、`[data-conversation-tabs]` 与行内 `[role="tab"]` / `aria-selected`（会话视图候选与当前视图）；
+6. DOM 锚点：`[data-conversation-session]` / `[data-conversation-region]`（停止归属）、`[data-approval-key]`（审批面板根与让位）、`[data-question-key]` / `[data-plan-review-key]`（提问卡片根）、`[role="dialog"][aria-modal="true"], [data-menu-popup], [role="menu"]`（模态）、`data-dsh-automatic-focus` 与主题的 `outline:none` 规则（无环聚焦）、`.xterm` / `.xterm-helper-textarea`（终端与输入面）、`[data-sidebar-right-session]` / `[data-sidebar-right-panel="fullscreen"]` / `[data-sidebar-right-open]`（右栏）、`[data-conversation-scroll]` / `[data-composer-seat]`（消息滚动口与 composer 座位）、`[data-dockkit-pane]` / `[data-dockkit-float]` / `[data-dockkit-pane-active]` / `[data-dockkit-float-active]` / `[data-dockkit-strip-tabs]` / `[data-dockkit-tab]`（dockkit）、`[data-row-key="workspace:…"]` / `[data-row-key="session:…"]` 与归档行的 `aria-description`（侧栏候选）、`[data-conversation-tabs]` 与行内 `[role="tab"]` / `aria-selected`（会话视图候选与当前视图）、`[data-sidebar-list-area]` / `[data-sidebar-scrollport]`（侧栏两级滚动容器：会话切换后把工作区区块顶到顶部）；
 7. `retainedBy.mainView` 的语义（与 `UiSession.isMain` 同源）；
 8. `conversation.input.for(scope)` 返回的 `SessionInput.focus()`（光标还原）与 `conversation.cancel()`；
 9. `sidebarRight` 的 `focusedTarget` / `commandTarget` / `isExpanded` / `isTargetCurrent` / `toggleFullscreen` / `split` / `canCloseTarget` / `closeTarget` / `toggleExpanded` / `mounted` / `tabsIn` / `active` / `focus`；

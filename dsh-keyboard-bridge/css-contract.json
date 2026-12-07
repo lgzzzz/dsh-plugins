@@ -244,6 +244,24 @@
         "dsh-client-ui-workspace/lib"
       ],
       "hint": "归档行的 aria-description 标记变了：归档行回到候选里（按下去只弹一次『已归档，不可打开』提示、不切换）"
+    },
+    {
+      "id": "sidebar-scrollport",
+      "plugin": "dsh-keyboard-bridge",
+      "token": "\"data-sidebar-scrollport\":",
+      "paths": [
+        "dsh-client-ui-sidebar/lib"
+      ],
+      "hint": "侧栏外层滚动容器标记消失：切换活跃会话后只归零内层、被导航带走的那段滚动量回不来，画面停在半路（工作区区块不在侧栏顶部）"
+    },
+    {
+      "id": "sidebar-list-area",
+      "plugin": "dsh-keyboard-bridge",
+      "token": "\"data-sidebar-list-area\":",
+      "paths": [
+        "dsh-client-ui-workspace/lib"
+      ],
+      "hint": "侧栏区块的滚动容器标记消失：切换活跃会话后的滚动退化成 no-op（照常切会话，画面不动）"
     }
   ]
 }
