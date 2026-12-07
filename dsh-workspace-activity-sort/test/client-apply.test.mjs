@@ -6,6 +6,10 @@
  * 拖拽期间与结束后的静默窗口不滚；单列表视图没有分组行时不滚；卸载取消待排帧、退订、移除
  * document 监听且不再动作；没有 document 时帧跑空也不抛错。
  *
+ * 活动事实（工作区本来就在第一位、宿主没有写顺序的那一类）：用户消息与回合结束按会话目录
+ * 判定，开始等用户按待答交互表判定；没有工作区归属的会话、目录补齐的新行与目录的第一份完整
+ * 投影都不滚；两条新通路同样受拖拽静默窗口约束，卸载时退订。
+ *
  * 运行：`node test/client-apply.test.mjs`。
  */
 import assert from 'node:assert/strict'
@@ -13,7 +17,9 @@ import { apply, inject, name } from '../src/client.ts'
 import { DRAG_GRACE_MS, DRAG_STALE_MS } from '../src/scroll.ts'
 import {
   createClientContext,
+  createSessionSource,
   createSidebarDom,
+  createUiSession,
   createWorkspaceSource,
   installFrameEnvironment,
   otherDragTarget,
@@ -30,8 +36,19 @@ assert.deepEqual(inject, ['workspaces'], '缺工作区控制器时等待，就�
  * 跑一个隔离的用例：装好假侧栏与帧队列、挂载插件，结束时卸载并还原全局。
  * `scrollTop` 写入次数由这里统计。
  */
-function scenario({ order = ['a', 'b', 'c'], scrollTop = 240, workspaceRows = true, document: withDocument = true }, body) {
-  const workspaces = createWorkspaceSource(order)
+function scenario(
+  {
+    order = ['a', 'b', 'c'],
+    scrollTop = 240,
+    workspaceRows = true,
+    document: withDocument = true,
+    workspaceSessions = {},
+    sessions,
+    uiSession,
+  },
+  body,
+) {
+  const workspaces = createWorkspaceSource(order, workspaceSessions)
   const dom = createSidebarDom({ scrollTop, workspaceRows })
   let stored = dom.area.scrollTop
   let writes = 0
@@ -44,7 +61,10 @@ function scenario({ order = ['a', 'b', 'c'], scrollTop = 240, workspaceRows = tr
     },
   })
   const env = installFrameEnvironment(withDocument ? dom.document : undefined)
-  const { ctx, dispose } = createClientContext(workspaces)
+  const { ctx, dispose } = createClientContext(workspaces, {
+    ...sessions === undefined ? {} : { sessions },
+    ...uiSession === undefined ? {} : { uiSession },
+  })
   try {
     body({
       workspaces,
@@ -52,6 +72,8 @@ function scenario({ order = ['a', 'b', 'c'], scrollTop = 240, workspaceRows = tr
       env,
       ctx,
       dispose,
+      sessions,
+      uiSession,
       scrollTop: () => stored,
       writes: () => writes,
     })
@@ -221,5 +243,184 @@ scenario({ document: false }, ({ ctx, workspaces, env }) => {
   assert.equal(env.pending(), 1, '判定与排帧不依赖 document')
   env.flush()
 })
+
+// 活动事实：工作区本来就在第一位时宿主不写顺序，只看顺序会漏掉这一次上浮请求
+
+scenario(
+  {
+    order: ['a', 'b'],
+    workspaceSessions: { a: ['s-a'] },
+    sessions: createSessionSource([{ sessionId: 's-a', updatedAt: 100 }]),
+  },
+  ({ ctx, sessions, env, scrollTop, writes }) => {
+    apply(ctx)
+    assert.equal(env.pending(), 0, '挂载本身不滚动')
+    sessions.update('s-a', { updatedAt: 200 })
+    assert.equal(env.pending(), 1, '工作区已排在第一位，用户消息活动仍排一帧')
+    env.flush()
+    assert.equal(scrollTop(), 0, '滚回最上面')
+    assert.equal(writes(), 1, '只写一次')
+  },
+)
+
+// 回合结束（running 由 true 转 false）同样算一次活动
+
+scenario(
+  {
+    order: ['a', 'b'],
+    workspaceSessions: { a: ['s-a'] },
+    sessions: createSessionSource([{ sessionId: 's-a', running: true }]),
+  },
+  ({ ctx, sessions, env, scrollTop }) => {
+    apply(ctx)
+    sessions.update('s-a', { running: false })
+    assert.equal(env.pending(), 1, '回合结束排一帧')
+    env.flush()
+    assert.equal(scrollTop(), 0, '滚回最上面')
+  },
+)
+
+// 没有工作区归属的会话（subagent / Ungrouped）：宿主不会为它上浮，这里也不滚
+
+scenario(
+  { sessions: createSessionSource([{ sessionId: 's-x', updatedAt: 100 }]) },
+  ({ ctx, sessions, env, writes }) => {
+    apply(ctx)
+    sessions.update('s-x', { updatedAt: 200 })
+    assert.equal(env.pending(), 0, '不属于任何工作区的会话不排帧')
+    env.flush()
+    assert.equal(writes(), 0, '没有写 scrollTop')
+  },
+)
+
+// 目录补齐的新行不算活动：没有前值可比较
+
+scenario(
+  {
+    order: ['a'],
+    workspaceSessions: { a: ['s-a'] },
+    sessions: createSessionSource([{ sessionId: 's-a', updatedAt: 100 }]),
+  },
+  ({ ctx, sessions, env, writes }) => {
+    apply(ctx)
+    sessions.update('s-b', { updatedAt: 500 })
+    assert.equal(env.pending(), 0, '新出现的行不当作活动')
+    env.flush()
+    assert.equal(writes(), 0, '没有写 scrollTop')
+  },
+)
+
+// 目录的第一份完整投影只当基线（page load / 断线恢复）
+
+scenario(
+  {
+    order: ['a'],
+    workspaceSessions: { a: ['s-a'] },
+    sessions: createSessionSource([], 'pending'),
+  },
+  ({ ctx, sessions, env, scrollTop }) => {
+    apply(ctx)
+    sessions.update('s-a', { updatedAt: 400 })
+    assert.equal(env.pending(), 0, '目录还没就绪：只更新基线')
+    sessions.setPhase('ready')
+    assert.equal(env.pending(), 0, '就绪那一拍不当作活动')
+    sessions.update('s-a', { updatedAt: 500 })
+    assert.equal(env.pending(), 1, '就绪之后的活动照常排帧')
+    env.flush()
+    assert.equal(scrollTop(), 0, '滚回最上面')
+  },
+)
+
+// 开始等用户：待答交互表里出现请求
+
+scenario(
+  { order: ['a'], workspaceSessions: { a: ['s-a'] }, uiSession: createUiSession() },
+  ({ ctx, uiSession, env, scrollTop }) => {
+    apply(ctx)
+    uiSession.ask('s-a')
+    assert.equal(env.pending(), 1, '开始等用户排一帧')
+    env.flush()
+    assert.equal(scrollTop(), 0, '滚回最上面')
+    uiSession.answer('s-a')
+    assert.equal(env.pending(), 0, '作答（交互消失）不排帧')
+  },
+)
+
+// 同一帧里的活动与待答交互只滚一次
+
+scenario(
+  {
+    order: ['a', 'b'],
+    workspaceSessions: { a: ['s-a'] },
+    sessions: createSessionSource([{ sessionId: 's-a', updatedAt: 100 }]),
+    uiSession: createUiSession(),
+  },
+  ({ ctx, sessions, uiSession, env, scrollTop, writes }) => {
+    apply(ctx)
+    sessions.update('s-a', { updatedAt: 200 })
+    uiSession.ask('s-a')
+    assert.equal(env.pending(), 1, '帧已排上时不再重复排')
+    env.flush()
+    assert.equal(scrollTop(), 0, '两跳之后仍然滚到最上面')
+    assert.equal(writes(), 1, '同一帧只写一次')
+  },
+)
+
+// 活动通路同样受本地拖拽的静默窗口约束
+
+scenario(
+  {
+    order: ['a'],
+    workspaceSessions: { a: ['s-a'] },
+    sessions: createSessionSource([{ sessionId: 's-a', updatedAt: 100 }]),
+  },
+  ({ ctx, sessions, dom, env, scrollTop }) => {
+    apply(ctx)
+    dom.dispatch('dragstart', { target: workspaceDragTarget() })
+    sessions.update('s-a', { updatedAt: 200 })
+    env.flush()
+    assert.equal(scrollTop(), 240, '拖拽期间的活动也不滚')
+  },
+)
+
+// 卸载：两条活动通路也退订
+
+scenario(
+  {
+    order: ['a'],
+    workspaceSessions: { a: ['s-a'] },
+    sessions: createSessionSource([{ sessionId: 's-a', updatedAt: 100 }]),
+    uiSession: createUiSession(),
+  },
+  ({ ctx, sessions, uiSession, env, dispose }) => {
+    apply(ctx)
+    assert.equal(sessions.listenerCount(), 1, '挂载订阅会话目录')
+    assert.equal(uiSession.listenerCount(), 1, '挂载订阅待答交互表')
+    dispose()
+    assert.equal(sessions.listenerCount(), 0, '卸载退订会话目录')
+    assert.equal(uiSession.listenerCount(), 0, '卸载退订待答交互表')
+    sessions.update('s-a', { updatedAt: 200 })
+    uiSession.ask('s-a')
+    assert.equal(env.pending(), 0, '卸载后不再排帧')
+  },
+)
+
+// 单列表视图：活动通路排帧，但分组不可见时不写
+
+scenario(
+  {
+    order: ['a'],
+    workspaceRows: false,
+    workspaceSessions: { a: ['s-a'] },
+    sessions: createSessionSource([{ sessionId: 's-a', updatedAt: 100 }]),
+  },
+  ({ ctx, sessions, env, writes }) => {
+    apply(ctx)
+    sessions.update('s-a', { updatedAt: 200 })
+    assert.equal(env.pending(), 1, '判定成立仍然排帧')
+    env.flush()
+    assert.equal(writes(), 0, '单列表视图没有分组行：不写 scrollTop')
+  },
+)
 
 console.log('client-apply: 全部通过')

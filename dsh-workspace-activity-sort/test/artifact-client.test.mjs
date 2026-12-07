@@ -12,6 +12,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
   createClientContext,
+  createSessionSource,
   createSidebarDom,
   createWorkspaceSource,
   installFrameEnvironment,
@@ -119,6 +120,27 @@ function loadPlugin() {
     workspaces.setOrder(['c', 'a', 'b'])
     env.flush()
     assert.equal(dom.area.scrollTop, 240, '单列表视图不滚动')
+  } finally {
+    dispose()
+    env.restore()
+  }
+}
+
+// 装配后的活动事实通路（工作区本来就在第一位时也要滚）
+
+{
+  const plugin = loadPlugin()
+  const workspaces = createWorkspaceSource(['a', 'b'], { a: ['s-a'] })
+  const sessions = createSessionSource([{ sessionId: 's-a', updatedAt: 100 }])
+  const dom = createSidebarDom({ scrollTop: 240 })
+  const env = installFrameEnvironment(dom.document)
+  const { ctx, dispose } = createClientContext(workspaces, { sessions })
+  try {
+    plugin.apply(ctx)
+    sessions.update('s-a', { updatedAt: 200 })
+    assert.equal(env.pending(), 1, '产物里的活动通路：会话活动排一帧')
+    env.flush()
+    assert.equal(dom.area.scrollTop, 0, '产物里的活动通路：滚回最上面')
   } finally {
     dispose()
     env.restore()

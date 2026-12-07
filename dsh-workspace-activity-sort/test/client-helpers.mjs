@@ -1,5 +1,6 @@
 /**
- * 浏览器半部的测试夹具：假工作区控制器、假客户端 ctx、假侧栏 DOM，以及可控的帧队列与时钟。
+ * 浏览器半部的测试夹具：假工作区控制器、假会话目录、假会话 UI 服务、假客户端 ctx、假侧栏
+ * DOM，以及可控的帧队列与时钟。
  *
  * 假控制器只复刻插件读的两件事：`list.getSnapshot()` 给出宿主权威顺序（快照里的 `items` 已按
  * 该顺序排好）与投影状态 `state`，`list.subscribe()` 在顺序、视图或状态变化后同步通知。假侧栏
@@ -10,9 +11,9 @@
  * 推进的假时钟：测试自己决定「排了一帧」「帧跑到」「拖拽结束后过了多久」三个时刻。
  */
 
-/** 一份工作区视图：插件只读 `workspaceId`。 */
-export function workspaceView(id) {
-  return { workspaceId: id, path: `/work/${id}`, title: id, sessionIds: [], createdAt: '', updatedAt: '' }
+/** 一份工作区视图：插件读 `workspaceId` 与账下的会话 id（活动归属）。 */
+export function workspaceView(id, sessionIds = []) {
+  return { workspaceId: id, path: `/work/${id}`, title: id, sessionIds, createdAt: '', updatedAt: '' }
 }
 
 /**
@@ -20,8 +21,9 @@ export function workspaceView(id) {
  * `setOrder` 模拟一次顺序增量；`notify` 模拟视图变化（顺序不变）；`setState` 模拟载体失联 /
  * 终止失败；`resync` 模拟断线恢复后整份替换投影。
  */
-export function createWorkspaceSource(order = []) {
-  let items = order.map(workspaceView)
+export function createWorkspaceSource(order = [], sessions = {}) {
+  const view = (id) => workspaceView(id, sessions[id] ?? [])
+  let items = order.map(view)
   let state = 'idle'
   const listeners = new Set()
   const notify = () => {
@@ -55,7 +57,7 @@ export function createWorkspaceSource(order = []) {
     },
     /** 一次顺序变化：换掉快照再通知。 */
     setOrder(next) {
-      items = next.map(workspaceView)
+      items = next.map(view)
       notify()
     },
     /** 一次不改变顺序的通知（改名、视图字段更新）。 */
@@ -67,7 +69,7 @@ export function createWorkspaceSource(order = []) {
     },
     /** 断线恢复：整份替换顺序并回到 `idle`。 */
     resync(next) {
-      items = next.map(workspaceView)
+      items = next.map(view)
       state = 'idle'
       notify()
     },
@@ -76,21 +78,119 @@ export function createWorkspaceSource(order = []) {
   }
 }
 
-/** 假客户端 ctx：只给插件用到的 `workspaces` 与 `effect`。 */
-export function createClientContext(workspaces) {
+/**
+ * 假客户端 ctx：`workspaces` 是必选服务，`sessions` / `uiSession` 按用例给。
+ *
+ * 复刻插件用到的三个口子：`effect`（登记卸载函数）、`inject(deps, callback)`（可选服务齐了
+ * 就同步跑一遍回调，齐不了就跳过）与 `get(name)`（取服务）。
+ */
+export function createClientContext(workspaces, services = {}) {
   const disposers = []
+  const entries = { workspaces, ...services }
   return {
     ctx: {
-      workspaces,
+      ...entries,
+      get: (service) => entries[service],
       effect: (callback) => {
         const dispose = callback()
         if (typeof dispose === 'function') disposers.push(dispose)
         return dispose
       },
+      inject: (deps, callback) => {
+        if (!deps.every((dep) => entries[dep] !== undefined && entries[dep] !== null)) return
+        callback({
+          ...entries,
+          get: (service) => entries[service],
+          effect: (callback) => {
+            const dispose = callback()
+            if (typeof dispose === 'function') disposers.push(dispose)
+            return dispose
+          },
+        })
+      },
     },
     dispose: () => {
       for (const dispose of disposers.splice(0)) dispose()
     },
+  }
+}
+
+/**
+ * 假会话目录：复刻插件读的 `list` 快照（`phase` 与每行的 `updatedAt` / `running`）。
+ * `update` 改一行的活动时间或运行状态并通知，`setPhase` 推进目录的就绪状态。
+ */
+export function createSessionSource(rows = [], phase = 'ready') {
+  let current = phase
+  let byId = {}
+  for (const row of rows) {
+    byId[row.sessionId] = { updatedAt: row.updatedAt ?? 0, running: row.running ?? false }
+  }
+  const listeners = new Set()
+  const notify = () => {
+    for (const listener of [...listeners]) listener()
+  }
+  return {
+    list: {
+      getSnapshot: () => ({ phase: current, ids: Object.keys(byId), byId }),
+      subscribe: (listener) => {
+        listeners.add(listener)
+        return () => {
+          listeners.delete(listener)
+        }
+      },
+    },
+    /** 改一行的活动时间 / 运行状态并通知；行不存在时按「新出现」处理。 */
+    update(sessionId, facts) {
+      byId = { ...byId, [sessionId]: { ...byId[sessionId], ...facts } }
+      notify()
+    },
+    /** 目录就绪状态推进（`pending` → `ready`）。 */
+    setPhase(next) {
+      current = next
+      notify()
+    },
+    /** 仍然挂着的订阅数（验证卸载退订）。 */
+    listenerCount: () => listeners.size,
+  }
+}
+
+/**
+ * 假会话 UI 服务：只复刻插件读的 `pendingInteractions`（会话 id → 当前待答的请求对象）。
+ * `ask` 让一个会话开始等用户，`answer` 让它结束等待。
+ */
+export function createUiSession() {
+  let table = new Map()
+  let seq = 0
+  const listeners = new Set()
+  const notify = () => {
+    for (const listener of [...listeners]) listener()
+  }
+  return {
+    pendingInteractions: {
+      getSnapshot: () => table,
+      subscribe: (listener) => {
+        listeners.add(listener)
+        return () => {
+          listeners.delete(listener)
+        }
+      },
+    },
+    /** 一次待答交互出现（审批 / 提问 / 计划确认进入应答链）。 */
+    ask(sessionId, kind = 'approval') {
+      seq += 1
+      table = new Map(table).set(sessionId, { key: `${sessionId}:${seq}`, kind, sessionId })
+      notify()
+    },
+    /** 一次待答交互被作答（或取消）。 */
+    answer(sessionId) {
+      if (!table.has(sessionId)) return
+      const next = new Map(table)
+      next.delete(sessionId)
+      table = next
+      notify()
+    },
+    /** 仍然挂着的订阅数（验证卸载退订）。 */
+    listenerCount: () => listeners.size,
   }
 }
 

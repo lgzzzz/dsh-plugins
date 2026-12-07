@@ -33,7 +33,7 @@
     "typecheck": "tsc --noEmit",
     "check:css": "node ../scripts/check-css.mjs",
     "test": "node test/run-all.mjs",
-    "check": "node --check lib/client.js && node --check index.ts && node --check src/bump.ts && node --check src/scroll.ts"
+    "check": "node --check lib/client.js && node --check index.ts && node --check src/bump.ts && node --check src/scroll.ts && node --check src/activity.ts && node --check src/client.ts"
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "~4.2.0-alpha.3",
