@@ -444,6 +444,8 @@ const MEASURE = `(() => {
       sbPlainColTransition: transition('sb-col-plain'),
       sidebarToggle: display('sb-toggle'),
       sidebarToggleRail: display('sb-toggle-rail'),
+      panelToggle: display('panel-toggle'),
+      forgeWorktree: display('forge-worktree'),
       panelMaxShort,
       panelMaxTall,
       asideZ: getComputedStyle(document.getElementById('sp-aside')).zIndex,
@@ -497,6 +499,8 @@ const narrowMeasure = (viewport) => `(() => {
     column: Math.round(column.getBoundingClientRect().width),
     probe: getComputedStyle(probe).width,
     sidebarToggle: getComputedStyle(document.getElementById('sb-toggle')).display,
+    panelToggle: getComputedStyle(document.getElementById('panel-toggle')).display,
+    forgeWorktree: getComputedStyle(document.getElementById('forge-worktree')).display,
   }
 })()`
 
@@ -741,6 +745,9 @@ ${panel.panelCss}
      收起状态的图标轨道在两种宽度下都保留按钮。 -->
 <button id="sb-toggle" data-sidebar-toggle></button>
 <div data-sidebar-collapsed><button id="sb-toggle-rail" data-sidebar-toggle></button></div>
+<!-- 手机端(<768):会话面板开关重新出现(桌面隐藏),开始页的 forge「新建工作树」芯片隐藏。 -->
+<button id="panel-toggle" data-session-panel-toggle></button>
+<span id="forge-worktree" data-forge-worktree></span>
 </body></html>`
 
   const dir = mkdtempSync(join(tmpdir(), 'dsh-cascade-fixture-'))
@@ -840,7 +847,8 @@ ${panel.panelCss}
     check('正文限宽:左栏收起探针仍 1px', layout.sidebarClosed.probe, '1px')
 
     // 窄视口(<1024):面板预留归零,正文恒取 V − 104px(左右各 52px),探针回到 0px ——
-    // 面板在这段窗口里一直 hidden,把滚动口让给正文。V 取该宽度下真实的滚动口:
+    // 面板在这段窗口里默认 hidden(把滚动口让给正文),标题栏开关保留为浮层入口。
+    // V 取该宽度下真实的滚动口:
     // 768–1023 扣掉 56px 图标轨道与 7px(滚动条 5 + 偏移 2),<768 的抽屉不占列宽。
     const narrowBands = [
       { width: 1023, viewport: 960, column: 856, label: '1023px 视口(V=960)正文 856px(V − 104)' },
@@ -858,8 +866,29 @@ ${panel.panelCss}
       const measured = outcome.result.value
       check(`正文限宽:${band.label}`, measured.column, band.column)
       check(`正文限宽:${band.width}px 视口探针 0px(面板让位)`, measured.probe, '0px')
+      // 窄窗口 / 手机(<1024,与停靠判定同源):面板开关显示。forge 工作树芯片归芯片档
+      // (<=767,与团队芯片、上游窄标题栏同档)。
+      check(`窄窗口:${band.width}px 视口面板开关显示(停靠不了就给入口)`,
+        measured.panelToggle, 'inline-block')
+      check(`手机宽度:${band.width}px 视口 forge 工作树芯片${band.width <= 767 ? '隐藏' : '显示'}`,
+        measured.forgeWorktree, band.width <= 767 ? 'none' : 'inline')
       if (band.width === 800) narrow = measured
     }
+
+    // 停靠边界 1024:开关重新隐藏(面板走停靠),芯片档(<=767)之外仍显示。
+    await chrome.send('Emulation.setDeviceMetricsOverride', { width: 1024, height: 1000, deviceScaleFactor: 1, mobile: false })
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    const dockedOutcome = await chrome.send('Runtime.evaluate', {
+      expression: `(() => ({
+        panelToggle: getComputedStyle(document.getElementById('panel-toggle')).display,
+        forgeWorktree: getComputedStyle(document.getElementById('forge-worktree')).display,
+      }))()`,
+      returnByValue: true,
+    })
+    if (dockedOutcome.exceptionDetails) throw new Error(dockedOutcome.exceptionDetails.exception?.description ?? '1024 边界测量脚本抛错')
+    const docked = dockedOutcome.result.value
+    check('窄窗口:1024px 视口面板开关隐藏(停靠档)', docked.panelToggle, 'none')
+    check('手机宽度:1024px 视口 forge 工作树芯片显示', docked.forgeWorktree, 'inline')
 
     // 停靠面板的限高:上游随输入框座位高度变矮(770 → 500),插件两种高度下都是 900;
     // 承载面板的侧边层抬到 10,没有停靠面板的侧边层不跟着抬。
@@ -877,6 +906,12 @@ ${panel.panelCss}
     check('插件生效:宽窗口展开态没有收起按钮', withPlugin.sidebarToggle, 'none')
     check('插件生效:宽窗口收起态保留打开按钮', withPlugin.sidebarToggleRail, 'inline-flex')
     check('插件生效:800px 视口展开态保留收起按钮', narrow.sidebarToggle, 'inline-flex')
+
+    // 会话面板开关与 forge 开始页芯片的桌面态:1600 视口下开关仍隐藏、芯片仍显示。
+    check('上游单独作用:1600px 视口面板开关默认可见', upstreamOnly.panelToggle, 'inline-block')
+    check('插件生效:1600px 视口面板开关仍隐藏', withPlugin.panelToggle, 'none')
+    check('上游单独作用:1600px 视口 forge 工作树芯片默认显示', upstreamOnly.forgeWorktree, 'inline')
+    check('插件生效:1600px 视口 forge 工作树芯片仍显示', withPlugin.forgeWorktree, 'inline')
 
   } finally {
     await chrome.dispose()

@@ -191,20 +191,41 @@ export const CSS = `
   display: none !important;
 }
 
-/* 会话面板开关隐藏:会话标题栏最左侧那个按钮(上游注册 id session-panel,渲染成带
-   data-session-panel-toggle 的 Button)。面板是否显示由 pinned 偏好
-   (localStorage dsh.sessionPanel.pinned,默认 true)与停靠探针共同决定,而这是唯一的
+/* 会话面板开关隐藏(仅 >=1024 的停靠档):会话标题栏最左侧那个按钮(上游注册 id
+   session-panel,渲染成带 data-session-panel-toggle 的 Button)。面板是否显示由 pinned
+   偏好(localStorage dsh.sessionPanel.pinned,默认 true)与停靠探针共同决定,而这是唯一的
    关闭入口;隐藏它以后 pinned 偏好不会再被关掉。面板是否停靠由正文宽度派生:正文达到
    上面的最大宽度时停靠探针回报 1px、面板 docked;右栏占轨把正文压到最大宽度以下
    (或滚动口太窄)时探针归零、面板 hidden,空间恢复后自动重新 docked。
    只把按钮 display:none:按钮仍在 DOM 里,React 的事件绑定与 aria-* 不变,本插件启动期的
    兜底(见 src/pin.ts)可以在它上面派发一次 click 把历史上关掉的面板重新打开;标题栏里
    其它动作照常排布。
+   窄窗口与手机(<1024)不隐藏:那一档面板本来就停靠不了(正文 <1024 时探针恒为 0px),而且
+   开关是唯一入口,点击只会开 / 关上游浮层,不会把 pinned 偏好写掉。判据与停靠探针同源,
+   所以 <1024 的窄桌面窗口、平板与手机都能打开面板。见下面的窄窗口规则。
    按钮属性改名或改挂到别处时规则整条落空、开关重新出现、面板又能被关掉,由 css-contract.json
    的 session-panel-toggle-attr / session-panel-toggle-expanded / session-panel-toggle-disabled
    契约在构建后报失效。 */
-[data-session-panel-toggle] {
-  display: none !important;
+@media (min-width: 1024px) {
+  [data-session-panel-toggle] {
+    display: none !important;
+  }
+}
+
+/* 窄窗口与手机(<1024,与停靠判定同一档):
+   1. 会话面板开关重新显示,点击后是浮层:这一档正文铺满滚动口、没有 348px 的尾部空档,
+      停靠探针恒为 0px(见上面 <1024 的正文规则与 test/cascade.test.mjs 的窄视口断言),
+      上游 presentationOf 因此走 overlay 分支;开关只开 / 关浮层,pinned 偏好保持不变。
+   2. 开始页 hero 选项行里的 forge「新建工作树」芯片不显示:手机上没有分支选择与工作树
+      工作流的可用空间,留着它只会把工作区名挤掉。芯片档比面板档窄,取手机宽度(<=767,
+      与上游窄标题栏、左栏抽屉同档),768–1023 的窄桌面窗口仍然显示;同一行的「团队协作」
+      芯片由它自己的插件 dsh-agent-team-hero-toggle 在同一个断点隐藏。
+   data-forge-worktree 是 forge 芯片根上的标记;改名或改挂时规则落空、芯片重新出现在手机端,
+   由 css-contract.json 的 forge-worktree-attr 契约在构建后报失效。 */
+@media (max-width: 767px) {
+  [data-forge-worktree] {
+    display: none !important;
+  }
 }
 
 /* 停靠面板固定 300px。上游 .panel 的宽度是

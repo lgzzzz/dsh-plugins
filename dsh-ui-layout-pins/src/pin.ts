@@ -4,7 +4,9 @@
  * 面板显示与否只由一条偏好决定:`localStorage['dsh.sessionPanel.pinned']`。上游的默认值是
  * `true`(`createSnapshotStore(true, …)` 之后按 `getSnapshot() !== false` 判定),面板打开后
  * 唯一能把它关掉的入口是会话标题栏最左侧的开关按钮(带 `data-session-panel-toggle`)。
- * 本插件用 CSS 把那个按钮隐藏,所以这条偏好不会再被写成 `false`。
+ * 本插件在停靠档(>=1024)用 CSS 把那个按钮隐藏,所以这条偏好不会再被写成 `false`;
+ * 窄窗口与手机(<1024)开关重新显示,但那一档停靠探针恒为 0px,点击走上游的浮层分支,
+ * 同样不会写掉 `pinned`——下面的兜底因此只可能在停靠档里点下开关。
  *
  * 剩下的只有一种情况:升级前用户手动关过面板,存储里已经是 `false`。此时面板在
  * `pinned = false` 下恒为 `hidden`,开关又已经看不见,页面上没有恢复入口。这里做两件事:

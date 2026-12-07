@@ -340,7 +340,7 @@
       "paths": [
         "dsh-client-ui-session-panel/src"
       ],
-      "hint": "会话标题栏的面板开关不再输出 data-session-panel-toggle：隐藏规则整条落空，开关重新出现、面板又能被关掉；本插件启动期兜底也找不到可点的开关",
+      "hint": "会话标题栏的面板开关不再输出 data-session-panel-toggle：停靠档（>=1024）隐藏与 <1024 放行两条规则同时落空，停靠档开关重新出现、面板又能被关掉，窄窗口 / 手机则失去打开浮层的唯一入口；本插件启动期兜底也找不到可点的开关",
       "plugin": "dsh-ui-layout-pins"
     },
     {
@@ -377,6 +377,15 @@
         "dsh-client-ui-session-panel/src"
       ],
       "hint": "停靠探针上的 data-session-panel-reserve 标记消失：启动期兜底读不到「面板已钉住」的信号，会一直巡查到轮数上限",
+      "plugin": "dsh-ui-layout-pins"
+    },
+    {
+      "id": "forge-worktree-attr",
+      "pattern": "data-forge-worktree=\"\"",
+      "paths": [
+        "dsh-experimental-client-ui-forge/src"
+      ],
+      "hint": "forge 开始页的「新建工作树」芯片不再输出 data-forge-worktree：手机宽度（<=767）的隐藏规则整条落空，芯片重新出现在手机开始页并把工作区名挤掉",
       "plugin": "dsh-ui-layout-pins"
     },
     {
