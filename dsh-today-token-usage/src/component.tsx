@@ -5,7 +5,7 @@
  * 今日 Token 用量            ← 分区标题，由面板画
  * 切换本月              ›
  * 总用量                326M
- * 请求数                1.3K
+ * 请求数                1,342
  * 缓存命中              99%
  * 未缓存输入            2.7M
  * 缓存读取              320M
@@ -25,7 +25,8 @@
  * 摘要、时间线报告……），按宿主本地日期累加当天与当月用量，再经 SSE 长连接
  * （`GET /today-token-usage/stream`）**推送**给页面——这里不轮询、不额外发请求。口径与输入框
  * 下方「用量」按钮一致（未缓存输入 + 缓存读取 + 缓存写入 + 输出、缓存命中 = 缓存读取 ÷ 输入侧
- * 三桶之和），单位按「无单位 / K / M」三档，不带上游的 `tok` 后缀。
+ * 三桶之和）。Token 读数按「无单位 / K / M」三档，请求数逐位显示并加千位分隔符，不带上游的
+ * `tok` 后缀。
  *
  * 费用也由宿主算好（逐笔按模型与峰谷计价，见 `src/pricing.ts`），这里只做 `¥` 格式化，
  * 不在浏览器里放第二份价目表。
@@ -42,6 +43,7 @@ import {
   formatCacheHitPercent,
   formatCompactTokens,
   formatCny,
+  formatFullCount,
   monthTotalsOf,
   totalsOf,
 } from './aggregate.ts'
@@ -289,7 +291,7 @@ function MetricRowView({ row }: { readonly row: MetricRow }) {
 function metricsOf(totals: TodayTotals, t: TodayUsageSectionProps['t']): MetricRow[] {
   const rows: MetricRow[] = [
     { key: 'total', icon: 'total', label: t('row.total'), value: formatCompactTokens(totals.total, t) },
-    { key: 'requests', icon: 'requests', label: t('row.requests'), value: formatCompactTokens(totals.requests, t) },
+    { key: 'requests', icon: 'requests', label: t('row.requests'), value: formatFullCount(totals.requests) },
   ]
   const cacheHit = formatCacheHitPercent(totals.cacheRead, totals.prompt)
   if (cacheHit !== null) {

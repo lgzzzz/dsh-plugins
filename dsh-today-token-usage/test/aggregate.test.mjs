@@ -1,5 +1,5 @@
 /**
- * 读数的计算与格式：把宿主读数摊成面板合计、紧凑 Token 格式、缓存命中百分比
+ * 读数的计算与格式：把宿主读数摊成面板合计、紧凑 Token 格式、完整请求数、缓存命中百分比
  * （部分命中不许被舍入成 100%）。
  *
  * 运行：`node test/aggregate.test.mjs`（或 pnpm test 跑全部）。直接 import `src/aggregate.ts`。
@@ -8,6 +8,7 @@ import {
   formatCacheHitPercent,
   formatCompactTokens,
   formatCny,
+  formatFullCount,
   monthTotalsOf,
   totalsOf,
 } from '../src/aggregate.ts'
@@ -70,8 +71,15 @@ check('三位数原样', formatCompactTokens(517, t), '517')
 check('千位一位小数', formatCompactTokens(12_200, t), '12.2K')
 check('百位以上千位取整', formatCompactTokens(517_000, t), '517K')
 check('百万位一位小数', formatCompactTokens(1_234_567, t), '1.2M')
+check('千位以上加分隔符', formatCompactTokens(1_541_000_000, t), '1,541M')
+check('整千位同样分隔', formatCompactTokens(1_000_000_000, t), '1,000M')
 check('0', formatCompactTokens(0, t), '0')
-check('请求数也用同一套', formatCompactTokens(1_234, t), '1.2K')
+
+console.log('--- A③bis 请求数：完整数字，不折 K / M ---')
+check('四位数逐位显示', formatFullCount(1_234), '1,234')
+check('七位数逐位显示', formatFullCount(1_234_567), '1,234,567')
+check('零', formatFullCount(0), '0')
+check('非法值折成零', formatFullCount(Number.NaN), '0')
 
 console.log('--- A④ 人民币格式：小钱不显示成 ¥0.00 ---')
 check('零', formatCny(0), '¥0.00')

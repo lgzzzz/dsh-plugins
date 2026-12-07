@@ -1,13 +1,15 @@
 /**
  * 浏览器半部的纯计算：把宿主给的当天 / 当月读数摊成面板口径，并按「用量」按钮同一套规则格式化。
  *
- * 口径一致性是这一栏的重点，因此格式化不重写，而是逐条照抄上游
+ * Token 读数的口径与格式一致性是这一栏的重点，因此格式化不重写，而是照抄上游
  * `@deepseek-ai/dsh-client-ui-chat` 的 `src/client/chat/token-format.ts`：
  *
- *   - `formatCompactTokens`：`517 / 12.2K / 517K / 1.2M`，三位数以上取整、其余保留一位小数，
- *     单位键走 common 字典的 `number.thousand` / `number.million`；
+ *   - `formatCompactTokens`：`517 / 12.2K / 517K / 1.2M / 1,541M`，三位数以上取整、其余保留
+ *     一位小数，数字部分加千位分隔符，单位键走 common 字典的 `number.thousand` / `number.million`；
  *   - `formatCacheHitPercent`：整数百分比，且**部分命中永远不会被四舍五入成 100%**（用多少位
  *     小数区分到 100 以下为止），这个二分与阈值算法原样搬自上游，避免两条读数各说各话。
+ *
+ * 请求数是本栏自己的读数，逐位显示（`formatFullCount`：`7 / 1,234 / 1,234,567`），不折成 K / M。
  *
  * 当天与当月只差数据来源：{@link totalsOf} 读 `TodayUsagePayload`，{@link monthTotalsOf} 读同一
  * 载荷里的 `month`，两者折成同一个 {@link TodayTotals} 形状，因此面板只用一套行渲染。
@@ -107,17 +109,31 @@ export function formatCny(value: number): string {
 }
 
 /**
- * 紧凑 Token 读数：`517 / 12.2K / 517K / 1.2M`（与上游 `formatTokens` 逐行同式）。
+ * 紧凑 Token 读数：`517 / 12.2K / 517K / 1.2M / 1,541M`（与上游 `formatTokens` 同式，
+ * 只在数字部分多一步千位分隔，避免 `1541M` 这类读数难扫）。
  * @param value - 非负 Token 数。
  * @param t - 本插件的翻译函数（单位键落到 common 字典）。
  * @returns 本地化的紧凑读数（不含 `tok` 后缀）。
  */
 export function formatCompactTokens(value: number, t: TranslateNS<typeof NS>): string {
-  const scaled = (candidate: number): string =>
-    candidate >= 100 ? String(Math.round(candidate)) : String(Math.round(candidate * 10) / 10)
+  const scaled = (candidate: number): string => {
+    const rounded = candidate >= 100 ? String(Math.round(candidate)) : String(Math.round(candidate * 10) / 10)
+    return groupDigits(rounded)
+  }
   if (value < 1_000) return String(value)
   if (value < 1_000_000) return t('number.thousand', { value: scaled(value / 1_000) })
   return t('number.million', { value: scaled(value / 1_000_000) })
+}
+
+/**
+ * 完整计数：`7 / 1,234 / 1,234,567`，千位加分隔符、逐位显示，不折成 K / M。
+ * 用于请求数——次数是精确值，折成小数单位会丢掉实际条数。
+ * @param value - 非负整数。
+ * @returns 加千位分隔符的完整数字。
+ */
+export function formatFullCount(value: number): string {
+  const count = Number.isFinite(value) && value > 0 ? Math.floor(value) : 0
+  return groupDigits(String(count))
 }
 
 /** 把 0–100 的百分比单位（十进制为 0–1000）渲染成文案。 */
