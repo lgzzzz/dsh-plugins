@@ -27,7 +27,7 @@
 | `dsh-jobs-detail-reveal` | 点开「后台任务」里某条命令的输出后，会话面板自动把这块命令输出整块滚进可视区，并多让一个任务行（28px）：输出的下沿不压在面板底边上，下一条任务（状态点、名称、时长）整行露出来（按最少滚动对齐，已经在眼里就不动；输出本身比面板还高时对齐顶边）；详情挂载后逐帧校正，跟着流式变高的输出把下沿留在可视区里。只动面板的 `scrollTop`，不改上游产物 | [说明](dsh-jobs-detail-reveal.md) |
 | `dsh-jobs-steady-rows` | 会话面板分两栏：「后台任务」只显示后台任务；前台命令单开一栏「前台任务」——跑满 1 秒才出现（几十毫秒到几百毫秒的命令完全不出现），一结束就消失（不合成「已结束」行，也不留停留时间）。展开着的输出在行搬家、上方行增减时补面板 `scrollTop` 停在屏幕原处（两个分区都适用）；读者自己滚过就把镜头交还。行组件复用上游那一份，不改显示顺序、不改上游产物、不改 profile | [说明](dsh-jobs-steady-rows.md) |
 | `dsh-turn-process-pin` | 把已结束轮次的中间过程锁定为展开（详细模式下新消息 / 自动收起不再折叠整轮），锁定后标题右侧的展开箭头随之隐藏 | [说明](dsh-turn-process-pin.md) |
-| `dsh-turn-process-collapse` | `⌘⌥.` / `Ctrl+Alt+.` 折叠当前会话已展开的工作步骤（锁定轮次除外），把最新一轮封口成历史轮次的组头形态，并按阅读线保持阅读位置 | [说明](dsh-turn-process-collapse.md) |
+| `dsh-turn-process-collapse` | `⌘⌥.` / `Ctrl+Alt+.` 折叠当前会话已展开的工作步骤（锁定轮次除外），把最新一轮封口成历史轮次的组头形态，并按阅读线保持阅读位置；同一份折叠实现以客户端服务 `turnProcessCollapse` 暴露给其它插件（手机端轮次按钮的「折叠中间步骤」直接调用它） | [说明](dsh-turn-process-collapse.md) |
 | `dsh-changes-open-defaults` | 改动视图默认呈现：改动卡片标题与会话面板那行「本地变更」打开 changes 页面时默认全屏，其余任何打开右栏的入口默认非全屏；审查标签页按呈现方式默认分栏并默认换行 | [说明](dsh-changes-open-defaults.md) |
 | `dsh-changes-card-presentation` | 改动卡片呈现：关掉卡片 500ms 悬停浮层；宿主启动时给上游产物打一行补丁，让单文件改动卡片也按「已编辑 1 个文件 + 文件行」的汇总形制渲染 | [说明](dsh-changes-card-presentation.md) |
 | `dsh-changes-comment-keys` | 行内评论框键盘：Enter 添加到输入框、Shift+Enter 换行、Esc 取消；输入法组合中与空文本放行 | [说明](dsh-changes-comment-keys.md) |
@@ -40,7 +40,7 @@
 | `dsh-ui-layout-pins` | 布局固定：左右栏 / 右栏文件列表 / 主对话正文宽度都不可拖动改宽（含固定 280px 与宽度把手隐藏）；会话面板常开、停靠探针与固定宽高、层级抬高，启动期恢复被历史关掉的面板；左栏只允许因窗口变窄自动收起（守卫、按钮隐藏与官方绑定清空）；「本地变更」「变更请求」文件列表 280px | [说明](dsh-ui-layout-pins.md) |
 | `dsh-ui-typography` | 字号统一 14px：右栏预览 / 文档 / 计划、对话卡片、触发条、后台任务区、子智能体会话树、过程组成员区、改动文件卡片、侧栏时间戳、命令结果行、授权卡小字与会话面板整棵子树，以及「本地变更」「变更请求」两页 | [说明](dsh-ui-typography.md) |
 | `dsh-ui-motion-off` | 关闭动画：开关左右栏不做轨道动画、右栏打开 / 关闭不做滑入滑出、左栏开关不做内容淡入淡出与轨道滑入、窄屏抽屉左栏开合不滑动、左栏列表的行排序不再播放 FLIP 位移与淡入淡出（包住 `Element.prototype.animate`） | [说明](dsh-ui-motion-off.md) |
-| `dsh-ui-conversation-reading` | 对话区阅读辅助：轮次导航轨道常显（悬停预览与点击跳转不变）、过程组展开体平铺不内层限高、提问卡片整条标题栏可点、编辑 / 写入 / apply_patch 工具行不显示体量后缀 | [说明](dsh-ui-conversation-reading.md) |
+| `dsh-ui-conversation-reading` | 对话区阅读辅助：轮次导航轨道常显（悬停预览与点击跳转不变）、手机端把轨道换成左缘三枚 44px 按钮（上一轮 / 折叠中间步骤 / 下一轮，折叠走 `dsh-turn-process-collapse` 的服务）、过程组展开体平铺不内层限高、提问卡片整条标题栏可点、编辑 / 写入 / apply_patch 工具行不显示体量后缀 | [说明](dsh-ui-conversation-reading.md) |
 | `dsh-desktop-notify` | 桌面通知 | — |
 | `dsh-directory-picker-browse` | 目录选择固定为应用内浏览对话框：停用上游自适应选择器，直接组合浏览后端，并由浏览器半部占用三个目录流位置（空白页、左栏、`workspace.picker` 实例），把入口交给常驻的 `directory.browser.web` 工厂 | [说明](dsh-directory-picker-browse.md) |
 | `dsh-git-guard` | git 操作保护：按可执行名识别 git 调用，`timeout` / `nice` / `xargs` / `ssh` / `docker exec` 等包装也拦得住；会展开被执行的脚本文件（`bash deploy.sh`、`./deploy.sh`）、管道喂给裸 shell 的文本（`printf 'git push' \| sh`）与引号里的远端命令；`echo` / `grep` 里的 git 字样不误判；敏感子命令要求用户授权 | — |
@@ -76,7 +76,7 @@
 | `dsh-ui-layout-pins` | [`css-contract.json`](../dsh-ui-layout-pins/css-contract.json) | 布局宽度 / 拖动柄 / 右栏文件列表 / 正文限宽与面板停靠算式 + 会话面板开关 / 探针 / pinned 键 + 左栏收起按钮与 `toggleSidebar` 动作表 + 左栏开关命令与 `edit` 写入面 + 改动文件树分隔条与 280px 对齐列（共 51 条） |
 | `dsh-ui-typography` | [`css-contract.json`](../dsh-ui-typography/css-contract.json) | 14px 覆盖依赖的 `data-*` 锚点、`role` / `aria-label`、CSS 令牌、槽位键 + 两个 forge 字号锚点与反向 `!important`（共 44 条） |
 | `dsh-ui-motion-off` | [`css-contract.json`](../dsh-ui-motion-off/css-contract.json) | 轨道动画 `data-animating` + 右栏面板 / dockkit 过渡锚点 + 左栏 `sidebar` 槽位与 `AnimatedRows` 的导出 / 行查询 / `animate` / `_exits`（共 9 条） |
-| `dsh-ui-conversation-reading` | [`css-contract.json`](../dsh-ui-conversation-reading/css-contract.json) | 轮次导航 frame / slot 与窄容器隐藏规则 + 过程组平铺 + 提问卡片热区 + 工具行 summarySuffix / diffStat（共 16 条） |
+| `dsh-ui-conversation-reading` | [`css-contract.json`](../dsh-ui-conversation-reading/css-contract.json) | 轮次导航 frame / slot 与窄容器隐藏规则 + 刻度 `data-index` / `aria-current` + ChatView `data-chat-flow` / 浮动层类名 + 两个布局变量 + 过程组平铺 + 提问卡片热区 + 工具行 summarySuffix / diffStat（共 22 条） |
 | `dsh-keyboard-bridge` | [`css-contract.json`](../dsh-keyboard-bridge/css-contract.json) | 固定行命令 id + 审批 / 提问 / 终端 / 导航 / 分屏 / 聚焦桥接依赖的 DOM 锚点与上游字面量（共 27 条） |
 | `dsh-keyboard-scroll-paging` | [`css-contract.json`](../dsh-keyboard-scroll-paging/css-contract.json) | 消息滚动口 `data-conversation-scroll` 与 composer 座位 `data-composer-seat`（共 2 条） |
 | `dsh-composer-focus-after-answer` | [`contract.json`](../dsh-composer-focus-after-answer/contract.json) | 待答交互表 `pendingInteractions` + 审批 / 提问 / 计划确认的类别字面量 + 输入面 `focus()`（共 4 条） |

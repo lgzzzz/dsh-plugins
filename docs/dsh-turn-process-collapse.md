@@ -1,6 +1,6 @@
 # dsh-turn-process-collapse：轮次过程折叠
 
-> **概述**：`⌘⌥.` / `Ctrl+Alt+.` 一次收掉当前会话里已展开的轮次过程（带锁的除外）与过程组标题；外层都收完后，再收单步详情。它还会把最新一轮的平铺明细封口成历史轮次的组头形态，并按阅读线补偿滚动位置，折叠后阅读位置不跳。
+> **概述**：`⌘⌥.` / `Ctrl+Alt+.` 一次收掉当前会话里已展开的轮次过程（带锁的除外）与过程组标题；外层都收完后，再收单步详情。它还会把最新一轮的平铺明细封口成历史轮次的组头形态，并按阅读线补偿滚动位置，折叠后阅读位置不跳。同一份折叠实现以客户端服务 `turnProcessCollapse` 暴露给其它插件（手机端轮次按钮的「折叠中间步骤」直接调用它）。
 
 -----
 
@@ -14,6 +14,7 @@
 | 运行中回合 | 只收已输出完毕的过程组，正在输出的那一组保留 |
 | 封口 | 最新一轮的平铺组改成历史轮次的组头形态，隐藏成员、保留组头 |
 | 阅读线 | 折叠前后按锚点行补偿 `scrollTop`，跟随尾部时不补偿 |
+| 跨插件能力 | 客户端服务 `turnProcessCollapse`（`collapse(target?)`）：按目标元素所在会话执行上面整套折叠，返回折了几个；服务随插件 fiber 注册 / 注销，未启用时名字不存在 |
 
 **边界**：穿插输入的轮次上游不可折，只封口；上游动画进行中不叠加二次滚动；找不到聊天行 / 轮次归属时折叠仍生效、补偿退化为 no-op。固定行 id 是 `dsh-turn-process-collapse.collapse-steps`，只在终端里也生效（window 捕获阶段）。
 
@@ -25,7 +26,8 @@
 | `src/collapse-seal.ts` | 封口：平铺组 → 组头形态、样式与标记 |
 | `src/reading-anchor.ts` | 折叠前后的阅读位置补偿 |
 | `src/capture.ts` / `src/binding.ts` | `dsh-shortcut-utils` 的本地入口 |
-| `src/client.ts` | 浏览器入口：装封口与折叠桥 |
+| `src/service.ts` | 客户端服务 `turnProcessCollapse`：把折叠动作交给其它插件调用，与按键共用同一份实现 |
+| `src/client.ts` | 浏览器入口：挂服务，装封口与折叠桥 |
 
 ## 上游契约与校验
 
@@ -33,7 +35,7 @@
 
 ## 验证
 
-- 单元：`collapse-targets` / `collapse-seal` / `collapse-bridge` / `collapse-interleaved` / `collapse-running` / `collapse-reading` 覆盖目标收集、封口形态、运行中与穿插输入、阅读线补偿；`altgr` 覆盖非组合键判定。
+- 单元：`collapse-targets` / `collapse-seal` / `collapse-bridge` / `collapse-interleaved` / `collapse-running` / `collapse-reading` 覆盖目标收集、封口形态、运行中与穿插输入、阅读线补偿；`altgr` 覆盖非组合键判定；`service` 覆盖服务名、注册与折叠委托（两次按层级收外层与单步详情、无目标返回 0）。
 - 手工：在长会话里按 `⌘⌥.`，已展开的组与明细逐层收起、最新一轮收成组头；锁定过的轮次不参与；阅读位置不跳。
 
 ## 分册目录
