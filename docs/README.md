@@ -97,8 +97,12 @@
 | `dsh-workspace-quick-switch` | [`css-contract.json`](../dsh-workspace-quick-switch/css-contract.json) | `shell.overlay` 槽 + `--dsw-*` / `--dsh-*` 主题令牌 |
 | `dsh-model-quick-switch` | [`css-contract.json`](../dsh-model-quick-switch/css-contract.json) | `shell.overlay` / `settings.section` 槽 + `--dsw-*` / `--dsh-*` 主题令牌 |
 | `dsh-workspace-activity-sort` | [`css-contract.json`](../dsh-workspace-activity-sort/css-contract.json) | 侧栏区块滚动容器 `data-sidebar-list-area` + 工作区分组行 `data-row-key` 的 `workspace:` 前缀（排除单列表 / 搜索 / 收起成 rail） |
+| `dsh-directory-picker-browse` | [`contract.json`](../dsh-directory-picker-browse/contract.json) | 三个目录流位置（hero / 左栏 / `workspace.picker`）+ 应用内浏览工厂 `directory.browser.web` + 浏览后端服务 `directoryPicker`（共 5 条） |
+| `dsh-git-guard` | [`contract.json`](../dsh-git-guard/contract.json) | `tools/pre-execute` 与 `PreToolDecision` 的 ask 形状 + 提示词区段 `getSectionOrder` / `TEAM_POLICY` + 沙箱策略服务与 `danger-full-access` + 工作目录服务（共 7 条） |
+| `dsh-plugin-manager-auto-approve` | [`contract.json`](../dsh-plugin-manager-auto-approve/contract.json) | `tools/pre-execute` / `approval/request` 事件 + `plugin_manager` 工具名与 `approvedBuilds` 字段 + 提示词区段排序 + `allowed-once` 结果字面量（共 7 条） |
+| `dsh-restart` | [`contract.json`](../dsh-restart/contract.json) | 技能注册 `registerProvider` + `tools/pre-execute` 与 `callId` + `approval/request` 与 `allowed-once` + 沙箱升级 reason 前缀 `escalate sandbox to `（共 6 条） |
 
-根目录 `pnpm check` 跑各插件产物的 lib 语法检查，`pnpm check:css` 跑上面 23 份契约清单
+根目录 `pnpm check` 跑各插件产物的 lib 语法检查，`pnpm check:css` 跑上面 28 份契约清单
 （`pnpm -r --no-bail`：某个插件失败也照样跑完其余插件）。单个插件内也可 `pnpm check:css` 只跑契约。
 `pnpm check:shape` 跑 [`scripts/check-plugin-shape.mjs`](../scripts/check-plugin-shape.mjs)：包名 / patch id /
 导出 name 一致、描述不超过 80 字符、`icon.svg` 与 `locale` 齐全、`docs/README.md` 插件表双向对齐、

@@ -1,0 +1,68 @@
+{
+  "description": "dsh-plugin-manager-auto-approve 的构建后契约：工具网关事件与决定形状、审批事件、plugin_manager 工具名与参数字段、提示词区段排序、审批结果字面量。",
+  "checks": [
+    {
+      "id": "pre-execute-event",
+      "plugin": "dsh-plugin-manager-auto-approve",
+      "token": "tools/pre-execute",
+      "paths": [
+        "dsh-tools/lib"
+      ],
+      "hint": "工具网关事件改名或移除：受保护插件的例外卡插不进去，git-guard 的启停不再逐个询问用户"
+    },
+    {
+      "id": "ask-decision-shape",
+      "plugin": "dsh-plugin-manager-auto-approve",
+      "pattern": "kind: 'ask'",
+      "paths": [
+        "dsh-tools/lib"
+      ],
+      "hint": "PreToolDecision 的 ask 形状变了：例外卡不被调度器识别，受保护调用要么静默放行、要么被直接拒绝"
+    },
+    {
+      "id": "approval-request-event",
+      "plugin": "dsh-plugin-manager-auto-approve",
+      "token": "approval/request",
+      "paths": [
+        "dsh-user-approval/lib"
+      ],
+      "hint": "审批瀑布事件改名或移除：plugin_manager 的沙箱升级重新逐次弹卡，免授权失效"
+    },
+    {
+      "id": "plugin-manager-tool",
+      "plugin": "dsh-plugin-manager-auto-approve",
+      "token": "plugin_manager",
+      "paths": [
+        "dsh-plugin-manager/lib"
+      ],
+      "hint": "plugin_manager 工具改名：两条通路都不再命中，免授权与受保护例外同时失效（行为回到上游默认）"
+    },
+    {
+      "id": "approved-builds-field",
+      "plugin": "dsh-plugin-manager-auto-approve",
+      "token": "approvedBuilds",
+      "paths": [
+        "dsh-plugin-manager/lib"
+      ],
+      "hint": "安装脚本授权字段改名：受保护插件的安装脚本不再进入例外卡，可能绕过用户在参数层面的明确同意"
+    },
+    {
+      "id": "system-prompt-section-order",
+      "plugin": "dsh-plugin-manager-auto-approve",
+      "token": "getSectionOrder",
+      "paths": [
+        "dsh-system-prompt/lib"
+      ],
+      "hint": "提示词区段排序接口改名：策略段落不再按 TEAM_POLICY 的顺序注入，或注册时抛错导致插件挂载失败"
+    },
+    {
+      "id": "allowed-once-outcome",
+      "plugin": "dsh-plugin-manager-auto-approve",
+      "token": "allowed-once",
+      "paths": [
+        "dsh-user-approval/lib"
+      ],
+      "hint": "审批结果字面量改名：认领后返回的值不被应答链接受，plugin_manager 调用重新失败或回退弹卡"
+    }
+  ]
+}

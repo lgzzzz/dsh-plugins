@@ -1,0 +1,68 @@
+{
+  "description": "dsh-git-guard 的构建后契约：工具网关事件、ask 决定的形状、提示词区段排序锚点、沙箱策略服务与完全访问模式字面量、工作目录服务。",
+  "checks": [
+    {
+      "id": "pre-execute-event",
+      "plugin": "dsh-git-guard",
+      "token": "tools/pre-execute",
+      "paths": [
+        "dsh-tools/lib"
+      ],
+      "hint": "工具网关事件改名或移除：钩子挂不上，敏感 git 子命令不再进入授权链，所有操作静默放行"
+    },
+    {
+      "id": "ask-decision-shape",
+      "plugin": "dsh-git-guard",
+      "pattern": "kind: 'ask'",
+      "paths": [
+        "dsh-tools/lib"
+      ],
+      "hint": "PreToolDecision 的 ask 形状变了：返回的决定不被调度器识别，git 操作退化为无提示执行"
+    },
+    {
+      "id": "system-prompt-section-order",
+      "plugin": "dsh-git-guard",
+      "token": "getSectionOrder",
+      "paths": [
+        "dsh-system-prompt/lib"
+      ],
+      "hint": "提示词区段排序接口改名：策略段落不再按 TEAM_POLICY 的顺序注入（或注册时抛错，插件挂载失败）"
+    },
+    {
+      "id": "team-policy-anchor",
+      "plugin": "dsh-git-guard",
+      "token": "TEAM_POLICY",
+      "paths": [
+        "dsh-system-prompt/lib"
+      ],
+      "hint": "TEAM_POLICY 锚点区段改名：getSectionOrder 找不到锚点，策略段落落到错误的顺序或抛错"
+    },
+    {
+      "id": "sandbox-policy-service",
+      "plugin": "dsh-git-guard",
+      "token": "sandboxPolicy",
+      "paths": [
+        "dsh-sandbox-policy/lib"
+      ],
+      "hint": "沙箱策略服务改名：完全访问模式判定失效，danger-full-access 会话也会被拦截（或反过来的默认放行）"
+    },
+    {
+      "id": "full-access-mode-literal",
+      "plugin": "dsh-git-guard",
+      "token": "danger-full-access",
+      "paths": [
+        "dsh-sandbox/lib"
+      ],
+      "hint": "会话沙箱模式的字面量改名：完全访问模式判断永远不成立，两种模式下一律要求授权"
+    },
+    {
+      "id": "working-directory-service",
+      "plugin": "dsh-git-guard",
+      "token": "workingDirectory",
+      "paths": [
+        "dsh-working-directory/lib"
+      ],
+      "hint": "工作目录服务改名：脚本文件按进程 cwd 解析，相对路径的 `bash deploy.sh` 可能漏判"
+    }
+  ]
+}

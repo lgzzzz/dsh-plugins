@@ -1,0 +1,59 @@
+{
+  "description": "dsh-restart 的构建后契约：技能注册接口、工具网关事件与 callId、审批瀑布事件与结果字面量、沙箱升级 reason 前缀。",
+  "checks": [
+    {
+      "id": "skill-register-provider",
+      "plugin": "dsh-restart",
+      "token": "registerProvider",
+      "paths": [
+        "dsh-skill/lib"
+      ],
+      "hint": "技能注册接口改名：两个自带技能注册不上，/dsh-restart 与 /ds-local-adapt 从菜单消失"
+    },
+    {
+      "id": "pre-execute-event",
+      "plugin": "dsh-restart",
+      "token": "tools/pre-execute",
+      "paths": [
+        "dsh-tools/lib"
+      ],
+      "hint": "工具网关事件改名或移除：命令文本记不下来，审批时无法确认是不是 ds restart，免授权失效"
+    },
+    {
+      "id": "tool-call-id",
+      "plugin": "dsh-restart",
+      "token": "callId",
+      "paths": [
+        "dsh-tools/lib"
+      ],
+      "hint": "ToolExecution 不再携带 callId：命令与审批请求对不上号，ds restart 重新弹授权卡"
+    },
+    {
+      "id": "approval-request-event",
+      "plugin": "dsh-restart",
+      "token": "approval/request",
+      "paths": [
+        "dsh-user-approval/lib"
+      ],
+      "hint": "审批瀑布事件改名或移除：认领逻辑挂不上，ds restart 重新逐次弹卡"
+    },
+    {
+      "id": "escalation-reason-prefix",
+      "plugin": "dsh-restart",
+      "token": "escalate sandbox to ",
+      "paths": [
+        "dsh-sandbox/lib"
+      ],
+      "hint": "沙箱升级 reason 的前缀文案变了：认不出升级请求，免授权失效（宁可多弹卡）"
+    },
+    {
+      "id": "allowed-once-outcome",
+      "plugin": "dsh-restart",
+      "token": "allowed-once",
+      "paths": [
+        "dsh-user-approval/lib"
+      ],
+      "hint": "审批结果字面量改名：认领后返回的值不被接受，ds restart 升级审批失败"
+    }
+  ]
+}

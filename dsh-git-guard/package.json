@@ -15,6 +15,7 @@
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
+    "check:css": "node ../scripts/check-css.mjs",
     "test": "node test/run-all.mjs"
   },
   "devDependencies": {
