@@ -10,6 +10,7 @@ import * as React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { createPaletteStore, installPaletteKeys, installPaletteWheel, wheelStep } from '../src/palette.ts'
 import { choiceKey, choiceRows, flattenCatalog, orderCatalogGroups } from '../src/model.ts'
+import { panelRows } from '../src/panels.ts'
 import { createModelDataStore } from '../src/model-data.ts'
 import { check, checkTrue, finish, installDom, loadClientBundle } from './helpers.mjs'
 
@@ -105,6 +106,28 @@ console.log('--- O② 打开:候选、当前角标、目录外角标、选中行
   checkTrue('行带候选标记', html.includes(`${PALETTE_OPTION_ATTR}=""`))
   check('标题与计数', [MODEL_VIEW.title, html.includes('3 个模型')], ['快捷菜单', true])
   check('底栏提示', ['↑ ↓ 选择', 'Enter 切换模型', 'Esc 关闭'].map((text) => html.includes(text)), [true, true, true])
+}
+
+console.log('--- O②b 入口行:角标、当前面板与 Enter 打开提示 ---')
+{
+  const data = makeData({ choices: [{ provider: 'deepseek', model: 'deepseek-chat' }] })
+  const palette = createPaletteStore()
+  const rows = [
+    ...panelRows([
+      { id: 'plugins', label: '插件', order: 0 },
+      { id: 'proxy', label: '分流路由', order: 30 },
+    ], 'proxy'),
+    ...choiceRows(data.getSnapshot().choices, data.getSnapshot().catalog, data.getSnapshot().current),
+  ]
+  palette.sync(rows)
+  palette.open(() => {}, 0)
+  const html = renderOverlay(palette, data)
+  check('入口行排在最前', rowsOf(html).map((row) => row.title), ['插件', '分流路由', 'DeepSeek Chat'])
+  check('入口行都带「入口」角标', rowsOf(html).slice(0, 2).map((row) => row.badge), ['入口', '入口'])
+  checkTrue('当前面板多一枚角标', html.includes('当前面板'))
+  checkTrue('行带面板标记', html.includes('data-panel="plugins"'))
+  check('选中入口行时提示 Enter 打开', html.includes('Enter 打开'), true)
+  check('计数把入口与模型分开报', html.includes('1 个模型 · 2 个入口'), true)
 }
 
 console.log('--- O③ 一屏 10 行:窗口连续滑动的渲染 ---')

@@ -18,6 +18,7 @@ import {
   fakeConfigForm,
   fakeConfigForms,
   fakeCtx,
+  fakeLayout,
   fakeRemote,
   fakeSessions,
   fakeShortcuts,
@@ -47,6 +48,18 @@ const DEFAULT_CATALOG = catalogOf([
   { provider: 'opencode-go', model: 'deepseek-v4.1-flash', name: 'DeepSeek V4.1 Flash' },
 ])
 
+/** 左侧栏入口：与真实 profile 的 `sidebar.panellist` 注册顺序一致（两个名字用 thunk 现算）。 */
+const PANEL_ENTRIES = [
+  { options: { id: 'plugins', order: 0, label: '插件' } },
+  { options: { id: 'schedules', order: 10, label: () => '自动化任务' } },
+  { options: { id: 'forge-review', order: 20, label: '代码评审' } },
+  { options: { id: 'proxy', order: 30, label: '分流路由' } },
+  { options: { id: 'reverse-proxy', order: 40, label: '反向代理' } },
+]
+
+/** 上面五个入口的面板 id（也是 `main` 槽的 key）。 */
+const PANEL_IDS = PANEL_ENTRIES.map((entry) => entry.options.id)
+
 /**
  * 起一份装着假服务的上下文并装配插件。
  *
@@ -56,6 +69,8 @@ const DEFAULT_CATALOG = catalogOf([
 function setup(options = {}) {
   const dom = options.dom ?? installDom()
   const slots = fakeSlots()
+  // 左侧栏入口是槽位注册项：预置在这里，`seed` 会通知订阅者（等价于插件晚于 ui-sidebar 装载）。
+  if (options.panels !== undefined) slots.seed('sidebar.panellist', options.panels)
   const shortcuts = fakeShortcuts({ platform: options.platform ?? 'windows' })
   const form = options.form ?? fakeConfigForm({ value: { models: options.choices ?? DEFAULT_CHOICES } })
   const configForms = options.configForms ?? fakeConfigForms(form)
@@ -72,6 +87,7 @@ function setup(options = {}) {
   if (options.withConfigForms !== false) services.configForms = configForms
   if (options.withSessions !== false) services.sessions = sessions
   if (options.withRemote !== false) services.remote = remote
+  if (options.layout !== undefined) services.layout = options.layout
   const ctx = fakeCtx(services)
   apply(ctx)
 
@@ -88,6 +104,7 @@ function setup(options = {}) {
     configForms,
     sessions,
     remote,
+    layout: options.layout,
     ctx,
     overlay,
     section,
@@ -972,6 +989,116 @@ console.log('--- C⑩d 快捷操作不显示中间态,只有结果与错误 ---'
   await tick()
   check('模型切换的进行中提示仍然保留', fixture.html().includes('正在切换模型…'), true)
   check('状态区始终在（高度稳定）', fixture.html().includes('dsh-model-quick-switch-status'), true)
+}
+
+console.log('--- C⑮ 左侧栏入口:排在操作之后、模型之前,当前面板带角标 ---')
+{
+  const layout = fakeLayout({ panels: PANEL_IDS, active: 'proxy' })
+  const fixture = setup({ layout, panels: PANEL_ENTRIES })
+  await fixture.open()
+  check('入口行接在操作行之后、模型行之前', fixture.store.getSnapshot().entries.slice(0, 7).map((row) => row.title), [
+    '新建工作树', '团队协作', '插件', '自动化任务', '代码评审', '分流路由', '反向代理',
+  ])
+  check('入口行 key 带 panel: 前缀', fixture.store.getSnapshot().entries.slice(2, 7).map((row) => row.key), PANEL_IDS.map((id) => `panel:${id}`))
+  check('入口行副标题是面板 id', fixture.store.getSnapshot().entries.slice(2, 7).map((row) => row.subtitle), PANEL_IDS)
+  check('当前面板行多一枚「当前面板」角标', fixture.store.getSnapshot().entries.find((row) => row.key === 'panel:proxy').badges, ['入口', '当前面板'])
+  check('其余入口只带「入口」角标', fixture.store.getSnapshot().entries.find((row) => row.key === 'panel:plugins').badges, ['入口'])
+  check('计数把入口单独报出来', fixture.html().includes('2 个模型 · 2 个操作 · 5 个入口'), true)
+  check('打开时选中行仍落在当前模型', fixture.store.getSnapshot().activeIndex >= 7, true)
+}
+
+console.log('--- C⑯ 入口行 Enter:切到那个面板、关浮层,但不抢输入框焦点 ---')
+{
+  const layout = fakeLayout({ panels: PANEL_IDS })
+  const fixture = setup({ layout, panels: PANEL_ENTRIES })
+  await fixture.open()
+  const off = installPaletteKeys(fixture.store, fixture.dom.document)
+  const index = fixture.store.getSnapshot().entries.findIndex((row) => row.key === 'panel:proxy')
+  fixture.store.select(index)
+  check('选中入口行时底栏提示 Enter 打开', fixture.html().includes('Enter 打开'), true)
+  fixture.dom.pressKey('Enter')
+  await tick()
+  check('走 layout.selectPanel', layout.calls, ['proxy'])
+  check('成功后关闭浮层', fixture.store.getSnapshot().open, false)
+  check('不把焦点抢回输入框', fixture.sessions.focusCalls, [])
+  off()
+}
+
+console.log('--- C⑯b 停在别的面板上按 Esc:不把焦点塞进隐藏的输入框 ---')
+{
+  const layout = fakeLayout({ panels: PANEL_IDS, active: 'plugins' })
+  const fixture = setup({ layout, panels: PANEL_ENTRIES })
+  await fixture.open()
+  const off = installPaletteKeys(fixture.store, fixture.dom.document)
+  fixture.dom.pressKey('Escape')
+  await tick()
+  check('浮层关闭', fixture.store.getSnapshot().open, false)
+  check('停在入口面板上时不交还输入框焦点', fixture.sessions.focusCalls, [])
+
+  layout.setActive(null)
+  fixture.store.open(() => {}, 0)
+  await tick()
+  fixture.dom.pressKey('Escape')
+  await tick()
+  check('回到对话主视图后照常交还焦点', fixture.sessions.focusCalls, ['s1'])
+  off()
+}
+
+console.log('--- C⑰ 当前面板角标跟着别处切面板 ---')
+{
+  const layout = fakeLayout({ panels: PANEL_IDS })
+  const fixture = setup({ layout, panels: PANEL_ENTRIES })
+  await fixture.open()
+  layout.setActive('schedules')
+  await tick()
+  check('切到别的面板后角标跟过去', fixture.store.getSnapshot().entries.find((row) => row.key === 'panel:schedules').badges, ['入口', '当前面板'])
+  check('原来的面板恢复普通角标', fixture.store.getSnapshot().entries.find((row) => row.key === 'panel:plugins').badges, ['入口'])
+}
+
+console.log('--- C⑱ 槽位注册晚到 / 变化:入口行跟着补上、重读文案 ---')
+{
+  const layout = fakeLayout({ panels: PANEL_IDS })
+  const fixture = setup({ layout })
+  await fixture.open()
+  check('还没有入口注册时没有入口行', fixture.store.getSnapshot().entries.some((row) => row.key.startsWith('panel:')), false)
+  fixture.slots.seed('sidebar.panellist', PANEL_ENTRIES)
+  await tick()
+  check('注册到达后入口行补上', fixture.store.getSnapshot().entries.filter((row) => row.key.startsWith('panel:')).map((row) => row.title), [
+    '插件', '自动化任务', '代码评审', '分流路由', '反向代理',
+  ])
+  fixture.slots.seed('sidebar.panellist', [
+    { options: { id: 'plugins', order: 0, label: 'Plugins' } },
+  ])
+  await tick()
+  check('注册项变化后重读注册项', fixture.store.getSnapshot().entries.filter((row) => row.key.startsWith('panel:')).map((row) => row.title), ['Plugins'])
+}
+
+console.log('--- C⑲ layout 晚到:入口行整族晚一步出现,不挡住浮层 ---')
+{
+  const fixture = setup({ panels: PANEL_ENTRIES })
+  await fixture.open()
+  check('layout 缺席时入口行整族不出现', fixture.store.getSnapshot().entries.some((row) => row.key.startsWith('panel:')), false)
+  fixture.ctx.provide('layout', fakeLayout({ panels: PANEL_IDS, active: 'plugins' }))
+  await tick()
+  check('layout 到位后入口行补上', fixture.store.getSnapshot().entries.filter((row) => row.key.startsWith('panel:')).length, 5)
+  check('当前面板角标来自晚到的 layout', fixture.store.getSnapshot().entries.find((row) => row.key === 'panel:plugins').badges, ['入口', '当前面板'])
+}
+
+console.log('--- C⑳ 面板在确认时已被卸载:错误留在浮层里,不关也不抢焦点 ---')
+{
+  const layout = fakeLayout({ panels: PANEL_IDS })
+  const fixture = setup({ layout, panels: PANEL_ENTRIES })
+  await fixture.open()
+  const off = installPaletteKeys(fixture.store, fixture.dom.document)
+  fixture.store.select(fixture.store.getSnapshot().entries.findIndex((row) => row.key === 'panel:plugins'))
+  layout.unregister('plugins')
+  fixture.dom.pressKey('Enter')
+  await tick()
+  check('浮层保持打开', fixture.store.getSnapshot().open, true)
+  check('Host 的抛错折成可读文案', fixture.data.getSnapshot().error, '打开入口失败：layout.selectPanel: main panel "plugins" is not registered')
+  check('浮层上能看到错误', fixture.html().includes('is not registered'), true)
+  check('没有把焦点抢回输入框', fixture.sessions.focusCalls, [])
+  off()
 }
 
 console.log('--- C⑪ 设置页:添加与删除都写回 models 字段 ---')

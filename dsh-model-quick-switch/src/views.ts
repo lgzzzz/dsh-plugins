@@ -8,6 +8,7 @@ import type { TranslateNS } from '@deepseek-ai/dsh-client-ui-slots'
 import { NS, translateZh, type ModelLocaleNS } from './locales.ts'
 import { PAGE_SIZE, type PaletteRow, type PaletteView } from './palette.ts'
 import { actionRowCount } from './actions.ts'
+import { panelRowCount } from './panels.ts'
 
 /** 浮层根节点的 DOM 标记（人工排查与自动化验证都读它）。 */
 export const PALETTE_ROOT_ATTR = 'data-model-quick-switch'
@@ -86,10 +87,11 @@ export function countLabel(
 }
 
 /**
- * 快捷菜单标题右侧的计数：把模型与操作分开报。
+ * 快捷菜单标题右侧的计数：把模型、操作与左侧栏入口分开报。
  *
- * 没有操作行时保持原行为（含「显示 a–b」的窗口提示）；有操作行时只报「n 个模型 · m 个操作」，
- * 不把两行操作算进模型数。
+ * 没有操作行也没有入口行时保持原行为（含「显示 a–b」的窗口提示）；有其中任何一种时只报
+ * 「n 个模型 · m 个操作 · k 个入口」，不把操作与入口算进模型数。某一类为 0 时整段缺席
+ * （只有操作时不会写成「0 个模型 · 2 个操作」）。
  * @param view - 浮层文案。
  * @param entries - 全部候选。
  * @param offset - 窗口起点。
@@ -103,9 +105,14 @@ export function paletteCountLabel(
   t: ModelTranslate = translateZh,
 ): string {
   const actions = actionRowCount(entries)
-  if (actions === 0) return countLabel(view, entries.length, offset, t)
-  const models = entries.length - actions
-  return t('countActions', { models, unit: view.unit, actions })
+  const panels = panelRowCount(entries)
+  if (actions === 0 && panels === 0) return countLabel(view, entries.length, offset, t)
+  const models = entries.length - actions - panels
+  const parts: string[] = []
+  if (models > 0) parts.push(`${models} ${view.unit}`)
+  if (actions > 0) parts.push(t('countActionsPart', { actions }))
+  if (panels > 0) parts.push(t('countPanels', { panels }))
+  return parts.join(' · ')
 }
 
 /**

@@ -3,9 +3,11 @@
  *
  *   - **快捷菜单**：`primary+alt+U`（macOS `⌘⌥U`，Windows / Linux `Ctrl+Alt+U`）弹出。顶部两行是
  *     作用于**当前主视图会话**的「新建工作树」「团队协作」开关（`remote.forgePanel` /
- *     `remote.agentTeams`，成功也不关浮层）；下面是本插件设置里保存的模型列表，`Enter` / 点击
- *     一行切换当前会话使用的模型（`session.selectModel`），成功后关闭浮层，失败则把 Host 的
- *     错误留在浮层底部。
+ *     `remote.agentTeams`，成功也不关浮层）；接着是**左侧栏的全部入口**（`sidebar.panellist` 的
+ *     注册项：插件、自动化任务、代码评审、分流路由、反向代理……随已装插件自动出现），
+ *     `Enter` / 点击一行把中央栏切到那个面板（`layout.selectPanel`）；最后是本插件设置里保存
+ *     的模型列表，`Enter` / 点击一行切换当前会话使用的模型（`session.selectModel`），成功后
+ *     关闭浮层，失败则把 Host 的错误留在浮层底部。
  *   - **设置页**：注册进 `settings.section`（「模型快速切换」）。列表从 Host 模型目录里按提供方
  *     浏览、添加，也能删除；写入走 `ctx.configForms.get('dsh-model-quick-switch')` 的
  *     `mutate({ op: 'set', path: ['models'] })`，整份列表原子替换。
@@ -22,6 +24,8 @@
  *     `preventDefault`）—— 固定行只占住组合键，上游不会替它消费。
  *   - **浮层**注册进 `shell.overlay`；业务 props（浮层状态、数据快照、文案）只由 `options.inject`
  *     交出来。
+ *   - **左侧栏入口**从槽位表读（`sidebar.panellist` 的 `id` / `order` / `label`），导航走
+ *     `layout.selectPanel`；`layout` 比本插件晚到位也能补上，缺席时入口行整族不出现。
  *   - **浮层内的按键**由本插件在 document 捕获阶段取走（Esc / Enter / ↑ / ↓ / ← / →）。
  *   - **打开键的捕获兜底**：另挂一条 window 捕获阶段 keydown，命中就吞掉这一按并开浮层。
  *     它覆盖 composer、设置页与终端（终端会 stopPropagation，固定通道的 window 冒泡收不到），
@@ -87,13 +91,14 @@ import {
   type ModelDataStore,
   type PaletteStage,
 } from './model-data.ts'
+import { panelOfKey, panelRows, type PanelEntry } from './panels.ts'
 import { PALETTE_CSS, SETTINGS_CSS } from './styles.ts'
 import {
   ModelOverlay,
   ModelSettingsSection,
   type SettingsActions,
 } from './components.tsx'
-import { NS, en, modelTextsOf, quickActionTextsOf, translateZh, zh } from './locales.ts'
+import { NS, en, modelTextsOf, panelTextsOf, quickActionTextsOf, translateZh, zh } from './locales.ts'
 import { effortView, modelView } from './views.ts'
 
 // 上游类型：服务面与数据契约全部直接用包导出的名字，本文件不再自己重写一份同名形状。
@@ -121,7 +126,7 @@ import type {} from '@deepseek-ai/dsh-experimental-client-ui-forge/remote'
 import type {} from '@deepseek-ai/dsh-agent-team/remote'
 import type {} from '@deepseek-ai/dsh-agent-team/types'
 import type {} from '@deepseek-ai/dsh-client-ui-session/client'
-import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
+import type { ILayout, MainPanelId } from '@deepseek-ai/dsh-client-ui-layout/client'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 
 export { name }
@@ -308,6 +313,88 @@ function readRemote(scope: Context): Context['remote'] | undefined {
 }
 
 /**
+ * 左侧栏面板按钮所在的槽位键（由 ui-sidebar 声明；每个注册项的 `id` 与 `main` 槽的 key 同名）。
+ *
+ * 本插件不把 ui-sidebar 变成依赖，只按这个公开槽位的注册项形状读（`id` / `order` / `label`），
+ * 缺注册项时入口族为空。
+ */
+const PANEL_SLOT = 'sidebar.panellist'
+
+/** 槽位表里一条列表注册项的只读形状（`StoredEntry` 的 `options` 子集）。 */
+interface PanelRegistration {
+  readonly options: {
+    readonly id?: string
+    readonly order?: number
+    readonly label?: string | (() => string)
+  }
+}
+
+/** 只读的入口注册项枚举面；`entriesOfSlot` 缺席时退回 `entries`。 */
+interface PanelSlotReader {
+  entriesOfSlot?(key: string): readonly PanelRegistration[]
+  entries?(key: string): readonly PanelRegistration[]
+}
+
+/**
+ * 从注入面读布局服务。
+ *
+ * 入口行确认后要调 `layout.selectPanel`，当前面板角标要读 `panelInfo`；两者缺一就不算可用。
+ * @param scope - 当前客户端上下文。
+ * @returns `ILayout`，或服务不可用时的 undefined。
+ */
+function readLayout(scope: Context): ILayout | undefined {
+  const value = scope.get('layout')
+  if (typeof value !== 'object' || value === null) return undefined
+  const face = value as Partial<ILayout>
+  const info = face.panelInfo
+  if (typeof face.selectPanel !== 'function') return undefined
+  if (info === undefined || typeof info.getSnapshot !== 'function' || typeof info.subscribe !== 'function') return undefined
+  return face as ILayout
+}
+
+/**
+ * 把 `sidebar.panellist` 的注册项收窄成入口。
+ *
+ * 只认有非空字符串 `id` 的项（列表槽位的 `id` 必填）；名字优先用注册的 `label`（可能是按当前
+ * 语言现算的 thunk，抛错时退回 id），`order` 缺席按 0，排序稳定、同序保持注册顺序，id 重复
+ * 时保留先注册的那一项，避免浮层里出现两个相同的行 key。
+ * @param slots - 槽位表。
+ * @returns 已排序的入口。
+ */
+function readPanelEntries(slots: SlotRegistry): PanelEntry[] {
+  const reader = slots as unknown as PanelSlotReader
+  const rows = typeof reader.entriesOfSlot === 'function'
+    ? reader.entriesOfSlot(PANEL_SLOT)
+    : typeof reader.entries === 'function'
+      ? reader.entries(PANEL_SLOT)
+      : []
+  const seen = new Set<string>()
+  const entries: PanelEntry[] = []
+  for (const row of rows) {
+    const id = row.options.id
+    if (typeof id !== 'string' || id === '' || seen.has(id)) continue
+    seen.add(id)
+    const raw = row.options.label
+    let label: unknown
+    try {
+      label = typeof raw === 'function' ? raw() : raw
+    } catch {
+      label = undefined
+    }
+    entries.push({
+      id,
+      label: typeof label === 'string' && label !== '' ? label : id,
+      order: row.options.order ?? 0,
+    })
+  }
+  // 同 order 保持注册顺序（sort 自 ES2019 起稳定，这里仍显式按原下标兜底）。
+  return entries
+    .map((entry, index) => ({ entry, index }))
+    .sort((left, right) => left.entry.order - right.entry.order || left.index - right.index)
+    .map(({ entry }) => entry)
+}
+
+/**
  * 安装「固定行 + 浮层 + 设置页」。
  *
  * 只等 `slots` / `shortcuts`；`sessions` / `configForms` / `remote` 通过等待子 fiber 接上。
@@ -335,6 +422,7 @@ export function apply(ctx: Context): void {
     const t = locale === undefined ? translateZh : locale.bind(NS)
     const quickActionTexts = quickActionTextsOf(t)
     const modelTexts = modelTextsOf(t)
+    const panelTexts = panelTextsOf(t)
     const modelPaletteView = modelView(t)
     const effortPaletteView = effortView(t)
 
@@ -349,6 +437,12 @@ export function apply(ctx: Context): void {
     // 快捷操作的两条链路各自晚到：forge 面板负责工作树请求与 Git 检查，团队服务负责 agentTeam 开关。
     let forgePanelRemote: Context['remote']['forgePanel'] | undefined
     let agentTeamsRemote: Context['remote']['agentTeams'] | undefined
+    // 左侧栏入口：整份从 `sidebar.panellist` 读，跟随注册 / 语言 / 当前面板变化；`layout`
+    // 缺席时这一族整块不出现（没有可导航的目标）。
+    let layoutRemote: ILayout | undefined
+    let panelEntries: readonly PanelEntry[] = []
+    /** 导航到左侧栏入口后关浮层时不要再把焦点抢回 composer（画面已经不在会话上）。 */
+    let skipComposerFocus = false
     // 只为「当前目录是不是 Git 仓库」与工作树请求维持一条 forge 面板状态流；会话切换时换一条。
     let forgePanelStream: RemoteStreamHandle<ForgePanelState, never> | undefined
     let forgePanelStreamSession: SessionId | null = null
@@ -563,6 +657,8 @@ export function apply(ctx: Context): void {
      * （组合里没装会话 UI，本来就没有输入框）时静默跳过。
      */
     const focusComposer = (): void => {
+      // 中央栏停在别的面板上时没有可见的输入框：把焦点塞进去只会落在隐藏的 composer 里。
+      if (layoutRemote !== undefined && layoutRemote.panelInfo.getSnapshot().activePanelId !== null) return
       const sessionId = data.getSnapshot().sessionId
       if (sessionId === null) return
       const sessions = readSessions(scope)
@@ -597,11 +693,15 @@ export function apply(ctx: Context): void {
         team: state.team,
         checkout: state.checkout,
       }, quickActionTexts)
+      // 入口行排在快捷操作之后、模型之前：没有会话时也能用它们导航，选中行仍落在「当前」模型上。
+      const panels = layoutRemote === undefined
+        ? []
+        : panelRows(panelEntries, layoutRemote.panelInfo.getSnapshot().activePanelId ?? null, panelTexts)
       const models = choiceRows(state.choices, state.catalog, current, {
         catalogReady: state.catalogStatus === 'ready',
         texts: modelTexts,
       })
-      const rows = [...actions, ...models]
+      const rows = [...actions, ...panels, ...models]
       const before = palette.getSnapshot()
       const activeKey = before.open && inRange(before.activeIndex, before.entries.length)
         ? before.entries[before.activeIndex]?.key
@@ -611,6 +711,15 @@ export function apply(ctx: Context): void {
         const index = rows.findIndex((row) => row.key === activeKey)
         if (index >= 0 && index !== palette.getSnapshot().activeIndex) palette.select(index)
       }
+    }
+
+    /**
+     * 重读 `sidebar.panellist` 的注册项并重投影：注册变化、语言切换（`label` 可能是 thunk）
+     * 与 layout 晚到时都走这里。
+     */
+    const refreshPanels = (): void => {
+      panelEntries = readPanelEntries(slots)
+      syncRows()
     }
 
     /** 手里是否已经有一份可用的目录（`ready` 但一组提供方都没有也算：那是「加载过、确实为空」）。 */
@@ -882,6 +991,30 @@ export function apply(ctx: Context): void {
       if (data.getSnapshot().stage !== 'models') data.set({ stage: 'models', stageModel: null })
     }
 
+    /**
+     * 切到左侧栏的某个入口（与点那枚侧栏按钮等价，走 `layout.selectPanel`）。
+     *
+     * 成功后关掉浮层，但**不**把焦点交还 composer —— 画面已经不在会话上了，抢焦点会把键盘
+     * 塞进看不见的输入框。失败（面板在投影与确认之间被卸载 / `layout` 刚好断开）把原因留在
+     * 浮层里，浮层不关，和模型切换失败同一个处理方式。
+     * @param id - 入口对应的面板 id（也就是 `main` 槽的 key）。
+     */
+    const openPanel = (id: string): void => {
+      const layout = layoutRemote
+      if (layout === undefined) {
+        data.set({ error: t('errPanelUnavailable') })
+        return
+      }
+      try {
+        layout.selectPanel(id as MainPanelId)
+      } catch (error) {
+        data.set({ error: t('errPanelOpen', { message: messageOf(error) }) })
+        return
+      }
+      skipComposerFocus = true
+      closePalette()
+    }
+
     /** 进入第二步：候选换成这个模型的思考等级，并选中目录里最大的一档。 */
     const enterEfforts = (choice: ModelChoice, efforts: readonly EffortChoice[], modelIndex: number): void => {
       stage = 'efforts'
@@ -905,6 +1038,11 @@ export function apply(ctx: Context): void {
       const action = actionOfKey(row.key)
       if (action !== null) {
         await runQuickAction(action)
+        return
+      }
+      const panelId = panelOfKey(row.key)
+      if (panelId !== null) {
+        openPanel(panelId)
         return
       }
       const choice = data.getSnapshot().choices.find((candidate) => choiceKey(candidate) === row.key)
@@ -1041,7 +1179,11 @@ export function apply(ctx: Context): void {
       let open = palette.getSnapshot().open
       return palette.subscribe(() => {
         const next = palette.getSnapshot().open
-        if (open && !next) focusComposer()
+        if (open && !next) {
+          // 入口导航后的关闭不抢焦点（见 openPanel）：那一拍画面已经切到别的面板。
+          if (skipComposerFocus) skipComposerFocus = false
+          else focusComposer()
+        }
         open = next
       })
     }, `${name}: composer focus after close`)
@@ -1091,6 +1233,36 @@ export function apply(ctx: Context): void {
       window.addEventListener('keydown', onKeydown, true)
       return () => window.removeEventListener('keydown', onKeydown, true)
     }, `${name}: model switch capture`)
+
+    // 左侧栏入口：槽位注册变化与语言切换都要重读（`label` 可能是按 locale 现算的 thunk），
+    // 当前面板换了只重投影行（角标跟着走）。`layout` 缺席时整族不出现，晚到也能补上。
+    scope.effect(() => {
+      const subscribe = slots.subscribe
+      if (typeof subscribe !== 'function') return () => {}
+      const listen = subscribe as unknown as (key: string, listener: () => void) => () => void
+      return listen.call(slots, PANEL_SLOT, refreshPanels)
+    }, `${name}: sidebar entries`)
+
+    scope.effect(() => {
+      if (locale === undefined || typeof locale.subscribe !== 'function') return () => {}
+      return locale.subscribe(refreshPanels)
+    }, `${name}: sidebar entry labels`)
+
+    scope.inject(['layout'], (inner) => {
+      const face = readLayout(inner)
+      if (face === undefined) return
+      layoutRemote = face
+      refreshPanels()
+      inner.effect(
+        () => face.panelInfo.subscribe(() => syncRows()),
+        `${name}: active panel`,
+      )
+      inner.effect(() => () => {
+        if (layoutRemote !== face) return
+        layoutRemote = undefined
+        syncRows()
+      }, `${name}: layout release`)
+    })
 
     // 浮层：注册进 shell.overlay，等 ui-layout 声明该槽。
     scope.effect(() => {

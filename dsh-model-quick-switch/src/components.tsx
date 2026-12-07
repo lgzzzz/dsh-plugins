@@ -14,6 +14,7 @@ import {
 } from 'react'
 import type { TranslateNS } from '@deepseek-ai/dsh-client-ui-slots'
 import { actionOfKey } from './actions.ts'
+import { panelOfKey } from './panels.ts'
 import {
   PAGE_SIZE,
   clampIndex,
@@ -101,6 +102,7 @@ function optionElement({
   const label = entry.title === '' ? entry.key : entry.title
   const badges = entry.badges ?? []
   const action = actionOfKey(entry.key)
+  const panel = panelOfKey(entry.key)
   return (
     <button
       key={entry.key}
@@ -114,6 +116,7 @@ function optionElement({
       data-palette-key={entry.key}
       data-active={active ? 'true' : 'false'}
       {...action === null ? {} : { 'data-action': action }}
+      {...panel === null ? {} : { 'data-panel': panel }}
       onClick={() => {
         store.select(index)
         const binding = store.getSnapshot().binding
@@ -165,9 +168,13 @@ export function ModelOverlay({
   const offset = clampOffset(state.offset, entries.length)
   const visible = windowSlice(entries, offset)
   const activeEntry = activeIndex < 0 ? undefined : entries[activeIndex]
-  const enterHint = activeEntry !== undefined && actionOfKey(activeEntry.key) !== null
-    ? t('footerEnterExecute')
-    : view.enterHint
+  const enterHint = activeEntry === undefined
+    ? view.enterHint
+    : actionOfKey(activeEntry.key) !== null
+      ? t('footerEnterExecute')
+      : panelOfKey(activeEntry.key) !== null
+        ? t('footerEnterOpen')
+        : view.enterHint
   // 一份目录都没有时，确认模型要等 Host 返回目录（见 confirmModel 里的等待）：把这段等待写出来。
   // 后台刷新（目录已在手上）不阻塞任何操作，不出提示，免得每次打开浮层都闪一下。
   const waitingCatalog = dataState.catalog.length === 0 && dataState.groups.length === 0

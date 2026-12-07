@@ -47,6 +47,11 @@ console.log('--- A① 行 key 与操作判定 ---')
   const rows = quickActionRows(base())
   check('两行都是操作', actionRowCount(rows), 2)
   check('第一行模型下标', firstModelRowIndex([...rows, { key: 'm', title: 'm', subtitle: 'm' }]), 2)
+  check('左侧栏入口行也不算模型', firstModelRowIndex([
+    ...rows,
+    { key: 'panel:plugins', title: '插件', subtitle: 'plugins' },
+    { key: 'm', title: 'm', subtitle: 'm' },
+  ]), 3)
   check('没有模型时是 -1', firstModelRowIndex(rows), -1)
   const noRepo = quickActionRows(base({ checkout: 'none' }))
   check('非 Git 仓库只剩团队行', noRepo.map((row) => row.key), [ACTION_TEAM_KEY])

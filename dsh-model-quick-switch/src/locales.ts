@@ -8,6 +8,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-slots'
 import type { TranslateNS } from '@deepseek-ai/dsh-client-ui-slots'
 import type { QuickActionTexts } from './actions.ts'
 import type { ModelTexts } from './model.ts'
+import type { PanelTexts } from './panels.ts'
 
 /** 本插件拥有的 locale 命名空间。 */
 export const NS = 'dsh-model-quick-switch'
@@ -21,7 +22,7 @@ export const zh = {
   modelUnit: '个模型',
   modelEmptyCount: '列表里还没有模型',
   modelEmptyHint: '在「设置 → 模型快速切换」里添加要在这里出现的模型。',
-  modelListLabel: '模型与操作',
+  modelListLabel: '入口、操作与模型',
   modelEnterHint: 'Enter 切换模型',
   effortTitle: '选择思考等级',
   effortUnit: '个等级',
@@ -35,9 +36,11 @@ export const zh = {
   footerEscClose: 'Esc 关闭',
   footerEscBack: 'Esc 返回',
   footerEnterExecute: 'Enter 执行',
+  footerEnterOpen: 'Enter 打开',
   currentBadge: '当前',
   countRange: '{total} {unit} · 显示 {from}–{to}',
-  countActions: '{models} {unit} · {actions} 个操作',
+  countActionsPart: '{actions} 个操作',
+  countPanels: '{panels} 个入口',
   subhead: '模型：{title} · {subtitle}',
   pendingModel: '正在切换模型…',
   pendingCatalog: '正在读取模型目录…',
@@ -49,10 +52,12 @@ export const zh = {
   teamOn: '已开启',
   teamOff: '已关闭',
   actionBadge: '操作',
+  panelBadge: '入口',
+  panelCurrent: '当前面板',
   effortSubtitle: '思考等级',
   outsideBadge: '目录外',
   settingsTitle: '模型快速切换',
-  settingsIntro: '按 ⌘⌥U（Windows / Linux 上是 Ctrl+Alt+U）打开快捷菜单：顶部两行是「新建工作树」与「团队协作」开关，生效于当前会话；下面是模型列表，先选模型，模型公布了思考等级时再选一档，最后切换当前会话使用的模型。下面这份列表就是模型候选，顺序与浮层一致。',
+  settingsIntro: '按 ⌘⌥U（Windows / Linux 上是 Ctrl+Alt+U）打开快捷菜单：顶部两行是「新建工作树」与「团队协作」开关，生效于当前会话；接着是左侧栏的全部入口（插件、自动化任务、代码评审等，跟着已装插件自动出现），选一行就切到那个面板；最后是模型列表，先选模型，模型公布了思考等级时再选一档，最后切换当前会话使用的模型。下面这份列表就是模型候选，顺序与浮层一致。',
   settingsModelsTitle: '浮层里的模型',
   settingsCount: '{count} 个',
   settingsUnavailable: '当前 DSH 没有提供本插件的设置命名空间（dsh-model-quick-switch 未启用或被组合排除），无法保存模型列表。',
@@ -85,6 +90,8 @@ export const zh = {
   errActionFailed: '{action}失败：{message}',
   errTeamUnavailable: '团队协作服务不可用（agentTeams 未挂载）。',
   errTeamSaveFailed: '保存团队协作设置失败：{message}',
+  errPanelUnavailable: '面板导航服务不可用（layout 未挂载）。',
+  errPanelOpen: '打开入口失败：{message}',
   errSettingsUnavailable: '设置服务不可用，无法保存模型列表。',
   errSettingsRejected: 'Host 拒绝了这次写入：设置不可写，或列表没有通过校验。',
   errSaveFailed: '保存失败：{message}',
@@ -101,7 +108,7 @@ export const en = {
   modelUnit: 'models',
   modelEmptyCount: 'No models in the list',
   modelEmptyHint: 'Add models in Settings → Model quick switch, then they appear here.',
-  modelListLabel: 'Models and actions',
+  modelListLabel: 'Entries, actions and models',
   modelEnterHint: 'Enter switches model',
   effortTitle: 'Choose reasoning effort',
   effortUnit: 'efforts',
@@ -115,9 +122,11 @@ export const en = {
   footerEscClose: 'Esc close',
   footerEscBack: 'Esc back',
   footerEnterExecute: 'Enter run',
+  footerEnterOpen: 'Enter open',
   currentBadge: 'Current',
   countRange: '{total} {unit} · showing {from}–{to}',
-  countActions: '{models} {unit} · {actions} actions',
+  countActionsPart: '{actions} actions',
+  countPanels: '{panels} entries',
   subhead: 'Model: {title} · {subtitle}',
   pendingModel: 'Switching model…',
   pendingCatalog: 'Loading model catalog…',
@@ -129,10 +138,12 @@ export const en = {
   teamOn: 'On',
   teamOff: 'Off',
   actionBadge: 'Action',
+  panelBadge: 'Entry',
+  panelCurrent: 'Current panel',
   effortSubtitle: 'Reasoning effort',
   outsideBadge: 'Not in catalog',
   settingsTitle: 'Model quick switch',
-  settingsIntro: 'Press ⌘⌥U (Ctrl+Alt+U on Windows / Linux) to open the quick menu: the top two rows toggle "New worktree" and "Agent team" for the current session; below is the model list. Pick a model, then an effort when the model publishes one, and the current session switches. This list is the quick-menu candidates, in the same order.',
+  settingsIntro: 'Press ⌘⌥U (Ctrl+Alt+U on Windows / Linux) to open the quick menu: the top rows toggle "New worktree" and "Agent team" for the current session; next come every sidebar entry (Plugins, Automation tasks, Code review and whatever else is installed), and picking one switches to that panel; below is the model list. Pick a model, then an effort when the model publishes one, and the current session switches. This list is the quick-menu candidates, in the same order.',
   settingsModelsTitle: 'Models in the quick menu',
   settingsCount: '{count}',
   settingsUnavailable: 'This DSH does not provide the plugin settings namespace (dsh-model-quick-switch is disabled or excluded), so the model list cannot be saved.',
@@ -165,6 +176,8 @@ export const en = {
   errActionFailed: '{action} failed: {message}',
   errTeamUnavailable: 'The agent team service is unavailable (agentTeams is not mounted).',
   errTeamSaveFailed: 'Could not save the agent teamwork setting: {message}',
+  errPanelUnavailable: 'Panel navigation is unavailable (layout is not mounted).',
+  errPanelOpen: 'Could not open the entry: {message}',
   errSettingsUnavailable: 'The settings service is unavailable, so the model list cannot be saved.',
   errSettingsRejected: 'The Host rejected this write: settings are not writable, or the list failed validation.',
   errSaveFailed: 'Save failed: {message}',
@@ -192,6 +205,14 @@ export function quickActionTextsOf(t: TranslateNS<ModelLocaleNS>): QuickActionTe
   }
 }
 
+/** 左侧栏入口行的文案面（默认简体中文）。 */
+export function panelTextsOf(t: TranslateNS<ModelLocaleNS>): PanelTexts {
+  return {
+    panelBadge: t('panelBadge'),
+    panelCurrent: t('panelCurrent'),
+  }
+}
+
 /** 模型/思考等级行的文案面（默认简体中文）。 */
 export function modelTextsOf(t: TranslateNS<ModelLocaleNS>): ModelTexts {
   return {
@@ -202,6 +223,9 @@ export function modelTextsOf(t: TranslateNS<ModelLocaleNS>): ModelTexts {
 
 /** 快捷操作行的简体中文默认文案。 */
 export const ZH_QUICK_ACTION_TEXTS: QuickActionTexts = quickActionTextsOf(translateZh)
+
+/** 左侧栏入口行的简体中文默认文案。 */
+export const ZH_PANEL_TEXTS: PanelTexts = panelTextsOf(translateZh)
 
 /** 模型 / 思考等级行的简体中文默认文案。 */
 export const ZH_MODEL_TEXTS: ModelTexts = modelTextsOf(translateZh)

@@ -449,6 +449,13 @@ export function fakeSlots() {
   const injected = []
   const registered = []
   const disposers = []
+  /** 槽位键 → 列表注册项（测试用 `seed` 预置，例如 `sidebar.panellist`）。 */
+  const entriesBySlot = new Map()
+  const entryListeners = new Map()
+  const listEntries = (key) => entriesBySlot.get(key) ?? []
+  const notifyEntries = (key) => {
+    for (const listener of [...(entryListeners.get(key) ?? [])]) listener()
+  }
   const face = {
     inject(key, callback) {
       requireSlotsReceiver(face, this)
@@ -466,6 +473,30 @@ export function fakeSlots() {
         if (index >= 0) registered.splice(index, 1)
       }
     },
+    /** 列表槽位的只读读数（渲染擦除视图）。 */
+    entries(key) {
+      return listEntries(key)
+    },
+    /** 列表槽位的遮蔽赢家读数（与列表槽位同形，本插件两者择一可用）。 */
+    entriesOfSlot(key) {
+      return listEntries(key)
+    },
+    /** 槽位注册变化订阅（微任务批处理是上游的细节，这里同步通知）。 */
+    subscribe(key, listener) {
+      let listeners = entryListeners.get(key)
+      if (listeners === undefined) {
+        listeners = new Set()
+        entryListeners.set(key, listeners)
+      }
+      listeners.add(listener)
+      return () => listeners.delete(listener)
+    },
+    /** 预置 / 替换某个槽位的注册项，并通知订阅者。 */
+    seed(key, entries) {
+      entriesBySlot.set(key, [...entries])
+      notifyEntries(key)
+    },
+    seeded: entriesBySlot,
     injected,
     registered,
     disposeAll: () => {
@@ -473,6 +504,59 @@ export function fakeSlots() {
     },
   }
   return face
+}
+
+/**
+ * 造一个假的布局服务：`panelInfo` 当前面板 + `selectPanel` 导航。
+ *
+ * 与上游一样，`selectPanel` 遇到未在 `main` 槽注册的 key 会抛错（用于覆盖「投影与确认之间
+ * 面板被卸载」的竞态）；`setActive` 模拟别处（点侧栏按钮）切了面板。
+ * @param options - 已注册的面板 id、初始选中的面板。
+ */
+export function fakeLayout({ panels = [], active = null } = {}) {
+  const registered = new Set(panels)
+  const calls = []
+  const listeners = new Set()
+  let current = active
+  const publish = () => {
+    for (const listener of [...listeners]) listener()
+  }
+  return {
+    panelInfo: {
+      getSnapshot: () => ({ activePanelId: current }),
+      subscribe(listener) {
+        listeners.add(listener)
+        return () => listeners.delete(listener)
+      },
+    },
+    selectPanel(id) {
+      calls.push(id)
+      if (id !== null && !registered.has(id)) {
+        throw new Error(`layout.selectPanel: main panel "${id}" is not registered`)
+      }
+      current = id
+      publish()
+    },
+    toggleSidebar() {},
+    beginNavigation() {
+      return new AbortController().signal
+    },
+    openRightbar() {},
+    closeRightbar() {},
+    calls,
+    /** 模拟别处切面板（例如点了左侧栏按钮）。 */
+    setActive(id) {
+      current = id
+      publish()
+    },
+    /** 注册 / 注销一个 `main` 面板（覆盖竞态）。 */
+    register(id) {
+      registered.add(id)
+    },
+    unregister(id) {
+      registered.delete(id)
+    },
+  }
 }
 
 const require = createRequire(import.meta.url)

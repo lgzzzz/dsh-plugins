@@ -25,6 +25,7 @@ import type { ForgeCheckoutState } from '@deepseek-ai/dsh-experimental-client-ui
 import type { TeamProjection } from '@deepseek-ai/dsh-agent-team/types'
 import { ZH_QUICK_ACTION_TEXTS } from './locales.ts'
 import type { PaletteRow } from './palette.ts'
+import { isPanelRow } from './panels.ts'
 
 /** 快捷操作行的可见文案；默认取简体中文字典。 */
 export interface QuickActionTexts {
@@ -210,12 +211,13 @@ export function actionRowCount(rows: readonly PaletteRow[]): number {
 /**
  * 第一行模型的绝对下标；没有模型时返回 -1。
  *
- * 打开浮层时如果找不到「当前」模型，选中行要落在第一行模型上，而不是误停在快捷操作上。
+ * 打开浮层时如果找不到「当前」模型，选中行要落在第一行模型上，而不是误停在快捷操作或
+ * 左侧栏入口上。
  * @param rows - 全部候选。
  * @returns 第一行模型的下标。
  */
 export function firstModelRowIndex(rows: readonly PaletteRow[]): number {
-  return rows.findIndex((row) => actionOfKey(row.key) === null)
+  return rows.findIndex((row) => actionOfKey(row.key) === null && !isPanelRow(row))
 }
 
 /** 工作树这一行是否显示：有会话、forge 面板在，且当前目录确实是 Git 仓库。 */

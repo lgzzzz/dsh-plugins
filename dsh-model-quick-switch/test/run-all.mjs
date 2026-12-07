@@ -19,6 +19,7 @@ const ORDER = [
   'palette.test.mjs',
   'model.test.mjs',
   'actions.test.mjs',
+  'panels.test.mjs',
   'host.test.mjs',
   'overlay.test.mjs',
   'install.test.mjs',
