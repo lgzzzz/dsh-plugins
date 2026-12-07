@@ -43,7 +43,7 @@
       "paths": [
         "dsh-client-ui-sidebar/lib"
       ],
-      "hint": "左栏收起按钮不再带 data-sidebar-toggle：隐藏规则整条落空，展开态重新出现「收起侧边栏」按钮",
+      "hint": "左栏收起按钮不再带 data-sidebar-toggle：隐藏规则整条落空，宽窗口展开态重新出现「收起侧边栏」按钮",
       "plugin": "dsh-ui-layout-pins"
     },
     {
