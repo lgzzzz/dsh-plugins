@@ -18,6 +18,7 @@
 | `dsh-model-quick-switch` | 快捷菜单：`⌘⌥U`（Windows / Linux 上是 `Ctrl+Alt+U`，与其它固定键同用逻辑 `primary`）弹出与工作区浮层同一套面板；顶部是作用于当前会话的「新建工作树」「团队协作」开关（两行格式一致：角标只有「操作」、副标题只报开启 / 关闭；无会话或对应服务缺席时隐藏，工作区不是 Git 仓库时工作树行隐藏；工作树在发送首条消息时创建），下面选设置页「模型快速切换」里维护的模型，模型公布思考等级时第二步原地换成「默认 + 各档强度」（默认高亮最大一档），选完把当前会话切到「模型 + 强度」（成功关闭、失败留在浮层显示 Host 错误）；退出浮层后焦点自动回到输入框；设置页从 Host 模型目录按提供方添加、删除，列表存在插件即时配置里 | [说明](dsh-model-quick-switch.md) |
 | `dsh-workspace-quick-switch` | 两张浮层：`⌘⌥M`（macOS）/ `Ctrl+Alt+M`（Windows）按左侧栏顺序列出工作区、`Enter` 在该工作区新建会话；`⌘⌥I` / `Ctrl+Alt+I` 按左侧栏「单列表 + 最近更新 + 隐藏已归档」的顺序列出会话、`Enter` 打开该会话。都是一屏 10 个、窗口连续滑动（滚轮滚一格 1–10 → 2–11、`←/→` 滑一整屏、`↑/↓` 移选中行，两端停住）；鼠标点一行即确认（焦点在终端里时同样生效） | [说明](dsh-workspace-quick-switch.md) |
 | `dsh-workspace-activity-sort` | 宿主半部：最近有会话活动、任务完成、大模型请求重试耗尽，或正在等用户处理（工具审批、提问、计划确认）的工作区自动浮到最前；审批 / 提问两条 waterfall 上只观察、原样把请求交还应答链。浏览器半部：某个工作区被排到第一位时，把左侧栏的工作区列表滚回最上面 | [说明](dsh-workspace-activity-sort.md) |
+| `dsh-skill-list-model-first` | `/` 技能列表按调用面分段：模型也能看到的技能排在前半段，仅限用户触发的技能排在后半段；两段内部保持宿主顺序，不改条目内容、搜索打分与模型侧目录 | [说明](dsh-skill-list-model-first.md) |
 | `dsh-stats-ttft` | 在输入框下方的性能统计按钮上直接显示会话平均首 token 时长（只显示 `2.3秒` 这样的裸时长，不带标签）：按 id 遮蔽 `activity` 条目并只改写按钮第一段的译文 | [说明](dsh-stats-ttft.md) |
 | `dsh-agent-team-hero-toggle` | 空白新会话行的「新建工作树」右侧加「团队协作」开关：读 `agentTeam` 投影、写 `remote.agentTeams.setEnabled`，模型菜单旧入口保留（A2）；首轮后随 hero 行消失。宿主半部把每次开关写入记成新会话默认值（`volatile` 配置，写回 profile patch），之后新建与恢复后仍空白的会话自动带上，直到再次关闭 | [说明](dsh-agent-team-hero-toggle.md) |
 | `dsh-subagent-parent-nav` | 子智能体会话的会话面板里加两栏：「主智能体」按从上到下的上级链列出主智能体与各级上级（标题、运行状态），「同级智能体」按父会话面板「子智能体」一栏的同一套顺序（运行中优先、再按最近活跃）列出同一父会话下的全部子智能体（含当前会话，并标出选中态）；点一行把主视图切到该会话；三条依据认父会话，根会话整节隐藏 | [说明](dsh-subagent-parent-nav.md) |
@@ -78,6 +79,7 @@
 | `dsh-keyboard-bridge` | [`css-contract.json`](../dsh-keyboard-bridge/css-contract.json) | 固定行命令 id + 审批 / 提问 / 终端 / 导航 / 分屏 / 聚焦桥接依赖的 DOM 锚点与上游字面量（共 27 条） |
 | `dsh-keyboard-scroll-paging` | [`css-contract.json`](../dsh-keyboard-scroll-paging/css-contract.json) | 消息滚动口 `data-conversation-scroll` 与 composer 座位 `data-composer-seat`（共 2 条） |
 | `dsh-changes-open-defaults` | [`contract.json`](../dsh-changes-open-defaults/contract.json) | 右栏四个打开入口 / `mounted` / `claim` / `commandTarget` / `isTargetCurrent` / `toggleFullscreen` / 窄窗口断点 + 审查根 / 分栏 / 换行 / review store seed + 会话面板「本地变更」行（共 28 条） |
+| `dsh-skill-list-model-first` | [`contract.json`](../dsh-skill-list-model-first/contract.json) | `sessionSkillCatalog` 服务名与 `skills/list` 端点 / `modelInvocable` 字段 + Cordis 原始实例符号（共 4 条） |
 | `dsh-changes-card-presentation` | [`contract.json`](../dsh-changes-card-presentation/contract.json) | 改动卡片锚点、`singleFile` 初始化、文件行结构、折叠按钮、悬停延迟与浮层内容（共 8 条） |
 | `dsh-changes-comment-keys` | [`contract.json`](../dsh-changes-comment-keys/contract.json) | 评论框 section / props / textarea、「添加到输入框」按钮与取消按钮（共 7 条） |
 | `dsh-turn-process-pin` | [`css-contract.json`](../dsh-turn-process-pin/css-contract.json) | 轮次过程标题 / 计数锚点 + 箭头图标与 `chevron` + fiber 的 `turnProcess` / `setTurnProcessOpen` + 主会话作用域（共 15 条） |
@@ -94,7 +96,7 @@
 | `dsh-model-quick-switch` | [`css-contract.json`](../dsh-model-quick-switch/css-contract.json) | `shell.overlay` / `settings.section` 槽 + `--dsw-*` / `--dsh-*` 主题令牌 |
 | `dsh-workspace-activity-sort` | [`css-contract.json`](../dsh-workspace-activity-sort/css-contract.json) | 侧栏区块滚动容器 `data-sidebar-list-area` + 工作区分组行 `data-row-key` 的 `workspace:` 前缀（排除单列表 / 搜索 / 收起成 rail） |
 
-根目录 `pnpm check` 跑各插件产物的 lib 语法检查，`pnpm check:css` 跑上面 22 份契约清单
+根目录 `pnpm check` 跑各插件产物的 lib 语法检查，`pnpm check:css` 跑上面 23 份契约清单
 （`pnpm -r --no-bail`：某个插件失败也照样跑完其余插件）。单个插件内也可 `pnpm check:css` 只跑契约。
 `pnpm check:shape` 跑 [`scripts/check-plugin-shape.mjs`](../scripts/check-plugin-shape.mjs)：包名 / patch id /
 导出 name 一致、描述不超过 80 字符、`icon.svg` 与 `locale` 齐全、`docs/README.md` 插件表双向对齐、

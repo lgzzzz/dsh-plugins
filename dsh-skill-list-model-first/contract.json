@@ -1,0 +1,41 @@
+{
+  "description": "dsh-skill-list-model-first 的构建后契约：技能目录 Remote 的服务名与端点、条目里的调用面字段，以及 Cordis 暴露原始服务实例的符号。",
+  "checks": [
+    {
+      "id": "catalog-service",
+      "plugin": "dsh-skill-list-model-first",
+      "token": "sessionSkillCatalog",
+      "paths": [
+        "dsh-api-session-controller/lib"
+      ],
+      "hint": "宿主技能目录服务改名：补丁注入不到服务，插件静默不生效"
+    },
+    {
+      "id": "catalog-endpoint",
+      "plugin": "dsh-skill-list-model-first",
+      "token": "skills/list",
+      "paths": [
+        "dsh-api-session-controller/lib"
+      ],
+      "hint": "skills/list 端点改名或被移除：`/` 菜单的候选来源换了实现，分段需要重新找锚点"
+    },
+    {
+      "id": "entry-model-invocable",
+      "plugin": "dsh-skill-list-model-first",
+      "token": "modelInvocable",
+      "paths": [
+        "dsh-api-session-controller/lib"
+      ],
+      "hint": "SkillEntry 不再携带 modelInvocable：分段判据消失，排序退化"
+    },
+    {
+      "id": "cordis-original",
+      "plugin": "dsh-skill-list-model-first",
+      "token": "cordis.original",
+      "paths": [
+        "cordis/lib"
+      ],
+      "hint": "Cordis 不再用 cordis.original 暴露原始实例：补丁无法判断自己是否仍在生效，卸载可能不还原"
+    }
+  ]
+}

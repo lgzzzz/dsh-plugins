@@ -1,0 +1,36 @@
+{
+  "name": "dsh-skill-list-model-first",
+  "version": "1.0.0",
+  "private": true,
+  "engines": {
+    "dsh": "^0.2.3-alpha.4"
+  },
+  "description": "把 / 技能列表分成两段：模型可见的技能在前半段，仅限用户触发的技能在后半段。",
+  "type": "module",
+  "main": "index.ts",
+  "exports": {
+    ".": {
+      "default": "./index.ts"
+    },
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "node test/run-all.mjs",
+    "check:css": "node ../scripts/check-css.mjs",
+    "check": "node --check index.ts && node --check test/run-all.mjs"
+  },
+  "devDependencies": {
+    "@deepseek-ai/cordis": "~4.2.0-alpha.3",
+    "@deepseek-ai/dsh-api-session-controller": "^0.2.3-alpha.4",
+    "@types/node": "^24.19.2",
+    "typescript": "^5.9.3"
+  }
+}
