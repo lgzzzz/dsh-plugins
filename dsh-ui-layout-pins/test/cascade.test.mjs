@@ -23,7 +23,7 @@
  * 面板,在同一个面板上把 `--dsh-composer-height` 从 130px 改到 400px,量两次限高;同时量
  * 承载面板的侧边层与一个空侧边层的 `z-index`,确认只有前者被抬到 10。
  * 手机端轮次按钮同理:dsh-ui-conversation-reading 在「粗指针且 ≤1023px」时把轨道整条
- * `visibility: hidden` 并打开三枚 44px 按钮;细指针与 ≥1024 的触屏设备必须保持轨道可见、
+ * `visibility: hidden` 并打开三枚 30px 小圆钮;细指针与 ≥1024 的触屏设备必须保持轨道可见、
  * 按钮不显示——这组断言就是「电脑 web 表现不受影响」的证据;媒体特性由触摸仿真切换。
  *
  * 依赖本机安装的 DSH(与 check-css 同一套解析)与 Chrome/Chromium(可用 $CHROME_PATH 指定)。
@@ -665,7 +665,7 @@ ${panel.panelCss}
   <div class="${rail.hash}_slot"><nav id="rail-frame-wide" class="${rail.hash}_frame"></nav></div>
 </div>
 <!-- 手机端轮次按钮:轨道藏起来之后三枚按钮的外形与位置。容器靠 sticky 停在可见带中段,
-     位置读轨道用的同一对变量(这里给 924 − 152 = 772,中线 386px),按钮是 44px 圆钮。 -->
+     位置读轨道用的同一对变量(这里给 924 − 152 = 772,中线 386px),按钮是 30px 圆钮、间距 10px。 -->
 <div style="--dsh-conversation-viewport-height:924px;--dsh-composer-height:152px">
   <div id="turn-controls" data-turn-controls>
     <div id="turn-stack" data-turn-controls-stack>
@@ -926,7 +926,7 @@ ${panel.panelCss}
     check('插件生效:1600px 视口 forge 工作树芯片仍显示', withPlugin.forgeWorktree, 'inline')
 
     // 手机端轮次按钮:dsh-ui-conversation-reading 只在「粗指针且 ≤1023px」时把轨道整条
-    // visibility:hidden(刻度留在 DOM 里供按钮点)并打开三枚 44px 按钮;细指针与 ≥1024 的
+    // visibility:hidden(刻度留在 DOM 里供按钮点)并打开三枚 30px 小圆钮;细指针与 ≥1024 的
     // 触屏设备必须保持轨道可见、按钮不显示,否则电脑上的轮次导航会被换掉。
     const readTurnControls = async () => {
       const outcome = await chrome.send('Runtime.evaluate', {
@@ -960,7 +960,7 @@ ${panel.panelCss}
     check('手机(粗指针,390px):按钮容器显示且 sticky', [phoneControls.controlsDisplay, phoneControls.controlsPosition], ['block', 'sticky'])
     check('手机(粗指针,390px):按钮竖排在左缘 8px', phoneControls.stackLeft, '8px')
     check('手机(粗指针,390px):按可见带中线居中(924 − 152 的一半)', phoneControls.stackTop, '386px')
-    check('手机(粗指针,390px):按钮 44×44', phoneControls.buttonSize, ['44px', '44px'])
+    check('手机(粗指针,390px):按钮 30×30（44px 的约七成）', phoneControls.buttonSize, ['30px', '30px'])
     await chrome.send('Emulation.setTouchEmulationEnabled', { enabled: false })
     await chrome.send('Emulation.setDeviceMetricsOverride', { width: 1600, height: 1000, deviceScaleFactor: 1, mobile: false })
     const restoredControls = await readTurnControls()

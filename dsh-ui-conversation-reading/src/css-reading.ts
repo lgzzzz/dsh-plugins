@@ -127,7 +127,7 @@ export const CSS = `
   display: none;
 }
 
-/* 手机 / 平板(粗指针且 ≤1023px):轮次轨道整条看不见,三枚 44px 按钮接管轮次跳转。
+/* 手机 / 平板(粗指针且 ≤1023px):轮次轨道整条看不见,三枚小圆钮接管轮次跳转。
    刻度只有 28px 宽、10px 高、间距 10px,手指要命中 10px 的竖格只能靠猜;三枚按钮
    (上一轮 / 折叠中间步骤 / 下一轮)把「选轮」变成大方块。
    轨道只是**看不见**,不是 display:none:刻度由虚拟列表渲染,没有高度就一个刻度都不渲染,
@@ -148,6 +148,10 @@ export const CSS = `
   }
 
   [data-turn-controls] {
+    /* 三枚圆钮的直径与间距:桌面看不到这组控件,手机档两处都只读这两个变量,改大小改这里。 */
+    --dsh-turn-control-size: 30px;
+    --dsh-turn-control-gap: 10px;
+
     position: sticky;
     top: 0;
     z-index: 7;
@@ -162,7 +166,7 @@ export const CSS = `
     left: 8px;
     display: flex;
     flex-direction: column;
-    gap: 8px;
+    gap: var(--dsh-turn-control-gap);
     transform: translateY(-50%);
     pointer-events: auto;
   }
@@ -172,8 +176,8 @@ export const CSS = `
     align-items: center;
     justify-content: center;
     box-sizing: border-box;
-    width: 44px;
-    height: 44px;
+    width: var(--dsh-turn-control-size);
+    height: var(--dsh-turn-control-size);
     padding: 0;
     border: 0;
     border-radius: 100px;
@@ -182,6 +186,12 @@ export const CSS = `
     box-shadow: var(--dsw-elevation-panel);
     touch-action: manipulation;
     cursor: pointer;
+  }
+
+  /* 图标 16px:30px 的圆钮里四周各留 7px,与外层图标按钮的比例一致。 */
+  [data-turn-controls] button svg {
+    width: 16px;
+    height: 16px;
   }
 
   [data-turn-controls] button:disabled {

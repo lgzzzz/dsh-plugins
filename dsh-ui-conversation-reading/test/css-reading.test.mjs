@@ -35,7 +35,7 @@ checkTrue('不碰左右栏宽度', !declarations.includes('[data-side="sidebar"]
 // 控件容器的兜底：媒体条件外一律不显示（桌面档连脚本都不装，这条只防残影）。
 checkTrue('控件容器默认不显示', /\[data-turn-controls\] \{\s*display: none;?\s*\}/.test(declarations))
 
-// 手机端媒体块：藏轨道 + 把三枚按钮定成 44px 的竖排浮动层。
+// 手机端媒体块：藏轨道 + 把三枚按钮定成 30px 的竖排浮动层。
 const mediaAt = CSS.indexOf(`@media ${TOUCH_QUERY}`)
 checkTrue('手机端媒体条件（粗指针且 ≤1023px）', mediaAt !== -1)
 
@@ -63,13 +63,17 @@ if (mediaAt === -1) {
   check('手机端轨道不用 display:none', /display: none/.test(body), false)
 
   // 控件：sticky 零高容器 + 竖排三按钮，位置读轨道用的同一个「可见带」。
-  check('控件容器 sticky 零高', body.includes(`${CONTROLS_ATTRIBUTE}] { position: sticky`), true)
+  check('控件容器 sticky 零高', body.includes(`${CONTROLS_ATTRIBUTE}] {`) && body.includes('position: sticky') && body.includes('height: 0'), true)
   check('控件竖排在左缘中段', body.includes(`${CONTROLS_STACK_ATTRIBUTE}] { position: absolute`), true)
   check('竖排方向', body.includes('flex-direction: column'), true)
   check('左缘偏移', body.includes('left: 8px'), true)
   check('按可见带垂直居中', body.includes('var(--dsh-conversation-viewport-height, 100dvh)')
     && body.includes('var(--dsh-composer-height, 152px)'), true)
-  check('按钮 44×44', body.includes('width: 44px') && body.includes('height: 44px'), true)
+  check('按钮 30×30（44px 的约七成）', body.includes('--dsh-turn-control-size: 30px')
+    && body.includes('width: var(--dsh-turn-control-size)')
+    && body.includes('height: var(--dsh-turn-control-size)'), true)
+  check('按钮间距 10px', body.includes('--dsh-turn-control-gap: 10px'), true)
+  check('图标 16px', body.includes('width: 16px') && body.includes('height: 16px'), true)
   check('按钮用浮动色与面板阴影', body.includes('var(--dsw-alias-button-floating-fill)')
     && body.includes('var(--dsw-elevation-panel)'), true)
   check('媒体块内不碰字号', !/font-size\s*:/.test(body), true)

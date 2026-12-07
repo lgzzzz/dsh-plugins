@@ -9,7 +9,7 @@
 | 范围 | 做法 |
 |---|---|
 | 轮次导航轨道 | 上游在 `@container (width<=900px)` 里隐藏整条轨道；插件把 `[data-conversation-scroll]` 里的 `nav[class*="_frame"]` 恢复为 `display:block`，悬停预览与点击跳转不变 |
-| 手机端轮次按钮 | 粗指针且视口 ≤1023px 时，轨道整条 `visibility: hidden`（刻度留在 DOM 里，虚拟列表照常渲染），左缘中段竖排三枚 44px 按钮：上一轮 / 下一轮点当前刻度的相邻刻度（与桌面点轨道同一条路径，未加载轮次照常翻页）；折叠中间步骤调用 `dsh-turn-process-collapse` 的客户端服务 `turnProcessCollapse`，与 `⌘⌥.` 完全一致。到首 / 尾、没有当前轮或折叠服务缺席时置灰。控件挂在 ChatView 浮动层第一个子位置（sticky 零高容器 + 绝对定位竖排），不占正文、不遮字 |
+| 手机端轮次按钮 | 粗指针且视口 ≤1023px 时，轨道整条 `visibility: hidden`（刻度留在 DOM 里，虚拟列表照常渲染），左缘中段竖排三枚 30px 小圆钮（间距 10px）：上一轮 / 下一轮点当前刻度的相邻刻度（与桌面点轨道同一条路径，未加载轮次照常翻页）；折叠中间步骤调用 `dsh-turn-process-collapse` 的客户端服务 `turnProcessCollapse`，与 `⌘⌥.` 完全一致。到首 / 尾、没有当前轮或折叠服务缺席时置灰。控件挂在 ChatView 浮动层第一个子位置（sticky 零高容器 + 绝对定位竖排），不占正文、不遮字 |
 | 过程组展开体 | `[data-step-process] > [data-step-process-body]` 取消内层 `max-height: min(400px, 50vh)` 与 `overflow-y: auto`，展开即平铺 |
 | 提问卡片热区 | 折叠热区从右侧 24px 箭头按钮扩到整条 `header`；X 关闭与计时卡按钮不受影响 |
 | 工具行体量后缀 | `[data-tool="edit"|"write"|"apply_patch"] [class*="_summarySuffix"]:not([class*="_diffStat"])` 置 `display:none`，保留 +/− 统计 |
@@ -35,7 +35,7 @@
 ## 验证
 
 - 单元：`css-reading.test.mjs` 断言五组锚点都在、手机端媒体块只藏轨道并给按钮定形、不碰字号与正文限宽；`turn-steps.test.mjs` 覆盖当前轮 / 相邻刻度 / 边界 / 没有当前轮；`turn-controls.test.mjs` 用假 DOM 覆盖挂载位置、置灰、点击路径、服务委托与缺席、React 重排回位、多视图、卸载，并对照 `dsh-turn-process-collapse` 的服务名。
-- 浏览器级联：`dsh-ui-layout-pins/test/cascade.test.mjs` 用上游真实 TurnNavigator 与 ToolRow 规则验证轨道 `display`、体量后缀 `display`，并用触摸仿真验证三档：桌面与 ≥1024 触屏轨道 `visible`、按钮 `display:none`；手机档轨道 `visibility:hidden`、按钮 `display:block`、容器 `sticky`、竖排左缘 8px、按可见带中线居中、44×44。
+- 浏览器级联：`dsh-ui-layout-pins/test/cascade.test.mjs` 用上游真实 TurnNavigator 与 ToolRow 规则验证轨道 `display`、体量后缀 `display`，并用触摸仿真验证三档：桌面与 ≥1024 触屏轨道 `visible`、按钮 `display:none`；手机档轨道 `visibility:hidden`、按钮 `display:block`、容器 `sticky`、竖排左缘 8px、按可见带中线居中、30×30、间距 10px。
 - 手工：右栏占轨、容器变窄时桌面轨道仍在；手机上左缘出现三枚按钮，上一轮 / 下一轮跳转、折叠中间步骤与 `⌘⌥.` 结果一致、到首尾与无折叠插件时置灰；过程组展开平铺无内层滚动；点提问卡片标题栏任意位置能开合；编辑行摘要后没有 KB。
 
 ## 进一步探索
