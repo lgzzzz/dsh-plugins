@@ -81,7 +81,7 @@ DSH 里有三个互不相干、同名不同义的 `inject`：
 
 本文只讲第一个。第二、三个属于 Cordis 的**服务**世界：它们的键是「服务名」(如 `slots`、`theme`、`loader`)，跟「包名」没有任何派生关系；服务的生命周期由 Cordis 的 `provide`/`get`/`inject` 管理，跟模块的加载/注册是两套机器。
 
-一个包可以**同时**有两个 `inject` 并且含义完全不同。例如 `dsh-header-action-order/src/client.ts` 里 `export const inject = ['slots']` 表示「等我 `apply` 时 `slots` 服务必须已就绪」；而这个包如果在 `package.json` 里写了 `dsh.client.inject: ["@deepseek-ai/dsh-client-ui-conversation"]`，那表示「加载我这份 bundle 之前，先把 conversation 的 bundle 也注册好」。两者互不替代、互不影响。
+一个包可以**同时**有两个 `inject` 并且含义完全不同。例如 `dsh-directory-picker-browse/src/client.ts` 里 `export const inject = ['slots']` 表示「等我 `apply` 时 `slots` 服务必须已就绪」；而这个包如果在 `package.json` 里写了 `dsh.client.inject: ["@deepseek-ai/dsh-client-ui-conversation"]`，那表示「加载我这份 bundle 之前，先把 conversation 的 bundle 也注册好」。两者互不替代、互不影响。
 
 -----
 
