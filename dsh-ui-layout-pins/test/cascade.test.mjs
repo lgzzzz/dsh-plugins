@@ -188,6 +188,35 @@ function readSidebarRightRules(dshRoot) {
 }
 
 /**
+ * 从安装产物里抽出左栏(SidebarRoot)的真实模块 CSS 与展开态 / 收起态 / 轨道的局部类名。
+ * 开关左栏时,展开态内容播 200ms 的 wide-in 淡入、收起时根上的 fading 让子元素淡出、
+ * 轨道内容播 150ms 的 rail-in;插件在左栏槽位里把这三组动画关掉(与上游
+ * prefers-reduced-motion 的声明一致),槽位外同名的类不受影响。类名带构建哈希,运行时
+ * 从模块 CSS 文本里读,不写死。结构变了(找不到 sheet 或三组规则)时返回 null。
+ */
+function readSidebarRules(dshRoot) {
+  const dir = join(dshRoot, 'node_modules', '@deepseek-ai', 'dsh-client-ui-sidebar', 'lib')
+  if (!existsSync(dir)) return null
+  for (const name of readdirSync(dir)) {
+    if (!name.endsWith('.js')) continue
+    const text = readFileSync(join(dir, name), 'utf8')
+    const sheet = text.match(/"src\/client\/SidebarRoot\.module\.css":\{text:context=>`([^`]*)`/)
+    if (!sheet) continue
+    const shellCss = sheet[1]
+    const hash = shellCss.match(/\.([A-Za-z0-9_-]+)_root\{/)
+    if (!hash) continue
+    const wide = `.${hash[1]}_wide{animation:${hash[1]}_wide-in`
+    const fading = `.${hash[1]}_fading>*`
+    const railSelector = `.${hash[1]}_railIn .${hash[1]}_panelList`
+    const railAnimation = `animation:${hash[1]}_rail-in`
+    if (!shellCss.includes(wide) || !shellCss.includes(fading)) continue
+    if (!shellCss.includes(railSelector) || !shellCss.includes(railAnimation)) continue
+    return { hash: hash[1], shellCss, shellFile: join(dir, name) }
+  }
+  return null
+}
+
+/**
  * 从安装产物里抽出会话面板(SessionPanel)的 `.panel` 规则。
  * 停靠面板的上游限高是 `calc(--dsh-conversation-viewport-height − --dsh-composer-height
  * − 24px)`——输入框一变高面板就变矮;插件的 `[data-session-panel='docked'][data-session-panel='docked']`
@@ -362,6 +391,10 @@ const MEASURE = `(() => {
     const el = document.getElementById(id)
     return el === null ? null : getComputedStyle(el).visibility
   }
+  const animation = (id) => {
+    const el = document.getElementById(id)
+    return el === null ? null : getComputedStyle(el).animationName
+  }
   const width = (id) => {
     const el = document.getElementById(id)
     return el === null ? null : Math.round(el.getBoundingClientRect().width)
@@ -402,6 +435,13 @@ const MEASURE = `(() => {
       navPushNarrow: width('nav-push-narrow'),
       navOverlay: width('nav-overlay'),
       navOverlayNarrow: width('nav-overlay-narrow'),
+      sbWideAnimation: animation('sb-brand'),
+      sbWideOutsideAnimation: animation('sb-brand-outside'),
+      sbFadeTransition: transition('sb-fade-child'),
+      sbRailAnimation: animation('sb-panel-list'),
+      sbDrawerColTransition: transition('sb-col-drawer'),
+      sbDrawerMaskTransition: transition('sb-mask'),
+      sbPlainColTransition: transition('sb-col-plain'),
       sidebarToggle: display('sb-toggle'),
       sidebarToggleRail: display('sb-toggle-rail'),
       panelMaxShort,
@@ -497,6 +537,13 @@ async function main() {
     return finish()
   }
 
+  const sidebar = readSidebarRules(dshRoot)
+  if (!sidebar) {
+    failures += 1
+    console.log('FAIL 上游左栏的结构变了 — 找不到 SidebarRoot 的 wide / fading / railIn 规则,请复核本测试与 dsh-ui-motion-off 的「左栏开关不做内容动画」规则')
+    return finish()
+  }
+
   const panel = readSessionPanelRules(dshRoot)
   if (!panel) {
     failures += 1
@@ -538,6 +585,14 @@ ${rail.railCss}
    关闭时用 transform:translateX(…) + 300ms 过渡滑入滑出,插件必须把过渡压成 none,
    同时不改稳态位移(打开态 none、关闭态 translateX(720px))。 */
 ${right.rightCss}
+/* 左栏(SidebarRoot)的真实模块 CSS:展开态 .wide 播 200ms 的 wide-in 淡入,收起时
+   .fading>* 淡出,轨道 .railIn .panelList 播 150ms 的 rail-in;插件必须在左栏槽位里把
+   这三组动画关掉,槽位外同名的类照常播放(作用域只到 [data-slot="sidebar"] 子树)。 */
+${sidebar.shellCss}
+/* 窄屏抽屉列与遮罩的上游写法(列挂 transform 300ms、遮罩挂 opacity 300ms):插件按
+   data-sidebar-drawer / data-sidebar-mask 把这两个过渡压成 none,不在抽屉里的列照旧。 */
+[data-sbcol] { transition: transform 300ms var(--ds-ease-in-out); }
+[data-sidebar-mask] { transition: opacity 300ms var(--ds-ease-in-out); }
 /* 会话面板(SessionPanel)的真实 .panel 规则:限高是「视口 − --dsh-composer-height − 24px」,
    输入框长高面板就变矮;插件必须把停靠态的限高换成「滚动口 − 24px」,且不带 !important。 */
 ${panel.panelCss}
@@ -621,6 +676,26 @@ ${panel.panelCss}
   </div>
 </div>
 <div id="rb-outside-dock" data-dockkit-host="dock"></div>
+<!-- 左栏开关的内容动画:展开态 wide-in、收起时 fading 子元素淡出、轨道 rail-in。
+     插件必须在左栏槽位里关掉这三组动画;槽位外同名的类不能被误伤。 -->
+<div data-slot="sidebar" style="display:contents">
+  <div class="${sidebar.hash}_root">
+    <button id="sb-brand" class="${sidebar.hash}_brand ${sidebar.hash}_wide"></button>
+    <div class="${sidebar.hash}_fading"><div id="sb-fade-child"></div></div>
+  </div>
+  <div class="${sidebar.hash}_root ${sidebar.hash}_railIn">
+    <div id="sb-panel-list" class="${sidebar.hash}_panelList"></div>
+  </div>
+</div>
+<button id="sb-brand-outside" class="${sidebar.hash}_brand ${sidebar.hash}_wide"></button>
+<!-- 窄屏抽屉:列与遮罩的上游过渡要关掉;不在抽屉里的同一列样式不受影响。 -->
+<div id="sb-drawer" data-sidebar-drawer>
+  <div id="sb-mask" data-sidebar-mask="true"></div>
+  <div id="sb-col-drawer" data-sbcol><div data-slot="sidebar" style="display:contents"></div></div>
+</div>
+<div id="sb-plain">
+  <div id="sb-col-plain" data-sbcol><div data-slot="sidebar" style="display:contents"></div></div>
+</div>
 <!-- 右栏预览旁的文件列表(workspace navigator):push / overlay 两种布局默认 280px,
      并按上游 navigatorGeometry 的公式收窄(push 最多行宽 − 336,overlay 最多行宽 − 120)。 -->
 <div style="display:flex;width:720px;height:120px">
@@ -688,7 +763,7 @@ ${panel.panelCss}
     if (outcome.exceptionDetails) throw new Error(outcome.exceptionDetails.exception?.description ?? '页面测量脚本抛错')
     const { withPlugin, upstreamOnly } = outcome.result.value
 
-    console.log(`fixture:${rules.hash}_markdown(来源 ${rules.file});${tool.suffix} / ${tool.diffStat}(来源 ${tool.toolFile});${rail.hash}_frame(来源 ${rail.railFile});${right.hash}_panel(来源 ${right.rightFile});${panel.hash}_panel(来源 ${panel.panelFile})`)
+    console.log(`fixture:${rules.hash}_markdown(来源 ${rules.file});${tool.suffix} / ${tool.diffStat}(来源 ${tool.toolFile});${rail.hash}_frame(来源 ${rail.railFile});${right.hash}_panel(来源 ${right.rightFile});${sidebar.hash}_root(来源 ${sidebar.shellFile});${panel.hash}_panel(来源 ${panel.panelFile})`)
     // 对照组先证明这棵树真的会命中上游规则,否则下面的 14px 只是没被覆盖。
     check('上游单独作用:正文行内代码 = 0.875em × 14px', upstreamOnly.answer, '12.25px')
     check('上游单独作用:思考行内代码 = 1em × compact 的 13px', upstreamOnly.thinking, '13px')
@@ -728,6 +803,23 @@ ${panel.panelCss}
     check('插件生效:稳态位移不变(打开 none / 关闭 translateX(720px))', [withPlugin.dockOpenTransform, withPlugin.dockClosedTransform], ['none', 'matrix(1, 0, 0, 1, 720, 0)'])
     check('插件生效:关闭态仍然隐藏', withPlugin.dockClosedVisibility, 'hidden')
     check('插件生效:面板外的 dockkit 内容过渡不被误伤', withPlugin.outsideDockTransition, 'all')
+
+    // 左栏开关的内容动画:上游在 .wide / .fading> / .railIn 子元素上播 wide-in / opacity
+    // 过渡 / rail-in,插件必须在 [data-slot="sidebar"] 子树里把这三组动画关掉,槽位外
+    // 同名的类(同一个组件在别处复用)保持原样。
+    check('上游单独作用:左栏展开态内容播 wide-in', upstreamOnly.sbWideAnimation, `${sidebar.hash}_wide-in`)
+    check('上游单独作用:左栏槽位外的 wide 内容照常播 wide-in', upstreamOnly.sbWideOutsideAnimation, `${sidebar.hash}_wide-in`)
+    check('上游单独作用:收起时 fading 子元素有 opacity 过渡', upstreamOnly.sbFadeTransition, 'opacity')
+    check('上游单独作用:轨道面板列表播 rail-in', upstreamOnly.sbRailAnimation, `${sidebar.hash}_rail-in`)
+    check('插件生效:左栏展开态内容不做 wide-in', withPlugin.sbWideAnimation, 'none')
+    check('插件生效:左栏槽位外的 wide 内容不被误伤', withPlugin.sbWideOutsideAnimation, `${sidebar.hash}_wide-in`)
+    check('插件生效:收起时 fading 子元素不做 opacity 过渡', withPlugin.sbFadeTransition, 'none')
+    check('插件生效:轨道面板列表不做 rail-in', withPlugin.sbRailAnimation, 'none')
+    check('上游单独作用:抽屉列有 transform 过渡', upstreamOnly.sbDrawerColTransition, 'transform')
+    check('上游单独作用:抽屉遮罩有 opacity 过渡', upstreamOnly.sbDrawerMaskTransition, 'opacity')
+    check('插件生效:抽屉列不做 transform 过渡', withPlugin.sbDrawerColTransition, 'none')
+    check('插件生效:抽屉遮罩不做 opacity 过渡', withPlugin.sbDrawerMaskTransition, 'none')
+    check('插件生效:不在抽屉里的列过渡不被误伤', withPlugin.sbPlainColTransition, 'transform')
 
     // 右栏文件列表:默认 280,窄行按上游公式收窄(push 行宽 − 336、overlay 行宽 − 120)。
     check('右栏文件列表:push 720px 行宽下 280px', withPlugin.navPush, 280)
