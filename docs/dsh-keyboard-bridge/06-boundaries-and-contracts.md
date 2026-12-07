@@ -80,8 +80,7 @@
 | 「未分组」桶 | 不进候选 | 分组键是空串，不是工作区 |
 | 当前会话不在候选里 | `↓` 落候选首、`↑` 落候选尾 | 当前会话由 `retainedBy.mainView` 给出 |
 | 活跃池为空 / 只剩当前会话 | 不动作，但消费 | 不退回全部候选；常规导航由另一对会话键负责 |
-| 活跃池那一条切换成功 | 侧栏的工作区区块顶到顶部 | 只滚，不写工作区顺序；顺序仍归宿主与 `dsh-workspace-activity-sort` 的上浮口径。两级容器一起动：内层 `[data-sidebar-list-area]` 归零、外层 `[data-sidebar-scrollport]` 推到尽头 |
-| 全部候选那一条（`⌘↑/↓`）切换成功 | 不碰滚动位置 | 只有活跃池那一条会滚（`⌘⌥↑/↓`） |
+| 会话导航切换成功（`⌘↑/↓` 与 `⌘⌥↑/↓`） | 侧栏的工作区区块顶到顶部 | 只滚，不写工作区顺序；顺序仍归宿主与 `dsh-workspace-activity-sort` 的上浮口径。两级容器一起动：内层 `[data-sidebar-list-area]` 归零、外层 `[data-sidebar-scrollport]` 推到尽头 |
 | 单列表视图 / 搜索过滤 / 侧栏收起成 rail | 不滚，但仍切换会话 | 区块里没有工作区分组行（`[data-row-key^="workspace:"]`），工作区顺序本来就不可见 |
 | 侧栏两级滚动容器缺席或改名 | 滚动作退化成 no-op，切会话照常 | `css-contract.json` 的 `sidebar-scrollport` / `sidebar-list-area` 在构建后兜住锚点 |
 | 光标键组合在 Web 上被官方标为保留 | 固定键照常收到 | `bindingIssue` 只限制可配置命令；固定行不受限制 |

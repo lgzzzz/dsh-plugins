@@ -92,8 +92,10 @@ console.log('--- G① lib/client.js 注册、声明与端到端装配 ---')
     shortcuts.emit(press.input)
     check('产物里会话循环桥接生效', navigation.opened, ['s2'])
     check('产物里会话循环消费按键', press.consumed.count, 1)
-    check('产物里全部候选那一条不碰滚动', [artifactArea.scrollTop, artifactViewport.scrollTop], [120, 0])
-    // 让 s2 也成为活跃会话(状态表按引用读取),再看活跃池那一条切换后的滚动。
+    check('产物里全部候选那一条切换后也顶到顶部', [artifactArea.scrollTop, artifactViewport.scrollTop], [0, 200])
+    // 把位置拨回半路,让 s2 成为活跃会话(状态表按引用读取),再看活跃池那一条切换后的滚动。
+    artifactArea.scrollTop = 120
+    artifactViewport.scrollTop = 0
     status.set('s2', { running: true, pendingInteraction: undefined, completionUnread: false })
     shortcuts.emit(keydown(SESSION_ACTIVE_NEXT_MAC_PRESS, shortcutContext({ target: domBody })).input)
     check('产物里活跃会话切换后顶到侧栏顶部', [artifactArea.scrollTop, artifactViewport.scrollTop], [0, 200])

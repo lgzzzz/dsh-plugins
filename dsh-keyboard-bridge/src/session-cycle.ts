@@ -19,7 +19,7 @@
  * 一颗绿点。三项状态事实的读数与退回规则见 `sessionActive`。活跃池里没有活跃会话、或只剩
  * 当前会话时，第二条行不动作，但仍消费这一按(见下)，常规导航交给第一条行。
  *
- * 活跃池那一条在切换之后还把侧栏的「工作区 / 会话」区块送回顶部（`src/sidebar-scroll.ts`）：
+ * 两条行在切换之后都把侧栏的「工作区 / 会话」区块送回顶部（`src/sidebar-scroll.ts`）：
  * 切换只换主视图的会话，工作区顺序不动，滚回去的眼睛才落得到刚切到的会话上。
  *
  * 两条行都守「归本行就消费」：只要这一按落在本桥挂载的行上(绑定命中、不在输入法组字中)，
@@ -205,23 +205,6 @@ export function sessionCycleRequest(
     if (step !== undefined) return { pool: row.pool, step }
   }
   return undefined
-}
-
-/**
- * 本次按键命中的是哪一条会话导航行：`'all'` 是全部候选那一条，`'active'` 是活跃池那一条。
- *
- * 不归本桥（键位不符、两条行都没挂载）时是 undefined。调用处已经用 `sessionCycleDecision`
- * 判过归属，这里只为了知道「这一按来自哪一条行」——只有活跃池那一条会在切换之后把侧栏的
- * 工作区区块送回顶部（见 {@link switchSession}）。
- * @param shortcuts - 官方快捷键服务（读两份目录行）。
- * @param gesture - 一次按键的手势。
- * @returns 命中的池子，或 undefined。
- */
-export function sessionCyclePool(
-  shortcuts: Shortcuts,
-  gesture: ShortcutGesture,
-): SessionPool | undefined {
-  return sessionCycleRequest(shortcuts.fixedCatalog.getSnapshot(), gesture)?.pool
 }
 
 /**
@@ -483,24 +466,16 @@ export function sessionCycleDecision(
 }
 
 /**
- * 切到目标会话；活跃池那一条键还要把侧栏的工作区区块顶回顶部。
+ * 切到目标会话，再把侧栏的工作区区块顶回顶部（两条会话导航键共用）。
  *
  * **只滚，不写顺序**：这条键换的是主视图的会话，工作区排序仍归宿主与
  * `dsh-workspace-activity-sort` 的上浮口径。滚动与切换同一拍完成就够了：切换不改变侧栏的
  * 行数与高度，不需要等下一帧的提交（上浮插件要等，是因为它读的是重排之后的新顺序）。
- * @param shortcuts - 官方快捷键服务（读这一按来自哪一条行）。
  * @param navigation - 会话导航面。
- * @param gesture - 这一按的手势。
  * @param target - 要切到的会话。
  */
-function switchSession(
-  shortcuts: Shortcuts,
-  navigation: SessionNavigation,
-  gesture: ShortcutGesture,
-  target: SessionId,
-): void {
+function switchSession(navigation: SessionNavigation, target: SessionId): void {
   navigation.openSession(target)
-  if (sessionCyclePool(shortcuts, gesture) !== 'active') return
   scrollWorkspaceSectionToTop(typeof document === 'undefined' ? undefined : document)
 }
 
@@ -555,14 +530,13 @@ export function installSessionCycleBridge(ctx: Context): void {
         if (event.type !== 'keydown') return
         const element = composedElement(event)
         if (!terminalTarget(element)) return
-        const gesture = captureGesture(event)
-        const decision = sessionCycleDecision(shortcuts, sessions, uiSession, gesture, captureContext(element))
+        const decision = sessionCycleDecision(shortcuts, sessions, uiSession, captureGesture(event), captureContext(element))
         if (!decision.consume) return
         // 在终端自身处理器之前拦截:事件到此为止,xterm 既收不到该按键,也不会向
         // shell 发送转义序列 —— 没有可切目标时同样拦下(只消费,不切换)。
         event.preventDefault()
         event.stopPropagation()
-        if (decision.target !== undefined) switchSession(shortcuts, navigation, gesture, decision.target)
+        if (decision.target !== undefined) switchSession(navigation, decision.target)
       }
       window.addEventListener('keydown', onKeydown, true)
       return () => window.removeEventListener('keydown', onKeydown, true)
@@ -584,5 +558,5 @@ function handleSessionCycleInput(
   if (!decision.consume) return
   // 先消费再动作,避免该按键同时被页面内的输入控件处理;没有目标时只消费。
   input.consume()
-  if (decision.target !== undefined) switchSession(shortcuts, navigation, input.gesture, decision.target)
+  if (decision.target !== undefined) switchSession(navigation, decision.target)
 }

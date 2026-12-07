@@ -1,7 +1,7 @@
 /**
- * 活跃会话切换后的滚动:两条会话导航键里,只有活跃池那一条(`⌘⌥↑` / `⌘⌥↓`,Windows/Linux
- * `Ctrl+Alt+↑` / `Ctrl+Alt+↓`)在切换之后把侧栏「工作区 / 会话」区块送回顶部;全部候选那一条
- * (`⌘↑` / `⌘↓`)只切换、不碰滚动位置。两处都只滚,不写工作区顺序。
+ * 会话导航切换后的滚动:两条会话导航键——全部候选那一条(`⌘↑` / `⌘↓`,Windows/Linux
+ * `Ctrl+↑` / `Ctrl+↓`)与活跃池那一条(`⌘⌥↑` / `⌘⌥↓`,`Ctrl+Alt+↑` / `Ctrl+Alt+↓`)——
+ * 在切换之后都把侧栏「工作区 / 会话」区块送回顶部。两处都只滚,不写工作区顺序。
  *
  * 展开态侧栏是两级滚动容器:外层 `[data-sidebar-scrollport]` 负责把导航滚走、滚到自己的尽头,
  * 内层 `[data-sidebar-list-area]` 负责让列表从第一行开始。两级一起动才算「顶到侧栏顶部」;
@@ -169,7 +169,7 @@ console.log('--- R② Ctrl+Alt+↓ / ↑:切换后把工作区区块顶到侧栏
   }
 }
 
-console.log('--- R③ 全部候选那一条(Ctrl+↓ / ↑):只切换,不碰滚动 ---')
+console.log('--- R③ 全部候选那一条(Ctrl+↓ / ↑):同样切换后顶到顶部 ---')
 {
   const section = sidebarSection()
   const dom = withDom({ root: section.root })
@@ -179,12 +179,17 @@ console.log('--- R③ 全部候选那一条(Ctrl+↓ / ↑):只切换,不碰滚�
   }
   const { shortcuts, navigation } = harness({ sidebar: PAGE_SIDEBAR(), summary })
   try {
-    const before = [section.area.scrollTop, section.viewport.scrollTop]
-    shortcuts.emit(keydown(SESSION_NEXT_PRESS, shortcutContext({ target: null })).input)
+    const down = keydown(SESSION_NEXT_PRESS, shortcutContext({ target: null }))
+    shortcuts.emit(down.input)
     check('Ctrl+↓ 照常切换', navigation.opened, ['s2'])
-    check('滚动位置原样', [section.area.scrollTop, section.viewport.scrollTop], before)
+    check('Ctrl+↓ 也消费', down.consumed.count, 1)
+    check('Ctrl+↓ 后内层归零、外层到尽头', [section.area.scrollTop, section.viewport.scrollTop], [0, 200])
+
+    // 反向再按一次:位置先拨回半路,切完再顶上去。
+    section.area.scrollTop = 80
+    section.viewport.scrollTop = 30
     shortcuts.emit(keydown(SESSION_PREVIOUS_PRESS, shortcutContext({ target: null })).input)
-    check('滚动位置仍原样', [section.area.scrollTop, section.viewport.scrollTop], before)
+    check('Ctrl+↑ 同样顶上去', [section.area.scrollTop, section.viewport.scrollTop], [0, 200])
   } finally {
     dom.restore()
   }
@@ -230,11 +235,11 @@ console.log('--- R⑤ macOS 口径:⌘⌥↓ 同样滚 ---')
   }
 }
 
-console.log('--- R⑥ 终端内(Ctrl+Alt+↓):捕获路切换后同样滚;Ctrl+↓ 不滚 ---')
+console.log('--- R⑥ 终端内(Ctrl+Alt+↓ / Ctrl+↓):捕获路切换后同样滚 ---')
 {
   for (const [key, ctrlKey, altKey, opened, expected] of [
     ['Ctrl+Alt+↓', true, true, ['s2'], [0, 200]],
-    ['Ctrl+↓', true, false, ['s2'], [120, 0]],
+    ['Ctrl+↓', true, false, ['s2'], [0, 200]],
   ]) {
     const section = sidebarSection()
     const terminal = section.tree.append(new FakeElement('div', { class: 'xterm' }))
