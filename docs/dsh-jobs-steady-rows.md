@@ -171,6 +171,16 @@ pnpm --filter dsh-jobs-steady-rows check:css   # 上游契约（21 条）
 
 -----
 
+## 与 `dsh-jobs-detail-reveal` 同开
+
+两个插件都写 `[data-session-panel]` 的 `scrollTop`，但职责不同：detail-reveal 只在点开后的校正窗口里把详情滚进可视区，本插件只在结构变化时把展开的输出钉在屏幕原处。用假 DOM 实测（面板 757px、详情 340px，行搬家分别发生在校正窗口内与 reveal 收手后）：
+
+- reveal 收手后再行搬家：本插件按「输出块屏幕位置不动」补偿，屏幕上的详情停在 reveal 当时的位置；只装 reveal 时详情会随行搬家整体下移、下沿被面板切掉；
+- reveal 仍在校正时行搬家：两份写入同帧叠加，最多让到位时间延后一帧，最终位置与只装 reveal 时相同；
+- 三种时序均收敛、0 次来回振荡——后写者会按最新的几何重算，不会互相拉扯。
+
+-----
+
 ## 进一步探索
 
 - [dsh-jobs-detail-reveal](dsh-jobs-detail-reveal.md) —— 点开命令详情时把输出整块滚进可视区（同一个滚动口的另一种用法）。
