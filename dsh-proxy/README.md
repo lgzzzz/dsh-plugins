@@ -124,6 +124,26 @@ only `run_code`, and the skill says to load it again when the tools are
 missing. Set `toolExposure: 'always'` in the plugin config to expose all nine
 tools unconditionally.
 
+## Skills
+
+The plugin ships two skills.
+
+- `proxy-routing` is model-invocable and user-invocable (`/proxy-routing`). It
+  carries the rule semantics, templates, and traps, and is the condition that
+  unlocks the four rule-changing tools.
+- `ttft-node-selection` is user-only (`/ttft-node-selection`). It measures the
+  time to first byte each exit actually delivers to the OpenCode Go and Command
+  Code streaming endpoints, ranks exits by median, then writes the winners into
+  the routing rules. It never enters the model catalog and the `skill` tool
+  cannot load it: the measurement starts a separate Xray process, spends real
+  API calls, and edits routing rules, so it must start from a user message.
+
+`ttft-node-selection` reads `assets/ttft-node-selection.md` on every load; its
+script lives in `assets/ttft-node-selection/scripts/ttft.mjs`, the skill's base
+directory. It is a bundled-tier skill: a skill with the same name in
+`.agents/skills/` or `$DSH_HOME/skills` wins over this one, so remove that copy
+to use the packaged skill.
+
 ## Panel
 
 Sidebar entry「分流路由」 opens on the Connections tab, which is first in the

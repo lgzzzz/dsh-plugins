@@ -19,7 +19,7 @@ const { apply } = await import('../index.ts')
 const host = createFakeHost()
 await apply(host.ctx, { socksPort: 18080, httpPort: 18081, geoDir: join(home, 'geo') })
 
-const { routes, tools, included, skills, call } = host
+const { routes, tools, included, skills, providers, call } = host
 
 /* --------------------------------------------------------------- 断言 */
 
@@ -39,6 +39,17 @@ checkEqual(skills.length, 1, '注册了一个技能')
 checkEqual(skills[0].name, 'proxy-routing', '技能名')
 check(skills[0].content.includes('geosite:'), '技能正文讲了值约定')
 checkEqual(skills[0].invocation, { modelInvocable: true, userInvocable: true }, '技能对模型与用户都可见')
+
+checkEqual(providers.length, 1, '注册了第二个技能的 provider')
+const ttftSkill = providers[0]({})
+checkEqual(ttftSkill.name, 'dsh-proxy', '第二个技能的 provider 名与插件一致')
+const [ttftCandidate] = await ttftSkill.list({})
+checkEqual(ttftCandidate.name, 'ttft-node-selection', '第二个技能名')
+checkEqual(
+  ttftCandidate.invocation,
+  { modelInvocable: false, userInvocable: true },
+  '第二个技能只给用户：不进模型目录，入口是 /ttft-node-selection',
+)
 
 console.log('host: 读接口')
 

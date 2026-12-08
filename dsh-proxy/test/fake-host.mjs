@@ -99,6 +99,8 @@ export function createFakeHost(options = {}) {
   // `ctx.tools.include()` 收到的按 Agent 注册表；它们的未收窄视图就是全部受控工具。
   const included = []
   const skills = []
+  // `registerProvider` 收到的工厂：调用后返回 provider，供测试直接问候选。
+  const providers = []
   const disposers = []
   const listeners = new Map()
   const agents = new Map()
@@ -147,6 +149,10 @@ export function createFakeHost(options = {}) {
         skills.push(skill)
         return () => {}
       },
+      registerProvider(create) {
+        providers.push(create)
+        return () => {}
+      },
     },
     storageDomain: options.storageDomain ?? createFakeStorageDomain(),
     subprocess: options.subprocess ?? {
@@ -176,5 +182,5 @@ export function createFakeHost(options = {}) {
   /** 某个 Agent 当前能看到的工具名集合（受控组按 Agent 收窄，常驻组不受影响）。 */
   const visible = (agent) => new Set(included.flatMap((registry) => registry.getAll(agent).map((definition) => definition.name)))
 
-  return { ctx, routes, tools, included, visible, skills, disposers, listeners, agents, call, emit }
+  return { ctx, routes, tools, included, visible, skills, providers, disposers, listeners, agents, call, emit }
 }

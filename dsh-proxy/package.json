@@ -16,6 +16,7 @@
   "files": [
     "index.ts",
     "src",
+    "assets",
     "lib/client.js",
     "cordis.patch.yml",
     "locale/*.json",

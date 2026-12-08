@@ -331,7 +331,7 @@ type Match = {
 
 `execute` 的执行顺序固定：schema 校验 → 语义检查 → 生成新配置 → `xray -test` → 写库 → 重启内核 → 探测端口 → 失败恢复旧库并重启 → 返回结构化结果。写坏规则最多损失一次重启，不会留下半生效状态。
 
-### 7.3 随插件分发的 skill（`routing`）
+### 7.3 随插件分发的 skills
 
 工具描述保持短，规则语义和常见模板放进按需加载的 skill；同时**这个 skill 也是四个改写类工具的解锁条件**：
 
@@ -366,6 +366,18 @@ ctx.skills.register({
 
 分类边界不是"读与写"，而是"schema 是否便宜 + 用法是否要先读文档"：`proxy_routing_read` 是只读的但常驻，
 因为它最常被先问到；`proxy_route_explain` 也是只读的但受控，因为它的四种结论需要 skill 解释。
+
+#### `ttft-node-selection`（仅用户）
+
+第二个技能也随插件分发，但只给用户调用：`ctx.skills.registerProvider` 报一条
+`modelInvocable: false`、`userInvocable: true` 的 bundled 候选，正文在
+`assets/ttft-node-selection.md`，配套脚本在 `assets/ttft-node-selection/scripts/ttft.mjs`，
+`resourceBase` 指向该目录，正文里的相对路径按基准目录解析。它不进模型目录，`skill` 工具也
+加载不到，入口是用户的 `/ttft-node-selection`。原因：测量会起一份独立 Xray、发出真实 API
+请求并改分流规则，属于用户发起的操作，不该由模型自行决定。
+
+正文每次加载都按调用方的 signal 重读资产，改正文不用重启插件；`rank` 取
+`BUNDLED_SKILL_RANK`，`.agents/skills/` 或 `$DSH_HOME/skills` 下的同名技能优先。
 
 ### 7.4 一次真实闭环
 
