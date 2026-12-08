@@ -49,7 +49,7 @@
     {
       "id": "dockkit-pane",
       "plugin": "dsh-turn-process-collapse",
-      "token": "data-dockkit-pane",
+      "token": "\"data-dockkit-pane\":pane.id",
       "paths": [
         "dsh-client-ui-dockkit/lib"
       ],
@@ -58,7 +58,7 @@
     {
       "id": "dockkit-float",
       "plugin": "dsh-turn-process-collapse",
-      "token": "data-dockkit-float",
+      "token": "\"data-dockkit-float\":paneId",
       "paths": [
         "dsh-client-ui-dockkit/lib"
       ],
@@ -203,7 +203,7 @@
     {
       "id": "conversation-scroll",
       "plugin": "dsh-turn-process-collapse",
-      "token": "data-conversation-scroll",
+      "token": "\"data-conversation-scroll\":",
       "paths": [
         "dsh-client-ui-conversation/lib"
       ],

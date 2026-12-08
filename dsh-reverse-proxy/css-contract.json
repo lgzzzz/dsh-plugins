@@ -1,0 +1,21 @@
+{
+  "description": "dsh-reverse-proxy 依赖的 DSH 前端稳定契约：两个注册点（侧栏图标 sidebar.panellist、主面板 main）由宿主声明并渲染；src/ui/Panel.module.css 的颜色 / 描边全部取主题令牌（没有回退值）。槽位改名或不再渲染时面板入口静默消失，令牌消失时整条颜色 / 描边声明失效、深色主题下文字与边框掉成继承色，条目逐条写明后果。",
+  "checks": [
+    {"id":"sidebar-panellist-declared","plugin":"dsh-reverse-proxy","pattern":"\"sidebar\\.panellist\"\\s*:\\s*\\{kind:\\s*`list`","paths":["dsh-client-ui-sidebar/lib"],"hint":"侧栏不再把 sidebar.panellist 声明成 list 槽：本插件的图标注册不进去，侧栏不出现「反向代理」入口，主面板也就无从打开"},
+    {"id":"sidebar-panellist-rendered","plugin":"dsh-reverse-proxy","pattern":"renderSlot\\(\\s*[\"'`]sidebar\\.panellist[\"'`]","paths":["dsh-client-ui-sidebar/lib"],"hint":"侧栏不再渲染 sidebar.panellist：图标按钮的位置空出来，面板失去侧栏入口（只能从快捷菜单之类别的入口打开）"},
+    {"id":"main-declared","plugin":"dsh-reverse-proxy","pattern":"\"main\"\\s*:\\s*\\{kind:\\s*`keyed`","paths":["dsh-client-ui-layout/lib"],"hint":"主面板槽不再是 keyed：注册时的 key 失去定位作用（keyed 槽按 key 选面板），点侧栏「反向代理」图标切不出面板，注册还可能直接报错"},
+    {"id":"main-rendered","plugin":"dsh-reverse-proxy","pattern":"renderSlot\\(\\s*[\"'`]main[\"'`]","paths":["dsh-client-ui-layout/lib"],"hint":"外壳不再渲染 main 槽：主面板永远不出现，点侧栏图标没有任何反应"},
+    {"id":"alias-bg-base-var","plugin":"dsh-reverse-proxy","token":"--dsw-alias-bg-base","paths":["dsh-client-ui-theme/lib"],"hint":"--dsw-alias-bg-base 消失（本条没有回退值），面板与输入框、下拉框的底色整条失效、变成透明，深色主题下与宿主背景糊在一起"},
+    {"id":"alias-bg-layer-1-var","plugin":"dsh-reverse-proxy","token":"--dsw-alias-bg-layer-1","paths":["dsh-client-ui-theme/lib"],"hint":"--dsw-alias-bg-layer-1 消失，局域网 / 本机地址行与端口设置块的背景变透明，看不出成块的列表与编辑区"},
+    {"id":"alias-bg-layer-2-var","plugin":"dsh-reverse-proxy","token":"--dsw-alias-bg-layer-2","paths":["dsh-client-ui-theme/lib"],"hint":"--dsw-alias-bg-layer-2 消失，地址种类角标、路由代码块与按钮悬停底色变透明，角标只剩文字、看不出边界"},
+    {"id":"alias-border-l1-var","plugin":"dsh-reverse-proxy","token":"--dsw-alias-border-l1","paths":["dsh-client-ui-theme/lib"],"hint":"--dsw-alias-border-l1 消失，地址行与端口设置块的外框消失，列表项之间没有分界"},
+    {"id":"alias-border-l2-var","plugin":"dsh-reverse-proxy","token":"--dsw-alias-border-l2","paths":["dsh-client-ui-theme/lib"],"hint":"--dsw-alias-border-l2 消失，面板头部与正文的分隔线、按钮与输入框的描边一起失效，输入框分不出可编辑区域"},
+    {"id":"alias-brand-primary-var","plugin":"dsh-reverse-proxy","token":"--dsw-alias-brand-primary","paths":["dsh-client-ui-theme/lib"],"hint":"--dsw-alias-brand-primary 消失，按钮、输入框与下拉框的键盘焦点环失去品牌色，用键盘看不当前聚焦在哪"},
+    {"id":"alias-label-primary-var","plugin":"dsh-reverse-proxy","token":"--dsw-alias-label-primary","paths":["dsh-client-ui-theme/lib"],"hint":"--dsw-alias-label-primary 消失，面板标题 / 地址 / 主按钮文字与主按钮底色一起掉成继承色，深色主题下主按钮与背景同色、文字对比不足"},
+    {"id":"alias-label-secondary-var","plugin":"dsh-reverse-proxy","token":"--dsw-alias-label-secondary","paths":["dsh-client-ui-theme/lib"],"hint":"--dsw-alias-label-secondary 消失，阶段文字、路由箭头、地址种类角标、设置项标签与提示行掉成主文字色，主次层级一起消失"},
+    {"id":"alias-state-error-primary-var","plugin":"dsh-reverse-proxy","token":"--dsw-alias-state-error-primary","paths":["dsh-client-ui-theme/lib"],"hint":"--dsw-alias-state-error-primary 消失，错误状态点与端口设置错误文字失去红色，启动失败时与正常态同色"},
+    {"id":"alias-state-idle-primary-var","plugin":"dsh-reverse-proxy","token":"--dsw-alias-state-idle-primary","paths":["dsh-client-ui-theme/lib"],"hint":"--dsw-alias-state-idle-primary 消失，服务未启动时状态点没有颜色，状态点只剩占位、看不出是否在转发"},
+    {"id":"alias-state-success-primary-var","plugin":"dsh-reverse-proxy","token":"--dsw-alias-state-success-primary","paths":["dsh-client-ui-theme/lib"],"hint":"--dsw-alias-state-success-primary 消失，运行中状态点与「局域网访问」安全角标的边框、文字失去绿色，看不出代理已就绪"},
+    {"id":"alias-state-warn-primary-var","plugin":"dsh-reverse-proxy","token":"--dsw-alias-state-warn-primary","paths":["dsh-client-ui-theme/lib"],"hint":"--dsw-alias-state-warn-primary 消失，启动中状态点失去琥珀色，看不出正在过渡、还没开始转发"}
+  ]
+}

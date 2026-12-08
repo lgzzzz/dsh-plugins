@@ -84,11 +84,11 @@
     },
     {
       "id": "question-header-structure",
-      "pattern": "\"data-question-key\":\\s*pending\\.key\\s*,[\\s\\S]{0,800}?jsxs?\\s*\\)\\s*\\(\\s*[\"'`]header[\"'`]",
+      "pattern": "\"data-question-key\":pending\\.key,children:[\\s\\S]{0,120}?`section`[\\s\\S]{0,240}?`header`",
       "paths": [
         "dsh-client-ui-user-questions/lib"
       ],
-      "hint": "header 不再直接渲染在提问卡片根下（或 header 元素被换掉）：[data-question-key] > section > header 与绝对定位基准落空，热区不扩大",
+      "hint": "提问卡片不再是「根 div > section > header」：选择器 [data-question-key] > section > header 与绝对定位基准落空，热区不扩大",
       "plugin": "dsh-ui-conversation-reading"
     },
     {
@@ -102,7 +102,7 @@
     },
     {
       "id": "conversation-scroll-attr",
-      "token": "data-conversation-scroll",
+      "token": "\"data-conversation-scroll\":",
       "paths": [
         "dsh-client-ui-conversation/lib"
       ],

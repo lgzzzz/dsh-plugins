@@ -23,7 +23,7 @@
 
 ## 上游契约与校验
 
-清单在 [`css-contract.json`](../dsh-keyboard-scroll-paging/css-contract.json)（2 条）：`data-conversation-scroll`（消息滚动口）与 `data-composer-seat`（composer 座位，算可见带用）。构建后由 `pnpm check:css` 校验；任一锚点缺失时翻页补偿静默不接管，因此必须显式失败。
+清单在 [`css-contract.json`](../dsh-keyboard-scroll-paging/css-contract.json)（3 条）：`data-conversation-scroll`（消息滚动口）与 `data-composer-seat`（composer 座位，算可见带用），以及带搜索的菜单输出的 `data-menu-popup`（模态打开时让出翻页键）。构建后由 `pnpm check:css` 校验；任一锚点缺失时翻页补偿或让位判定静默失效，因此必须显式失败。
 
 ## 验证
 

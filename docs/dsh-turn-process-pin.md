@@ -26,7 +26,7 @@
 
 ## 上游契约与校验
 
-清单在 [`css-contract.json`](../dsh-turn-process-pin/css-contract.json)（15 条）：轮次过程标题、`aria-expanded`、箭头图标与 `chevron` 局部类名、三个计数属性、`turnProcess` / `setOpen` / `setTurnProcessOpen`、`answerStep`、主会话槽位与会话作用域。
+清单在 [`css-contract.json`](../dsh-turn-process-pin/css-contract.json)（18 条）：轮次过程标题、`aria-expanded`、箭头图标与 `chevron` 局部类名、三个计数属性、`turnProcess` / `setOpen` / `setTurnProcessOpen`、`answerStep`、主会话槽位与会话作用域，以及自检读取的平铺过程组锚点（`data-step-process` / `data-group-expanded-mode` / `data-chat-turn`）。
 
 ## 验证
 

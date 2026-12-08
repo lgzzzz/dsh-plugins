@@ -100,7 +100,7 @@ scrollTop = max(0, 当前 scrollTop + 偏移)
 | [`src/plan.ts`](../dsh-jobs-detail-reveal/src/plan.ts) | 纯计算：让详情整块可见的目标 `scrollTop` |
 | [`src/reveal.ts`](../dsh-jobs-detail-reveal/src/reveal.ts) | 时序与副作用：点击捕获、按帧等待与校正、写 `scrollTop`、读者一滚就收手 |
 | [`index.ts`](../dsh-jobs-detail-reveal/index.ts) | 宿主半部空实现 |
-| [`check-css.mjs`](../scripts/check-css.mjs) + [`css-contract.json`](../dsh-jobs-detail-reveal/css-contract.json) | 面板滚动口 / 行 / 展开按钮 / 终端卡片的静态契约（6 条） |
+| [`check-css.mjs`](../scripts/check-css.mjs) + [`css-contract.json`](../dsh-jobs-detail-reveal/css-contract.json) | 面板滚动口 / 行 / 行内展开按钮结构 / 终端卡片的静态契约（7 条） |
 
 `dsh.client.platform = web`、`immediately: true`：页面加载即挂，早于任何会话面板挂载；监听挂在
 `window` 上，会话切换导致面板重挂也不丢。
@@ -129,7 +129,7 @@ scrollTop = max(0, 当前 scrollTop + 偏移)
 pnpm --filter dsh-jobs-detail-reveal build
 pnpm --filter dsh-jobs-detail-reveal typecheck
 pnpm --filter dsh-jobs-detail-reveal test        # 纯计算 / 锚点识别 / 完整时序（替身 window）
-pnpm --filter dsh-jobs-detail-reveal check:css   # 上游契约（6 条）
+pnpm --filter dsh-jobs-detail-reveal check:css   # 上游契约（7 条）
 ```
 
 仓库存放与挂载：

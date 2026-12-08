@@ -31,7 +31,7 @@
 
 ## 上游契约与校验
 
-清单在 [`css-contract.json`](../dsh-ui-motion-off/css-contract.json)（18 条）：`data-animating`、右栏面板与 dockkit 属性、左栏 `sidebar` 槽位、`AnimatedRows` 的导出 / 行查询 / `animate` 调用 / `_exits` 退场类名；左栏开关一组另钉 `wide` / `fading` / `railIn` 三个局部类名（`SidebarRoot` 与 workspace 各一条 `wide`）、上游 reduced-motion 的同一组声明，以及抽屉的 `data-sidebar-drawer` / `data-sidebar-mask` / 两条过渡规则。滚动补偿相关的 `strip-scroll` 在 `dsh-keyboard-bridge`，不在本包。
+清单在 [`css-contract.json`](../dsh-ui-motion-off/css-contract.json)（20 条）：`data-animating`、右栏面板与 dockkit 的 host / empty / divider 三块属性、左栏 `sidebar` 槽位、`AnimatedRows` 的导出 / 行查询 / `animate` 调用 / `_exits` 退场类名；左栏开关一组另钉 `wide` / `fading` / `railIn` 三个局部类名（`SidebarRoot` 与 workspace 各一条 `wide`）、上游 reduced-motion 的同一组声明，以及抽屉的 `data-sidebar-drawer` / `data-sidebar-mask` / 两条过渡规则。滚动补偿相关的 `strip-scroll` 在 `dsh-keyboard-bridge`，不在本包。
 
 ## 验证
 

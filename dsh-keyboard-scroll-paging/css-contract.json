@@ -4,7 +4,7 @@
     {
       "id": "conversation-scroll",
       "plugin": "dsh-keyboard-scroll-paging",
-      "token": "data-conversation-scroll",
+      "token": "\"data-conversation-scroll\":",
       "paths": [
         "dsh-client-ui-conversation/lib"
       ],
@@ -18,6 +18,15 @@
         "dsh-client-ui-conversation/lib"
       ],
       "hint": "composer 座位标记消失：翻页补偿算不出可见消息带（clientHeight - composerHeight），退化为 no-op，原生翻页的越界问题回来"
+    },
+    {
+      "id": "menu-popup-attr",
+      "plugin": "dsh-keyboard-scroll-paging",
+      "pattern": "\"data-menu-popup\":visible&&hasSearch",
+      "paths": [
+        "dsh-client-ui-primitives/lib"
+      ],
+      "hint": "带搜索框的菜单不再输出 data-menu-popup：模态判定只剩 [role=menu]，搜索菜单打开时 PageUp/PageDown 会翻后面的消息而不是让给菜单"
     }
   ]
 }

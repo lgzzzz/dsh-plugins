@@ -46,8 +46,10 @@
     },
     {
       "id": "code-block-var",
-      "token": "--dsw-font-markdown-code-block",
-      "paths": [],
+      "token": "--dsw-font-markdown-code-block:",
+      "paths": [
+        "dsh-client-ui-theme/lib"
+      ],
       "hint": "--dsw-font-markdown-code-block 变量消失，代码块字体从 14px 变为 11px",
       "plugin": "dsh-ui-typography"
     },
@@ -119,8 +121,10 @@
     },
     {
       "id": "table-var",
-      "token": "--dsw-font-markdown-table",
-      "paths": [],
+      "token": "--dsw-font-markdown-table:",
+      "paths": [
+        "dsh-client-ui-theme/lib"
+      ],
       "hint": "--dsw-font-markdown-table 变量消失，表格字体从 14px 变为 13px",
       "plugin": "dsh-ui-typography"
     },
@@ -167,8 +171,10 @@
     },
     {
       "id": "family-var",
-      "token": "--dsw-font-family",
-      "paths": [],
+      "token": "--dsw-font-family:",
+      "paths": [
+        "dsh-client-ui-theme/lib"
+      ],
       "hint": "--dsw-font-family 变量消失，文档表格字体族从应用字体变为浏览器默认",
       "plugin": "dsh-ui-typography"
     },
@@ -224,6 +230,15 @@
         "dsh-client-ui-subagent/lib"
       ],
       "hint": "子智能体会话树的中文 aria-label 文案变更，div[role=\"tree\"][aria-label=\"子智能体会话\"] 落空（英文界面用的是 Subagent sessions）",
+      "plugin": "dsh-ui-typography"
+    },
+    {
+      "id": "subagent-tree-aria-en",
+      "token": "Subagent sessions",
+      "paths": [
+        "dsh-client-ui-subagent/lib"
+      ],
+      "hint": "子智能体会话树的英文 aria-label 文案变更，div[role=\"tree\"][aria-label=\"Subagent sessions\"] 落空（中文界面用的是 子智能体会话）",
       "plugin": "dsh-ui-typography"
     },
     {

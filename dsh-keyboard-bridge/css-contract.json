@@ -104,7 +104,7 @@
     {
       "id": "sidebar-right-open",
       "plugin": "dsh-keyboard-bridge",
-      "token": "data-sidebar-right-open",
+      "token": "\"data-sidebar-right-open\":expanded||void 0",
       "paths": [
         "dsh-client-ui-sidebar-right/lib"
       ],
@@ -140,7 +140,7 @@
     {
       "id": "dockkit-pane",
       "plugin": "dsh-keyboard-bridge",
-      "token": "data-dockkit-pane",
+      "token": "\"data-dockkit-pane\":pane.id",
       "paths": [
         "dsh-client-ui-dockkit"
       ],
@@ -158,7 +158,7 @@
     {
       "id": "dockkit-float",
       "plugin": "dsh-keyboard-bridge",
-      "token": "data-dockkit-float",
+      "token": "\"data-dockkit-float\":paneId",
       "paths": [
         "dsh-client-ui-dockkit"
       ],
@@ -185,7 +185,7 @@
     {
       "id": "dockkit-tab",
       "plugin": "dsh-keyboard-bridge",
-      "token": "data-dockkit-tab",
+      "token": "\"data-dockkit-tab\":tabId",
       "paths": [
         "dsh-client-ui-dockkit"
       ],
@@ -262,6 +262,15 @@
         "dsh-client-ui-workspace/lib"
       ],
       "hint": "侧栏区块的滚动容器标记消失：切换活跃会话后的滚动退化成 no-op（照常切会话，画面不动）"
+    },
+    {
+      "id": "archived-conditional",
+      "plugin": "dsh-keyboard-bridge",
+      "pattern": "\"aria-description\":[A-Za-z_$][\\w$.]*\\.archived\\s*\\?",
+      "paths": [
+        "dsh-client-ui-workspace/lib"
+      ],
+      "hint": "aria-description 不再只在归档行输出：非归档行也会被当成不可打开，从会话循环里被静默剔除"
     }
   ]
 }

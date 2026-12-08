@@ -121,7 +121,7 @@
     {
       "id": "conversation-scroll",
       "plugin": "dsh-turn-process-pin",
-      "token": "data-conversation-scroll",
+      "token": "\"data-conversation-scroll\":",
       "paths": [
         "dsh-client-ui-conversation/lib"
       ],
@@ -135,6 +135,33 @@
         "dsh-client-ui-conversation/lib"
       ],
       "hint": "会话根标记消失：去重键里的 sessionId 退化为空串；切换会话后同一 turn/answerStep 的标题可能被当成同一代而跳过重写，锁定延迟到标题再次折叠才恢复"
+    },
+    {
+      "id": "step-process-root",
+      "plugin": "dsh-turn-process-pin",
+      "token": "\"data-step-process\":",
+      "paths": [
+        "dsh-client-ui-chat/lib"
+      ],
+      "hint": "过程组根标记消失：自检找不到平铺过程组，「不可折轮次却平铺在屏上」的告警静默失效（锁定本身仍靠标题锚点）"
+    },
+    {
+      "id": "step-process-flat-mode",
+      "plugin": "dsh-turn-process-pin",
+      "token": "data-group-expanded-mode",
+      "paths": [
+        "dsh-client-ui-chat/lib"
+      ],
+      "hint": "过程组不再输出 data-group-expanded-mode：自检认不出已平铺的组，穿插输入轮次的告警失效"
+    },
+    {
+      "id": "chat-turn-attr",
+      "plugin": "dsh-turn-process-pin",
+      "token": "data-chat-turn",
+      "paths": [
+        "dsh-client-ui-chat/lib"
+      ],
+      "hint": "消息/过程组不再输出 data-chat-turn：自检无法把平铺组与轮次标题对上，告警失效"
     }
   ]
 }

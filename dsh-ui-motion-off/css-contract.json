@@ -38,6 +38,24 @@
       "plugin": "dsh-ui-motion-off"
     },
     {
+      "id": "dockkit-empty-attr",
+      "pattern": "\"data-dockkit-empty\":true",
+      "paths": [
+        "dsh-client-ui-dockkit/lib"
+      ],
+      "hint": "dockkit 不再给空标签页容器输出 data-dockkit-empty：没有标签页时的引导页重新滑入滑出（另外两块仍被关掉）",
+      "plugin": "dsh-ui-motion-off"
+    },
+    {
+      "id": "dockkit-divider-attr",
+      "pattern": "\"data-dockkit-divider\":`",
+      "paths": [
+        "dsh-client-ui-dockkit/lib"
+      ],
+      "hint": "dockkit 不再给分栏分隔条输出 data-dockkit-divider：分栏分隔条重新滑入滑出（另外两块仍被关掉）",
+      "plugin": "dsh-ui-motion-off"
+    },
+    {
       "id": "sidebar-slot-key",
       "pattern": "\"sidebar\":\\{kind:`single`,scope:`root`\\}",
       "paths": [

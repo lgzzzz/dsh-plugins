@@ -1,0 +1,12 @@
+{
+  "description": "dsh-auto-resume-card-off 依赖的 DSH 前端稳定契约：它靠「在 shell.overlay 里用更低的 priority 占住上游恢复卡片的同一个 id 单元格、渲染空」来遮蔽卡片，所以真正会静默失效的上游事实有两组——槽位（layout 声明成 list 并渲染、session-auto-resume 用哪个 id 注册）与遮蔽机制（slots 的默认 priority、升序排列与同 id 只取首条）。任一事实变化，卡片会重新出现而页面不报错，条目逐条写明后果。",
+  "checks": [
+    {"id":"overlay-slot-declared","plugin":"dsh-auto-resume-card-off","pattern":"\"shell\\.overlay\"\\s*:\\s*\\{kind:\\s*`list`","paths":["dsh-client-ui-layout/lib"],"hint":"外壳不再把 shell.overlay 声明成 list 槽（改成 single / keyed）：按 id 判重的单元格规则随之消失，-1 的空条目与上游卡片各占一个单元格、一起渲染，右上角的恢复卡片重新出现"},
+    {"id":"overlay-slot-rendered","plugin":"dsh-auto-resume-card-off","pattern":"renderSlot\\(\\s*[\"'`]shell\\.overlay[\"'`]","paths":["dsh-client-ui-layout/lib"],"hint":"外壳不再渲染 shell.overlay 槽：本插件的空条目与上游恢复卡片一起不显示；卡片一旦被上游迁到别的槽位，遮蔽就落空、卡片重新出现（此时「卡片消失」已不是本插件的作用）"},
+    {"id":"card-id-registered","plugin":"dsh-auto-resume-card-off","pattern":"id:\\s*`session-auto-resume\\.card`","paths":["dsh-session-auto-resume/lib"],"hint":"上游恢复卡片不再用 id session-auto-resume.card 注册：本插件遮蔽的是这个单元格，id 一换就占不到它，恢复卡片照常渲染"},
+    {"id":"card-no-explicit-priority","plugin":"dsh-auto-resume-card-off","forbid":"id:`session-auto-resume\\.card`[^}]*?priority","paths":["dsh-session-auto-resume/lib"],"hint":"上游给恢复卡片显式设置了 priority：一旦 ≤ -1，本插件的 -1 不再更低；设成 -1 时同 id 同优先级还会让 list 槽直接报「已被占用」，遮蔽失效、恢复卡片重新出现"},
+    {"id":"slots-default-priority","plugin":"dsh-auto-resume-card-off","token":"const priority=options.priority??0","paths":["dsh-client-ui-slots/lib"],"hint":"槽注册不再把缺省 priority 归为 0：上游卡片不带 priority 时与 -1 的比较失去基准，本插件的占位条目可能被排到卡片之后，恢复卡片重新出现"},
+    {"id":"slots-priority-ascending","plugin":"dsh-auto-resume-card-off","pattern":"\\(a\\.options\\.priority\\?\\?0\\)-\\(b\\.options\\.priority\\?\\?0\\)","paths":["dsh-client-ui-slots/lib"],"hint":"list 槽不再按 priority 升序排列：同 id 取首条时不再保证取到最低 priority，-1 的占位条目可能排到上游卡片（0）之后，遮蔽失效、恢复卡片重新出现"},
+    {"id":"slots-one-entry-per-cell","plugin":"dsh-auto-resume-card-off","token":"seenCells.has(cell))continue;seenCells.add(cell);heads.push(entry)","paths":["dsh-client-ui-slots/lib"],"hint":"list 槽不再对同一个 id 只保留一条：本插件的空条目与上游卡片会一起渲染，空白条目遮蔽不了任何东西，恢复卡片重新出现（同一个单元格还可能渲染两份节点）"}
+  ]
+}

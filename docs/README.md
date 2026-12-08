@@ -73,39 +73,42 @@
 
 | 插件 | 清单 | 校验的契约 |
 | --- | --- | --- |
-| `dsh-ui-layout-pins` | [`css-contract.json`](../dsh-ui-layout-pins/css-contract.json) | 布局宽度 / 拖动柄 / 右栏文件列表 / 正文限宽与面板停靠算式 + 会话面板开关 / 探针 / pinned 键 + 左栏收起按钮与 `toggleSidebar` 动作表 + 左栏开关命令与 `edit` 写入面 + 改动文件树分隔条与 280px 对齐列（共 51 条） |
-| `dsh-ui-typography` | [`css-contract.json`](../dsh-ui-typography/css-contract.json) | 14px 覆盖依赖的 `data-*` 锚点、`role` / `aria-label`、CSS 令牌、槽位键 + 两个 forge 字号锚点与反向 `!important`（共 44 条） |
-| `dsh-ui-motion-off` | [`css-contract.json`](../dsh-ui-motion-off/css-contract.json) | 轨道动画 `data-animating` + 右栏面板 / dockkit 过渡锚点 + 左栏 `sidebar` 槽位与 `AnimatedRows` 的导出 / 行查询 / `animate` / `_exits`（共 9 条） |
+| `dsh-ui-layout-pins` | [`css-contract.json`](../dsh-ui-layout-pins/css-contract.json) | 布局宽度 / 拖动柄 / 右栏文件列表 / 正文限宽与面板停靠算式 + 会话面板开关 / 探针 / pinned 键 + 左栏收起按钮与公开 `toggleSidebar` + 左栏开关命令与 `edit` 写入面 + 改动文件树分隔条与 280px 对齐列（共 51 条） |
+| `dsh-ui-typography` | [`css-contract.json`](../dsh-ui-typography/css-contract.json) | 14px 覆盖依赖的 `data-*` 锚点、`role` / `aria-label` 的中英文文案、CSS 令牌、槽位键 + 两个 forge 字号锚点与反向 `!important`（共 45 条） |
+| `dsh-ui-motion-off` | [`css-contract.json`](../dsh-ui-motion-off/css-contract.json) | 轨道动画 `data-animating` + 右栏面板 / dockkit 的 host / empty / divider 过渡锚点 + 左栏 `sidebar` 槽位与 `AnimatedRows` 的导出 / 行查询 / `animate` / `_exits`（共 20 条） |
 | `dsh-ui-conversation-reading` | [`css-contract.json`](../dsh-ui-conversation-reading/css-contract.json) | 轮次导航 frame / slot 与窄容器隐藏规则 + 刻度 `data-index` / `aria-current` + ChatView `data-chat-flow` / 浮动层类名 + 两个布局变量 + 过程组平铺 + 提问卡片热区 + 工具行 summarySuffix / diffStat（共 22 条） |
-| `dsh-keyboard-bridge` | [`css-contract.json`](../dsh-keyboard-bridge/css-contract.json) | 固定行命令 id + 审批 / 提问 / 终端 / 导航 / 分屏 / 聚焦桥接依赖的 DOM 锚点与上游字面量 + 会话切换后滚动侧栏的两级容器锚点（共 29 条） |
-| `dsh-keyboard-scroll-paging` | [`css-contract.json`](../dsh-keyboard-scroll-paging/css-contract.json) | 消息滚动口 `data-conversation-scroll` 与 composer 座位 `data-composer-seat`（共 2 条） |
+| `dsh-keyboard-bridge` | [`css-contract.json`](../dsh-keyboard-bridge/css-contract.json) | 固定行命令 id + 审批 / 提问 / 终端 / 导航 / 分屏 / 聚焦桥接依赖的 DOM 锚点与上游字面量 + 会话切换后滚动侧栏的两级容器锚点与归档行判定（共 30 条） |
+| `dsh-keyboard-scroll-paging` | [`css-contract.json`](../dsh-keyboard-scroll-paging/css-contract.json) | 消息滚动口 `data-conversation-scroll`、composer 座位 `data-composer-seat` 与搜索菜单的 `data-menu-popup`（共 3 条） |
 | `dsh-composer-focus-after-answer` | [`contract.json`](../dsh-composer-focus-after-answer/contract.json) | 待答交互表 `pendingInteractions` + 审批 / 提问 / 计划确认的类别字面量 + 输入面 `focus()`（共 4 条） |
-| `dsh-changes-open-defaults` | [`contract.json`](../dsh-changes-open-defaults/contract.json) | 右栏四个打开入口 / `mounted` / `claim` / `commandTarget` / `isTargetCurrent` / `toggleFullscreen` / 窄窗口断点 + 审查根 / 分栏 / 换行 / review store seed + 会话面板「本地变更」行（共 28 条） |
+| `dsh-changes-open-defaults` | [`contract.json`](../dsh-changes-open-defaults/contract.json) | 右栏四个打开入口 / `mounted` / `claim` / `commandTarget` / `isTargetCurrent` / `toggleFullscreen` / 窄窗口断点 + 改动卡片根 `data-changed-files` + 审查根 / 分栏 / 换行 / review store seed + 会话面板「本地变更」行（共 29 条） |
 | `dsh-skill-list-model-first` | [`contract.json`](../dsh-skill-list-model-first/contract.json) | `sessionSkillCatalog` 服务名与 `skills/list` 端点 / `modelInvocable` 字段 + Cordis 原始实例符号（共 4 条） |
 | `dsh-changes-card-presentation` | [`contract.json`](../dsh-changes-card-presentation/contract.json) | 改动卡片锚点、`singleFile` 初始化、文件行结构、折叠按钮、悬停延迟与浮层内容（共 8 条） |
 | `dsh-changes-comment-keys` | [`contract.json`](../dsh-changes-comment-keys/contract.json) | 评论框 section / props / textarea、「添加到输入框」按钮与取消按钮（共 7 条） |
-| `dsh-turn-process-pin` | [`css-contract.json`](../dsh-turn-process-pin/css-contract.json) | 轮次过程标题 / 计数锚点 + 箭头图标与 `chevron` + fiber 的 `turnProcess` / `setTurnProcessOpen` + 主会话作用域（共 15 条） |
+| `dsh-turn-process-pin` | [`css-contract.json`](../dsh-turn-process-pin/css-contract.json) | 轮次过程标题 / 计数锚点 + 箭头图标与 `chevron` + fiber 的 `turnProcess` / `setTurnProcessOpen` + 主会话作用域 + 自检的平铺过程组锚点（共 18 条） |
 | `dsh-turn-process-collapse` | [`css-contract.json`](../dsh-turn-process-collapse/css-contract.json) | 折叠目标 / 聊天行 / 轮次 / 跟随尾部 / 上游动画 / 封口 / 右栏会话页锚点（含与锁定包共用的 4 条，共 24 条） |
 | `dsh-stats-ttft` | [`contract.json`](../dsh-stats-ttft/contract.json) | `conversation.composer.dock` 槽与 `activity` 注册 / order + 同 id 遮蔽规则 + 渲染期读取条目 component + `stats.counts` 键与调用 + 两个时长单位与上游取整规则 + `sessionStats` 的 TTFT 字段 + `useProjection` / `useChat` 标准 props |
 | `dsh-agent-team-hero-toggle` | [`css-contract.json`](../dsh-agent-team-hero-toggle/css-contract.json) | `conversation.hero.options` 槽 + forge 工作树注册 id + `agentTeam` 投影 + `agentTeams/setEnabled` 端点 + 11 个 `--dsw-*` 令牌 |
 | `dsh-subagent-parent-nav` | [`css-contract.json`](../dsh-subagent-parent-nav/css-contract.json) | `conversation.session.panel.section` 槽 + 标准 props 的 `useSessions` / `useSessionStatus` + 父会话目录投影 `subagentCatalog` 与排序键 `subagentTiming` + 上游 `sectionOrder` 同序锚点 + `sessions.refreshProjections` 补读 + `uiWorkspace.openSession` + 原生面板行 DOM 契约（`data-session-panel-row` / `data-row-part` / 行悬停底色）+ 12 个 `--dsw-*` 令牌（共 22 条） |
 | `dsh-today-token-usage` | [`contract.json`](../dsh-today-token-usage/contract.json) | 会话面板分区槽与渲染 + 通用行标记（`data-session-panel-row` / `data-row-part` 的 trailing，以及 button body 的按压区域）+ `llm/stream` 与 `usage` 块 + `ctx.webServer.register(route)`、`webserver/authorize` 与浏览器 cookie 鉴权提供方 + SSE 不被 gzip 缓冲 + 「用量」按钮的数值口径（总用量算式、`number.thousand` / `number.million`、`formatCacheHitPercent`）（共 17 条） |
 | `dsh-subagent-forge-panel` | [`css-contract.json`](../dsh-subagent-forge-panel/css-contract.json) | `conversation.session.panel.environment.row` 槽 + 标准 props 的 `useSession` / `useSessions` + 会话身份字段 `subagent` / `origin: 'subagent'` + 面板的 `data-session-panel-section` / `data-session-panel-row` / `data-row-part` + forge 的 `data-forge-connection` / `forgeChanges` |
-| `dsh-jobs-detail-reveal` | [`css-contract.json`](../dsh-jobs-detail-reveal/css-contract.json) | 会话面板根 `data-session-panel` 与它的 `overflow-y: auto` 滚动口 + 任务行 `data-job-row` + 行内展开按钮的 `aria-expanded` 与「收起」语义 `row.collapseAria` + 详情里的终端卡片 `[data-terminal]`（共 6 条） |
-| `dsh-jobs-steady-rows` | [`contract.json`](../dsh-jobs-steady-rows/contract.json) | 客户端 jobs 服务的 `state` roster 模型与它的 `getSnapshot` / `subscribe` + 整组替换帧 + 分区与圆点读 `ctx.jobs.state` + `running` 状态字面量 + 会话事件 `job/registered` / `job/settled` / `tool/call` 与事件里的 `toolCall` + bash 的 `run_in_background` 与前台 settle 后的 `registry.remove` + 上游分区注册 id `background-jobs` 与复用组件依赖的 store 键 + `data-jobs-section` / `data-job-row` / 行内 `aria-expanded` / `[data-terminal]` + 面板根 `data-session-panel` 与 `overflow-y: auto` 滚动口（共 21 条） |
+| `dsh-jobs-detail-reveal` | [`css-contract.json`](../dsh-jobs-detail-reveal/css-contract.json) | 会话面板根 `data-session-panel` 与它的 `overflow-y: auto` 滚动口 + 任务行 `data-job-row` + 行内展开按钮的结构与 `aria-expanded` 与「收起」语义 `row.collapseAria` + 详情里的终端卡片 `[data-terminal]`（共 7 条） |
+| `dsh-jobs-steady-rows` | [`contract.json`](../dsh-jobs-steady-rows/contract.json) | 客户端 jobs 服务的 `state` roster 模型与它的 `getSnapshot` / `subscribe` + 整组替换帧 + 分区与圆点读 `ctx.jobs.state` + `running` 状态字面量 + 会话事件 `job/registered` / `job/settled` / `tool/call` / `tool/result` 与事件里的 `toolCall` / `message.toolCallId` + bash 的 `run_in_background` 与前台 settle 后的 `registry.remove` + 上游分区注册 id `background-jobs` 与复用组件依赖的 store 键 + `data-jobs-section` / `data-job-row` / 行内展开按钮结构 / `[data-terminal]` + 面板根 `data-session-panel` 与 `overflow-y: auto` 滚动口（共 25 条） |
 | `dsh-desktop-notify` | [`css-contract.json`](../dsh-desktop-notify/css-contract.json) | `settings.general.item` 槽 + `--dsw-alias-*` 设计令牌 |
 | `dsh-workspace-quick-switch` | [`css-contract.json`](../dsh-workspace-quick-switch/css-contract.json) | `shell.overlay` 槽 + `--dsw-*` / `--dsh-*` 主题令牌 |
-| `dsh-quick-menu` | [`css-contract.json`](../dsh-quick-menu/css-contract.json) | `shell.overlay` / `settings.section` 槽 + `--dsw-*` / `--dsh-*` 主题令牌 |
+| `dsh-quick-menu` | [`css-contract.json`](../dsh-quick-menu/css-contract.json) | `shell.overlay` / `settings.section` 槽 + 左侧栏 `sidebar.panellist` 槽与 `entries` / `entriesOfSlot` 账本 + 布局服务的 `panelInfo` / `selectPanel` + volatile 设置投影 + `--dsw-*` / `--dsh-*` 主题令牌（共 29 条） |
 | `dsh-workspace-activity-sort` | [`css-contract.json`](../dsh-workspace-activity-sort/css-contract.json) | 侧栏两级滚动容器 `data-sidebar-scrollport` + `data-sidebar-list-area` + 工作区分组行 `data-row-key` 的 `workspace:` 前缀（排除单列表 / 搜索 / 收起成 rail） |
 | `dsh-directory-picker-browse` | [`contract.json`](../dsh-directory-picker-browse/contract.json) | 三个目录流位置（hero / 左栏 / `workspace.picker`）+ 应用内浏览工厂 `directory.browser.web` + 浏览后端服务 `directoryPicker`（共 5 条） |
 | `dsh-git-guard` | [`contract.json`](../dsh-git-guard/contract.json) | `tools/pre-execute` 与 `PreToolDecision` 的 ask 形状 + 提示词区段 `getSectionOrder` / `TEAM_POLICY` + 沙箱策略服务与 `danger-full-access` + 工作目录服务（共 7 条） |
 | `dsh-plugin-manager-auto-approve` | [`contract.json`](../dsh-plugin-manager-auto-approve/contract.json) | `tools/pre-execute` / `approval/request` 事件 + `plugin_manager` 工具名与 `approvedBuilds` 字段 + 提示词区段排序 + `allowed-once` 结果字面量（共 7 条） |
 | `dsh-restart` | [`contract.json`](../dsh-restart/contract.json) | 技能注册 `registerProvider` + `tools/pre-execute` 与 `callId` + `approval/request` 与 `allowed-once` + 沙箱升级 reason 前缀 `escalate sandbox to `（共 6 条） |
+| `dsh-auto-resume-card-off` | [`css-contract.json`](../dsh-auto-resume-card-off/css-contract.json) | `shell.overlay` 槽声明成 list 并渲染 + 上游恢复卡片的 id 与「不显式设 priority」+ slots 的默认 priority / 升序排列 / 同 id 只取首条 —— 遮蔽卡片所依赖的全部事实（共 7 条） |
+| `dsh-proxy` | [`css-contract.json`](../dsh-proxy/css-contract.json) | `sidebar.panellist` / `main` / `conversation.session.panel.section` 三个槽的声明与渲染 + 会话面板行标记 `data-session-panel-row` 与六个 `data-row-part` 取值 + 12 个 `--dsw-alias-*` 令牌（共 25 条） |
+| `dsh-reverse-proxy` | [`css-contract.json`](../dsh-reverse-proxy/css-contract.json) | `sidebar.panellist` / `main` 两个槽的声明与渲染 + 12 个 `--dsw-alias-*` 令牌（共 16 条） |
 
-根目录 `pnpm check` 跑各插件产物的 lib 语法检查，`pnpm check:css` 跑上面 28 份契约清单
+根目录 `pnpm check` 跑各插件产物的 lib 语法检查，`pnpm check:css` 跑上面 31 份契约清单
 （`pnpm -r --no-bail`：某个插件失败也照样跑完其余插件）。单个插件内也可 `pnpm check:css` 只跑契约。
 `pnpm check:shape` 跑 [`scripts/check-plugin-shape.mjs`](../scripts/check-plugin-shape.mjs)：包名 / patch id /
-导出 name 一致、描述不超过 80 字符、`icon.svg` 与 `locale` 齐全、`docs/README.md` 插件表双向对齐、
+导出 name 一致、描述不超过 80 字符、`engines.dsh` 落在仓库统一的补丁内区间、`icon.svg` 与 `locale` 齐全、`docs/README.md` 插件表双向对齐、
 插件 `src` 不跨包 import、共享包依赖已声明——即 [`docs/plugin-scope.md`](plugin-scope.md) 里能静态判定的约定。
 校验器会把清单里的每条规则都跑完再退出：单条缺失不中断其余规则，失败项在末尾以「失效规则 N/M」统一列出。
 

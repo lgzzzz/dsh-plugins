@@ -245,6 +245,15 @@
       "hint": "会话面板根不再输出 data-session-panel：点面板里「本地变更」那一行打开时不会切成全屏（判定要求面板可见）"
     },
     {
+      "id": "changed-files-card",
+      "plugin": "dsh-changes-open-defaults",
+      "token": "\"data-changed-files\":true",
+      "paths": [
+        "dsh-client-ui-deliverables/lib"
+      ],
+      "hint": "改动卡片根不再输出 data-changed-files=\"true\"：卡片标题与「打开本地变更」的点击接管整体落空，点击退回上游默认呈现"
+    },
+    {
       "id": "session-panel-local-open",
       "plugin": "dsh-changes-open-defaults",
       "token": "openChanges(sessionId,{kind:`local`})",

@@ -28,7 +28,7 @@
 
 ## 上游契约与校验
 
-清单在 [`contract.json`](../dsh-changes-open-defaults/contract.json)（28 条）：右栏四个打开入口 / `mounted` / `claim` / `commandTarget` / `isTargetCurrent` / `toggleFullscreen`、面板呈现标记、窄窗口断点、审查根 / 分栏 / 换行按钮与 review store seed、会话面板「本地变更」行的打开动作。
+清单在 [`contract.json`](../dsh-changes-open-defaults/contract.json)（29 条）：右栏四个打开入口 / `mounted` / `claim` / `commandTarget` / `isTargetCurrent` / `toggleFullscreen`、面板呈现标记、窄窗口断点、改动卡片根 `data-changed-files`、审查根 / 分栏 / 换行按钮与 review store seed、会话面板「本地变更」行的打开动作。
 
 ## 验证
 

@@ -1,10 +1,16 @@
 {
-  "description": "dsh-quick-menu 依赖的 DSH 前端稳定契约：浮层与设置页注册用的槽位，以及注入样式表消费的主题令牌（CSS 变量）。浮层与设置页的样式选择器都是本插件自己的类名（.dsh-quick-menu-*），选择器不会失效；真正会静默退化的上游事实是槽位不再渲染 / 声明（浮层整层不显示、设置页不出现在导航里）与令牌改名（对应声明整条失效，多数写有回退值所以只掉到浅色/深色不合适的兜底色）。check-css.mjs 逐条验证这些 token 仍存在于上游构建产物中。",
+  "description": "dsh-quick-menu 依赖的 DSH 前端稳定契约：浮层与设置页注册用的槽位、左侧栏入口族读取的槽账本与布局服务，以及注入样式表消费的主题令牌（CSS 变量）。浮层与设置页的样式选择器都是本插件自己的类名（.dsh-quick-menu-*），选择器不会失效；真正会静默退化的上游事实是槽位不再渲染 / 声明（浮层整层不显示、设置页不出现在导航里、左侧栏入口整族消失）、账本 / 布局服务改名（入口行读不到或切不到面板）与令牌改名（对应声明整条失效，多数写有回退值所以只掉到浅色/深色不合适的兜底色）。check-css.mjs 逐条验证这些 token 仍存在于上游构建产物中。",
   "checks": [
+    {"id":"sidebar-panellist-slot","plugin":"dsh-quick-menu","pattern":"\"sidebar\\.panellist\"\\s*:\\s*\\{kind:\\s*`list`","paths":["dsh-client-ui-sidebar/lib"],"hint":"侧栏不再把 sidebar.panellist 声明成列表槽：左侧栏入口行整族读不到，快捷菜单里只剩模型与快捷操作"},
+    {"id":"slots-entries-api","plugin":"dsh-quick-menu","token":"entries(key: keyof SlotMap & string)","paths":["dsh-client-ui-renderer/lib/types/client"],"hint":"槽账本不再暴露 entries(key)：左侧栏入口族拿不到原始注册项，入口行整族静默消失"},
+    {"id":"slots-entries-of-slot","plugin":"dsh-quick-menu","token":"entriesOfSlot(key: keyof SlotMap & string)","paths":["dsh-client-ui-renderer/lib/types/client"],"hint":"槽账本不再暴露 entriesOfSlot(key)：左侧栏入口族取不到遮蔽后的胜出项，入口行整族静默消失"},
+    {"id":"layout-panel-info","plugin":"dsh-quick-menu","token":"readonly panelInfo: HostObservable<PanelInfo>","paths":["dsh-client-ui-layout/lib/types/client"],"hint":"布局服务不再发布 panelInfo：入口行判不出当前打开的是哪个面板，「当前」标记与切换状态失效"},
+    {"id":"layout-select-panel","plugin":"dsh-quick-menu","token":"selectPanel(panelId:","paths":["dsh-client-ui-layout/lib/types/client"],"hint":"布局服务不再暴露 selectPanel(panelId)：入口行按 Enter 切不到对应面板，按键看起来没反应"},
     {"id":"overlay-slot-rendered","plugin":"dsh-quick-menu","pattern":"renderSlot\\(\\s*[\"'`]shell\\.overlay[\"'`]","paths":["dsh-client-ui-layout/lib"],"hint":"外壳不再渲染 shell.overlay 槽：⌘⌥U / Ctrl+Alt+U 仍占住按键，但浮层整层不显示（按键看起来没反应）"},
     {"id":"overlay-slot-declared","plugin":"dsh-quick-menu","pattern":"\"shell\\.overlay\"\\s*:","paths":["dsh-client-ui-layout/lib"],"hint":"外壳不再声明 shell.overlay 槽：本插件注册浮层时会一直排队，永远不显示"},
     {"id":"settings-section-rendered","plugin":"dsh-quick-menu","pattern":"renderSlot\\(\\s*[\"'`]settings\\.section[\"'`]","paths":["dsh-client-ui-settings-general/lib"],"hint":"设置外壳不再渲染 settings.section：本插件的「快捷菜单」页不出现在导航里，模型列表无处增删"},
     {"id":"settings-section-declared","plugin":"dsh-quick-menu","pattern":"'settings\\.section'\\s*:","paths":["dsh-client-ui-settings/lib"],"hint":"设置域底座不再声明 settings.section 槽类型：注册浮层设置页时会一直排队或类型契约失效"},
+    {"id":"settings-volatile-projection","plugin":"dsh-quick-menu","token":"volatileForm(schema)","paths":["dsh-settings/src"],"hint":"设置服务不再投影 volatile 字段：ConfigForm 取不到 models 列表，设置页能显示但不能增删（写回同时失效）"},
     {"id":"font-family-var","plugin":"dsh-quick-menu","token":"--dsw-font-family","paths":["dsh-client-ui-theme/lib"],"hint":"--dsw-font-family 变量消失（本条没有回退值），浮层字体退回浏览器默认，与应用字体不一致"},
     {"id":"frame-overlay-top-var","plugin":"dsh-quick-menu","token":"--dsh-frame-overlay-top","paths":["dsh-client-ui-layout/lib"],"hint":"--dsh-frame-overlay-top 变量消失，浮层退到兜底 24px 顶距，应用自定义顶栏高度时可能被遮挡"},
     {"id":"alias-bg-layer-2-var","plugin":"dsh-quick-menu","token":"--dsw-alias-bg-layer-2","paths":["dsh-client-ui-theme/lib"],"hint":"--dsw-alias-bg-layer-2 变量消失，浮层面板底色掉到兜底的 #ffffff，深色主题下会刺眼"},

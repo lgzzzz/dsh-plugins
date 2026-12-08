@@ -26,7 +26,7 @@
 
 ## 上游契约与校验
 
-清单在 [`css-contract.json`](../dsh-ui-typography/css-contract.json)（44 条）：锚点属性、`role` / `aria-label` 文案、CSS 令牌、槽位键、反向 `!important` 契约。构建后由 `pnpm check:css` 逐条校验。
+清单在 [`css-contract.json`](../dsh-ui-typography/css-contract.json)（45 条）：锚点属性、`role` / `aria-label` 的中英文文案、CSS 令牌、槽位键、反向 `!important` 契约。构建后由 `pnpm check:css` 逐条校验。
 
 ## 验证
 

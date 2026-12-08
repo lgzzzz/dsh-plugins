@@ -4,7 +4,7 @@
     {
       "id": "panel-root",
       "plugin": "dsh-jobs-detail-reveal",
-      "token": "data-session-panel",
+      "token": "\"data-session-panel\":owner.presentation",
       "paths": [
         "dsh-client-ui-session-panel/lib"
       ],
@@ -36,6 +36,15 @@
         "dsh-client-ui-jobs/lib"
       ],
       "hint": "行内展开按钮不再带 aria-expanded：认不出这一下是点开还是收起，滚动不触发"
+    },
+    {
+      "id": "jobs-row-button-structure",
+      "plugin": "dsh-jobs-detail-reveal",
+      "pattern": "\"data-job-row\":``,[\\s\\S]{0,200}?`button`[\\s\\S]{0,200}?\"aria-expanded\":expanded",
+      "paths": [
+        "dsh-client-ui-jobs/lib"
+      ],
+      "hint": "展开按钮不再渲染在 data-job-row 行内：认不出「点开的是哪一行」，整块输出滚进可视区的行为落空"
     },
     {
       "id": "jobs-row-collapse-label",

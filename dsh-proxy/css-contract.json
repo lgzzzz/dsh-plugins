@@ -1,0 +1,30 @@
+{
+  "description": "dsh-proxy 依赖的 DSH 前端稳定契约：三个注册点（侧栏图标 sidebar.panellist、主面板 main、会话面板「流量」分区 conversation.session.panel.section）由宿主声明并渲染；会话面板那几行读数没有自己的样式，靠面板给 [data-session-panel-row] / [data-row-part=*] 铺的通用行样式排版；src/ui/*.module.css 的颜色 / 描边全部取主题令牌（没有回退值）。这些事实改名或消失时页面只是静默退化（图标不出现、行挤成一团、文字掉成继承色），不会报错，所以逐条列出并写明后果。",
+  "checks": [
+    {"id":"sidebar-panellist-declared","plugin":"dsh-proxy","pattern":"\"sidebar\\.panellist\"\\s*:\\s*\\{kind:\\s*`list`","paths":["dsh-client-ui-sidebar/lib"],"hint":"侧栏不再把 sidebar.panellist 声明成 list 槽：本插件的图标注册不进去，侧栏不出现「分流路由」入口，主面板也就无从打开"},
+    {"id":"sidebar-panellist-rendered","plugin":"dsh-proxy","pattern":"renderSlot\\(\\s*[\"'`]sidebar\\.panellist[\"'`]","paths":["dsh-client-ui-sidebar/lib"],"hint":"侧栏不再渲染 sidebar.panellist：图标按钮的位置空出来，面板失去侧栏入口（只能从快捷菜单之类别的入口打开）"},
+    {"id":"main-declared","plugin":"dsh-proxy","pattern":"\"main\"\\s*:\\s*\\{kind:\\s*`keyed`","paths":["dsh-client-ui-layout/lib"],"hint":"主面板槽不再是 keyed：注册时的 key 失去定位作用（keyed 槽按 key 选面板），点侧栏「分流路由」图标切不出面板，注册还可能直接报错"},
+    {"id":"main-rendered","plugin":"dsh-proxy","pattern":"renderSlot\\(\\s*[\"'`]main[\"'`]","paths":["dsh-client-ui-layout/lib"],"hint":"外壳不再渲染 main 槽：主面板永远不出现，点侧栏图标没有任何反应"},
+    {"id":"session-section-declared","plugin":"dsh-proxy","pattern":"\"conversation\\.session\\.panel\\.section\"\\s*:\\s*\\{kind:\\s*`list`","paths":["dsh-client-ui-session-panel/lib"],"hint":"会话面板不再把这个 list 槽声明在 conversation.chat.aside 下：速度分区注册时一直排队，会话面板里不出现「流量」一栏"},
+    {"id":"session-section-rendered","plugin":"dsh-proxy","pattern":"renderSlot\\(\\s*[\"'`]conversation\\.session\\.panel\\.section[\"'`]","paths":["dsh-client-ui-session-panel/lib"],"hint":"会话面板不再渲染这个槽：每个会话的面板里都少了「流量」一栏，上下行速率与今日累计全部看不到"},
+    {"id":"session-panel-row-marker","plugin":"dsh-proxy","pattern":"\\[data-session-panel-row\\]","paths":["dsh-client-ui-session-panel/lib"],"hint":"会话面板不再给 [data-session-panel-row] 铺通用行样式：这几行读数靠行标记借宿主的圆角、28px 行高、主文字色与 flex 排列，失效后四行读数挤在一起、没有行间距"},
+    {"id":"row-part-body","plugin":"dsh-proxy","pattern":"\\[data-row-part=body\\]","paths":["dsh-client-ui-session-panel/lib"],"hint":"行主体不再 flex 排成一行、固定 28px 行高：速率图标、标签与数值竖着堆叠，「流量」一栏高度翻倍"},
+    {"id":"row-part-icon","plugin":"dsh-proxy","pattern":"\\[data-row-part=icon\\]","paths":["dsh-client-ui-session-panel/lib"],"hint":"图标槽不再固定 16×16 并居中：速率箭头字形撑成整行高度、偏离标签基线，行被撑高"},
+    {"id":"row-part-content","plugin":"dsh-proxy","pattern":"\\[data-row-part=content\\]","paths":["dsh-client-ui-session-panel/lib"],"hint":"标签不再单行省略：较长的速率标签换行或溢出，把右侧数值挤出行外"},
+    {"id":"row-part-lines","plugin":"dsh-proxy","pattern":"\\[data-row-part=lines\\]","paths":["dsh-client-ui-session-panel/lib"],"hint":"纵向列容器样式消失：没有读数时那条原因说明的结构失效，说明文字与标签挤在同一行里"},
+    {"id":"row-part-detail","plugin":"dsh-proxy","pattern":"\\[data-row-part=detail\\]","paths":["dsh-client-ui-session-panel/lib"],"hint":"12px 三级色说明样式消失：原因说明按默认主文字色显示、长原因撑破单行，读起来像正式读数而不是说明"},
+    {"id":"row-part-trailing","plugin":"dsh-proxy","pattern":"\\[data-row-part=trailing\\]","paths":["dsh-client-ui-session-panel/lib"],"hint":"右侧数值不再不伸缩、右对齐并使用三级色：数值被标签挤压或与标签贴在一起，上下行数字对不齐、读不出量级"},
+    {"id":"alias-bg-base-var","plugin":"dsh-proxy","token":"--dsw-alias-bg-base","paths":["dsh-client-ui-theme/lib"],"hint":"--dsw-alias-bg-base 消失（本条没有回退值），面板与表单字段的底色整条失效、变成透明，深色主题下与宿主背景糊在一起"},
+    {"id":"alias-bg-layer-1-var","plugin":"dsh-proxy","token":"--dsw-alias-bg-layer-1","paths":["dsh-client-ui-theme/lib"],"hint":"--dsw-alias-bg-layer-1 消失，表单块、诊断块与列表块的背景变透明，看不出成块的编辑区与卡片边界"},
+    {"id":"alias-bg-layer-2-var","plugin":"dsh-proxy","token":"--dsw-alias-bg-layer-2","paths":["dsh-client-ui-theme/lib"],"hint":"--dsw-alias-bg-layer-2 消失，角标、选中行与悬停块的底色变透明，角标只剩文字、看不出边界"},
+    {"id":"alias-border-l1-var","plugin":"dsh-proxy","token":"--dsw-alias-border-l1","paths":["dsh-client-ui-theme/lib"],"hint":"--dsw-alias-border-l1 消失，列表块与表单块的外框连同分隔线一起消失，内容块之间没有分界"},
+    {"id":"alias-border-l2-var","plugin":"dsh-proxy","token":"--dsw-alias-border-l2","paths":["dsh-client-ui-theme/lib"],"hint":"--dsw-alias-border-l2 消失，面板外框、页签分隔线与输入框描边一起失效，输入框分不出可编辑区域"},
+    {"id":"alias-brand-primary-var","plugin":"dsh-proxy","token":"--dsw-alias-brand-primary","paths":["dsh-client-ui-theme/lib"],"hint":"--dsw-alias-brand-primary 消失，当前页签下划线、主按钮与链接、键盘焦点环都失去品牌色，看不出当前页签与焦点位置"},
+    {"id":"alias-label-primary-var","plugin":"dsh-proxy","token":"--dsw-alias-label-primary","paths":["dsh-client-ui-theme/lib"],"hint":"--dsw-alias-label-primary 消失，主文字颜色退回继承色，深色主题下与面板底色对比不足"},
+    {"id":"alias-label-secondary-var","plugin":"dsh-proxy","token":"--dsw-alias-label-secondary","paths":["dsh-client-ui-theme/lib"],"hint":"--dsw-alias-label-secondary 消失，说明文字、页签名与状态副标题掉成主文字色，主次层级一起消失"},
+    {"id":"alias-state-error-primary-var","plugin":"dsh-proxy","token":"--dsw-alias-state-error-primary","paths":["dsh-client-ui-theme/lib"],"hint":"--dsw-alias-state-error-primary 消失，错误状态点与错误诊断的左边条、失败提示文字失去红色，出错时与正常态同色"},
+    {"id":"alias-state-idle-primary-var","plugin":"dsh-proxy","token":"--dsw-alias-state-idle-primary","paths":["dsh-client-ui-theme/lib"],"hint":"--dsw-alias-state-idle-primary 消失，内核未运行 / 空闲状态点没有颜色，状态点只剩占位、看不出是否在跑"},
+    {"id":"alias-state-success-primary-var","plugin":"dsh-proxy","token":"--dsw-alias-state-success-primary","paths":["dsh-client-ui-theme/lib"],"hint":"--dsw-alias-state-success-primary 消失，运行中状态点与成功提示失去绿色，看不出内核已就绪"},
+    {"id":"alias-state-warn-primary-var","plugin":"dsh-proxy","token":"--dsw-alias-state-warn-primary","paths":["dsh-client-ui-theme/lib"],"hint":"--dsw-alias-state-warn-primary 消失，启动中状态点与警告诊断的左边条失去琥珀色，看不出正在过渡或需要留意"}
+  ]
+}
