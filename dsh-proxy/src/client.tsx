@@ -15,7 +15,7 @@
  * - `locale.ts` 中英词条，`locale-context.tsx` 把 `ctx.locale` 接成 React 上下文。
  *
  * 样式走 CSS Modules：构建期换成哈希类名并在物化时自注入 `<style data-plugin>`，
- * 因此本文件不再手工创建 `<style>` 标签。
+ * 因此本文件不手工创建 `<style>` 标签。
  */
 
 import type { Context } from '@deepseek-ai/cordis'

@@ -1,9 +1,10 @@
 /**
  * 往文档里装一条插件 `<style>`，并返回卸载函数。
  *
- * 各插件此前各自复制了同一段「createElement('style') → dataset.plugin → append → remove」
- * 的代码；这里统一形状，并容忍没有 `head` / `createElement` 的受限文档（测试替身或
- * 非浏览器环境只跳过安装，不抛错）。
+ * 本模块属于共享包 `dsh-dom-anchor-utils`：`dsh-ui-motion-off` / `dsh-ui-typography` /
+ * `dsh-ui-layout-pins` / `dsh-ui-conversation-reading` 四个浏览器半部按子路径引用，
+ * 构建时内联进各自的 bundle；包本身没有独立运行时，模块级也没有可变状态，每次调用
+ * 各自安装、各自卸载。
  */
 
 /** 样式元素的最小形状（生产环境是 `HTMLStyleElement`，测试接缝）。 */

@@ -3,8 +3,8 @@
  *
  *   - 浏览器半部是包在 `window.__ModuleLoader__.load({ id, factory })` 里的 CJS 工厂;
  *     平台模块表种子(react / cordis / dsh-client-* 等)保持 external,其余依赖内联;
- *   - `@deepseek-ai` 包的值导入只允许:请求的模块表行、可内联的 wire 层 / 第三方库 /
- *     生成的 /remote 产物;三者都不是则构建失败;
+ *   - `@deepseek-ai` 包的值导入只允许:请求的模块表行,或可内联的 wire 层 / 第三方库 /
+ *     生成的 /remote 产物;都不是则构建失败;
  *   - `*.module.css` 经 lightningcss 编译成哈希类名表 + 运行时 <style> 注入器,
  *     全局 `*.css` 同样注入,`*.css?inline` 只导出编译后的文本;
  *   - 宿主半部是普通 ESM 库 bundle,生产依赖保持 external。

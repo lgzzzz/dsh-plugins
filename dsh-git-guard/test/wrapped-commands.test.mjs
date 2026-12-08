@@ -1,9 +1,9 @@
 /**
- * 包装后的 git 调用:识别按可执行名进行,不再依赖「前缀包装词」白名单。
+ * 包装后的 git 调用:识别按可执行名进行,不依赖「前缀包装词」白名单。
  *
- * 这些形态过去会漏判 —— 例如 `timeout 180 git push` 的主命令被当成 `timeout`,整段不介入。
- * 现在只要段里出现一枚 git 可执行 token(含路径与 `.exe`),就按它后面的子命令判定;
- * 纯文本命令(echo / grep / rg …)的参数只是字样,不误判。
+ * 只要段里出现一枚 git 可执行 token(含路径与 `.exe`),就按它后面的子命令判定;
+ * 纯文本命令(echo / grep / rg …)的参数只是字样,不误判。没有这条规则时,
+ * `timeout 180 git push` 的主命令会被当成 `timeout`,整段不介入。
  *
  * 运行:`node test/wrapped-commands.test.mjs`(或 pnpm test 跑全部)。
  */
@@ -12,7 +12,7 @@ import { createHarness } from './helpers.mjs'
 
 const { decide } = createHarness()
 
-// 包装器不再影响识别:timeout / gtimeout / nice / ionice / xargs / env / strace / ssh / docker。
+// 包装器不影响识别:timeout / gtimeout / nice / ionice / xargs / env / strace / ssh / docker。
 for (const command of [
   'timeout 180 git push origin main',
   'timeout 180 git push origin main 2>&1 | tail -15',

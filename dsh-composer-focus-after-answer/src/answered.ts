@@ -25,8 +25,8 @@ export type PendingTable<Id extends string = string> = ReadonlyMap<Id, PendingRe
  * 上一帧到这一帧之间，哪些会话的待答交互**刚刚结束**。
  *
  * 只统计 {@link ANSWERED_KINDS} 里的类别：其他插件可能发布自己的浮层，它们收尾时不该把
- * 键盘拽去输入框。仍被另一条请求顶替的会话不算结束（浮层还在）；此前没有待答、现在出现的
- * 是新请求，同样不算。
+ * 键盘拽去输入框。仍被另一条请求顶替的会话不算结束（浮层还在）；上一帧没有待答、这一帧才
+ * 出现的是新请求，同样不算。
  *
  * @param previous - 上一帧发布的待答交互表。
  * @param next - 这一帧的待答交互表。

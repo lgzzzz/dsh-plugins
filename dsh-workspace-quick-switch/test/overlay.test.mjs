@@ -256,8 +256,8 @@ console.log('--- E⑤ Enter 用的是当下的选中行 ---')
 
 console.log('--- E⑥ 高度策略:面板不再被固定上限截断 ---')
 {
-  // 修复前是 `max-height: min(70vh, 560px)`:面板在任何窗口里都被截到 560px,而 10 行 × 50px
-  // 需要 526px 的列表,于是第 10 行永远在滚动区外。现在面板只受浮层层高度约束。
+  // `max-height: min(70vh, 560px)` 会在任何窗口里把面板截到 560px,而 10 行 × 50px 需要
+  // 526px 的列表,第 10 行就永远在滚动区外。面板只受浮层层高度约束。
   const css = PALETTE_CSS
   checkTrue('面板不设固定像素上限', !/^\s*max-height:\s*(?:min\(|\d+px)/m.test(css))
   checkTrue('面板吃满浮层留给它的高度', css.includes('max-height: 100%;'))
@@ -268,7 +268,7 @@ console.log('--- E⑥ 高度策略:面板不再被固定上限截断 ---')
 
 console.log('--- E⑥b 指针:面板吃指针事件,点击一行就是 Enter ---')
 {
-  // 面板原先不接指针事件(整层 click-through,只有遮罩吃),点行落不到按钮上。
+  // 面板自己不接指针事件(整层 click-through,只有遮罩吃)时,点行落不到按钮上。
   const css = PALETTE_CSS
   checkTrue(
     '面板自己接指针事件',

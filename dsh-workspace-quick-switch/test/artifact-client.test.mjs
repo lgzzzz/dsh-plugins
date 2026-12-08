@@ -122,7 +122,7 @@ console.log('--- D② 产物装配后固定行与浮层生效 ---')
   check('产物导出了会话浮层归属判定', typeof plugin.sessionSwitchOwns, 'function')
   check('Escape → close', plugin.paletteAction({ key: 'Escape' }), 'close')
   check('源码与产物的解码一致', paletteAction({ key: 'Enter' }) === plugin.paletteAction({ key: 'Enter' }), true)
-  // 翻页键同样随产物发布:产物漏掉 ←/→ 时用户看到的仍是「10 个封顶」的旧行为。
+  // 翻页键同样随产物发布:产物漏掉 ←/→ 时用户只能看到前 10 行。
   check('产物认 →', plugin.paletteAction({ key: 'ArrowRight' }), 'page-next')
   check('产物认 ←', plugin.paletteAction({ key: 'ArrowLeft' }), 'page-previous')
 }

@@ -6,7 +6,8 @@
  * `turnProcessOpen()` 判定的是 per-session Chat store 里的 `{ turn, answerStep, collapsed }`
  * 记录。这个记录只有 `actions.setTurnProcessOpen(turn, answerStep, open)` 能写。
  *
- * 两条真实可用的路径（都在 0.2.1-rc.2 的 GUI 上验证过）：
+ * 两条可用路径（构建后由 `css-contract.json` 的 `turn-process-prop` / `turn-process-set-open` /
+ * `turn-process-store-action` 契约校验）：
  *
  * 1. 标题按钮的祖先 `TurnProcessNodeView` 的 props 里有 `turnProcess`：
  *    `{ spec, foldable, hasContent, open, setOpen }`。`setOpen(true)` 与点击标题等价，

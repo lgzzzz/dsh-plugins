@@ -2,9 +2,9 @@
  * 宿主半部：把「通用技术文档与文案标准」技能作为插件自带资产分发。
  *
  * 技能正文的唯一来源是本插件资产 `assets/technical-doc-writing.md`；技能名、描述与调用策略在这里声明。
- * 候选的 `source` 记为 `bundled`、`rank` 取 `BUNDLED_SKILL_RANK`：技能注册表在同一层里按 rank 升序决胜，
- * rank 越小越优先，所以 bundled（600）是兜底档——只要 `.agents/skills/` 或 `$DSH_HOME/skills` 下存在同名技能
- * （工程 100/200、用户 400/500，见 `@deepseek-ai/dsh-skill-filesystem`），生效的就是那一份。
+ * 候选的 `source` 记为 `bundled`、`rank` 取 `BUNDLED_SKILL_RANK`（600）：技能注册表在同一层里按 rank 升序决胜，
+ * rank 越小越优先，所以 bundled 是兜底档——文件系统 provider 的工程 / 自定义 / 用户目录（rank 100–500，
+ * 见 `@deepseek-ai/dsh-skill-filesystem`）里存在同名技能时，生效的就是那一份。
  *
  * 发现阶段(`list()`)不碰磁盘，只报这一条候选；正文在 `get()` 里按调用方给的 signal 按需读。
  * 挂载方式与验证命令见 docs/dsh-skill-technical-doc-writing.md。

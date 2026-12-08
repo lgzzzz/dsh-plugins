@@ -8,6 +8,9 @@
  *
  * 上游没有为这些内部状态暴露 store 句柄或配置项，调用方各自决定「读哪份 props」；
  * 本模块只负责按 fiber 向上走，不携带业务语义。
+ *
+ * 本模块属于共享包 `dsh-dom-anchor-utils`：`dsh-changes-comment-keys`、`dsh-changes-open-defaults`
+ * 与 `dsh-turn-process-pin` 按子路径引用，构建时内联进各自 bundle，没有独立运行时。
  */
 
 /** React 挂在 DOM 节点上的内部属性前缀（后缀是随机串）。 */

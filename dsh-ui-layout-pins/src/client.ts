@@ -11,7 +11,7 @@
  *   - **文件列表宽度固定**（`tree-fixed.ts`）：「本地变更」「变更请求」左侧文件列表 280px、隐藏分隔条。
  *
  * 样式先挂：探针被样式固定为 1px 之后，`pin.ts` 里的一次点击才会按停靠处理。没有 `ctx` 时样式
- * 仍然挂载；`ctx.effect` 缺席时监听与守卫不随卸载移除（与拆分前一致）。
+ * 仍然挂载；`ctx.effect` 缺席时监听与守卫不随卸载移除。
  */
 import type { Context } from '@deepseek-ai/cordis'
 import { installStyleTag } from 'dsh-dom-anchor-utils/style.ts'

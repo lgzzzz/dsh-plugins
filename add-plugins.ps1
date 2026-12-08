@@ -1,10 +1,13 @@
 ﻿# 本文件须保存为 UTF-8 with BOM:PowerShell 5.1 对无 BOM 的 .ps1 按 ANSI(GBK)解码,中文会乱码并吞掉行尾引号。
-# 自动发现仓库根下所有 dsh-* 插件目录并逐个挂进 web profile;增删插件只需增删目录,不维护名单。
-# example/ 等非 dsh-* 目录不参与整仓挂载。
+# 自动发现脚本所在目录(本仓库根)下所有 dsh-* 插件目录并逐个挂进 web profile;增删插件只需增删目录,
+# 不维护名单。example/ 等非 dsh-* 目录不参与整仓挂载。脚本不接受参数,profile 固定为 web。
 #
 # 挂载前先把客户端半部的产物补齐:profile 以 link: 指向本目录,DSH 直接读 package.json 里
 # exports 写明的 lib/*.js(这些产物在 .gitignore 里)。缺产物时客户端模块的激活会失败并报出
 # 缺失的包与路径 —— 所以在挂载前构建,失败就不挂。
+#
+# 退出码:0 = 所有可挂载插件都挂上;1 = 未找到 dsh-* 目录、缺 pnpm/node、根依赖安装失败,
+# 或有插件被记为失败(缺 package.json、构建失败、挂载失败)。
 $ErrorActionPreference = 'Stop'
 
 $Base = if ($PSScriptRoot) { $PSScriptRoot } else { (Get-Location).Path }

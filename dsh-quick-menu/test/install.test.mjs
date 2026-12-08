@@ -828,8 +828,8 @@ console.log('--- C⑩b 快捷操作:工作树与团队协作都能只用键盘�
 
 console.log('--- C⑩b2 关闭浮层再打开:刚写入的开关状态不被旧投影盖回去 ---')
 {
-  // 工作树：面板流只在打开时推过一帧，写入后没有新帧；旧实现会去读 `forgeWorktree`
-  // 投影（客户端视图里没有 request），重开就变回关闭。
+  // 工作树：面板流只在打开时推过一帧，写入后没有新帧；从 `forgeWorktree` 投影重建
+  // （客户端视图里没有 request）会让重开变回关闭。
   const worktreeFixture = setup()
   await worktreeFixture.open()
   const offWorktree = installPaletteKeys(worktreeFixture.store, worktreeFixture.dom.document)
@@ -924,7 +924,7 @@ console.log('--- C⑩b4 快捷操作 await 期间切会话:回包不写进 s2、
   )
   check('旧回包没有留下错误', fixture.data.getSnapshot().error, null)
 
-  // 下一次 Enter 必须作用在 s2 上（旧实现会从被 s1 覆盖后的状态出发发出 enabled:false）。
+  // 下一次 Enter 必须作用在 s2 上（从被 s1 覆盖后的状态出发会发出 enabled:false）。
   const teamRow = fixture.store.getSnapshot().entries.findIndex((row) => row.key === 'action:team')
   fixture.store.select(teamRow)
   fixture.dom.pressKey('Enter')

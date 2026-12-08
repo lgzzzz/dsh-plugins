@@ -18,7 +18,7 @@ import { readFileSync, writeFileSync } from 'node:fs'
 /** 上游包名，同时也是 `clientModules` 表里的 entry id。 */
 export const UPSTREAM_ID = '@deepseek-ai/dsh-client-ui-deliverables'
 
-/** 补丁标记：识别人工 / 旧版插件写过的状态，也用作诊断前缀。 */
+/** 补丁标记：识别人工或本插件早期版本写过的状态，也用作诊断前缀。 */
 export const MARKER = 'dsh-changes-single-card'
 
 /** 补丁后的初始化行；标记放在同一行，便于在产物里一眼认出。 */

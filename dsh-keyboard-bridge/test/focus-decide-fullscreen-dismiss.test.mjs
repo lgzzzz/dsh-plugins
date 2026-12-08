@@ -152,7 +152,7 @@ console.log('--- Y④ 接管:准入、服务面展开态、面板标记三者同
 console.log('--- Y⑤ 隐藏会话遗留的全屏面板不算可见 ---')
 {
   // 非当前会话的整棵视图带 hidden / aria-hidden="true",里面那份全屏面板的标记仍在 DOM 里。
-  // 旧实现只读第一个匹配(querySelector),会把这个遗留面板当成当前可见的浮层。
+  // 只读第一个匹配(querySelector),会把这个遗留面板当成当前可见的浮层。
   withDocument(hiddenColumn({ hidden: '' }), () => {
     check('只有 hidden 会话里的全屏面板:不算可见', fullscreenSidebarShown(), false)
   })
@@ -161,7 +161,7 @@ console.log('--- Y⑤ 隐藏会话遗留的全屏面板不算可见 ---')
   })
 
   // 隐藏面板与当前会话的可见全屏面板同时存在:至少一个可见就算可见;隐藏面板排在前面时,
-  // 旧实现只读第一个匹配会误判为"隐藏",新实现要遍历全部匹配。
+  // 只读第一个匹配会误判为"隐藏",所以要遍历全部匹配。
   withDocument(mixedColumn({ hiddenFirst: true }), () => {
     checkTrue('隐藏面板之后有当前会话的全屏面板:可见', fullscreenSidebarShown())
   })

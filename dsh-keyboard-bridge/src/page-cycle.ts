@@ -53,8 +53,8 @@ type Sidebar = Context['sidebarRight']
 /**
  * 右栏页签 id。
  *
- * 上游 0.2.1-alpha.4 起把页签 id 品牌化（dockkit 的 `TabId`），`focus(tabId)` 不再收裸
- * `string`；品牌只在类型层，运行期仍是同一个字符串。本插件不为它多拉一个 dockkit 类型
+ * 上游把页签 id 品牌化（dockkit 的 `TabId`），`focus(tabId)` 不收裸 `string`；品牌只在
+ * 类型层，运行期仍是同一个字符串。本插件不为它多拉一个 dockkit 类型
  * 依赖，改从 `focus` 的实参取，随上游签名自动跟随；`tabsIn` / `active()` 给出的记录 id
  * 就是这个类型，全程不需要断言。
  */

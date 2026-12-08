@@ -32,7 +32,7 @@
  *
  * 降级：取不到 props / 找不到按钮 / `onClick` 抛错时只告警（同一句只报一次），并且**不拦**
  * 这次按键——Enter 退回换行，不会吞掉输入；其它行为不受影响。装上时在文档根留一个
- * `data-dsh-changes-comment-keys-comment-keys` 标记，卸载时连同监听一起清掉。
+ * `data-dsh-changes-comment-keys` 标记，卸载时连同监听一起清掉。
  *
  * 上游锚点与手工验证方式见 docs/dsh-changes-comment-keys.md。
  */

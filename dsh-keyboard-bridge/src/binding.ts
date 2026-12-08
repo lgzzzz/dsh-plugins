@@ -1,2 +1,2 @@
-// 共享逻辑已抽到 dsh-shortcut-utils：这里只保留稳定的本地入口，避免改动既有调用点。
+// 共享逻辑在 `dsh-shortcut-utils`：这里是稳定的本地入口，既有调用点不必改 import。
 export * from 'dsh-shortcut-utils/binding.ts'

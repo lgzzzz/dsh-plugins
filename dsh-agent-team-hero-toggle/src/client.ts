@@ -6,8 +6,8 @@
  *   - `remote.agentTeams` 可能比本插件晚到位，经 `ctx.inject(['remote', 'remote.agentTeams'])`
  *     等链路，链路撤下时随子 fiber 自动撤回注册项。
  *
- * 本插件不遮蔽上游在模型菜单里的 `conversation.input.model.options#agent-team`
- * （方案 A2）：hero 行是首轮前入口，会话中改设置仍走模型菜单。
+ * 本插件不遮蔽上游在模型菜单里的 `conversation.input.model.options#agent-team`：
+ * hero 行是首轮前入口，会话中改设置仍走模型菜单。
  */
 import type { Context } from '@deepseek-ai/cordis'
 // 空类型导入(不引入任何名字):加载各包对 cordis `Context` 的服务声明

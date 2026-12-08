@@ -222,8 +222,8 @@ console.log('--- Z⑦ 与待答交互的交叠:一次按键只关栏,不作答�
 
 console.log('--- Z⑧ 隐藏会话遗留的全屏面板:不抢 Esc;当前会话可见时才关栏 ---')
 {
-  // 隐藏会话里的面板标记还在 DOM 里。旧实现把它当成当前浮层:抢走 Esc、关掉当前会话的
-  // 右栏(或一个看不见的侧栏);新实现要求至少有一个可见的全屏面板才接管。
+  // 隐藏会话里的面板标记还在 DOM 里。把它当成当前浮层,就会抢走 Esc、关掉当前会话的
+  // 右栏(或一个看不见的侧栏);接管要求至少有一个可见的全屏面板。
   const hiddenOnlyApp = new FakeElement('div', { 'data-app': '' })
   const hiddenOnlySession = hiddenOnlyApp.append(new FakeElement('div', { 'data-sidebar-right-session': 's2', hidden: '' }))
   hiddenOnlySession.append(new FakeElement('div', {

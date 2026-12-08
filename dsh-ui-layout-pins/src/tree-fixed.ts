@@ -23,8 +23,8 @@
  * 三条规则都带 `!important`：分隔条与绘制宽度声明在 CSS Module 的哈希类名上，内联宽度与
  * 自定义属性又比普通声明优先；模块样式与本插件注入的 `<style>` 谁先生效也不由本插件掌握。
  *
- * 不读写 `localStorage`：历史版本写下的 `dsh-changes-behavior:tree-width` 不再被读取，留着也
- * 不会生效。
+ * 不读写 `localStorage`：本地可能残留的 `dsh-changes-behavior:tree-width` 不被读取，留着
+ * 也不会生效。
  */
 export const CSS = `
 [data-forge-changes] [role="separator"][aria-controls] {

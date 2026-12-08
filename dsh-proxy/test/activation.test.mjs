@@ -1,9 +1,8 @@
 /**
- * 工具暴露策略（方案 D）：常驻五个只读工具，另外四个等 `proxy-routing` 技能加载。
+ * 工具暴露策略：常驻五个只读工具，另外四个等 `proxy-routing` 技能加载。
  *
- * 0.2.3-alpha.3 起暴露机制不再是 `register(def, { when })`，而是把受控组注册进
- * `AgentToolRegistry`、用 `ctx.tools.include()` 挂载，再按 Agent `set()` 可见名字。
- * 覆盖的路径不变：
+ * 暴露机制：把受控组注册进 `AgentToolRegistry`、用 `ctx.tools.include()` 挂载，
+ * 再按 Agent `set()` 可见名字。覆盖的路径：
  *   1. 模型调用 `skill` 成功；
  *   2. 用户以 `/proxy-routing` 显式调用（`session/event` 里的 `skill-invocation`）；
  *   3. resume / fork：请求头里已经声明过受控工具（经 `agent/created` 落到注册表）；

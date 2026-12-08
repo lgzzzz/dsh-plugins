@@ -18,7 +18,7 @@ import { check, checkTrue, finish, pluginRoot } from './helpers.mjs'
 const require = createRequire(import.meta.url)
 const React = require('react')
 
-/** 加载构建产物：组件用真 React 渲染，源码里不再提供可被 Node 直接执行的 JSX 模块。 */
+/** 加载构建产物：组件用真 React 渲染，源码里的 JSX 模块不能被 Node 直接执行。 */
 function loadBundle() {
   let registration = null
   globalThis.window = {

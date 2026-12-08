@@ -194,8 +194,8 @@ console.log('--- O⑨ 全屏右栏盖住提问卡片:这一按归右栏关栏,�
 
 console.log('--- O⑩ 隐藏会话遗留的全屏面板不挡提问 Esc ---')
 {
-  // 非当前会话的整棵视图带隐藏标记,里面那份全屏右栏面板还在 DOM 里;旧实现把它当成
-  // 当前浮层,提问卡片的 Esc 就静默失效了。
+  // 非当前会话的整棵视图带隐藏标记,里面那份全屏右栏面板还在 DOM 里;把它当成
+  // 当前浮层,提问卡片的 Esc 就静默失效。
   for (const [label, attributes] of [['hidden', { hidden: '' }], ['aria-hidden', { 'aria-hidden': 'true' }]]) {
     const previousDocument = globalThis.document
     const app = new FakeElement('div', { 'data-app': '' })

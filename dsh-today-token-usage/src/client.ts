@@ -3,7 +3,7 @@
  *
  * 面板的分区槽由 `@deepseek-ai/dsh-client-ui-session-panel` 声明，可能在页面加载后才就位；
  * `ctx.slots.inject` 负责等它，声明撤下时注册项随之收回。这一栏没有业务动作，只订阅宿主半部的
- * 同源 SSE 推送（`GET /today-token-usage/stream`），所以不注入任何数据服务，也不再挂样式表。
+ * 同源 SSE 推送（`GET /today-token-usage/stream`），所以不注入任何数据服务，也不挂样式表。
  *
  * 分区标题由面板从注册项读，注册后改不了，所以切换「今日 / 本月」时用同一份选项重新注册一次：
  * id 与 order 不变（读者拖过的分区顺序按 id 记住），只有标题 thunk 读到新视图。面板按注册项

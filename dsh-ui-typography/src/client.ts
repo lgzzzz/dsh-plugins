@@ -28,7 +28,7 @@ export function apply(ctx?: Context): void {
 }
 
 /**
- * 有 `ctx.effect` 时交给它清理，否则直接执行（与拆分前一致：样式在页面存活期间一直有效）。
+ * 有 `ctx.effect` 时交给它清理，否则直接执行（样式在页面存活期间一直有效）。
  * @param ctx - 可选的 cordis 上下文。
  * @param install - 安装函数，返回卸载函数。
  */

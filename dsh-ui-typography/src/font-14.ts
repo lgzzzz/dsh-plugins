@@ -11,12 +11,11 @@
  *     取值是 `local`（本地变更）或 `change`（某个变更请求的 diff）；
  *   - `[data-forge-panel]`：同一个包的「变更请求」面板根。
  *
- * 不覆盖改动审查（`[data-changes-review]`）与其它右栏标签页。
- *
  * 只覆盖 `font-size`：字体族（代码仍用 `--ds-font-family-code`）、行高（diff 行 22px 与
  * 占位行的 `--forge-rows * 22px` 必须一致）、颜色、行号列宽度与布局都不动。
  *
- * 不覆盖：右栏标签条上的标题 chip、portal 到 `document.body` 的浮层菜单，以及其它右栏标签页。
+ * 不覆盖：改动审查（`[data-changes-review]`）、右栏标签条上的标题 chip、portal 到
+ * `document.body` 的浮层菜单，以及其它右栏标签页。
  */
 export const CSS = `
 [data-forge-changes],

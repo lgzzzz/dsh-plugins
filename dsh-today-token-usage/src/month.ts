@@ -48,7 +48,7 @@ export interface MonthTotals extends BucketTotals {
   readonly month: string
 }
 
-/** 月度汇总文件的版本号；格式变化时加一，旧版本按损坏处理（回退为从日文件重建）。 */
+/** 月度汇总文件的版本号；格式变化时加一，版本号不匹配的文件按损坏处理（回退为从日文件重建）。 */
 export const MONTH_SUMMARY_VERSION = 1
 
 /** 月度汇总文件的内容。 */

@@ -21,7 +21,7 @@ import { priceUsage } from './pricing.ts'
 import type { UsageTotals } from './wire.ts'
 import { ZERO_COST } from './wire.ts'
 
-/** 记录格式版本；字段语义变化时加一，旧版本行会被跳过。 */
+/** 记录格式版本；字段语义变化时加一，版本号不匹配的行会被跳过。 */
 export const RECORD_VERSION = 1
 
 /** 日文件名前缀。 */

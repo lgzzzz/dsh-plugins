@@ -10,10 +10,9 @@
  *   1. 模型调用 `skill` 且结果成功 —— 监听 `tools/result`；
  *   2. 用户以 `/proxy-routing …` 显式调用技能 —— 监听 `session/event` 里的 `user/message`。
  *
- * 0.2.3-alpha.3 起 `ctx.tools.register(tool, { when })` 与 `ToolActivationContext` 被移除，
- * 按步骤求值的条件注册改成了按 Agent 的注册表：受控工具先注册进一个私有
- * `AgentToolRegistry`，用 `ctx.tools.include()` 挂进调用方作用域，再在解锁事件发生时
- * 用 `set(agent, names)` 写入该 Agent 可见的名字集合。解锁判定本身与之前一致。
+ * 条件注册落在按 Agent 的注册表上：受控工具先注册进一个私有 `AgentToolRegistry`，
+ * 用 `ctx.tools.include()` 挂进调用方作用域，再在解锁事件发生时用 `set(agent, names)`
+ * 写入该 Agent 可见的名字集合。
  *
  * 恢复与分叉：新建的 Agent 没有内存标记，所以再读一次 `session.requestHeader().tools`。
  * native 模式下工具声明随 header 落进日志，resume / fork 之后仍然看得见；PTC 的 header

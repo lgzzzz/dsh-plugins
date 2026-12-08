@@ -15,7 +15,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-user-questions/client'
 /**
  * 本插件从 cordis 上下文读到的三个服务;缺席(尚未挂载)时字段为 `undefined`。
  *
- * 服务类型直接取自上游 `Context`,不再本地复写 `ISessions` / `UiSession` /
+ * 服务类型直接取自上游 `Context`，不本地复写 `ISessions` / `UiSession` /
  * `SlotRegistry` 的形状。
  */
 export interface NotifyServices {

@@ -447,7 +447,7 @@ console.log('--- I⑬ 全屏右栏盖住审批:这一按归右栏关栏,审批�
 console.log('--- I⑭ 隐藏会话遗留的全屏面板不挡审批:Enter / Esc 仍可作答 ---')
 {
   // 非当前会话的整棵视图带 hidden / aria-hidden="true",里面那份全屏右栏的标记仍在 DOM 里。
-  // 旧实现把第一个匹配当成当前浮层,审批的两条路径都会静默让位,按键成了无主按键。
+  // 把第一个匹配当成当前浮层,审批的两条路径都会静默让位,按键成了无主按键。
   for (const [label, attributes] of [['hidden', { hidden: '' }], ['aria-hidden', { 'aria-hidden': 'true' }]]) {
     const app = new FakeElement('div', { 'data-app': '' })
     const hiddenSession = app.append(new FakeElement('div', { 'data-sidebar-right-session': 's2', ...attributes }))

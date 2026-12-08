@@ -191,7 +191,7 @@ export function fakeWorkspaces(items, { archived = [], pinned = [] } = {}) {
  * 造一个假的会话目录(只有本插件读的字段 + `ObservableSnapshot` 的订阅面)。
  *
  * `byId` 里的每一行都是会话摘要(至少 `updatedAt`);主视图会话由 `current` 指定,缺省时
- * 也会被补进目录(旧用例用「工作区 id = 会话 id」的写法辨认当前工作区)。
+ * 也会被补进目录,并在行上标 `retainedBy.mainView`,供用例辨认当前工作区。
  * @param options - `{ current, byId }`。
  */
 export function fakeSessions({ current, byId = {} } = {}) {

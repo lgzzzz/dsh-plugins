@@ -529,7 +529,7 @@ function catalogPicker(
                       <span className="dsh-quick-menu-settings-model-name-text">{presentation.title}</span>
                       {model.badge === undefined
                         ? null
-                        // 上游 0.2.2-rc.2 的角标是 `{ text, tone }` 结构，本设置的展示槽只画一行文本。
+                        // 上游的角标是 `{ text, tone }` 结构，本设置的展示槽只画一行文本。
                         : <span className="dsh-quick-menu-settings-badge">{badgeText(model.badge)}</span>}
                     </span>
                     <span className="dsh-quick-menu-settings-model-id">{modelSubtitle(model)}</span>

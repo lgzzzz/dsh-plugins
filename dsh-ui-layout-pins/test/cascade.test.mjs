@@ -111,7 +111,7 @@ function readMarkdownRules(primitivesDir) {
  */
 function readToolRowRules(dshRoot) {
   const toolDir = join(dshRoot, 'node_modules', '@deepseek-ai', 'dsh-client-ui-tool', 'lib')
-  // 0.2.3-alpha.3 起 TextShimmer 的模块样式随 primitives 客户端包发布,不再进 web-frontend 的静态 CSS。
+  // TextShimmer 的模块样式随 primitives 客户端包发布,不在 web-frontend 的静态 CSS 里。
   const primitivesDir = join(dshRoot, 'node_modules', '@deepseek-ai', 'dsh-client-ui-primitives', 'lib')
   if (!existsSync(toolDir) || !existsSync(primitivesDir)) return null
 

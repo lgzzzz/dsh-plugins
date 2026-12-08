@@ -1,9 +1,12 @@
 /**
  * 快捷键插件共用的运行时查询：主视图当前保留的 Session、固定输入类型收窄与诊断输出。
  *
- * 这些查询被固定行包与免聚焦桥接包同时使用，之前各自复制在 `src/runtime.ts` 里；收进共享包
- * 后各包只保留自己的插件名与 `warn` 前缀。`mainViewSessionId` 读的是会话列表里
- * `retainedBy.mainView` 的计数，与上游 `UiSession.isMain` 同源。
+ * 本模块属于共享包 `dsh-shortcut-utils`：`dsh-keyboard-bridge` 取主视图 / 固定输入查询，
+ * `dsh-turn-process-collapse` 取固定输入收窄与诊断前缀；两包只保留自己的插件名与 `warn`
+ * 前缀。构建时内联进各自 bundle，没有独立运行时。
+ *
+ * `mainViewSessionId` 读的是会话列表里 `retainedBy.mainView` 的计数，与上游
+ * `UiSession.isMain` 同源。
  */
 import type { ShortcutFixedInput } from '@deepseek-ai/dsh-client-shortcuts/client'
 import type { SessionListState, SessionSummary } from '@deepseek-ai/dsh-api-session-controller/client'

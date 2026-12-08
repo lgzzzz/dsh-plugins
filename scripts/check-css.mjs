@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // scripts/check-css.mjs — 构建后静态契约校验器（全仓库共用）
 //
-// 把插件清单（`css-contract.json` / `contract.json`）逐条对 DSH 安装产物 grep 一遍：
+// 把插件清单（`contract.json` 优先，其次 `css-contract.json`）逐条对 DSH 安装产物 grep 一遍：
 // 依赖的上游 CSS 选择器 / 槽位 / DOM 锚点 / 命令 id / review store 写入口一旦改名或换结构，
 // 补丁会在页面上静默失效（选择器落空不报错），这里改为显式失败并写明后果。
 //
@@ -9,17 +9,19 @@
 // 用于钉住「换个地方出现同样的锚点会让选择器撞车」这类退化(命中即失败)。
 //
 // 用法（在插件目录里跑，清单默认取当前目录）：
-//   node ../../scripts/check-css.mjs [--manifest <json>] [--dsh-root <path>]
-// DSH 根目录解析顺序: --dsh-root > $DSH_ROOT > `npm root -g` > 常见全局安装路径
+//   node ../scripts/check-css.mjs [--manifest <json>] [--dsh-root <path>]
+// DSH 包根（`@deepseek-ai/dsh` 安装目录）解析顺序见 scripts/dsh-root.mjs：
+//   --dsh-root > $DSH_ROOT > `npm root -g` > 常见全局安装路径
 //
-// 退出码: 0 = 全部通过(或无法定位 DSH 根目录时仅告警), 1 = 存在契约缺失, 2 = 配置错误
+// 退出码: 0 = 全部通过(或无法定位 DSH 包根、包内 `node_modules/@deepseek-ai` 不存在时仅告警), `--help` 也走 0;
+//         1 = 存在契约缺失; 2 = 配置错误(清单不存在、缺少 checks 数组)
 
 import { readFileSync, existsSync, readdirSync, statSync } from 'node:fs'
 import { join, resolve, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { resolveDshRoot } from './dsh-root.mjs'
 
-/** 清单候选文件名：按顺序取当前目录里第一个存在的。 */
+/** 清单候选文件名：按此顺序取当前目录里第一个存在的（`contract.json` 先于 `css-contract.json`）。 */
 const MANIFEST_NAMES = ['contract.json', 'css-contract.json']
 
 function parseArgs(argv) {

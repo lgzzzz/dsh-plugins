@@ -95,7 +95,7 @@ console.log('--- A④ 修饰键必须恰好匹配 ---')
     targetForGesture('linux', gesture('KeyN', { control: true, alt: true, secondCode: 'KeyS' })),
   )
   checkUndefined('按键不匹配', targetForGesture('linux', gesture('KeyZ', { control: true, alt: true })))
-  // 左侧栏的固定行已移除：B 不再被本插件占用（官方绑定由 remove-sidebar-toggle 清空）。
+  // 本插件不占用左侧栏的 B 组合（官方绑定由 remove-sidebar-toggle 清空）。
   checkUndefined('左侧栏 B 键不再命中', targetForGesture('linux', gesture('KeyB', { control: true, alt: true })))
 }
 

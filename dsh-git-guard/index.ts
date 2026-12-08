@@ -8,7 +8,7 @@
  *
  * 命令判定不依赖「前缀包装词」白名单:每一段里按可执行文件名找 `git`(含路径与 `.exe`),
  * 在它后面解析子命令;任意位置的 shell `-c` 载荷(含 `bash -lc`、`cmd /c`)继续递归解析。
- * 所以 `timeout` / `nice` / `ionice` / `xargs` / `ssh` / `docker exec` 这类包装不再是盲区。
+ * 所以 `timeout` / `nice` / `ionice` / `xargs` / `ssh` / `docker exec` 这类包装同样会被判定。
  *
  * 间接执行也会展开:
  *   - 脚本文件:`bash deploy.sh`、`./deploy.sh`、`cmd /c build.bat`、`pwsh -File x.ps1`
@@ -914,7 +914,7 @@ const MAX_DEPTH = 32
 /**
  * 逐段判定:按可执行名找 `git`,解析任意位置的 shell 执行载荷 / 脚本文件 / 引号内命令行。
  *
- * 识别只看「段里有没有一枚 git 可执行 token」,不再要求它正好是主命令 —— 因此任意前缀包装
+ * 识别只看「段里有没有一枚 git 可执行 token」,不要求它正好是主命令 —— 因此任意前缀包装
  * (`timeout` / `nice` / `ionice` / `xargs` / `ssh` / `docker exec` / 带路径的 git …)都拦得住。
  * 纯文本命令的参数只是字样(`echo git push`、`grep git`),按主命令是文本类工具直接放行;
  * 其余情况宁可多问一次,也不漏一次执行。

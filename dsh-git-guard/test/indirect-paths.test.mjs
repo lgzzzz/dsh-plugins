@@ -102,7 +102,7 @@ try {
     assert.match(decision?.reason ?? '', /git commit/, '按 commit 判定,不误判成 push')
   }
 
-  // 深层嵌套:超过过去 5 层的载荷仍能解析(MAX_DEPTH = 32)。
+  // 深层嵌套:32 层以内的载荷仍能解析(MAX_DEPTH = 32)。
   {
     let nested = 'git push'
     for (let level = 0; level < 10; level += 1) nested = `bash -c ${JSON.stringify(nested)}`

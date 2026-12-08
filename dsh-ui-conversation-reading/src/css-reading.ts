@@ -68,7 +68,7 @@ export const CSS = `
    渲染结构,button[aria-expanded] 是折叠按钮的稳定语义属性。
    代价:标题文字被伪元素覆盖,鼠标不能再选中 / 复制;悬停整条 header 会触发箭头按钮的 :hover 与
    title 提示,这正好是「整条 header 即按钮」的反馈。计时卡上点 header 会让答案输入框失焦、倒计时
-   恢复,与今天点箭头按钮完全一致。
+   恢复,与点箭头按钮完全一致。
    本组选择器特异性为 (0,1,2) 到 (0,2,4),均高于上游 .…_header 与 .…_iconButton 的
    (0,1,0),不需要 !important。
    上游改掉 data-question-key / header 结构 / aria-expanded 时规则整条落空,由 css-contract.json 的
@@ -135,7 +135,7 @@ export const CSS = `
    visibility:hidden 同时让轨道不可点、不进 Tab、不进无障碍树,它原来的占位与层级一个不变。
    控件容器挂在 ChatView 浮动层(div.frame)的第一个子位置,与轨道同层:sticky + 零高,
    内层竖排贴在滚动口中线(轨道原来的位置),不占正文。按钮只在媒体条件内显示与安装,
-   细指针与 ≥1024 的触屏设备看到的仍是今天的轨道。
+   细指针与 ≥1024 的触屏设备看到的仍是当前的轨道。
    媒体条件与 rail.ts 的 TOUCH_QUERY 是同一个常量;轨道选择器与上面的常显规则同一组,
    上游改掉 nav[class*="_frame"] 时两条一起落空。
    上游锚点:data-chat-flow(ChatView 消息列)、div.frame(ChatView 浮动层,契约钉住)、

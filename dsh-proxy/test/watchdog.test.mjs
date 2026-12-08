@@ -447,7 +447,8 @@ try {
   await race.call('POST', '/core', { action: 'stop' })
   check(await waitForLog(race, '重启期间用户已停止内核', 8000), '看门狗发现用户已停止，按用户意愿收手')
   // 停回之后必须真的「停住」：再等两轮以上，看门狗不能以「内核没了」为由重新拉起。
-  // 这里曾经漏过一种回归 —— 停回用的是 internal，desired 还留着 true，下一轮又拉起。
+  // 停回如果走 internal 而把 desired 留成 true，下一轮看门狗又会把它拉起来：
+  // 下面几条断言钉住这个分支。
   await sleep(1500)
   const afterRace = (await race.call('GET', '/state')).json
   checkEqual(afterRace.status.core.state, 'stopped', '竞态结束后内核保持停止，没有被重新拉起')

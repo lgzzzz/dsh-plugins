@@ -22,7 +22,7 @@
  *   - 右栏已折叠、或 DOM 上没有全屏呈现的面板标记：没有可关的东西。两者不一致（例如
  *     面板正在卸载）时也不动，免得把 `toggleExpanded()` 的折叠语义翻成展开。
  *
- * 不注册固定行：裸 `Esc` 早已被上游 `response.stop` 与 `approval.reject` 两条固定行预约，
+ * 不注册固定行：裸 `Esc` 已被上游 `response.stop` 与 `approval.reject` 两条固定行预约，
  * 本桥只在全屏这一状态下抢先用掉它，不改那份预约表。待答审批与提问卡片同样不在这一按上
  * 作答——它们被这块浮层盖住，两条桥各自读本模块的 `fullscreenSidebarShown()` 让位。
  *

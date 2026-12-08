@@ -8,7 +8,7 @@
  * 两个标题分开：面板从注册项读标题，切到本月时重新注册一次换成「本月 Token 用量」（见
  * `src/registration.ts`），所以标题不是运行时插值，而是两条固定文案。
  *
- * 数值不走字典：客户端按「无单位 / K / M」三档自行格式化（见 `src/aggregate.ts`），不再带上游的
+ * 数值不走字典：客户端按「无单位 / K / M」三档自行格式化（见 `src/aggregate.ts`），不带上游的
  * `tok` 后缀；`number.thousand` / `number.million` 是 `dsh-client-locale` 的 common 字典，命名空间
  * 翻译函数在自家字典找不到键时会自动落到 common，拿到的就是上游同一个 `{value}K` / `{value}M`。
  * 金额同理由 `formatCny` 统一格式化成 `¥` 文本。

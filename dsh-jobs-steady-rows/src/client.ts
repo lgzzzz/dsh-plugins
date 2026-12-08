@@ -56,7 +56,7 @@ export function apply(ctx: Context): void {
 
   ctx.effect(() => ctx.locale.register(NS, { zh, en }), `${name}: dictionaries`)
 
-  // 原方法先**绑定**抓下来：共享源马上会被改成「只放行后台」，前台那一栏只能读这两个原方法；
+  // 原方法先**绑定**抓下来：共享源马上会被包成「只放行后台」，前台那一栏只能读这两个原方法；
   // 若这里晚绑定成 `() => jobs.state.getSnapshot()`，前台源读到的会是过滤后的快照（自己把自己挡掉）。
   const raw: JobsSourceFace<RosterSnapshot> = {
     getSnapshot: jobs.state.getSnapshot.bind(jobs.state),

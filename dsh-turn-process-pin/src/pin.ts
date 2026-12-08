@@ -66,7 +66,7 @@ export {
  *
  * 箭头有两条互相兜底的锚点：
  *
- * - 图标今天是标题按钮的直接子 `<svg>`（上游 `children: [label, canCollapse && chevron]`）；
+ * - 图标当前是标题按钮的直接子 `<svg>`（上游 `children: [label, canCollapse && chevron]`）；
  * - 同时也按 CSS Module 的 `chevron` 局部类名兜一层：生成名形如 `l_V-RG_chevron`，构建只换
  *   前缀、`_chevron` 不变（与侧栏时间戳的 `_time` 通配符是同一套写法）。上游把图标包进
  *   一层容器时第一条落空、第二条仍命中；局部类名改名时第二条落空、第一条仍命中。

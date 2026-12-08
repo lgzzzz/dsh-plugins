@@ -3,8 +3,8 @@
  *
  * 只有两条行为，真源都是会话日志里的 `team/mode` 事件：
  *
- *   - **记住选择**：任何根会话写入 `team/mode`（hero 开关、⌘⌥U 菜单、模型菜单旧入口
- *     写的是同一个事件），就把同一个值写进本插件的 `defaultEnabled` 配置；
+ *   - **记住选择**：任何根会话写入 `team/mode`（hero 开关、⌘⌥U 菜单、输入框模型菜单里的
+ *     团队协作项写的是同一个事件），就把同一个值写进本插件的 `defaultEnabled` 配置；
  *   - **新会话沿用**：`agent/created` 里，新建（`startup`）与恢复后仍空白的会话，
  *     在默认值为真且自己还没有模式选择时补一条 `team/mode: true`。
  *
@@ -106,8 +106,8 @@ export function apply(ctx: Context, config: HostConfig): void {
     })
   }
 
-  // 任何根会话的模式写入都是「最新选择」：hero 开关、⌘⌥U 菜单与模型菜单旧入口
-  // 最终都落到 `agentTeams.setEnabled`，写出同一种 `team/mode` 事件。
+  // 任何根会话的模式写入都是「最新选择」：hero 开关、⌘⌥U 菜单与输入框模型菜单里的
+  // 团队协作项最终都落到 `agentTeams.setEnabled`，写出同一种 `team/mode` 事件。
   ctx.on('session/event', (_session, event) => {
     const enabled = teamModeOf(event)
     if (enabled === undefined || enabled === config.defaultEnabled.get()) return
