@@ -1,8 +1,8 @@
 /**
- * `src/sidebar.ts` 的行为测试：收起状态只读帧标记；`toggleSidebar` 在宽窗口展开态是空操作，
- * 窄窗口与收起态原样放行；控制器与私有动作表都被包住，卸载后全部还原。
+ * `src/sidebar.ts` 的行为测试：收起状态只读帧标记；公开的 `toggleSidebar` 在宽窗口展开态
+ * 是空操作，窄窗口与收起态原样放行；卸载后还原。只碰公开控制器方法，不读私有动作表。
  *
- * 不需要真实 DOM：文档、控制器与动作表都用最小替身。运行：
+ * 不需要真实 DOM：文档与控制器都用最小替身。运行：
  * `node test/sidebar.test.mjs`（或 `pnpm test` 跑全部）。
  */
 import {
@@ -38,22 +38,15 @@ function fakeDocument({ collapsed = false, width } = {}) {
   }
 }
 
-/** 控制器 + 它的私有动作表；调用计数分开记。 */
+/** 只暴露公开 `toggleSidebar` 的控制器替身。 */
 function fakeLayout() {
-  const calls = { controller: 0, action: 0 }
-  const actions = {
-    toggleSidebar() {
-      calls.action += 1
-    },
-  }
+  const calls = { controller: 0 }
   const layout = {
-    panels: actions,
     toggleSidebar() {
       calls.controller += 1
-      actions.toggleSidebar()
     },
   }
-  return { layout, actions, calls }
+  return { layout, calls }
 }
 
 console.log('--- S① 收起状态只读帧上的 data-sidebar-collapsed ---')
@@ -62,15 +55,14 @@ console.log('--- S① 收起状态只读帧上的 data-sidebar-collapsed ---')
   check('收起态', isLeftSidebarCollapsed(fakeDocument({ collapsed: true })), true)
 }
 
-console.log('--- S② 宽窗口展开态：控制器与动作表都不再收起 ---')
+console.log('--- S② 宽窗口展开态：公开 toggleSidebar 不再收起 ---')
 {
   const doc = fakeDocument({ width: 1440 })
-  const { layout, actions, calls } = fakeLayout()
+  const { layout, calls } = fakeLayout()
   const dispose = installSidebarGuard(layout, doc)
 
   layout.toggleSidebar()
-  actions.toggleSidebar()
-  check('控制器调用被吞', calls, { controller: 0, action: 0 })
+  check('控制器调用被吞', calls, { controller: 0 })
 
   dispose()
 }
@@ -82,7 +74,7 @@ console.log('--- S②b 读不到窗口宽度：按宽窗口处理，仍吞掉收
   const dispose = installSidebarGuard(layout, doc)
 
   layout.toggleSidebar()
-  check('宽度未知时不放行', calls, { controller: 0, action: 0 })
+  check('宽度未知时不放行', calls, { controller: 0 })
 
   dispose()
 }
@@ -90,33 +82,23 @@ console.log('--- S②b 读不到窗口宽度：按宽窗口处理，仍吞掉收
 console.log('--- S②c 窄窗口展开态：放行收起 ---')
 {
   const doc = fakeDocument({ width: 900 })
-  const { layout, actions, calls } = fakeLayout()
+  const { layout, calls } = fakeLayout()
   const dispose = installSidebarGuard(layout, doc)
 
   layout.toggleSidebar()
-  check('控制器与动作各执行一次', calls, { controller: 1, action: 1 })
-
-  calls.controller = 0
-  calls.action = 0
-  actions.toggleSidebar()
-  check('直接调动作表也放行', calls, { controller: 0, action: 1 })
+  check('控制器执行一次', calls, { controller: 1 })
 
   dispose()
 }
 
-console.log('--- S③ 收起态：放行展开，控制器只走一次动作 ---')
+console.log('--- S③ 收起态：放行展开 ---')
 {
   const doc = fakeDocument({ collapsed: true, width: 1440 })
-  const { layout, actions, calls } = fakeLayout()
+  const { layout, calls } = fakeLayout()
   const dispose = installSidebarGuard(layout, doc)
 
   layout.toggleSidebar()
-  check('控制器与动作各执行一次', calls, { controller: 1, action: 1 })
-
-  calls.controller = 0
-  calls.action = 0
-  actions.toggleSidebar()
-  check('直接调动作表也放行', calls, { controller: 0, action: 1 })
+  check('控制器执行一次', calls, { controller: 1 })
 
   dispose()
 }
@@ -128,36 +110,33 @@ console.log('--- S③b 窄窗口收起态：同样放行展开 ---')
   const dispose = installSidebarGuard(layout, doc)
 
   layout.toggleSidebar()
-  check('控制器与动作各执行一次', calls, { controller: 1, action: 1 })
+  check('控制器执行一次', calls, { controller: 1 })
 
   dispose()
 }
 
-console.log('--- S④ 卸载后还原两个 toggleSidebar ---')
+console.log('--- S④ 卸载后还原 toggleSidebar ---')
 {
   const doc = fakeDocument({ width: 1440 })
-  const { layout, actions, calls } = fakeLayout()
-  const originalController = layout.toggleSidebar
-  const originalAction = actions.toggleSidebar
+  const { layout, calls } = fakeLayout()
+  const original = layout.toggleSidebar
   const dispose = installSidebarGuard(layout, doc)
 
-  check('控制器已包层', layout.toggleSidebar === originalController, false)
-  check('动作表已包层', actions.toggleSidebar === originalAction, false)
+  check('控制器已包层', layout.toggleSidebar === original, false)
 
   dispose()
-  check('控制器已还原', layout.toggleSidebar, originalController)
-  check('动作表已还原', actions.toggleSidebar, originalAction)
+  check('控制器已还原', layout.toggleSidebar, original)
 
   layout.toggleSidebar()
-  check('还原后展开态照常收起', calls, { controller: 1, action: 1 })
+  check('还原后展开态照常收起', calls, { controller: 1 })
 }
 
-console.log('--- S⑤ 动作表缺席时只包控制器，不抛错 ---')
+console.log('--- S⑤ 没有可包的方法：不抛错，卸载可重复调用 ---')
 {
   const doc = fakeDocument({ width: 1440 })
-  const layout = { toggleSidebar() {} }
+  const layout = {}
   const dispose = installSidebarGuard(layout, doc)
-  check('可以调用', typeof layout.toggleSidebar, 'function')
+  check('仍是不可调用', layout.toggleSidebar, undefined)
   dispose()
   check('可以再次卸载', typeof dispose, 'function')
 }

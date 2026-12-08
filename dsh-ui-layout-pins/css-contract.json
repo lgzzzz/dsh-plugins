@@ -56,21 +56,12 @@
       "plugin": "dsh-ui-layout-pins"
     },
     {
-      "id": "layout-toggle-sidebar",
-      "pattern": "toggleSidebar\\(\\)\\{this\\.panels\\.toggleSidebar\\(\\)\\}",
+      "id": "layout-toggle-api",
+      "pattern": "toggleSidebar\\(\\): void",
       "paths": [
-        "dsh-client-ui-layout/lib"
+        "dsh-client-ui-layout/lib/types/client"
       ],
-      "hint": "LayoutController.toggleSidebar 不再委托给面板动作表：守卫包错对象，按钮 / 快捷键 / 遮罩的手动收起不再被拦住",
-      "plugin": "dsh-ui-layout-pins"
-    },
-    {
-      "id": "layout-panels-field",
-      "pattern": "this\\.panels=panels",
-      "paths": [
-        "dsh-client-ui-layout/lib"
-      ],
-      "hint": "LayoutController 的 panels 字段改名：守卫只能包到控制器方法，抽屉遮罩与模态 Esc 直接调动作表，仍能手动收起左栏",
+      "hint": "公开布局服务不再声明 toggleSidebar：守卫没有可包的公开方法，宽窗口下按钮 / 快捷键的手动收起不会被拦住",
       "plugin": "dsh-ui-layout-pins"
     },
     {
@@ -418,7 +409,7 @@
     {
       "id": "forge-changes-tree-root",
       "plugin": "dsh-ui-layout-pins",
-      "token": "data-forge-changes",
+      "token": "\"data-forge-changes\":source.kind",
       "paths": [
         "dsh-experimental-client-ui-forge/lib"
       ],

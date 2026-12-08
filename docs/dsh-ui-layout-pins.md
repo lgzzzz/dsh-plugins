@@ -26,14 +26,14 @@
 |---|---|
 | `src/css-layout.ts` | 全部布局规则：拖动柄、文件列表、右栏标签、正文限宽与把手、面板开关 / 探针 / 宽度 / 高度 / 层级、左栏收起按钮 |
 | `src/pin.ts` | 会话面板常开的启动期兜底：补写 `pinned`、巡查探针并补点一次开关 |
-| `src/sidebar.ts` | 左栏「宽窗口只展开、窄窗口可开关」的 `toggleSidebar` 守卫（控制器与私有动作表各包一层） |
+| `src/sidebar.ts` | 左栏「宽窗口只展开、窄窗口可开关」的 `toggleSidebar` 守卫（只包公开控制器方法，不碰私有动作表） |
 | `src/remove-sidebar-toggle.ts` | 把上游 `sidebar.left.toggle` 的官方绑定写成显式未绑定 |
 | `src/tree-fixed.ts` | 「本地变更」「变更请求」文件列表 280px 与隐藏分隔条 |
 | `src/client.ts` | 浏览器入口：样式先装，再挂四条运行时行为 |
 
 ## 上游契约与校验
 
-清单在 [`css-contract.json`](../dsh-ui-layout-pins/css-contract.json)（52 条）：`data-*` 属性、`role` / `aria-label` 文案、CSS 变量、槽位键、拖动柄取值、正文宽度 / 面板停靠算式、`toggleSidebar` 动作表、`pinned` 存储键、`forge-tree-*`、`forge-worktree-*` 与 `tree-separator-*`。构建后跑 `pnpm check:css`（`../scripts/check-css.mjs` 按本包清单逐条 grep 上游产物）。
+清单在 [`css-contract.json`](../dsh-ui-layout-pins/css-contract.json)（51 条）：`data-*` 属性、`role` / `aria-label` 文案、CSS 变量、槽位键、拖动柄取值、正文宽度 / 面板停靠算式、公开的 `toggleSidebar`、`pinned` 存储键、`forge-tree-*`、`forge-worktree-*` 与 `tree-separator-*`。构建后跑 `pnpm check:css`（`../scripts/check-css.mjs` 按本包清单逐条 grep 上游产物）。
 
 ## 验证
 
