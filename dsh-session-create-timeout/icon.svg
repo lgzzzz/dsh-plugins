@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 36 36" fill="none">
+  <defs>
+    <linearGradient id="create-timeout" x1="8" y1="10" x2="30" y2="30" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#7FC4E8"/>
+      <stop offset="1" stop-color="#3F86D8"/>
+    </linearGradient>
+  </defs>
+  <path d="M18 5C10.82 5 5 10.82 5 18C5 25.18 10.82 31 18 31C25.18 31 31 25.18 31 18"
+        stroke="url(#create-timeout)" stroke-width="2.4" stroke-linecap="round"/>
+  <path d="M18 11V18L22.5 20.5" stroke="url(#create-timeout)" stroke-width="2.4"
+        stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M27 31L31 35" stroke="url(#create-timeout)" stroke-width="2.4" stroke-linecap="round"/>
+  <path d="M27 32.2L32.2 27" stroke="#E05C5C" stroke-width="2.4" stroke-linecap="round"/>
+</svg>

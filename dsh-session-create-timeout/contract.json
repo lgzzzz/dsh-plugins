@@ -1,0 +1,14 @@
+{
+  "description": "dsh-session-create-timeout 的构建后契约：客户端会话控制器的 create 入口。",
+  "checks": [
+    {
+      "id": "sessions-create",
+      "plugin": "dsh-session-create-timeout",
+      "token": "async create(opts",
+      "paths": [
+        "dsh-api-session-controller/lib"
+      ],
+      "hint": "客户端会话控制器的 create 入口改名或消失：本插件包不到它，新建会话的超时兜底不再安装"
+    }
+  ]
+}
