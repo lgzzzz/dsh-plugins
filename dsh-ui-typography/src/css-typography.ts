@@ -1,10 +1,14 @@
 /**
  * 字号统一的样式规则：右栏预览 / 文档 / 计划、对话卡片、触发条、后台任务区、子智能体会话树、
- * 过程组成员区、改动文件卡片、侧栏时间戳、命令结果行、授权卡小字与会话面板整棵子树统一 14px。
+ * 过程组成员区、改动文件卡片、侧栏时间戳、命令结果行、授权卡小字与会话面板整棵子树统一 14px，
+ * 轨迹视图（账本表格 / 时间轴 / 工具栏）固定 13px。
  *
- * 只改 `font-size`：行高、字重、字体族与颜色保持上游。上游字号声明在各自的 CSS Module 上，
+ * 原则上只改 `font-size`：行高、字重、字体族与颜色保持上游。上游字号声明在各自的 CSS Module 上，
  * 模块样式与插件 `<style>` 谁先生效不归本插件掌握，因此规则一律按「根 + 全部后代」写并带
- * `!important`。主对话正文的**宽度**规则在 `dsh-ui-layout-pins`，本包不碰布局属性。
+ * `!important`。主对话正文的**宽度**规则在 `dsh-ui-layout-pins`。
+ *
+ * 唯一的布局改动在轨迹页：事件列左侧的两个徽标放大到 13px 后，上游按 8px/10px 留的轨道装不下，
+ * 本包同时改事件列宽与事件单元格的左内边距（另加轮次标签的行高），算式与边界见文件末尾那一节。
  *
  * 锚点清单见同目录 `css-contract.json`，构建后由 `../scripts/check-css.mjs` 逐条校验。
  */
@@ -254,5 +258,116 @@ div[role="tree"]:is([aria-label="子智能体会话"], [aria-label="Subagent ses
 [data-session-panel-details],
 [data-session-panel-details] * {
   font-size: var(--dsh-content-font-size, 14px) !important;
+}
+
+/* 轨迹视图(data-conversation-composer-overlay 的根)自身与整棵子树固定 13px,
+   也包括事件列左侧的两个徽标:「第 N 轮」轮次标签与「用户 / 助手 / 工具」种类标签。
+   轨迹页把事件账本渲染成「工具栏 + 时间轴 + 密集表格」:字号散落在 TrajectoryTable /
+   TrajectoryTimeline / TrajectoryToolbar / TrajectoryCell / TrajectoryTurnHeader /
+   TrajectoryGroupHeader 六个 CSS Module 里 —— 表头与正文 11–13px、工具栏 12px、时间轴
+   刻度 10px、轮次标签 8–9px、工具调用代码片段 11–12px、详情标题 15–16px。逐个组件覆盖既容易漏、
+   又会随上游增删漂移,所以按视图根锚点统一整棵子树。
+   13px 是固定值、不引用 --dsh-content-font-size:轨迹页是用户单独指定的档位(与侧栏时间戳
+   固定 13px 同一类例外),应用字号设置变化时它不跟随。
+   锚点 data-conversation-composer-overlay 是上游轨迹视图根上的 composer 浮层标记(目前只有
+   轨迹视图输出它),工具栏、时间轴与表格都在这个根的子树里;属性改名时规则整条落空、轨迹页
+   字号回到上游 8–16px,由 css-contract.json 的 trajectory-overlay-attr / trajectory-children
+   两条契约在构建后报失效。上游若开始用 !important 钉字号,本插件的 !important 可能被压过,
+   由 no-important-font-size-trajectory 反向契约报失效。
+   portal 到 document.body 的共享浮层(右键菜单、共享 tooltip)不在该子树里,字号不变。
+
+   为什么两个徽标要连轨道一起改:上游给它们留的轨道是按 8px/10px 算的 —— 事件列 84px(中文)/
+   122px(其它语言)、事件单元格 padding-left 36px、种类槽 44 / 76px,两个徽标分别贴左缘与右缘
+   共用这条 84px 宽的轨道。放大到 13px 后轮次标签 chip 最宽 74px(turnLabelFull 的 max-width 64
+    加左右 padding 5),种类标签最宽 84px(kindTagLabel 的 max-width 72 加左右 padding 5 与
+    1px 边框),两者横着必然压在一起;13px 字形也会顶出 12px 的底色 —— 请求边界圆点画在这条
+    轨道的上沿,字形再往上冒就会压到它。所以本插件同时改事件列宽与事件单元格的左内边距
+    (另加轮次标签的行高):只动这三处,表格行高、列数、滚动与单元格内容都不动。
+    宽档(表格容器 >620px)的算式:种类标签改成贴左内边距(不再像上游那样右对齐到内容列),
+    轮次标签在「事件列左缘 → 种类标签左缘」之间左右等距居中(全区间 78px):chip 两侧留白
+    相等,一位轮次 9.25px、两位 5.35px、三位 2px(中文 chip 被 64px 的 max-width 截到 74px,
+    78 - 74 = 4px,每侧 2px,是「第 999 轮」还能放下的下限)。列宽 = 78 + 最宽种类标签 + 4:
+    中文种类标签最长三字 52.4px,列宽 78 + 53 + 4 = 135px;其它语言封顶 84px,列宽
+    78 + 84 + 4 = 166px。右侧留给内容列的空白是中文典型 14px、最宽标签行 0.6px。左对齐是为了「间距不随种类标签长短漂移」:右对齐时短标签(用户 / 工具)会把间距
+    拉大到 30px 以上,长标签又贴到 8px。窄档(表格容器 ≤620px)上游把轮次标签切成 #N、
+    种类标签只留 19px 图标:列宽 82px、padding-left 58px(同样留 6px 内缩),图标从 58px 起,
+    #999 chip 41.2px 留 10.8px,#9999 chip 49px 也还有 3px。窄档比宽档松(58 - 31.7 = 26.3px)
+    是故意的:#N 最多到四位数,而宽档的「第 N 轮」在两位数时就要留出 8px 以上。两档以 620px
+    为界,与上游的容器查询互补 —— 上游断点改动时由 css-contract.json 的
+    trajectory-container-breakpoint 契约报失效。
+   轮次标签的底色(上下 1px + 行高 10px = 12px)同样是按 8px 字号定的,13px 字形会顶出底色:
+   只把行高提到 16px(底色长到 18px,仍在 30px 行内),字号、颜色、位置与截断都不动,
+   上游改行高或样式时由 turn-label-metrics 契约报失效。
+   两个宽度上限(turnLabelFull 64px / kindTagLabel 72px)是轨道算式的输入,上游改动时由
+   turn-label-width-cap / kind-tag-width-cap 两条契约报失效;上游改名(类名片段 _turnLabel /
+   _kindTag / _event / _kindSlot / _eventColumn)时由 turn-label-metrics / kind-tag-metrics /
+   event-rail-padding 三条契约报失效。详情面板标题里的种类徽标用的是同一个 _kindTag 类,
+   也会一起到 13px —— 那里没有轨道约束,不参与上面的算式。 */
+[data-conversation-composer-overlay],
+[data-conversation-composer-overlay] * {
+  font-size: 13px !important;
+}
+
+/* 轮次标签:提行高让 13px 字形落回自己的底色里(底色随内容长到 18px),同时把标签从行顶
+   挪到行内垂直居中 —— 上游把轮次标签钉在行顶(top:0),种类标签却在行内居中,13px 后两者
+   中心线差 5.5px,读起来一高一低。行高 30px、标签 18px,居中后上下各留 6px,与种类标签
+   (19px) 共线。translate 用自身高度的一半,不写死 9px。
+   水平方向把它放进「事件列左缘 → 种类标签左缘」这个区间里居中:区间右端 = 事件单元格的
+   左内边距(宽档 78px / 窄档 58px),因为种类标签贴左内边距、左缘固定;左对齐之前上游是
+   右对齐,左缘会随标签宽度漂移,区间就不稳。做法是绝对定位同时给 left / right、宽度保持
+   max-content、左右 margin 为 auto —— 三者都非 auto 时两个 auto margin 取相等值( CSS 2.1
+   §10.3.7 ),于是两侧留白相等。区间宽度是按「轮次最多 999 轮」定的:最宽的 chip 是
+   「第 999 轮」(上游 max-width 64px 截断后 74px),78 - 74 = 4px,两侧各 2px 兜底;一位轮次
+   两侧各 9.25px、两位各 5.35px(中文),左缘因此逐行轻微变化。轮次位数超过三位时 chip 被
+   max-width 封顶,不会再挤,但也放不下第四位数字 —— 这是 78px 区间的前提。
+   选择器限定成事件单元格的直接子元素(td > span):标签内部的 _turnLabelFull / _turnLabelCompact
+   两个网格项也带「turnLabel」类名片段,若一并命中,translate 会把文字再往上提自身高度的一半,
+   底色居中了、文字却没居中。 */
+[data-conversation-composer-overlay] td[class*="_event"] > [class*="_turnLabel"] {
+  top: 50% !important;
+  left: 0 !important;
+  right: calc(100% - 58px) !important;
+  width: max-content !important;
+  margin-left: auto !important;
+  margin-right: auto !important;
+  translate: 0 -50%;
+  line-height: 16px !important;
+}
+
+/* 窄档轨道(表格容器 ≤620px,默认):上游此时显示 #N 与 19px 图标,这里只把轨道放宽到
+   容得下 13px 的 #N 与图标之间的间距(含 6px 内缩)。宽档在下面的容器查询里覆盖。 */
+[data-conversation-composer-overlay] [class*="_eventColumn"] {
+  width: 82px !important;
+}
+
+[data-conversation-composer-overlay] td[class*="_event"] {
+  padding-left: 58px !important;
+}
+
+/* 宽档轨道(表格容器 >620px):轮次标签与种类标签都显示完整文本。种类标签从内容盒左缘起排
+   (width: auto 让种类槽收缩到标签宽度,不再按上游 76 / 44px 的槽宽右对齐),两个 13px 徽标
+   的留白就是区间减最宽 chip 的一半:78 - 74 = 4px,每侧 2px(典型一位轮次每侧 9.25px)。容器查询不带名字:元素最近的查询容器
+   就是上游 tablePane,与上游自己那条 (width<=620px) 的容器一致,不受容器名构建哈希影响。 */
+@container (width > 620px) {
+  [data-conversation-composer-overlay] [class*="_eventColumn"] {
+    width: 166px !important;
+  }
+
+  [data-conversation-composer-overlay] [class*="_eventColumn"]:lang(zh) {
+    width: 135px !important;
+  }
+
+  [data-conversation-composer-overlay] [class*="_kindSlot"] {
+    width: auto !important;
+  }
+
+  [data-conversation-composer-overlay] td[class*="_event"] {
+    padding-left: 78px !important;
+  }
+
+  /* 宽档的居中区间右端:82px(种类标签左缘 = 左内边距)。 */
+  [data-conversation-composer-overlay] td[class*="_event"] > [class*="_turnLabel"] {
+    right: calc(100% - 78px) !important;
+  }
 }
 `

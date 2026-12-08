@@ -393,6 +393,123 @@
         "dsh-client-ui-deliverables/lib"
       ],
       "hint": "审查页开始用 !important 钉字号：本插件的 !important 可能被更高特异性或更晚的压过"
+    },
+    {
+      "id": "trajectory-overlay-attr",
+      "plugin": "dsh-ui-typography",
+      "pattern": "\"data-conversation-composer-overlay\":``",
+      "paths": [
+        "dsh-client-ui-trajectory/lib"
+      ],
+      "hint": "轨迹视图根不再输出 data-conversation-composer-overlay：[data-conversation-composer-overlay] 与其子树的 13px 规则整条落空，轨迹页回到上游 8–16px 的混合字号"
+    },
+    {
+      "id": "trajectory-children",
+      "plugin": "dsh-ui-typography",
+      "pattern": "\"data-conversation-composer-overlay\":``,children:\\[",
+      "paths": [
+        "dsh-client-ui-trajectory/lib"
+      ],
+      "hint": "轨迹视图根不再直接渲染子树（工具栏 / 时间轴 / 表格）：后代 13px 覆盖可能只命中根元素，表格正文回到 11–12px"
+    },
+    {
+      "id": "no-important-font-size-trajectory",
+      "plugin": "dsh-ui-typography",
+      "forbid": "font-size:[^;}]*!important",
+      "paths": [
+        "dsh-client-ui-trajectory/lib"
+      ],
+      "hint": "轨迹视图开始用 !important 钉字号：本插件的 !important 可能被更高特异性或更晚的压过"
+    },
+    {
+      "id": "turn-label-metrics",
+      "plugin": "dsh-ui-typography",
+      "pattern": "\\.\\w+_turnLabel\\{[^}]*font:8px/10px[^}]*\\}",
+      "paths": [
+        "dsh-client-ui-trajectory/lib"
+      ],
+      "hint": "轮次标签的类名或紧凑尺寸变了：13px 覆盖与行高规则都按类名片段 _turnLabel 命中，上游改名后两条规则整条落空、标签回到 8px/10px；行高或底色尺寸变了，16px 行高这个补丁的前提（底色 12px 装不下 13px 字形）也要重新核对"
+    },
+    {
+      "id": "event-rail-padding",
+      "plugin": "dsh-ui-typography",
+      "pattern": "\\.\\w+_event\\{[^}]*padding-left:36px",
+      "paths": [
+        "dsh-client-ui-trajectory/lib"
+      ],
+      "hint": "事件单元格的左内边距变了（宽档 36px / 窄档 28px）：本插件的窄档 58px、宽档 78px 是按这两档轨道重排的，上游改了说明轨道几何重新设计过，需要重新核对两个 13px 徽标是否还放得下"
+    },
+    {
+      "id": "kind-tag-metrics",
+      "plugin": "dsh-ui-typography",
+      "pattern": "\\.\\w+_kindTag\\{[^}]*font-size:10px[^}]*\\}",
+      "paths": [
+        "dsh-client-ui-trajectory/lib"
+      ],
+      "hint": "种类标签的类名或紧凑尺寸变了：13px 覆盖按类名片段 _kindTag 命中，上游改名后整条落空、徽标回到 10px；标签高度（19px）与行高（16px）变了则 13px 字形在徽标里的垂直位置要重新核对"
+    },
+    {
+      "id": "trajectory-container-breakpoint",
+      "plugin": "dsh-ui-typography",
+      "pattern": "@container\\s+\\w+_trajectory-table\\s+\\(width<=620px\\)",
+      "paths": [
+        "dsh-client-ui-trajectory/lib"
+      ],
+      "hint": "上游紧凑档断点不再是 620px：窄档（列 82px / 左内边距 58px，配 #N 与 19px 图标）与宽档（列 135 / 166px、左内边距 78px，配完整标签）是照这个断点互补写的，断点一改就错档 —— 宽轨配 #N 白占内容宽度，窄轨配完整标签则轮次标签压住种类标签"
+    },
+    {
+      "id": "turn-label-width-cap",
+      "plugin": "dsh-ui-typography",
+      "pattern": "_turnLabelFull[^{]{0,40}\\{[^}]{0,160}max-width:64px",
+      "paths": [
+        "dsh-client-ui-trajectory/lib"
+      ],
+      "hint": "轮次标签的宽度上限变了：78px 居中区间按 chip 最宽 74px（「第 999 轮」）+ 两侧各 2px 留白推导；上限再放大，chip 会超出区间，左右等距居中失效并压进右侧种类标签"
+    },
+    {
+      "id": "kind-tag-width-cap",
+      "plugin": "dsh-ui-typography",
+      "pattern": "_kindTagLabel\\{[^}]{0,160}max-width:72px",
+      "paths": [
+        "dsh-client-ui-trajectory/lib"
+      ],
+      "hint": "种类标签文本的宽度上限变了：事件列宽按标签最宽 84px（max-width 72 + 左右 padding 5 + 1px 边框）推导，上限变大后 13px 的标签会越过中文事件列 53px 的内容盒、压进右侧内容列"
+    },
+    {
+      "id": "compact-kind-slot",
+      "plugin": "dsh-ui-typography",
+      "pattern": "\\w+_kindSlot\\{width:19px\\}",
+      "paths": [
+        "dsh-client-ui-trajectory/lib"
+      ],
+      "hint": "窄档种类槽宽度变了：窄档轨道（列 82px / 左内边距 58px）按 19px 图标从 58px 起算，#N 与图标之间的间距依赖这个值"
+    },
+    {
+      "id": "compact-turn-label-cap",
+      "plugin": "dsh-ui-typography",
+      "pattern": "\\w+_turnLabelCompact\\{opacity:1;max-width:64px\\}",
+      "paths": [
+        "dsh-client-ui-trajectory/lib"
+      ],
+      "hint": "窄档 #N 标签的宽度上限变了：窄档 52px 左内边距按 #N chip 最宽 49px 留 3px 推导，上限变宽后 13px 的 #N 会压到右侧图标上"
+    },
+    {
+      "id": "event-column-class",
+      "plugin": "dsh-ui-typography",
+      "pattern": "\\w+_eventColumn\\{",
+      "paths": [
+        "dsh-client-ui-trajectory/lib"
+      ],
+      "hint": "轨迹表的事件列类名片段 _eventColumn 消失或改名：[class*=\"_eventColumn\"] 的列宽覆盖整条落空，事件列回到上游 84 / 122px，13px 的轮次标签会压住种类标签"
+    },
+    {
+      "id": "kind-slot-class",
+      "plugin": "dsh-ui-typography",
+      "pattern": "\\w+_kindSlot\\{",
+      "paths": [
+        "dsh-client-ui-trajectory/lib"
+      ],
+      "hint": "轨迹表的种类槽类名片段 _kindSlot 消失或改名：width:auto 这条覆盖整条落空，种类标签回到上游的右对齐（宽度跟着槽走），与轮次标签之间的间距会从 2–9px 拉大到 30px 以上"
     }
   ]
 }

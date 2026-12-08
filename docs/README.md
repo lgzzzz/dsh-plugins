@@ -33,13 +33,15 @@
 | `dsh-changes-comment-keys` | 行内评论框键盘：Enter 添加到输入框、Shift+Enter 换行、Esc 取消；输入法组合中与空文本放行 | [说明](dsh-changes-comment-keys.md) |
 | `dsh-keyboard-bridge` | 键盘接管：七条官方命令固定行（`Ctrl+Alt+N` 新会话、`Ctrl+Alt+P` 在本地打开、`Ctrl+Alt+O` 右侧栏、`Ctrl+Alt+\` 工作区文件、`Ctrl+Alt+L` 新建终端、`Ctrl+Alt+Enter` 面板全屏、`Ctrl+Alt+,` 关闭当前页面／窗口，面板全屏与关页在 Web 上焦点不在右栏时回退到活动面板）；免聚焦桥接（`Esc Esc` 停止、审批 `Enter`/`Esc`、提问 `Esc`、全屏右栏 `Esc` 关栏、`⌘⌥J` 聚焦输入框、`⌘⌥K` 聚焦右栏页面、`⌘⌥←/→` 切页、`⌘↑/↓` 与 `⌘⌥↑/↓` 导航会话、`⌘\` 分屏），终端 `.xterm` 内同样生效；两条会话导航键切换后都把侧栏工作区区块顶到顶部（只滚，不改顺序） | [说明](dsh-keyboard-bridge.md) |
 | `dsh-composer-focus-after-answer` | 作答后把焦点交回输入框：订阅待答交互表，审批「允许 / 拒绝」、提问卡片提交或取消、计划确认（鼠标与键盘作答都算）之后，把键盘与上次的选区还给该会话的输入框；同一回合紧接着的下一个请求不抢，别家插件的浮层收尾也不抢；提问卡片在多个客户端呈现时各管各的 | [说明](dsh-composer-focus-after-answer.md) |
+| `dsh-trajectory-composer-off` | 会话切到「轨迹」视图时，底部输入框整块隐藏（含它的下沿让白），切回「对话」即恢复、草稿不丢：只在该视图声明 composer 浮层时命中，视图标签行与轨迹表格不动 | [说明](dsh-trajectory-composer-off.md) |
+| `dsh-trajectory-labels-center` | 轨迹页时间线左侧的「输入 / 模型 / 工具」三行泳道标签在 44px 标签列里横向居中：只把每行 span 拉满整列并换轴对齐，列宽、纵向位置、字号与颜色都不动，切回对话页一切照旧 | [说明](dsh-trajectory-labels-center.md) |
 | `dsh-session-create-timeout` | 「新建会话」的创建请求加 1 秒超时兜底：Host 不回包时把这次 create 判失败，上游据此清掉按工作区缓存的卡死尝试并弹出「创建失败」提示，下一次点击重新发请求，不必刷新页面；健康路径与复用空白会话的语义都不变 | [说明](dsh-session-create-timeout.md) |
 | `dsh-keyboard-scroll-paging` | 消息滚动口翻页补偿：PageUp/PageDown 按可见消息带翻页、Space 的原生翻页被屏蔽；焦点落在左栏 / 右栏自己的滚动口里时整次让位，由原生滚那一栏 | [说明](dsh-keyboard-scroll-paging.md) |
 | `dsh-skill-technical-doc-writing` | 把「通用技术文档与文案标准」技能打包成插件自带资产（`technical-doc`，source `bundled`），宿主与用户两处都可调用 | [说明](dsh-skill-technical-doc-writing.md) |
 | `dsh-restart` | 让 `ds restart` 免授权执行：`tools/pre-execute` 记下 `callId → 命令`，`approval/request` 认领这次沙箱升级并直接回 `allowed-once`，但只认单独一条 `ds restart`（串联、管道、`sudo`、`-f` 都照常询问）。自带两份技能资产：`dsh-restart`（重启守则，模型与用户都可调用）与 `ds-local-adapt`（**仅用户**：把自带的 `bin/ds` 适配到本机并装回 PATH）；`bin/ds` 是脚本真源，插件副本的绝对路径也在免授权名单里 | [说明](dsh-restart.md) |
 | `dsh-auto-resume-card-off` | 官方「会话续跑」照常恢复被中断的会话，但窗口右上角的恢复卡片不再渲染（在 `shell.overlay` 里用更低的 priority 占住上游卡片的同一个单元格并渲染空）；本包 patch 同时把上游 `policy` / `unsettledPolicy` 覆盖成 `resume`，安装即生效，不用手改 profile patch | [说明](dsh-auto-resume-card-off.md) |
 | `dsh-ui-layout-pins` | 布局固定：左右栏 / 右栏文件列表 / 主对话正文宽度都不可拖动改宽（含固定 280px 与宽度把手隐藏）；会话面板常开、停靠探针与固定宽高、层级抬高，启动期恢复被历史关掉的面板；左栏只允许因窗口变窄自动收起（守卫、按钮隐藏与官方绑定清空）；「本地变更」「变更请求」文件列表 280px | [说明](dsh-ui-layout-pins.md) |
-| `dsh-ui-typography` | 字号统一 14px：右栏预览 / 文档 / 计划、对话卡片、触发条、后台任务区、子智能体会话树、过程组成员区、改动文件卡片、侧栏时间戳、命令结果行、授权卡小字与会话面板整棵子树，以及「本地变更」「变更请求」两页 | [说明](dsh-ui-typography.md) |
+| `dsh-ui-typography` | 字号统一 14px：右栏预览 / 文档 / 计划、对话卡片、触发条、后台任务区、子智能体会话树、过程组成员区、改动文件卡片、侧栏时间戳、命令结果行、授权卡小字、会话面板整棵子树，以及「本地变更」「变更请求」两页；轨迹视图（账本表格 / 时间轴 / 工具栏，含事件列左侧「第 N 轮」与种类两个徽标）固定 13px，两枚徽标同一条中心线、事件列宽同步加宽让它们不重叠 | [说明](dsh-ui-typography.md) |
 | `dsh-ui-motion-off` | 关闭动画：开关左右栏不做轨道动画、右栏打开 / 关闭不做滑入滑出、左栏开关不做内容淡入淡出与轨道滑入、窄屏抽屉左栏开合不滑动、左栏列表的行排序不再播放 FLIP 位移与淡入淡出（包住 `Element.prototype.animate`） | [说明](dsh-ui-motion-off.md) |
 | `dsh-ui-conversation-reading` | 对话区阅读辅助：轮次导航轨道常显（悬停预览与点击跳转不变）、手机端把轨道换成左缘三枚 30px 小圆钮（上一轮 / 折叠中间步骤 / 下一轮，折叠走 `dsh-turn-process-collapse` 的服务）、过程组展开体平铺不内层限高、提问卡片整条标题栏可点、编辑 / 写入 / apply_patch 工具行不显示体量后缀 | [说明](dsh-ui-conversation-reading.md) |
 | `dsh-sidebar-session-highlight` | 左栏当前会话高亮：会话行与搜索视图里命中当前会话的结果行，把与悬停同值的底色换成品牌色浅底（浅色 24% / 深色 36%，与左栏底色混成实色，选中行跨平台同色）；只改背景色，不画左缘色条、不加粗标题，字号 / 行高 / 内边距 / 边框 / 布局与行的点击、重命名、拖拽、键盘行为都不动 | [说明](dsh-sidebar-session-highlight.md) |
@@ -77,13 +79,15 @@
 | 插件 | 清单 | 校验的契约 |
 | --- | --- | --- |
 | `dsh-ui-layout-pins` | [`css-contract.json`](../dsh-ui-layout-pins/css-contract.json) | 布局宽度 / 拖动柄 / 右栏文件列表 / 正文限宽与面板停靠算式 + 会话面板开关 / 探针 / pinned 键 + 左栏收起按钮与公开 `toggleSidebar` + 左栏开关命令与 `edit` 写入面 + 改动文件树分隔条与 280px 对齐列（共 51 条） |
-| `dsh-ui-typography` | [`css-contract.json`](../dsh-ui-typography/css-contract.json) | 14px 覆盖依赖的 `data-*` 锚点、`role` / `aria-label` 的中英文文案、CSS 令牌、槽位键 + 两个 forge 字号锚点与反向 `!important`（共 45 条） |
+| `dsh-ui-typography` | [`css-contract.json`](../dsh-ui-typography/css-contract.json) | 14px 覆盖依赖的 `data-*` 锚点、`role` / `aria-label` 的中英文文案、CSS 令牌、槽位键 + 轨迹页 13px 与轨道算式（浮层标记与子树、轮次 / 种类标签尺寸与两个宽度上限、620px 容器断点、事件列 / 种类槽类名）+ 两个 forge 字号锚点与反向 `!important`（共 58 条） |
 | `dsh-ui-motion-off` | [`css-contract.json`](../dsh-ui-motion-off/css-contract.json) | 轨道动画 `data-animating` + 右栏面板 / dockkit 的 host / empty / divider 过渡锚点 + 左栏 `sidebar` 槽位与 `AnimatedRows` 的导出 / 行查询 / `animate` / `_exits`（共 20 条） |
 | `dsh-ui-conversation-reading` | [`css-contract.json`](../dsh-ui-conversation-reading/css-contract.json) | 轮次导航 frame / slot 与窄容器隐藏规则 + 刻度 `data-index` / `aria-current` + ChatView `data-chat-flow` / 浮动层类名 + 两个布局变量 + 过程组平铺 + 提问卡片热区 + 工具行 summarySuffix / diffStat（共 22 条） |
 | `dsh-sidebar-session-highlight` | [`css-contract.json`](../dsh-sidebar-session-highlight/css-contract.json) | 左栏会话行 / 搜索结果行的 `data-row-key` / `aria-selected` / `role` 锚点 + 上游两条与悬停同值的选中底色与悬停底色 + `searchTree` 类名与 `role="tree"` + 品牌色与左栏底色令牌 + 深色主题标记 + 反向契约「选中态没有 `!important`」（共 12 条） |
 | `dsh-keyboard-bridge` | [`css-contract.json`](../dsh-keyboard-bridge/css-contract.json) | 固定行命令 id + 审批 / 提问 / 终端 / 导航 / 分屏 / 聚焦桥接依赖的 DOM 锚点与上游字面量 + 会话切换后滚动侧栏的两级容器锚点与归档行判定（共 30 条） |
 | `dsh-keyboard-scroll-paging` | [`css-contract.json`](../dsh-keyboard-scroll-paging/css-contract.json) | 消息滚动口 `data-conversation-scroll`、composer 座位 `data-composer-seat` 与搜索菜单的 `data-menu-popup`（共 3 条） |
 | `dsh-composer-focus-after-answer` | [`contract.json`](../dsh-composer-focus-after-answer/contract.json) | 待答交互表 `pendingInteractions` + 审批 / 提问 / 计划确认的类别字面量 + 输入面 `focus()`（共 4 条） |
+| `dsh-trajectory-composer-off` | [`contract.json`](../dsh-trajectory-composer-off/contract.json) | 轨迹视图的 composer 浮层标记 + 座位 / 滚动口锚点 + 座位绝对定位与高度写入 / `@property` + 轨迹下沿让白算式（共 7 条） |
+| `dsh-trajectory-labels-center` | [`contract.json`](../dsh-trajectory-labels-center/contract.json) | 轨迹视图根锚点 + 标签列 `_labels` 与三行 span 的右对齐 / `right: 3px` 声明 + 反向契约「上游 span 规则没有 `!important`」（共 5 条） |
 | `dsh-session-create-timeout` | [`contract.json`](../dsh-session-create-timeout/contract.json) | 客户端会话控制器的 `create` 入口（共 1 条） |
 | `dsh-changes-open-defaults` | [`contract.json`](../dsh-changes-open-defaults/contract.json) | 右栏四个打开入口 / `mounted` / `claim` / `commandTarget` / `isTargetCurrent` / `toggleFullscreen` / 窄窗口断点 + 改动卡片根 `data-changed-files` + 审查根 / 分栏 / 换行 / review store seed + 会话面板「本地变更」行（共 29 条） |
 | `dsh-skill-list-model-first` | [`contract.json`](../dsh-skill-list-model-first/contract.json) | `sessionSkillCatalog` 服务名与 `skills/list` 端点 / `modelInvocable` 字段 + Cordis 原始实例符号（共 4 条） |
@@ -111,7 +115,7 @@
 | `dsh-proxy` | [`css-contract.json`](../dsh-proxy/css-contract.json) | `sidebar.panellist` / `main` / `conversation.session.panel.section` 三个槽的声明与渲染 + 会话面板行标记 `data-session-panel-row` 与六个 `data-row-part` 取值 + 12 个 `--dsw-alias-*` 令牌（共 25 条） |
 | `dsh-reverse-proxy` | [`css-contract.json`](../dsh-reverse-proxy/css-contract.json) | `sidebar.panellist` / `main` 两个槽的声明与渲染 + 12 个 `--dsw-alias-*` 令牌（共 16 条） |
 
-根目录 `pnpm check` 跑各插件产物的 lib 语法检查，`pnpm check:css` 跑上面 34 份契约清单
+根目录 `pnpm check` 跑各插件产物的 lib 语法检查，`pnpm check:css` 跑上面 36 份契约清单
 （`pnpm -r --no-bail`：某个插件失败也照样跑完其余插件）。单个插件内也可 `pnpm check:css` 只跑契约。
 `pnpm check:shape` 跑 [`scripts/check-plugin-shape.mjs`](../scripts/check-plugin-shape.mjs)：包名 / patch id /
 导出 name 一致、描述不超过 80 字符、`engines.dsh` 落在仓库统一的补丁内区间、`icon.svg` 与 `locale` 齐全、`docs/README.md` 插件表双向对齐、

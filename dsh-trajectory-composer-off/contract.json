@@ -1,0 +1,68 @@
+{
+  "description": "dsh-trajectory-composer-off 的构建后契约：轨迹视图的 composer 浮层标记、输入框座位与滚动口锚点、composer 高度变量的写入 / 注册，以及轨迹视图按它让出下沿空白的算式。",
+  "checks": [
+    {
+      "id": "trajectory-overlay-marker",
+      "plugin": "dsh-trajectory-composer-off",
+      "pattern": "\"data-conversation-composer-overlay\":``",
+      "paths": [
+        "dsh-client-ui-trajectory/lib"
+      ],
+      "hint": "轨迹视图根不再输出 data-conversation-composer-overlay：隐藏规则整条不命中，输入框重新浮在轨迹表格下沿"
+    },
+    {
+      "id": "composer-seat-anchor",
+      "plugin": "dsh-trajectory-composer-off",
+      "pattern": "\"data-composer-seat\":``",
+      "paths": [
+        "dsh-client-ui-conversation/lib"
+      ],
+      "hint": "输入框座位不再输出 data-composer-seat：选择器找不到座位，轨迹页的输入框重新出现"
+    },
+    {
+      "id": "scroll-anchor",
+      "plugin": "dsh-trajectory-composer-off",
+      "pattern": "\"data-conversation-scroll\":``",
+      "paths": [
+        "dsh-client-ui-conversation/lib"
+      ],
+      "hint": "会话滚动口不再输出 data-conversation-scroll：选择器的前缀落空，隐藏与高度归零都不生效"
+    },
+    {
+      "id": "overlay-seat-position",
+      "plugin": "dsh-trajectory-composer-off",
+      "pattern": "\\[data-conversation-composer-overlay\\]\\)>\\.\\w+_composerSeat\\{[^}]*position:absolute",
+      "paths": [
+        "dsh-client-ui-conversation/lib"
+      ],
+      "hint": "上游不再把输入框座位绝对定位到滚动口下沿：轨迹页的输入框不再是浮层，本插件是否仍需隐藏需要重新评估"
+    },
+    {
+      "id": "composer-height-write",
+      "plugin": "dsh-trajectory-composer-off",
+      "pattern": "`--dsh-composer-height`,`\\$\\{seatHeight\\}px`",
+      "paths": [
+        "dsh-client-ui-conversation/lib"
+      ],
+      "hint": "座位高度不再写进 --dsh-composer-height：归零规则与轨迹视图让出的下沿空白都对不上"
+    },
+    {
+      "id": "composer-height-property",
+      "plugin": "dsh-trajectory-composer-off",
+      "pattern": "@property --dsh-composer-height\\{syntax:\"<length>\";inherits:true;initial-value:152px\\}",
+      "paths": [
+        "dsh-client-ui-conversation/lib"
+      ],
+      "hint": "--dsh-composer-height 不再是 length / inherits 的注册属性：归零值与下沿空白算式的前提变了"
+    },
+    {
+      "id": "trajectory-bottom-clearance",
+      "plugin": "dsh-trajectory-composer-off",
+      "pattern": "--dsh-trajectory-bottom-clearance:calc\\(var\\(--dsh-composer-height,152px\\) \\+ 16px\\)",
+      "paths": [
+        "dsh-client-ui-trajectory/lib"
+      ],
+      "hint": "轨迹视图不再按 --dsh-composer-height 让出下沿空白：归零规则不再收回空白，需要重新确认是否保留"
+    }
+  ]
+}

@@ -1,0 +1,50 @@
+{
+  "description": "dsh-trajectory-labels-center 的构建后契约：轨迹视图根的 composer 浮层标记、标签列与三行 span 的类名片段与右对齐声明，以及「上游没有 !important」的反向契约。",
+  "checks": [
+    {
+      "id": "trajectory-overlay-root",
+      "plugin": "dsh-trajectory-labels-center",
+      "pattern": "\"data-conversation-composer-overlay\":``",
+      "paths": [
+        "dsh-client-ui-trajectory/lib"
+      ],
+      "hint": "轨迹视图根不再输出 data-conversation-composer-overlay：整条规则不命中，三行标签回到上游右对齐（也会连带影响 dsh-trajectory-composer-off）"
+    },
+    {
+      "id": "labels-container",
+      "plugin": "dsh-trajectory-labels-center",
+      "pattern": "\\.\\w+_labels\\{[^}]*position:relative",
+      "paths": [
+        "dsh-client-ui-trajectory/lib"
+      ],
+      "hint": "时间线标签列不再是 .…_labels 的定位容器：选择器的类名片段落空，居中规则完全不生效"
+    },
+    {
+      "id": "labels-span",
+      "plugin": "dsh-trajectory-labels-center",
+      "pattern": "\\.\\w+_labels span\\{[^}]*justify-content:flex-end",
+      "paths": [
+        "dsh-client-ui-trajectory/lib"
+      ],
+      "hint": "三行标签的 span 不再右对齐（或改成别的结构）：居中覆盖的前提变了，需要重新确认选择器"
+    },
+    {
+      "id": "labels-span-right-offset",
+      "plugin": "dsh-trajectory-labels-center",
+      "pattern": "\\.\\w+_labels span\\{[^}]*right:3px",
+      "paths": [
+        "dsh-client-ui-trajectory/lib"
+      ],
+      "hint": "span 不再用 right:3px 锚在列右缘：left / right 归零的覆盖算式对不上"
+    },
+    {
+      "id": "no-important-on-labels",
+      "plugin": "dsh-trajectory-labels-center",
+      "forbid": "\\.\\w+_labels span\\{[^}]*!important",
+      "paths": [
+        "dsh-client-ui-trajectory/lib"
+      ],
+      "hint": "上游 span 规则开始用 !important：本插件靠特异性取胜的规则会被压过，需改成 !important 或重新评估"
+    }
+  ]
+}

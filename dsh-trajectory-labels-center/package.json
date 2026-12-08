@@ -1,0 +1,43 @@
+{
+  "name": "dsh-trajectory-labels-center",
+  "version": "1.0.0",
+  "private": true,
+  "engines": {
+    "dsh": ">=0.2.3-alpha.4 <0.2.4-0"
+  },
+  "description": "轨迹页时间线左侧的「输入 / 模型 / 工具」三行泳道标签在 44px 列内横向居中。",
+  "type": "module",
+  "exports": {
+    ".": {
+      "default": "./index.ts"
+    },
+    "./client": {
+      "default": "./lib/client.js"
+    },
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "dsh": {
+    "client": {
+      "platform": "web",
+      "immediately": true
+    },
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "scripts": {
+    "build": "tsdown",
+    "typecheck": "tsc --noEmit",
+    "check:css": "node ../scripts/check-css.mjs",
+    "check": "node --check lib/client.js && node --check index.ts",
+    "test": "node test/run-all.mjs"
+  },
+  "devDependencies": {
+    "@deepseek-ai/cordis": "~4.2.0-alpha.3",
+    "dsh-dom-anchor-utils": "workspace:*",
+    "tsdown": "^0.23.5",
+    "typescript": "^5.9.3"
+  }
+}

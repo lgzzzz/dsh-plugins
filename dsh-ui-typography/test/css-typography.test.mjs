@@ -29,9 +29,47 @@ for (const [label, needle] of [
   ['命令结果行', '[data-slot="conversation.chat.commandview"]'],
   ['侧栏时间戳局部类名', '[class*="_time"]'],
   ['会话面板', '[data-session-panel]'],
+  ['轨迹视图', '[data-conversation-composer-overlay]'],
 ]) checkTrue(label, CSS.includes(needle))
 
-console.log('--- 只改字号 ---')
+console.log('--- 轨迹页固定 13px（含两个徽标） ---')
+const trajectoryRule = /\[data-conversation-composer-overlay\],\s*\[data-conversation-composer-overlay\] \*\s*\{([^}]*)\}/.exec(CSS)?.[1] ?? ''
+checkTrue('轨迹规则存在', trajectoryRule !== '')
+checkTrue('轨迹规则固定 13px', /font-size:\s*13px\s*!important/.test(trajectoryRule))
+checkTrue('轨迹页不跟随应用字号（固定值）', !trajectoryRule.includes('--dsh-content-font-size'))
+checkTrue('轮次标签不再排除在 13px 之外', !CSS.includes(':not([class*="_turnLabel"])'))
+checkTrue('种类标签不再排除在 13px 之外', !CSS.includes(':not([class*="_kindTag"])'))
+const turnLabelRule = /td\[class\*="_event"\]\s*>\s*\[class\*="_turnLabel"\]\s*\{([^}]*)\}/.exec(CSS)?.[1] ?? ''
+checkTrue('轮次标签行高提到 16px（13px 字形不顶出底色）', /line-height:\s*16px\s*!important/.test(turnLabelRule))
+checkTrue('轮次标签与种类标签同一条中心线（行内垂直居中）',
+  /top:\s*50%\s*!important/.test(turnLabelRule) && /translate:\s*0\s+-50%/.test(turnLabelRule))
+checkTrue('轮次标签在左缘与种类标签之间左右等距（left/right + auto margin）',
+  /left:\s*0\s*!important/.test(turnLabelRule)
+  && /right:\s*calc\(100% - 58px\)\s*!important/.test(turnLabelRule)
+  && /width:\s*max-content\s*!important/.test(turnLabelRule)
+  && /margin-left:\s*auto\s*!important/.test(turnLabelRule)
+  && /margin-right:\s*auto\s*!important/.test(turnLabelRule))
+checkTrue('垂直居中只作用在事件单元格的直接子元素（不误伤内部文字网格项）',
+  /td\[class\*="_event"\]\s*>\s*\[class\*="_turnLabel"\]/.test(CSS) && !/\[class\*="_turnLabel"\]\s*\{[^}]*translate/.test(CSS.replace(turnLabelRule, '')))
+
+console.log('--- 轨迹页轨道（两个 13px 徽标不重叠） ---')
+const narrowRail = /\[class\*="_eventColumn"\]\s*\{\s*width:\s*82px\s*!important/.exec(CSS)?.[0] ?? ''
+const narrowPad = /td\[class\*="_event"\]\s*\{\s*padding-left:\s*58px\s*!important/.exec(CSS)?.[0] ?? ''
+checkTrue('窄档事件列 82px', narrowRail !== '')
+checkTrue('窄档左内边距 58px', narrowPad !== '')
+const wide = /@container \(width > 620px\) \{([\s\S]*?)\n\}/.exec(CSS)?.[1] ?? ''
+checkTrue('宽档容器查询存在（与上游 620px 断点互补）', wide !== '')
+checkTrue('宽档事件列 166px / 中文 135px',
+  /\[class\*="_eventColumn"\]\s*\{\s*width:\s*166px\s*!important/.test(wide)
+  && /\[class\*="_eventColumn"\]:lang\(zh\)\s*\{\s*width:\s*135px\s*!important/.test(wide))
+checkTrue('宽档种类槽收缩到标签宽度（种类标签贴左内边距）',
+  /\[class\*="_kindSlot"\]\s*\{\s*width:\s*auto\s*!important/.test(wide))
+checkTrue('宽档不再按语言给种类槽固定宽度', !/\[class\*="_kindSlot"\]:lang\(zh\)/.test(wide))
+checkTrue('宽档左内边距 78px', /td\[class\*="_event"\]\s*\{\s*padding-left:\s*78px\s*!important/.test(wide))
+checkTrue('宽档居中区间右端 78px（种类标签左缘）', /right:\s*calc\(100% - 78px\)\s*!important/.test(wide))
+checkTrue('窄档在前、宽档在后（同特异性时宽档覆盖窄档）', CSS.indexOf('@container (width > 620px)') > CSS.indexOf('width: 82px'))
+
+console.log('--- 只改字号（另加轨迹页轨道的列宽 / 内边距 / 行高） ---')
 const declarations = CSS.replace(/\/\*[\s\S]*?\*\//g, '')
 checkTrue('声明里有 font-size', /font-size\s*:/.test(declarations))
 checkTrue('用 !important 压过模块样式', declarations.includes('!important'))
