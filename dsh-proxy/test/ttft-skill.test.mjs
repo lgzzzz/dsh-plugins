@@ -55,6 +55,14 @@ check((await stat(scriptPath)).size > 0, '配套脚本随资产分发')
 check(script.startsWith('// 逐出口实测 TTFT'), '脚本是逐出口实测 TTFT 的实现')
 check(script.includes('详见 ../../ttft-node-selection.md'), '脚本注释指向技能正文')
 
+const roundsCap = /const ROUNDS_MAX = (\d+)/.exec(script)
+check(roundsCap !== null, '脚本声明轮数上限')
+checkEqual(Number(roundsCap?.[1]), 3, '轮数上限为 3：测量不做 4 轮以上')
+
+const roundArgs = [...body.matchAll(/--rounds (\d+)/g)].map((m) => Number(m[1]))
+check(roundArgs.length > 0, '正文给出带 --rounds 的示例命令')
+check(roundArgs.every((n) => n <= 3), '正文里的 --rounds 都在 3 轮以内')
+
 console.log('ttft-skill: 取消与未知名字')
 
 await provider.get(candidate, { signal: AbortSignal.abort() }).then(

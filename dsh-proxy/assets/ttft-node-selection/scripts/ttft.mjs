@@ -15,7 +15,9 @@ const arg = (name, fallback) => {
 const providers = arg('provider', 'opencode,commandcode').split(',')
 const wanted = (arg('nodes', '') ?? '').split(',').filter(Boolean)
 // 默认 2 轮：够做一轮全量扫描，又不至于在 30 多个出口上耗掉十几分钟。
-// 前两名打平时再对决赛圈加轮次（节点少，加轮很便宜）。
+// 轮数封顶 3：全量 2 轮筛头部、决赛圈 3 轮分胜负已经够用；再加轮只是线性拉长耗时，
+// 收益落在噪声里。分不出胜负时换时间窗口重测，而不是堆轮次。
+const ROUNDS_MAX = 3
 const rounds = Number(arg('rounds', 2))
 const modeArg = arg('mode', 'cold')
 // 文档里的 both = cold,warm；不识别就退化成单模式，容易让人误以为两种都测了。
@@ -44,6 +46,9 @@ if (!(Number.isInteger(CONCURRENCY) && CONCURRENCY > 0)) {
 }
 if (!(Number.isInteger(rounds) && rounds > 0)) {
   throw new Error(`--rounds 必须是正整数，收到：${arg('rounds', '(空)')}`)
+}
+if (rounds > ROUNDS_MAX) {
+  throw new Error(`--rounds 最多 ${ROUNDS_MAX} 轮，收到：${arg('rounds')}；分不出胜负请换时间窗口重测`)
 }
 
 const keys = Object.fromEntries(
