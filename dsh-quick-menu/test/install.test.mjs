@@ -646,6 +646,71 @@ console.log('--- C⑦ 设置服务晚到:先空列表,到位后补上 ---')
   check('浮层候选跟着出现', rowsOf(fixture.html()).map((row) => row.title), ['新建工作树', '团队协作', 'DeepSeek Chat', 'DeepSeek V4.1 Flash'])
 }
 
+console.log('--- C⑦b 设置文档晚到且浮层已经打开:数据到位后选中行补到当前模型 ---')
+{
+  const form = fakeConfigForm({ value: { models: DEFAULT_CHOICES } })
+  const fixture = setup({ form, withConfigForms: false })
+  await fixture.open()
+  check('打开时只有两行快捷操作', fixture.store.getSnapshot().entries.map((row) => row.key), ['action:worktree', 'action:team'])
+  check('打开的落点是第一行操作', fixture.store.getSnapshot().activeIndex, 0)
+  fixture.ctx.provide('configForms', fakeConfigForms(form))
+  await tick()
+  const state = fixture.store.getSnapshot()
+  check('数据到位后候选补上', state.entries.map((row) => row.title), ['新建工作树', '团队协作', 'DeepSeek Chat', 'DeepSeek V4.1 Flash'])
+  check('选中行补到当前模型', state.entries[state.activeIndex].key, JSON.stringify(['deepseek', 'deepseek-chat', '']))
+}
+
+console.log('--- C⑦c 会话目录晚到:会话自己的选择到位后选中行补到真正的当前模型 ---')
+{
+  const sessions = fakeSessions({
+    current: 's1',
+    byId: { s1: { id: 's1', title: '会话 1', updatedAt: 1 } },
+    modelSelection: {
+      lastUsed: { provider: 'opencode-go', model: 'deepseek-v4.1-flash', reasoningEffort: 'high' },
+      next: { provider: 'opencode-go', model: 'deepseek-v4.1-flash', reasoningEffort: 'high' },
+    },
+  })
+  const fixture = setup({ sessions, withSessions: false })
+  await fixture.open()
+  // 没有会话时先按目录默认值标出「当前」，落点停在那一行；会话到了再改到会话真正的选择上。
+  const before = fixture.store.getSnapshot()
+  check('先落在目录默认值上', before.entries[before.activeIndex].key, JSON.stringify(['deepseek', 'deepseek-chat', '']))
+  fixture.ctx.provide('sessions', sessions)
+  await tick()
+  const after = fixture.store.getSnapshot()
+  check('会话选择到位后选中真正的当前模型', after.entries[after.activeIndex].key, JSON.stringify(['opencode-go', 'deepseek-v4.1-flash', 'high']))
+}
+
+console.log('--- C⑦d 用户已经自己移动过选中行:晚到的数据不抢落点 ---')
+{
+  const form = fakeConfigForm({ value: { models: DEFAULT_CHOICES } })
+  const fixture = setup({ form, withConfigForms: false })
+  await fixture.open()
+  const off = installPaletteKeys(fixture.store, fixture.dom.document)
+  fixture.dom.pressKey('ArrowDown')
+  await tick()
+  check('用户移到了团队协作', fixture.store.getSnapshot().activeIndex, 1)
+  fixture.ctx.provide('configForms', fakeConfigForms(form))
+  await tick()
+  off()
+  const state = fixture.store.getSnapshot()
+  check('数据到位后仍停在用户移到的行', state.entries[state.activeIndex].key, 'action:team')
+}
+
+console.log('--- C⑦e 正在筛选:晚到的数据不抢落点 ---')
+{
+  const form = fakeConfigForm({ value: { models: DEFAULT_CHOICES } })
+  const fixture = setup({ form, withConfigForms: false })
+  await fixture.open()
+  fixture.overlayProps.query.set('chat')
+  await tick()
+  fixture.ctx.provide('configForms', fakeConfigForms(form))
+  await tick()
+  const state = fixture.store.getSnapshot()
+  check('候选按筛选词留下', state.entries.map((row) => row.title), ['DeepSeek Chat'])
+  check('选中行仍是命中的那一条', state.entries[state.activeIndex].key, JSON.stringify(['deepseek', 'deepseek-chat', '']))
+}
+
 console.log('--- C⑧ 全局捕获:Ctrl+Alt+U 在终端与页面里都被吞并打开浮层 ---')
 {
   const fixture = setup()
@@ -1125,6 +1190,7 @@ console.log('--- C㉑ 输入筛选:中英文都能过滤,选中回到第一行,�
   query.set('')
   await tick()
   check('清空查询词后候选恢复', fixture.store.getSnapshot().entries.length, 9)
+  check('清空查询词后选中行回到当前模型', fixture.store.getSnapshot().entries[fixture.store.getSnapshot().activeIndex].key, JSON.stringify(['deepseek', 'deepseek-chat', '']))
 
   // 筛选到一行再 Enter:确认的是留下来的那一行，而不是候选原下标那行。
   query.set('flash')

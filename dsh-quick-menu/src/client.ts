@@ -488,6 +488,14 @@ export function apply(ctx: Context): void {
     let paletteEpoch = 0
     /** 模型切换请求的代次：只有最后一次请求有权清 pending / 写结果。 */
     let selectEpoch = 0
+    /**
+     * 刚打开浮层时的落点，用来把晚到的数据补成用户想要的位置。
+     *
+     * `key` 是打开那一刻选中行的稳定 key（一行都没有时为 null）；`awaiting` 表示打开时还找不到
+     * 「当前」模型 —— 设置列表 / 模型目录 / 会话投影可能还没到位，也可能它确实不在列表里。
+     * 数据到位、用户又没动过选中行、也没在筛选时，选中行自动补到「当前」模型上。
+     */
+    let initialPlacement: { readonly key: string | null; readonly awaiting: boolean } | null = null
 
     /** 把设置里保存的列表读进数据快照。 */
     const refreshChoices = (): void => {
@@ -686,10 +694,41 @@ export function apply(ctx: Context): void {
     }
 
     /**
+     * 把晚到的数据补成「打开时就想落在当前模型上」。
+     *
+     * 打开浮层时设置列表 / 模型目录 / 会话投影可能还没到位，那时找不到「当前」模型，选中行只能
+     * 先落在第一行模型（或第一行操作）上。它们到位后，只要用户没动过选中行、也没在筛选，就把
+     * 选中行补到「当前」模型上 —— 「打开后光标停在当前使用的模型上」在数据晚到时也成立。
+     */
+    const placeOnCurrentModel = (): void => {
+      const placement = initialPlacement
+      if (placement === null || !placement.awaiting || stage !== 'models') return
+      const snapshot = palette.getSnapshot()
+      if (!snapshot.open) return
+      const activeKey = inRange(snapshot.activeIndex, snapshot.entries.length)
+        ? snapshot.entries[snapshot.activeIndex]?.key ?? null
+        : null
+      // 用户已经自己移动过选中行（点了一行 / 按了方向键）：以用户为准，不再把光标拉回去。
+      if (placement.key !== null && activeKey !== placement.key) {
+        initialPlacement = null
+        return
+      }
+      // 正在筛选：选中行归筛选结果（第一条命中），补位会把它从命中行上挪走。
+      if (query.getSnapshot() !== '') return
+      const target = currentChoiceIndex(snapshot.entries)
+      if (target < 0) return
+      // 「当前」可能只是目录里的默认值（会话自己的选择还没到）：先不落子，等会话投影来了再补。
+      if (data.getSnapshot().current === null) return
+      palette.select(target)
+      initialPlacement = null
+    }
+
+    /**
      * 把「操作 + 列表 + 目录 + 当前选择」投影成浮层行。
      *
      * 两行快捷操作排在模型前面；重投影时按 key 找回原来选中的行，避免前插操作行后选中行
-     * 从某个模型跳到「新建工作树」上。
+     * 从某个模型跳到「新建工作树」上。数据晚到时再把选中行补到「当前」模型（见
+     * {@link placeOnCurrentModel}）。
      */
     const syncRows = (): void => {
       const state = data.getSnapshot()
@@ -721,6 +760,7 @@ export function apply(ctx: Context): void {
         const index = rows.findIndex((row) => row.key === activeKey)
         if (index >= 0 && index !== palette.getSnapshot().activeIndex) palette.select(index)
       }
+      placeOnCurrentModel()
     }
 
     /**
@@ -1002,6 +1042,7 @@ export function apply(ctx: Context): void {
       stageChoice = null
       stageEfforts = []
       stageModelKey = null
+      initialPlacement = null
       if (data.getSnapshot().stage !== 'models') data.set({ stage: 'models', stageModel: null })
     }
 
@@ -1040,6 +1081,8 @@ export function apply(ctx: Context): void {
       stageChoice = choice
       stageEfforts = efforts
       stageModelKey = modelKey
+      // 第二步是思考等级，不再是「落在当前模型上」那件事：补位只对模型列表有效。
+      initialPlacement = null
       // 上一屏的词是拿来找模型的，留着会把思考等级过滤没了；进入第二步从没有筛选词开始。
       query.clear()
       const current = data.getSnapshot().current
@@ -1118,6 +1161,8 @@ export function apply(ctx: Context): void {
       const rows = palette.getSnapshot().entries
       const found = stageModelKey === null ? -1 : rows.findIndex((row) => row.key === stageModelKey)
       stageModelKey = null
+      // 退回的是「刚才确认的那一行」，不是「当前模型」：用户已经选过一次，不再补位。
+      initialPlacement = null
       palette.open(() => {
         void confirmModel()
       }, found >= 0 ? found : Math.max(0, firstModelRowIndex(rows)))
@@ -1137,12 +1182,21 @@ export function apply(ctx: Context): void {
       const sessionId = refreshSession()
       syncRows()
       const rows = palette.getSnapshot().entries
-      let index = currentChoiceIndex(rows)
+      const currentIndex = currentChoiceIndex(rows)
+      let index = currentIndex
       // 没有「当前」模型时落在第一行模型上，不要把选中行停在快捷操作上导致回车误触。
       if (index < 0) index = firstModelRowIndex(rows)
+      const openIndex = index < 0 ? 0 : index
+      // 打开时还找不到「当前」模型（设置列表 / 目录 / 会话投影没到位，或它确实不在列表里），
+      // 或者只找到目录的默认值、会话自己的选择还没到：记下当时的落点，数据晚到时由
+      // {@link placeOnCurrentModel} 补到「当前」模型上。
+      initialPlacement = {
+        key: rows[openIndex]?.key ?? null,
+        awaiting: currentIndex < 0 || data.getSnapshot().current === null,
+      }
       palette.open(() => {
         void confirmModel()
-      }, index < 0 ? 0 : index)
+      }, openIndex)
       if (sessionId === null) {
         data.set({ error: t('errNoSessionSwitch') })
       }
@@ -1202,9 +1256,18 @@ export function apply(ctx: Context): void {
     // 数据一变就重投影当前步骤的浮层行（设置里增删、目录加载完成、当前会话切换都会走到这里）。
     scope.effect(() => data.subscribe(projectPalette), `${name}: row projection`)
     // 输入框里每敲一下都重投影，选中行回到筛选后的第一行（词变了，原来那一行可能已经不在）。
+    // 清空筛选则回到「当前」模型，和打开浮层时的落点一致；第二步（思考等级）仍从第一行开始。
     scope.effect(() => query.subscribe(() => {
       projectPalette()
-      if (palette.getSnapshot().entries.length > 0) palette.select(0)
+      const snapshot = palette.getSnapshot()
+      if (snapshot.entries.length === 0) return
+      if (query.getSnapshot() === '' && stage === 'models') {
+        const current = currentChoiceIndex(snapshot.entries)
+        const firstModel = firstModelRowIndex(snapshot.entries)
+        palette.select(current >= 0 ? current : firstModel >= 0 ? firstModel : 0)
+        return
+      }
+      palette.select(0)
     }), `${name}: query`)
     // 关掉浮层就把键盘交还输入框。按 store 的「开 → 关」边沿统一收口，而不是在每条关闭路径
     // （Esc 直接 store.close()、切换成功后 closePalette()）各写一遍：两步之间退回 / 重开都不算关闭。
@@ -1213,6 +1276,8 @@ export function apply(ctx: Context): void {
       return palette.subscribe(() => {
         const next = palette.getSnapshot().open
         if (open && !next) {
+          // 浮层已经关了：晚到的数据不该再把光标挪到别处。
+          initialPlacement = null
           // 入口导航后的关闭不抢焦点（见 openPanel）：那一拍画面已经切到别的面板。
           if (skipComposerFocus) skipComposerFocus = false
           else focusComposer()
