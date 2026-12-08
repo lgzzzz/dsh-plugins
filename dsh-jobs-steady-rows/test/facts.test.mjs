@@ -37,7 +37,7 @@ const settled = (jobId, callId, extra = {}) => ({
   },
 })
 
-const result = callId => ({ type: 'tool/result', data: { callId } })
+const result = callId => ({ type: 'tool/result', data: { message: { role: 'tool', toolCallId: callId } } })
 
 // 1. bash 前台调用：前台
 {

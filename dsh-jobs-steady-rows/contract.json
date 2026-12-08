@@ -92,6 +92,33 @@
       "hint": "会话不再记录 `tool/call` 事件：拿不到工具名与参数，判不出 run_in_background"
     },
     {
+      "id": "tool-result-event",
+      "plugin": "dsh-jobs-steady-rows",
+      "pattern": "'tool/result':\\s*\\{[\\s\\S]{0,120}message:\\s*ToolResultMessage",
+      "paths": [
+        "dsh-session/lib/types"
+      ],
+      "hint": "会话的 tool/result 事件不再用 message 承载结果：读不到 message.toolCallId，「调用已返回而任务还在跑」判不出来，超时转后台的任务留在前台栏"
+    },
+    {
+      "id": "tool-result-message-id",
+      "plugin": "dsh-jobs-steady-rows",
+      "pattern": "toolCallId:\\s*ToolCallId",
+      "paths": [
+        "dsh-llm/lib/types"
+      ],
+      "hint": "ToolResultMessage 不再带 toolCallId：tool/result 与 tool/call 的关联断掉，超时转后台的判定失效"
+    },
+    {
+      "id": "tool-result-runtime",
+      "plugin": "dsh-jobs-steady-rows",
+      "pattern": "append\\(\\s*\"tool/result\"[\\s\\S]{0,160}message:\\s*createToolResultMessage",
+      "paths": [
+        "dsh-tools/lib"
+      ],
+      "hint": "工具执行不再把结果包进 message 追加 tool/result：实际事件形状与插件读取的 message.toolCallId 脱钩"
+    },
+    {
       "id": "bash-background-arg",
       "plugin": "dsh-jobs-steady-rows",
       "token": "run_in_background",
@@ -164,6 +191,15 @@
       "hint": "行内展开按钮不再带 aria-expanded：认不出哪一行是展开的，输出锚定无从下手"
     },
     {
+      "id": "jobs-row-button-structure",
+      "plugin": "dsh-jobs-steady-rows",
+      "pattern": "\"data-job-row\":``,[\\s\\S]{0,200}?`button`[\\s\\S]{0,200}?\"aria-expanded\":expanded",
+      "paths": [
+        "dsh-client-ui-jobs/lib"
+      ],
+      "hint": "展开按钮不再渲染在 data-job-row 行内：输出锚定认不出「哪一行被展开」，行搬家时无法把输出留在原处"
+    },
+    {
       "id": "jobs-detail-terminal",
       "plugin": "dsh-jobs-steady-rows",
       "token": "[data-terminal]",
@@ -175,7 +211,7 @@
     {
       "id": "panel-root",
       "plugin": "dsh-jobs-steady-rows",
-      "token": "data-session-panel",
+      "token": "\"data-session-panel\":owner.presentation",
       "paths": [
         "dsh-client-ui-session-panel/lib"
       ],

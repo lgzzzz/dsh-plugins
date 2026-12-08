@@ -33,6 +33,7 @@
 | `tool/call` | `callId` → 工具名与参数（`run_in_background`） |
 | `job/registered` | `jobId` → 创建它的 `toolCall.callId`、标签、种类、登记时刻 |
 | `job/settled` | `jobId` → 真实终态（`status` / `detail` / `exitCode` / `finishedAt`） |
+| `tool/result` | `message.toolCallId` → 调用已返回（用于识别超时转后台） |
 
 判定规则：
 
@@ -116,7 +117,7 @@
 | [`src/plan.ts`](../dsh-jobs-steady-rows/src/plan.ts) | 纯几何：要写入的目标 `scrollTop` |
 | [`src/pin.ts`](../dsh-jobs-steady-rows/src/pin.ts) | 输出锚定的时序与副作用 |
 | [`index.ts`](../dsh-jobs-steady-rows/index.ts) | 宿主半部空实现 |
-| [`contract.json`](../dsh-jobs-steady-rows/contract.json) | 上游契约（21 条） |
+| [`contract.json`](../dsh-jobs-steady-rows/contract.json) | 上游契约（25 条） |
 
 -----
 
@@ -127,7 +128,7 @@
 | 类别 | 钉住的事实 |
 |---|---|
 | 数据层（`dsh-api-job-controller/lib`、`dsh-client-ui-jobs/lib`） | `state` 上的 roster 模型与 `getSnapshot` / `subscribe`、整组替换帧、分区与圆点读 `ctx.jobs.state`、`running` 状态字面量 |
-| 事件层（`dsh-jobs-local/lib`、`dsh-jobs/src`、`dsh-session/src`、`dsh-tool-bash/src`） | `job/registered` / `job/settled` 的写入、事件里的 `toolCall`、`tool/call` 事件、`run_in_background` 参数、前台调用 settle 后的 `registry.remove` |
+| 事件层（`dsh-jobs-local/lib`、`dsh-jobs/src`、`dsh-session/src`、`dsh-tool-bash/src`） | `job/registered` / `job/settled` 的写入、事件里的 `toolCall`、`tool/call` 与 `tool/result` 事件、`tool/result` 的 `message.toolCallId`、`run_in_background` 参数、前台调用 settle 后的 `registry.remove` |
 | 分区层（`dsh-client-ui-jobs/lib`） | 上游注册 id `background-jobs`、复用组件调用的 store 键 `settledOpened` / `unfoldedSet` |
 | DOM 层（`dsh-client-ui-jobs/lib`、`dsh-client-ui-session-panel/lib`） | `data-jobs-section` / `data-job-row` / `aria-expanded` / `[data-terminal]`、面板根与 `overflow-y: auto` |
 
@@ -153,7 +154,7 @@
 pnpm --filter dsh-jobs-steady-rows build
 pnpm --filter dsh-jobs-steady-rows typecheck
 pnpm --filter dsh-jobs-steady-rows test        # 事实 / 时间线 / 数据源 / 几何 / 锚定 / 产物装载
-pnpm --filter dsh-jobs-steady-rows check:css   # 上游契约（21 条）
+pnpm --filter dsh-jobs-steady-rows check:css   # 上游契约（25 条）
 ```
 
 ```powershell

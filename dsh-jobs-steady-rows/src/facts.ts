@@ -6,6 +6,7 @@
  * | `tool/call` | `callId` → 工具名与参数（`run_in_background`） |
  * | `job/registered` | `jobId` → 创建它的 `toolCall.callId`、标签、种类、登记时刻 |
  * | `job/settled` | `jobId` → 真实终态（`status` / `detail` / `exitCode` / `finishedAt`） |
+ * | `tool/result` | `message.toolCallId` → 调用已返回（用于识别超时转后台） |
  *
  * 判定规则（依据见 docs/dsh-jobs-steady-rows.md「为什么能分开」）：
  * - 只有 `bash` / `pwsh` 会在前台调用时登记 job 并在 settle 后把记录删掉；
@@ -148,7 +149,10 @@ export class JobFacts {
         return true
       }
       case 'tool/result': {
-        const callId = text(record.callId)
+        const message = record.message
+        const callId = typeof message === 'object' && message !== null
+          ? text((message as Record<string, unknown>).toolCallId)
+          : undefined
         if (callId === undefined) return false
         this.returned.add(callId)
         return this.markPromoted(callId)
