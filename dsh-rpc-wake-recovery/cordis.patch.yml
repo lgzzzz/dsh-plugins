@@ -1,8 +1,0 @@
-# dsh-rpc-wake-recovery 的 web bundle 挂载行：随 dsh.profile.bundles 自动挂载。
-# 宿主半部按 <name>/package.json 解析；客户端半部由 dsh.client.platform=web + immediately
-# 注册进浏览器 roster，挂载后给 /api 通道上的 unary POST 加超时与一次重发，
-# 并在检测到机器从休眠里醒来时立刻中止在途请求，让它们用新连接重发。
-# 包名 / patch id / patch name / 导出 name 四者写成同一个字符串，约定见 docs/plugin-naming.md。
-- insert:
-    - id: dsh-rpc-wake-recovery
-      name: dsh-rpc-wake-recovery
