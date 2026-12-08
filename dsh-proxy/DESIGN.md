@@ -86,22 +86,22 @@
 ## 5. 插件骨架
 
 ```
-dsh-proxy-plugin/
+dsh-proxy/
 ├── package.json          # dsh.bundle.patch + dsh.client
 ├── cordis.patch.yml      # 插入一行 named plugin
-├── index.js              # Host：apply() 注册工具、路由、skill
-├── lib/
-│   ├── schema.js         # 规则 IR 的 JSON Schema + zod 校验
-│   ├── compile/          # IR → xray routing.rules[]
-│   ├── explain/          # 流匹配仿真
-│   ├── nodes/            # 订阅解析、outbound 生成
-│   ├── core/             # 配置生成、-test、进程管理、回滚
-│   └── http.js           # /proxy-api 路由
-├── src/client.tsx        # 面板入口：注册侧栏图标与主面板（React）
-├── src/ui/               # 面板组件、CSS Modules、取数、词条
+├── index.ts              # Host：apply() 注册工具、路由、skill
+├── src/
+│   ├── ir.ts             # 规则 IR 与 zod 校验
+│   ├── compile.ts        # IR → xray routing.rules[]
+│   ├── explain.ts        # 流匹配仿真
+│   ├── nodes.ts          # 订阅解析、outbound 生成
+│   ├── core.ts           # 配置生成、-test、进程管理、回滚
+│   ├── http.ts           # /proxy-api 路由
+│   ├── client.tsx        # 面板入口：注册侧栏图标与主面板（React）
+│   └── ui/               # 面板组件、CSS Modules、取数、词条
 ├── lib/client.js         # ↑ 由 tsdown 打包出的浏览器半部（__ModuleLoader__）
-├── docs/DETAIL.md        # 插件详情页
 ├── locale/{zh,en}.json
+├── README.md
 └── icon.svg
 ```
 
@@ -109,10 +109,12 @@ dsh-proxy-plugin/
 
 ```json
 {
-  "name": "@local/dsh-proxy",
+  "name": "dsh-proxy",
   "type": "module",
-  "exports": { ".": "./index.js", "./client": "./client.js", "./locale/*.json": "./locale/*.json", "./icon": "./icon.svg" },
-  "peerDependencies": { "@deepseek-ai/dsh-storage-domain": "0.2.3-alpha.4", "zod": "^4" },
+  "exports": { ".": "./index.ts", "./client": "./lib/client.js", "./locale/*.json": "./locale/*.json", "./icon": "./icon.svg" },
+  "peerDependencies": { "@deepseek-ai/dsh-storage-domain": "0.2.3-alpha.4" },
+  "dependencies": { "zod": "4.6.6" },
+  "engines": { "dsh": "^0.2.3-alpha.4" },
   "dsh": {
     "bundle": { "patch": "./cordis.patch.yml" },
     "client": { "platform": "web", "immediately": true }
@@ -125,12 +127,13 @@ dsh-proxy-plugin/
 ```yaml
 - insert:
     - id: proxy
-      name: '@local/dsh-proxy'
+      name: dsh-proxy
       config:
         coreBinary: ''        # 空 = 自动探测；不自动下载
         socksPort: 10808
         httpPort: 10809
-        rulePort: 20172
+        # geoDir / toolExposure / accessLog / autoStart / watchdogIntervalMs
+        # 见 cordis.patch.yml。
 ```
 
 Host 侧 `apply`：
@@ -357,8 +360,8 @@ ctx.skills.register({
 | 受控 | `proxy_routing_check`、`proxy_route_explain`、`proxy_routing_write`、`proxy_subscription_add` | `proxy-routing` 加载后 | ≈2.4k token |
 
 实现见 `src/activation.ts`：受控工具注册进一个私有 `AgentToolRegistry`，由 `ctx.tools.include()`
-挂进插件作用域，再在解锁事件发生时用 `set(agent, names)` 写入该 Agent 可见的工具名集合
-（0.2.3-alpha.3 起 `ctx.tools.register(definition, { when })` 已移除）。解锁有四条路径 ——
+挂进插件作用域，再在解锁事件发生时用 `set(agent, names)` 写入该 Agent 可见的工具名集合。
+解锁有四条路径 ——
 模型 `skill` 调用成功（`tools/result`）、用户 `/proxy-routing` 显式调用（`session/event` 的
 `skill-invocation`）、`agent/created` 时请求头里已有声明（native 模式的 resume / fork）、
 以及 `toolExposure: 'always'` 关掉整套机制。PTC 的请求头只有 `run_code`，所以分叉后要重新
@@ -631,7 +634,8 @@ MVP 合计约 **4–6 人日**。阶段 1 与阶段 2 可并行：前者是纯�
 ## 13. 风险与未决项
 
 1. **本机没有 xray**（`brew info xray` 可装 26.11.9）。先定二进制来源：`brew install xray`、用户自备路径、或显式授权的下载。不解决，"应用规则"只能做到生成配置。
-2. **DSH 处于 alpha**（0.2.3-alpha.4）。`engines.dsh` + peerDependencies 固定版本，升级按 `references/upgrading.md` 回归。
+2. **DSH 处于 alpha**（0.2.3-alpha.4）。`engines.dsh` 与 `@deepseek-ai/*` 依赖按该版本声明；升级 DSH 后重跑
+   `pnpm -r typecheck && pnpm check:css && pnpm -r test` 回归。
 3. **xray 字段漂移**。xray 用日期版本（26.x），不要写死老的 1.8；以实测版本为下限，`-test` 兜底。
 4. **`protocol` 匹配依赖嗅探**，且嗅探会改写目标地址；仿真结果必须标注这一前提。
 5. **geo 数据体积与来源**（geosite.dat 数 MB）；MVP 只做存在性检测，阶段 4 再解析。

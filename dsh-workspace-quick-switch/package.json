@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "engines": {
-    "dsh": "^0.2.3-alpha.4"
+    "dsh": ">=0.2.3-alpha.4 <0.2.4-0"
   },
   "description": "⌘⌥M / ⌘⌥I 弹出工作区与会话浮层，Enter 在该处新建或打开。",
   "type": "module",

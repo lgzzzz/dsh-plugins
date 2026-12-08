@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "engines": {
-    "dsh": "^0.2.3-alpha.4"
+    "dsh": ">=0.2.3-alpha.4 <0.2.4-0"
   },
   "description": "空白新会话行的「新建工作树」右侧加「团队协作」开关；开启一次后新会话默认沿用，直到再次关闭。",
   "type": "module",

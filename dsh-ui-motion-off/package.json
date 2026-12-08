@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "engines": {
-    "dsh": "^0.2.3-alpha.4"
+    "dsh": ">=0.2.3-alpha.4 <0.2.4-0"
   },
   "description": "关闭布局与排序动画：左右栏轨道、右栏滑入滑出、左栏开关与行排序都不再播放。",
   "type": "module",

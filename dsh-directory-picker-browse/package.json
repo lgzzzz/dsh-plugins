@@ -3,7 +3,7 @@
   "version": "1.1.0",
   "private": true,
   "engines": {
-    "dsh": "^0.2.3-alpha.4"
+    "dsh": ">=0.2.3-alpha.4 <0.2.4-0"
   },
   "description": "目录选择器固定为应用内浏览模式：停用自适应行，挂载浏览后端并占用三个目录流位置。",
   "type": "module",

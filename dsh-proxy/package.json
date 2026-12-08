@@ -5,7 +5,7 @@
   "type": "module",
   "description": "DSH 分流路由：模型编写、校验并落盘规则，由上游 Xray-core 执行。",
   "engines": {
-    "dsh": "^0.2.3-alpha.4"
+    "dsh": ">=0.2.3-alpha.4 <0.2.4-0"
   },
   "exports": {
     ".": "./index.ts",
@@ -27,7 +27,11 @@
     "build": "tsdown",
     "typecheck": "tsc --noEmit",
     "check": "node --check lib/client.js && node --check index.ts",
+    "check:css": "node ../scripts/check-css.mjs",
     "test": "node test/run-all.mjs"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/dsh-storage-domain": "0.2.3-alpha.4"
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "~4.2.0-alpha.3",
@@ -37,6 +41,7 @@
     "@deepseek-ai/dsh-client-ui-sidebar": "^0.2.3-alpha.4",
     "@deepseek-ai/dsh-host-webserver": "^0.2.3-alpha.4",
     "@deepseek-ai/dsh-skill": "^0.2.3-alpha.4",
+    "@deepseek-ai/dsh-storage-domain": "0.2.3-alpha.4",
     "@deepseek-ai/dsh-subprocess": "^0.2.3-alpha.4",
     "@deepseek-ai/dsh-tools": "^0.2.3-alpha.4",
     "@types/node": "^24.19.2",
@@ -55,7 +60,6 @@
     }
   },
   "dependencies": {
-    "@deepseek-ai/dsh-storage-domain": "0.2.3-alpha.4",
     "zod": "4.6.6"
   }
 }

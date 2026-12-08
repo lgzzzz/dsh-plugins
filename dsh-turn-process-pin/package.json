@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "engines": {
-    "dsh": "^0.2.3-alpha.4"
+    "dsh": ">=0.2.3-alpha.4 <0.2.4-0"
   },
   "description": "已结束轮次的中间过程锁定为展开：新消息到达或回答结束后不再自动折叠该轮。",
   "type": "module",

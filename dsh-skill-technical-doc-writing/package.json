@@ -19,7 +19,7 @@
   },
   "private": true,
   "engines": {
-    "dsh": "^0.2.3-alpha.4"
+    "dsh": ">=0.2.3-alpha.4 <0.2.4-0"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

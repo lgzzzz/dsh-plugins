@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "engines": {
-    "dsh": "^0.2.3-alpha.4"
+    "dsh": ">=0.2.3-alpha.4 <0.2.4-0"
   },
   "description": "字号统一：右栏预览、对话卡片、面板与授权卡等区域统一 14px，跟随应用字号设置。",
   "type": "module",

@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "engines": {
-    "dsh": "^0.2.3-alpha.4"
+    "dsh": ">=0.2.3-alpha.4 <0.2.4-0"
   },
   "description": "页面不在前台时用浏览器通知发送桌面通知：回合结束与出现待审批、待回答、待确认计划时提醒。",
   "type": "module",

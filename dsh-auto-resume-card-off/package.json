@@ -4,7 +4,7 @@
   "private": true,
   "description": "「会话续跑」照常续跑被中断的会话，但右上角那张恢复卡片不再渲染。",
   "engines": {
-    "dsh": "^0.2.3-alpha.4"
+    "dsh": ">=0.2.3-alpha.4 <0.2.4-0"
   },
   "type": "module",
   "exports": {
@@ -31,6 +31,7 @@
     "build": "tsdown",
     "typecheck": "tsc --noEmit",
     "check": "node --check lib/client.js && node --check index.ts",
+    "check:css": "node ../scripts/check-css.mjs",
     "test": "node test/run-all.mjs"
   },
   "devDependencies": {

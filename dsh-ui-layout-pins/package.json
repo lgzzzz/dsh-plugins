@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "engines": {
-    "dsh": "^0.2.3-alpha.4"
+    "dsh": ">=0.2.3-alpha.4 <0.2.4-0"
   },
   "description": "布局固定：两栏与正文宽度不可拖、会话面板常开且固定尺寸、宽窗口左栏常开而窄窗口可手动开关。",
   "type": "module",

@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "engines": {
-    "dsh": "^0.2.3-alpha.4"
+    "dsh": ">=0.2.3-alpha.4 <0.2.4-0"
   },
   "description": "子智能体会话的面板里隐藏 forge 那条注定失败的 Git 与变更请求连接行。",
   "type": "module",

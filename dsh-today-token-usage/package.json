@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "engines": {
-    "dsh": "^0.2.3-alpha.4"
+    "dsh": ">=0.2.3-alpha.4 <0.2.4-0"
   },
   "description": "记录每次大模型请求的 Token 用量与费用，在会话面板显示今日与本月读数。",
   "type": "module",

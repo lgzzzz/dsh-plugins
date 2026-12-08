@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "engines": {
-    "dsh": "^0.2.3-alpha.4"
+    "dsh": ">=0.2.3-alpha.4 <0.2.4-0"
   },
   "description": "对话区阅读辅助：轮次轨道常显、手机端换三枚轮次按钮、过程组平铺、提问卡片整条标题栏可点、隐藏工具行体量后缀。",
   "type": "module",

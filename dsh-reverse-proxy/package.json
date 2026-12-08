@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "engines": {
-    "dsh": "^0.2.3-alpha.4"
+    "dsh": ">=0.2.3-alpha.4 <0.2.4-0"
   },
   "description": "把本机 DSH Web UI 反向代理到局域网，左侧栏面板显示状态与访问地址并可启停。",
   "type": "module",
@@ -44,6 +44,7 @@
     "build": "tsdown",
     "typecheck": "tsc --noEmit",
     "check": "node --check lib/client.js && node --check index.ts",
+    "check:css": "node ../scripts/check-css.mjs",
     "test": "node --test test/config.test.mjs test/headers.test.mjs test/http.test.mjs test/proxy.test.mjs test/schema.test.mjs"
   },
   "devDependencies": {

@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "engines": {
-    "dsh": "^0.2.3-alpha.4"
+    "dsh": ">=0.2.3-alpha.4 <0.2.4-0"
   },
   "description": "键盘接管：七条官方固定行与免聚焦按键桥接，无焦点时也能停止、审批、切页与导航。",
   "type": "module",

@@ -2,17 +2,21 @@
 // scripts/check-plugin-shape.mjs — 插件包形状与作用边界校验
 //
 // 校验 docs/plugin-scope.md 里能静态判定的一部分约定：
-//   1. 每个 dsh-* 目录都有 package.json，可安装包有 cordis.patch.yml、至少一条 patch id、
+//   1. 只校验带 package.json 的 dsh-* 目录（缺清单的目录被跳过）；package.json 须可解析，
+//      包名与目录名一致，description 非空且不超过 80 个字符；可安装包的 engines.dsh
+//      必须是仓库统一的「本补丁范围内的预发布」区间（见 DSH_RANGE）；
+//   2. 可安装包有 dsh.bundle.patch 指向的文件，文件里至少一条 patch id，
 //      且所有 patch id 在仓库内唯一；
-//   2. 有 index.ts 的包，其导出 name 与包名一致；
-//   3. 描述不超过 80 个字符；
-//   4. 可安装包有 icon.svg、locale 里有 meta.title；
+//   3. 可安装包若有 index.ts，导出 name 必须存在且与包名一致；
+//   4. 可安装包有 icon.svg，locale 至少一个 .json 且有 meta.title；
 //   5. 可安装包都出现在 docs/README.md 的插件表里，表里也没有指向不存在目录的行；
-//   6. 插件 src 不 import 另一个插件的 src，也不 import 共享包白名单之外的 dsh-* 包；
-//      声明了共享包就同时写进 devDependencies（workspace:*）。
+//   6. 声明 dsh.client 的包，exports["./client"] 必须解析到 .js 产物；
+//   7. 共享包（不可安装）的 exports 里每个 .ts 子路径都指向存在的文件；
+//   8. 插件 src 的相对 import 不得越出插件目录，也不得 import 共享包白名单之外的 dsh-* 包；
+//      import 了白名单共享包就必须在 devDependencies 里声明。
 //
 // 用法：node scripts/check-plugin-shape.mjs [--json]
-// 退出码：0 = 通过，1 = 存在违规（逐条列出）。
+// 退出码：0 = 通过，1 = 存在违规（默认逐条打印，--json 时只输出 JSON）。
 
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
@@ -20,9 +24,14 @@ import { fileURLToPath } from 'node:url'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const MAX_DESCRIPTION = 80
+/**
+ * 可安装包声明的 DSH 兼容区间：只接受 0.2.3 这条预发布线，不接受下一补丁的预发布。
+ * DSH 的兼容门禁带 includePrerelease，写成 `^0.2.3-alpha.4` 会连 0.2.4-alpha.1 一起放行。
+ */
+const DSH_RANGE = '>=0.2.3-alpha.4 <0.2.4-0'
 /** 插件允许 import 的共享包（见 docs/plugin-scope.md「共享包白名单」）。 */
 const SHARED_PACKAGES = new Set(['dsh-shortcut-utils', 'dsh-dom-anchor-utils', 'dsh-turn-process-utils'])
-/** 只做文案、不参与校验的目录。 */
+/** 不参与校验的目录（避免把依赖目录当成插件）。 */
 const IGNORED_DIRECTORIES = new Set(['node_modules'])
 const JSON_OUTPUT = process.argv.includes('--json')
 
@@ -123,6 +132,15 @@ for (const directory of directories) {
   const installable = manifest.dsh?.bundle !== undefined
   packages.set(directory, { manifest, installable, path })
 
+  if (installable) {
+    const range = manifest.engines?.dsh
+    if (typeof range !== 'string' || range.trim() === '') {
+      fail(directory, '缺少 engines.dsh')
+    } else if (range !== DSH_RANGE) {
+      fail(directory, `engines.dsh 应为 ${DSH_RANGE}，实为 ${range}`)
+    }
+  }
+
   // 共享包：只校验导出子路径存在与依赖声明。
   if (!installable) {
     for (const [subpath, target] of Object.entries(manifest.exports ?? {})) {
@@ -168,7 +186,7 @@ for (const directory of directories) {
     else if (exported !== name) fail(directory, `index.ts 导出 name ${exported} 与包名不一致`)
   }
 
-  // 客户端半部的 exports 必须指向 lib/client.js（构建产物，允许缺失）。
+  // 客户端半部的 exports 必须解析到 .js 产物：只校验后缀，不检查 lib/client.js 是否已构建。
   if (manifest.dsh?.client !== undefined) {
     const client = manifest.exports?.['./client']
     const target = typeof client === 'object' && client !== null ? client.default : client

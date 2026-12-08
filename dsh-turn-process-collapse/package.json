@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "engines": {
-    "dsh": "^0.2.3-alpha.4"
+    "dsh": ">=0.2.3-alpha.4 <0.2.4-0"
   },
   "description": "⌘⌥. / Ctrl+Alt+. 折叠当前会话已展开的工作步骤，把最新一轮封口成历史轮次的组头形态。",
   "type": "module",

@@ -4,6 +4,9 @@
   "description": "示例服务插件：以 cordis Service 形式提供名为 metrics 的服务。",
   "type": "module",
   "main": "index.ts",
+  "engines": {
+    "dsh": ">=0.2.3-alpha.4 <0.2.4-0"
+  },
   "dsh": {
     "bundle": {
       "patch": "./cordis.patch.yml"

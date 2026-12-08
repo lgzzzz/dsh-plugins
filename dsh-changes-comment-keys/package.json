@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "engines": {
-    "dsh": "^0.2.3-alpha.4"
+    "dsh": ">=0.2.3-alpha.4 <0.2.4-0"
   },
   "description": "行内评论框键盘约定：Enter 添加到输入框、Shift+Enter 换行、Esc 取消。",
   "type": "module",
