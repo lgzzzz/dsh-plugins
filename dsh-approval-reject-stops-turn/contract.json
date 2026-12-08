@@ -1,0 +1,50 @@
+{
+  "description": "dsh-approval-reject-stops-turn 的构建后契约：审批瀑布事件、审批结果字面量、approval/decided 审计事件、会话事件发布，以及 Agent 取消入口。",
+  "checks": [
+    {
+      "id": "approval-request-event",
+      "plugin": "dsh-approval-reject-stops-turn",
+      "token": "approval/request",
+      "paths": [
+        "dsh-user-approval/lib"
+      ],
+      "hint": "审批瀑布事件改名或移除：包装监听挂不上，拒绝不再触发停回合（行为静默退回上游「拒绝但继续」）"
+    },
+    {
+      "id": "approval-decided-event",
+      "plugin": "dsh-approval-reject-stops-turn",
+      "token": "approval/decided",
+      "paths": [
+        "dsh-user-approval/lib"
+      ],
+      "hint": "审批结果审计事件改名：拒绝结果等不到落定点，停回合永不触发"
+    },
+    {
+      "id": "rejected-outcome",
+      "plugin": "dsh-approval-reject-stops-turn",
+      "token": "rejected",
+      "paths": [
+        "dsh-user-approval/lib"
+      ],
+      "hint": "审批结果字面量改名：拒绝被判成别的结果，停回合条件不再命中"
+    },
+    {
+      "id": "session-event-feed",
+      "plugin": "dsh-approval-reject-stops-turn",
+      "token": "session/event",
+      "paths": [
+        "dsh-session-store/lib"
+      ],
+      "hint": "会话事件发布改名或移除：观察者收不到 approval/decided，停回合永不触发"
+    },
+    {
+      "id": "agent-cancel-keep-inbox",
+      "plugin": "dsh-approval-reject-stops-turn",
+      "token": "keepInbox",
+      "paths": [
+        "dsh-agent-loop/lib"
+      ],
+      "hint": "Agent.cancel 的 CancelOptions.keepInbox 改名：排队消息的保留语义失效，停回合会顺手清掉队列"
+    }
+  ]
+}
