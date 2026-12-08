@@ -1,0 +1,113 @@
+{
+  "description": "dsh-sidebar-session-highlight 的构建后契约：高亮规则依赖的上游事实——左栏会话行 / 搜索结果行的行锚点与选中标记、上游那两层「与悬停同值」的选中底色、左栏底色令牌 --dsw-specific-sidebar-fill（底色与它混成实色，保证 Windows / Linux / macOS 三端同一个计算色）、品牌色与深色主题令牌，以及反向契约「上游没有给选中态钉 !important」。本包只改背景色、靠特异性取胜，这些锚点一旦改名，规则会静默落空、高亮回到上游那层看不见的悬停色，所以在构建后用 ../scripts/check-css.mjs 逐条校验。",
+  "checks": [
+    {
+      "id": "session-row-key",
+      "pattern": "\"data-row-key\":\\s*`session:",
+      "paths": [
+        "dsh-client-ui-workspace/lib"
+      ],
+      "hint": "侧栏会话行不再用 data-row-key=\"session:<会话 id>\" 作行锚点（工作区行是 workspace:<key>、溢出提示行是 overflow:<key>、新建会话占位行是 empty），[data-row-key^=\"session:\"] 落空：分组视图与单列表视图里的当前会话都不再高亮",
+      "plugin": "dsh-sidebar-session-highlight"
+    },
+    {
+      "id": "row-selected-attr",
+      "pattern": "\"aria-selected\":\\s*selected",
+      "paths": [
+        "dsh-client-ui-workspace/lib"
+      ],
+      "hint": "会话行不再输出 aria-selected={selected}：选中标记消失，[aria-selected=\"true\"] 整条落空，当前会话不再高亮",
+      "plugin": "dsh-sidebar-session-highlight"
+    },
+    {
+      "id": "row-role",
+      "pattern": "role:\\s*`treeitem`",
+      "paths": [
+        "dsh-client-ui-workspace/lib"
+      ],
+      "hint": "会话行不再是 role=\"treeitem\"：[role=\"treeitem\"] 落空，当前会话不再高亮（这一条只用来把行选择器的特异性钉在 (0,3,0)）",
+      "plugin": "dsh-sidebar-session-highlight"
+    },
+    {
+      "id": "row-selected-rule",
+      "pattern": "_sessionRow\\.[A-Za-z0-9_-]+_selected\\{background-color:var\\(--dsw-alias-interactive-bg-hover\\)\\}",
+      "paths": [
+        "dsh-client-ui-workspace/lib"
+      ],
+      "hint": "上游的会话行选中底色不再是 var(--dsw-alias-interactive-bg-hover)（或换了类名拼接方式）：说明上游已经自己加强了选中态，本插件的底色可能多余或与新样式冲突，需要重新核对视觉后再改这条契约",
+      "plugin": "dsh-sidebar-session-highlight"
+    },
+    {
+      "id": "row-hover-rule",
+      "pattern": "_sessionRow:hover\\{background-color:var\\(--dsw-alias-interactive-bg-hover\\)\\}",
+      "paths": [
+        "dsh-client-ui-workspace/lib"
+      ],
+      "hint": "会话行的悬停底色不再与选中底色同值：选中态「看不出来」的成因变了，本插件仍会生效，但条款里的对照前提要更新",
+      "plugin": "dsh-sidebar-session-highlight"
+    },
+    {
+      "id": "search-tree-class",
+      "pattern": "\"searchTree\":`[A-Za-z0-9_-]+_searchTree`",
+      "paths": [
+        "dsh-client-ui-workspace/lib"
+      ],
+      "hint": "搜索视图的树容器不再叫 searchTree 局部类（生成名形如 bhn1Oq_searchTree），[class*=\"_searchTree\"] 落空：搜索视图里命中当前会话的结果行不再高亮（主列表不受影响）",
+      "plugin": "dsh-sidebar-session-highlight"
+    },
+    {
+      "id": "search-tree-role",
+      "pattern": "searchTree,\\s*role:`tree`",
+      "paths": [
+        "dsh-client-ui-workspace/lib"
+      ],
+      "hint": "搜索树容器不再是 role=\"tree\"（或类名与 role 不再相邻输出）：[class*=\"_searchTree\"] > [role=\"treeitem\"] 这条直接子行选择器落空，搜索结果行不再高亮",
+      "plugin": "dsh-sidebar-session-highlight"
+    },
+    {
+      "id": "search-result-row-rule",
+      "pattern": "_searchResultRow\\.[A-Za-z0-9_-]+_selected\\{background-color:var\\(--dsw-alias-interactive-bg-hover\\)\\}",
+      "paths": [
+        "dsh-client-ui-workspace/lib"
+      ],
+      "hint": "搜索结果行的选中底色不再是 var(--dsw-alias-interactive-bg-hover)：上游自己加强了搜索结果的选中态，本插件在那里的底色需要重新核对",
+      "plugin": "dsh-sidebar-session-highlight"
+    },
+    {
+      "id": "business-primary-token",
+      "token": "--dsw-alias-state-business-primary:",
+      "paths": [
+        "dsh-client-ui-theme/lib"
+      ],
+      "hint": "--dsw-alias-state-business-primary 令牌消失：底色与色条都取不到颜色，规则按无效值被丢弃，当前会话退回上游那层淡淡的悬停底",
+      "plugin": "dsh-sidebar-session-highlight"
+    },
+    {
+      "id": "dark-theme-attr",
+      "token": "data-ds-dark-theme",
+      "paths": [
+        "dsh-client-ui-theme/lib"
+      ],
+      "hint": "body 上的 data-ds-dark-theme 标记改名或不再由主题插件写入：深色主题那一档（32%）整条落空，深色下只剩 20% 的浅色主题规则，高亮会明显变淡",
+      "plugin": "dsh-sidebar-session-highlight"
+    },
+    {
+      "id": "no-important-selected",
+      "forbid": "_selected\\{[^}]*!important",
+      "paths": [
+        "dsh-client-ui-workspace/lib"
+      ],
+      "hint": "上游开始给选中态钉 !important：本插件靠 (0,3,0) 对 (0,2,0) 的特异性取胜，遇到 !important 会静默输掉，高亮回到上游那层看不见的悬停色",
+      "plugin": "dsh-sidebar-session-highlight"
+    },
+    {
+      "id": "sidebar-fill-token",
+      "token": "--dsw-specific-sidebar-fill:",
+      "paths": [
+        "dsh-client-ui-theme/lib"
+      ],
+      "hint": "--dsw-specific-sidebar-fill 令牌消失（浅色与深色各有一条）：底色与它混合的实色声明整条失效，选中行退回上游那层与悬停同值的透明底；三端同色的前提也随之消失",
+      "plugin": "dsh-sidebar-session-highlight"
+    }
+  ]
+}

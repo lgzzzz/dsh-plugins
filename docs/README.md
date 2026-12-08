@@ -42,6 +42,7 @@
 | `dsh-ui-typography` | 字号统一 14px：右栏预览 / 文档 / 计划、对话卡片、触发条、后台任务区、子智能体会话树、过程组成员区、改动文件卡片、侧栏时间戳、命令结果行、授权卡小字与会话面板整棵子树，以及「本地变更」「变更请求」两页 | [说明](dsh-ui-typography.md) |
 | `dsh-ui-motion-off` | 关闭动画：开关左右栏不做轨道动画、右栏打开 / 关闭不做滑入滑出、左栏开关不做内容淡入淡出与轨道滑入、窄屏抽屉左栏开合不滑动、左栏列表的行排序不再播放 FLIP 位移与淡入淡出（包住 `Element.prototype.animate`） | [说明](dsh-ui-motion-off.md) |
 | `dsh-ui-conversation-reading` | 对话区阅读辅助：轮次导航轨道常显（悬停预览与点击跳转不变）、手机端把轨道换成左缘三枚 30px 小圆钮（上一轮 / 折叠中间步骤 / 下一轮，折叠走 `dsh-turn-process-collapse` 的服务）、过程组展开体平铺不内层限高、提问卡片整条标题栏可点、编辑 / 写入 / apply_patch 工具行不显示体量后缀 | [说明](dsh-ui-conversation-reading.md) |
+| `dsh-sidebar-session-highlight` | 左栏当前会话高亮：会话行与搜索视图里命中当前会话的结果行，把与悬停同值的底色换成品牌色浅底（浅色 24% / 深色 36%，与左栏底色混成实色，选中行跨平台同色）；只改背景色，不画左缘色条、不加粗标题，字号 / 行高 / 内边距 / 边框 / 布局与行的点击、重命名、拖拽、键盘行为都不动 | [说明](dsh-sidebar-session-highlight.md) |
 | `dsh-desktop-notify` | 桌面通知 | — |
 | `dsh-directory-picker-browse` | 目录选择固定为应用内浏览对话框：停用上游自适应选择器，直接组合浏览后端，并由浏览器半部占用三个目录流位置（空白页、左栏、`workspace.picker` 实例），把入口交给常驻的 `directory.browser.web` 工厂 | [说明](dsh-directory-picker-browse.md) |
 | `dsh-git-guard` | git 操作保护：按可执行名识别 git 调用，`timeout` / `nice` / `xargs` / `ssh` / `docker exec` 等包装也拦得住；会展开被执行的脚本文件（`bash deploy.sh`、`./deploy.sh`）、管道喂给裸 shell 的文本（`printf 'git push' \| sh`）与引号里的远端命令；`echo` / `grep` 里的 git 字样不误判；敏感子命令要求用户授权 | — |
@@ -79,6 +80,7 @@
 | `dsh-ui-typography` | [`css-contract.json`](../dsh-ui-typography/css-contract.json) | 14px 覆盖依赖的 `data-*` 锚点、`role` / `aria-label` 的中英文文案、CSS 令牌、槽位键 + 两个 forge 字号锚点与反向 `!important`（共 45 条） |
 | `dsh-ui-motion-off` | [`css-contract.json`](../dsh-ui-motion-off/css-contract.json) | 轨道动画 `data-animating` + 右栏面板 / dockkit 的 host / empty / divider 过渡锚点 + 左栏 `sidebar` 槽位与 `AnimatedRows` 的导出 / 行查询 / `animate` / `_exits`（共 20 条） |
 | `dsh-ui-conversation-reading` | [`css-contract.json`](../dsh-ui-conversation-reading/css-contract.json) | 轮次导航 frame / slot 与窄容器隐藏规则 + 刻度 `data-index` / `aria-current` + ChatView `data-chat-flow` / 浮动层类名 + 两个布局变量 + 过程组平铺 + 提问卡片热区 + 工具行 summarySuffix / diffStat（共 22 条） |
+| `dsh-sidebar-session-highlight` | [`css-contract.json`](../dsh-sidebar-session-highlight/css-contract.json) | 左栏会话行 / 搜索结果行的 `data-row-key` / `aria-selected` / `role` 锚点 + 上游两条与悬停同值的选中底色与悬停底色 + `searchTree` 类名与 `role="tree"` + 品牌色与左栏底色令牌 + 深色主题标记 + 反向契约「选中态没有 `!important`」（共 12 条） |
 | `dsh-keyboard-bridge` | [`css-contract.json`](../dsh-keyboard-bridge/css-contract.json) | 固定行命令 id + 审批 / 提问 / 终端 / 导航 / 分屏 / 聚焦桥接依赖的 DOM 锚点与上游字面量 + 会话切换后滚动侧栏的两级容器锚点与归档行判定（共 30 条） |
 | `dsh-keyboard-scroll-paging` | [`css-contract.json`](../dsh-keyboard-scroll-paging/css-contract.json) | 消息滚动口 `data-conversation-scroll`、composer 座位 `data-composer-seat` 与搜索菜单的 `data-menu-popup`（共 3 条） |
 | `dsh-composer-focus-after-answer` | [`contract.json`](../dsh-composer-focus-after-answer/contract.json) | 待答交互表 `pendingInteractions` + 审批 / 提问 / 计划确认的类别字面量 + 输入面 `focus()`（共 4 条） |
@@ -109,7 +111,7 @@
 | `dsh-proxy` | [`css-contract.json`](../dsh-proxy/css-contract.json) | `sidebar.panellist` / `main` / `conversation.session.panel.section` 三个槽的声明与渲染 + 会话面板行标记 `data-session-panel-row` 与六个 `data-row-part` 取值 + 12 个 `--dsw-alias-*` 令牌（共 25 条） |
 | `dsh-reverse-proxy` | [`css-contract.json`](../dsh-reverse-proxy/css-contract.json) | `sidebar.panellist` / `main` 两个槽的声明与渲染 + 12 个 `--dsw-alias-*` 令牌（共 16 条） |
 
-根目录 `pnpm check` 跑各插件产物的 lib 语法检查，`pnpm check:css` 跑上面 33 份契约清单
+根目录 `pnpm check` 跑各插件产物的 lib 语法检查，`pnpm check:css` 跑上面 34 份契约清单
 （`pnpm -r --no-bail`：某个插件失败也照样跑完其余插件）。单个插件内也可 `pnpm check:css` 只跑契约。
 `pnpm check:shape` 跑 [`scripts/check-plugin-shape.mjs`](../scripts/check-plugin-shape.mjs)：包名 / patch id /
 导出 name 一致、描述不超过 80 字符、`engines.dsh` 落在仓库统一的补丁内区间、`icon.svg` 与 `locale` 齐全、`docs/README.md` 插件表双向对齐、
