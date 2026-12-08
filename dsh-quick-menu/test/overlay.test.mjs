@@ -1,7 +1,7 @@
 /**
  * 渲染：浮层与设置页都注册的是组件本体，用真实的 React 渲染成 HTML 再断言。
  *
- * 覆盖一屏窗口、当前角标、目录外角标、空态、错误 / 进行中提示、浮层六键与滚轮、
+ * 覆盖一屏窗口、模型与目录外角标、当前角标、空态、错误 / 进行中提示、浮层六键与滚轮、
  * 以及设置页的列表 / 只读 / 目录错误 / 空列表状态。
  *
  * 运行：`node test/overlay.test.mjs`（或 pnpm test 跑全部）。
@@ -77,7 +77,7 @@ function rowsOf(html) {
     title: /dsh-quick-menu-name">([^<]*)</.exec(body)?.[1],
     subtitle: /dsh-quick-menu-path">([^<]*)</.exec(body)?.[1],
     current: body.includes('dsh-quick-menu-current'),
-    badge: /dsh-quick-menu-badge[^>]*>([^<]*)</.exec(body)?.[1],
+    badges: [...body.matchAll(/dsh-quick-menu-badge[^>]*>([^<]*)</g)].map(([, badge]) => badge),
     enter: body.includes('dsh-quick-menu-enter'),
   }))
 }
@@ -99,7 +99,9 @@ console.log('--- O② 打开:候选、当前角标、目录外角标、选中行
   check('三行候选', rows.map((row) => row.title), ['DeepSeek Chat', 'DeepSeek V4.1 Flash', 'old-model'])
   check('没写强度的选择只显示提供方(强度交给默认值)', rows[0].subtitle, 'DeepSeek')
   check('当前行带角标', rows.map((row) => row.current), [true, false, false])
-  check('目录外的行带角标', rows.map((row) => row.badge), [undefined, undefined, '目录外'])
+  check('模型行带「模型」角标,目录外的再追加「目录外」', rows.map((row) => row.badges), [['模型'], ['模型'], ['模型', '目录外']])
+  checkTrue('「当前」排在「模型」角标后面', html.indexOf('dsh-quick-menu-badge-type') < html.indexOf('dsh-quick-menu-current'))
+  checkTrue('模型行带行类型标记', html.includes('data-kind="model"'))
   check('选中行落在当前行', rows.map((row) => row.selected), ['true', 'false', 'false'])
   check('选中行显示 Enter 提示', rows.map((row) => row.enter), [true, false, false])
   checkTrue('列表容器有 aria-activedescendant', html.includes(`aria-activedescendant="${optionDomId(MODEL_VIEW, 0)}"`))
@@ -129,7 +131,8 @@ console.log('--- O②b 入口行:角标、当前面板与 Enter 打开提示 ---
   palette.open(() => {}, 0)
   const html = renderOverlay(palette, data)
   check('入口行排在最前', rowsOf(html).map((row) => row.title), ['插件', '分流路由', 'DeepSeek Chat'])
-  check('入口行都带「入口」角标', rowsOf(html).slice(0, 2).map((row) => row.badge), ['入口', '入口'])
+  check('入口行都带「入口」角标', rowsOf(html).slice(0, 2).map((row) => row.badges), [['入口'], ['入口', '当前面板']])
+  checkTrue('入口行带行类型标记', html.includes('data-kind="panel"'))
   checkTrue('当前面板多一枚角标', html.includes('当前面板'))
   checkTrue('行带面板标记', html.includes('data-panel="plugins"'))
   check('选中入口行时提示 Enter 打开', html.includes('Enter 打开'), true)

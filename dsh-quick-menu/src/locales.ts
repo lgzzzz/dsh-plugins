@@ -61,6 +61,7 @@ export const zh = {
   actionBadge: '操作',
   panelBadge: '入口',
   panelCurrent: '当前面板',
+  modelBadge: '模型',
   effortSubtitle: '思考等级',
   outsideBadge: '目录外',
   settingsTitle: '快捷菜单',
@@ -154,6 +155,7 @@ export const en = {
   actionBadge: 'Action',
   panelBadge: 'Entry',
   panelCurrent: 'Current panel',
+  modelBadge: 'Model',
   effortSubtitle: 'Reasoning effort',
   outsideBadge: 'Not in catalog',
   settingsTitle: 'Quick menu',
@@ -230,6 +232,7 @@ export function panelTextsOf(t: TranslateNS<ModelLocaleNS>): PanelTexts {
 /** 模型/思考等级行的文案面（默认简体中文）。 */
 export function modelTextsOf(t: TranslateNS<ModelLocaleNS>): ModelTexts {
   return {
+    modelBadge: t('modelBadge'),
     effortSubtitle: t('effortSubtitle'),
     outsideBadge: t('outsideBadge'),
   }

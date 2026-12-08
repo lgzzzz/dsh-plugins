@@ -262,6 +262,7 @@ export function quickActionRows(
       key: ACTION_WORKTREE_KEY,
       title: texts.worktreeTitle,
       subtitle: worktreeOn(input) ? texts.worktreeOn : texts.worktreeOff,
+      kind: 'action',
       badges: [texts.actionBadge],
     })
   }
@@ -270,6 +271,7 @@ export function quickActionRows(
       key: ACTION_TEAM_KEY,
       title: texts.teamTitle,
       subtitle: teamOn(input) ? texts.teamOn : texts.teamOff,
+      kind: 'action',
       badges: [texts.actionBadge],
     })
   }

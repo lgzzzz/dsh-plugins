@@ -131,7 +131,7 @@ function rowsOf(html) {
     selected,
     title: /dsh-quick-menu-name">([^<]*)</.exec(body)?.[1],
     current: body.includes('dsh-quick-menu-current'),
-    badge: /dsh-quick-menu-badge[^>]*>([^<]*)</.exec(body)?.[1],
+    badges: [...body.matchAll(/dsh-quick-menu-badge[^>]*>([^<]*)</g)].map(([, badge]) => badge),
   }))
 }
 
@@ -166,7 +166,10 @@ console.log('--- C② Ctrl+Alt+U 打开:候选来自设置、目录名补上、�
   const rows = rowsOf(fixture.html())
   check('浮层出来了', fixture.store.getSnapshot().open, true)
   check('顶部两行操作 + 两行模型', rows.map((row) => row.title), ['新建工作树', '团队协作', 'DeepSeek Chat', 'DeepSeek V4.1 Flash'])
-  check('操作行带「操作」角标', rows.slice(0, 2).map((row) => row.badge), ['操作', '操作'])
+  check('操作行带「操作」角标', rows.slice(0, 2).map((row) => row.badges), [['操作'], ['操作']])
+  check('模型行带「模型」角标', rows.slice(2).map((row) => row.badges), [['模型'], ['模型']])
+  check('行带类型标记', [fixture.html().includes('data-kind="action"'), fixture.html().includes('data-kind="model"')], [true, true])
+  checkTrue('「当前」排在「模型」角标后面', fixture.html().indexOf('dsh-quick-menu-badge-type') < fixture.html().indexOf('dsh-quick-menu-current'))
   check('当前行被标出来', rows.map((row) => row.current), [false, false, true, false])
   check('初始选中当前模型而不是操作行', rows.map((row) => row.selected), ['false', 'false', 'true', 'false'])
   check('计数分开报模型与操作', fixture.html().includes('2 个模型 · 2 个操作'), true)

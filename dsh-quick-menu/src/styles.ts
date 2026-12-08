@@ -114,8 +114,15 @@ export const PALETTE_CSS = `
 .dsh-quick-menu-option[data-action] .dsh-quick-menu-name {
   font-weight: 500;
 }
-.dsh-quick-menu-option[data-action] .dsh-quick-menu-badge {
+/* 类型角标按行类型分色：操作蓝、入口琥珀、模型绿；状态角标（目录外 / 当前面板）用角标底色。 */
+.dsh-quick-menu-option[data-kind='action'] .dsh-quick-menu-badge-type {
   color: var(--dsw-alias-state-business-primary);
+}
+.dsh-quick-menu-option[data-kind='panel'] .dsh-quick-menu-badge-type {
+  color: var(--dsw-alias-state-warn-primary);
+}
+.dsh-quick-menu-option[data-kind='model'] .dsh-quick-menu-badge-type {
+  color: var(--dsw-alias-state-success-primary);
 }
 .dsh-quick-menu-option:hover:not([data-active='true']) {
   background: var(--dsw-alias-interactive-bg-hover);
@@ -153,10 +160,13 @@ export const PALETTE_CSS = `
   flex: none;
   padding: 0 6px;
   border-radius: 999px;
-  background: var(--dsw-alias-interactive-bg-hover);
-  color: var(--dsw-alias-label-tertiary);
+  /* 反色实心：底色用主题主文字色、文字用它的反色，浅色主题是深底浅字、深色主题是
+     浅底深字，文字与底色始终拉满对比，也与描边风格的类型角标区分开。 */
+  background: var(--dsw-alias-label-primary);
+  color: var(--dsw-alias-label-primary-inverted);
   font-size: 11px;
   line-height: 18px;
+  font-weight: 500;
 }
 .dsh-quick-menu-badge {
   flex: none;

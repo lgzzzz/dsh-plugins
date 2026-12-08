@@ -30,6 +30,8 @@ import type { PaletteRow } from './palette.ts'
 
 /** 模型 / 思考等级行的可见文案；默认取简体中文字典。 */
 export interface ModelTexts {
+  /** 每行模型都带的类型角标。 */
+  readonly modelBadge: string
   /** 思考等级与 id 不同的行副标题。 */
   readonly effortSubtitle: string
   /** 目录里找不到的模型角标。 */
@@ -275,7 +277,8 @@ export function choicePresentation(
 /**
  * 把列表投影成浮层行。
  *
- * 顺序照抄列表，不排序、不截断；当前选择标 `current`，目录里找不到的标「目录外」。
+ * 顺序照抄列表，不排序、不截断；每行都带「模型」角标（与快捷操作行的「操作」、入口行的
+ * 「入口」同一个约定），当前选择标 `current`，目录里找不到的再追加「目录外」。
  * @param choices - 设置里保存的列表。
  * @param catalog - 展开后的目录。
  * @param current - 当前选择（已经是 `会话语义 ?? 目录默认值`）。
@@ -298,8 +301,11 @@ export function choiceRows(
       key: choiceKey(choice),
       title: presentation.title,
       subtitle: presentation.subtitle,
+      kind: 'model',
       ...currentHit ? { current: true } : {},
-      ...catalogReady && !presentation.known ? { badges: [texts.outsideBadge] } : {},
+      badges: catalogReady && !presentation.known
+        ? [texts.modelBadge, texts.outsideBadge]
+        : [texts.modelBadge],
     }
   })
 }
@@ -378,6 +384,7 @@ export function effortRows(
     }),
     title: effort.title,
     subtitle: effort.subtitle,
+    kind: 'effort',
     ...sameModel && current.reasoningEffort === effort.reasoningEffort ? { current: true } : {},
   }))
 }

@@ -81,6 +81,7 @@ export function panelRows(
     key: `${PANEL_ROW_PREFIX}${entry.id}`,
     title: entry.label,
     subtitle: entry.id,
+    kind: 'panel',
     badges: entry.id === activeId ? [texts.panelBadge, texts.panelCurrent] : [texts.panelBadge],
   }))
 }

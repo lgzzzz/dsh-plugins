@@ -25,8 +25,8 @@ const ROWS = [
   { key: 'panel:plugins', title: '插件', subtitle: 'plugins', badges: ['入口'] },
   { key: 'panel:schedules', title: '自动化任务', subtitle: 'schedules', badges: ['入口'] },
   { key: 'panel:proxy', title: '分流路由', subtitle: 'proxy', badges: ['入口'] },
-  { key: JSON.stringify(['deepseek', 'deepseek-chat', '']), title: 'DeepSeek Chat', subtitle: 'DeepSeek' },
-  { key: JSON.stringify(['opencode-go', 'deepseek-v4.1-flash', 'high']), title: 'DeepSeek V4.1 Flash', subtitle: 'OpenCode Go · High' },
+  { key: JSON.stringify(['deepseek', 'deepseek-chat', '']), title: 'DeepSeek Chat', subtitle: 'DeepSeek', badges: ['模型'] },
+  { key: JSON.stringify(['opencode-go', 'deepseek-v4.1-flash', 'high']), title: 'DeepSeek V4.1 Flash', subtitle: 'OpenCode Go · High', badges: ['模型'] },
 ]
 
 /** 过滤后的标题列表。 */
@@ -83,6 +83,7 @@ console.log('--- S④ 过滤:中英文、面板 id、模型 id 与角标 ---')
   check('按子序列命中', titles('dsc'), ['DeepSeek Chat'])
   check('按角标分类命中', titles('操作'), ['新建工作树', '团队协作'])
   check('按角标分类命中入口', titles('入口'), ['插件', '自动化任务', '分流路由'])
+  check('按角标分类命中模型', titles('模型'), ['DeepSeek Chat', 'DeepSeek V4.1 Flash'])
   check('多个词必须都命中', titles('deepseek chat'), ['DeepSeek Chat'])
   check('有一个词不命中就整行不出现', titles('deepseek proxy'), [])
   check('中文 + 英文分属不同字段', titles('插件 plugins'), ['插件'])

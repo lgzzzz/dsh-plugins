@@ -122,7 +122,7 @@ console.log('--- M④ 目录:排序、展开与显示名 ---')
   check('目录没有的模型返回 undefined', findCatalogModel(catalog, { provider: 'nope', model: 'nope' }), undefined)
 }
 
-console.log('--- M⑤ 一行候选:标题、副标题、目录外与当前 ---')
+console.log('--- M⑤ 一行候选:标题、副标题、模型 / 目录外角标与当前 ---')
 {
   const ordered = orderCatalogGroups(GROUPS)
   const catalog = flattenCatalog(ordered)
@@ -141,13 +141,21 @@ console.log('--- M⑤ 一行候选:标题、副标题、目录外与当前 ---')
   )
   check('浮层行顺序照抄列表', rows.map((row) => row.title), ['DeepSeek Chat', 'old-model'])
   check('当前选择打标', rows.map((row) => row.current === true), [true, false])
-  check('目录外标角标', rows[1].badges, ['目录外'])
+  check('行类型是模型', rows.map((row) => row.kind), ['model', 'model'])
+  check('模型行带「模型」角标,目录外的再追加「目录外」', rows.map((row) => row.badges), [['模型'], ['模型', '目录外']])
   check('行身份是完整选择', rows[0].key, choiceKey({ provider: 'deepseek', model: 'deepseek-chat' }))
   check('当前下标', currentChoiceIndex(rows), 0)
   check('没有当前时 -1', currentChoiceIndex([{ key: 'k', title: 't', subtitle: 's' }]), -1)
 
   const defaultRow = choiceRows([{ provider: 'deepseek', model: 'deepseek-chat' }], catalog, { provider: 'deepseek', model: 'deepseek-chat', reasoningEffort: 'low' })
   check('目录默认强度同样算当前', defaultRow[0].current, true)
+
+  const notReady = choiceRows([{ provider: 'retired', model: 'old-model' }], catalog, null, { catalogReady: false })
+  check('目录没就绪时只带「模型」', notReady[0].badges, ['模型'])
+
+  const texts = { modelBadge: 'Model', effortSubtitle: 'Reasoning effort', outsideBadge: 'Not in catalog' }
+  const english = choiceRows([{ provider: 'retired', model: 'old-model' }], catalog, null, { texts })
+  check('角标走给定文案', english[0].badges, ['Model', 'Not in catalog'])
 }
 
 console.log('--- M⑥ 思考等级:目录强度、当前标记与初始选中(最大档) ---')
@@ -165,6 +173,7 @@ console.log('--- M⑥ 思考等级:目录强度、当前标记与初始选中(�
   )
   check('行身份带强度', rows[1].key, choiceKey({ provider: 'deepseek', model: 'deepseek-chat', reasoningEffort: 'high' }))
   check('当前强度打标', rows.map((row) => row.current === true), [false, true])
+  check('行类型是思考等级', rows.map((row) => row.kind), ['effort', 'effort'])
   check('别的模型的当前选择不算', effortRows({ provider: 'deepseek', model: 'deepseek-chat' }, efforts, { provider: 'deepseek', model: 'deepseek-v4.1-flash', reasoningEffort: 'high' })[1].current, undefined)
 
   check('初始选中目录里最大的一档', initialEffortIndex(efforts), 1)

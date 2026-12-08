@@ -46,6 +46,7 @@ console.log('--- A① 行 key 与操作判定 ---')
   check('模型 key 不是操作', actionOfKey(JSON.stringify(['deepseek', 'deepseek-chat', ''])), null)
   const rows = quickActionRows(base())
   check('两行都是操作', actionRowCount(rows), 2)
+  check('行类型是操作', rows.map((row) => row.kind), ['action', 'action'])
   check('第一行模型下标', firstModelRowIndex([...rows, { key: 'm', title: 'm', subtitle: 'm' }]), 2)
   check('左侧栏入口行也不算模型', firstModelRowIndex([
     ...rows,

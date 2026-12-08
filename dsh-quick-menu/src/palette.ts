@@ -114,15 +114,21 @@ export function modelSwitchPress(platform: QuickSwitchPlatform, gesture: ModelSw
  *
  * `key` 是稳定身份（这里是一个「提供方 + 模型 + 推理强度」的复合键），`title` 是主标题
  * （模型名），`subtitle` 是第二行（提供方 · 推理强度）；`current` 由渲染方画成「当前」角标，
- * `badges` 是其余角标（例如「目录外」）。
+ * `badges` 是其余角标：**第一枚是行类型角标**（「操作」/「入口」/「模型」，渲染方按 `kind`
+ * 给它分色），其余是状态角标（「目录外」「当前面板」）。「当前」标记排在类型角标之后。
  */
 export interface PaletteRow {
   readonly key: string
   readonly title: string
   readonly subtitle: string
+  /** 行类型：渲染方据此给类型角标配色，并给 DOM 一个 `data-kind` 标记。 */
+  readonly kind?: PaletteRowKind
   readonly current?: boolean
   readonly badges?: readonly string[]
 }
+
+/** 行的类型；类型角标（`badges[0]`）的配色按它区分。 */
+export type PaletteRowKind = 'action' | 'panel' | 'model' | 'effort'
 
 /** 一张浮层的静态文案。 */
 export interface PaletteView {

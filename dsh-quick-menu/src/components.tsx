@@ -114,6 +114,8 @@ function optionElement({
 }): ReactElement {
   const label = entry.title === '' ? entry.key : entry.title
   const badges = entry.badges ?? []
+  // 第一枚是行类型角标（操作 / 入口 / 模型），其余是状态角标；「当前」排在类型角标之后。
+  const [typeBadge, ...stateBadges] = badges
   const action = actionOfKey(entry.key)
   const panel = panelOfKey(entry.key)
   return (
@@ -128,6 +130,7 @@ function optionElement({
       // 稳定身份（列表项的复合 key）：人工排查与自动化验证按它定位行。
       data-palette-key={entry.key}
       data-active={active ? 'true' : 'false'}
+      {...entry.kind === undefined ? {} : { 'data-kind': entry.kind }}
       {...action === null ? {} : { 'data-action': action }}
       {...panel === null ? {} : { 'data-panel': panel }}
       onClick={() => {
@@ -142,10 +145,17 @@ function optionElement({
       <span className="dsh-quick-menu-texts">
         <span className="dsh-quick-menu-label">
           <span className="dsh-quick-menu-name">{label}</span>
+          {typeBadge === undefined
+            ? null
+            : (
+              <span className="dsh-quick-menu-badge dsh-quick-menu-badge-type" data-badge={typeBadge}>
+                {typeBadge}
+              </span>
+            )}
           {entry.current === true
             ? <span className="dsh-quick-menu-current">{t('currentBadge')}</span>
             : null}
-          {badges.map(badge => (
+          {stateBadges.map(badge => (
             <span key={`badge:${badge}`} className="dsh-quick-menu-badge" data-badge={badge}>
               {badge}
             </span>
