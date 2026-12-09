@@ -1,0 +1,48 @@
+{
+  "name": "dsh-models-page-hide-deepseek-api",
+  "version": "1.0.0",
+  "private": true,
+  "engines": {
+    "dsh": ">=0.2.3-alpha.4 <0.2.4-0"
+  },
+  "description": "设置 → 模型页不再显示 DeepSeek API 提供方卡片，DeepSeek 账号与其它提供方照常显示。",
+  "type": "module",
+  "exports": {
+    ".": {
+      "default": "./index.ts"
+    },
+    "./client": {
+      "default": "./lib/client.js"
+    },
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "dsh": {
+    "client": {
+      "platform": "web",
+      "immediately": true
+    },
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "scripts": {
+    "build": "tsdown",
+    "typecheck": "tsc --noEmit",
+    "check:css": "node ../scripts/check-css.mjs",
+    "check": "node --check lib/client.js && node --check index.ts",
+    "test": "node test/run-all.mjs"
+  },
+  "devDependencies": {
+    "@deepseek-ai/cordis": "~4.2.0-alpha.3",
+    "@deepseek-ai/dsh-client-ui-renderer": "^0.2.3-alpha.4",
+    "@deepseek-ai/dsh-client-ui-settings-models": "^0.2.3-alpha.4",
+    "@deepseek-ai/dsh-client-ui-slots": "^0.2.3-alpha.4",
+    "@types/react": "~19.3",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "tsdown": "^0.23.5",
+    "typescript": "^5.9.3"
+  }
+}

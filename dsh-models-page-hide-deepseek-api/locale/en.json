@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Hide DeepSeek API on the Models page",
+    "description": "The DeepSeek API provider card no longer appears in Settings → Models; DeepSeek Account and other providers stay. Page only: the DeepSeek API route keeps working, but this page no longer offers its API key editor."
+  }
+}

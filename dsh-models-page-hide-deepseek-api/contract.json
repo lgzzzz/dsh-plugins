@@ -1,0 +1,77 @@
+{
+  "description": "dsh-models-page-hide-deepseek-api 依赖的 DSH 前端稳定契约：「设置 → 模型」页声明并按适配器命名空间派发 provider-card 子槽、提供方卡片画成上游管理的 <li> 并在卡片内部渲染该子槽、派发键取自行目录项的 adapterNs，以及 DeepSeek API 路由在宿主侧注册的 provider id 与显示名。check-css.mjs 逐条验证这些事实仍存在于上游构建产物中：槽位或派发键改名时标记挂不上任何卡片，隐藏完全不生效；卡片不再是 <li> 时 :has(> …) 找不到落点；DeepSeek API 的 route id 或显示名变化时，标记要么不再渲染、要么说明上游已经换了那张卡片。",
+  "checks": [
+    {
+      "id": "provider-card-slot",
+      "plugin": "dsh-models-page-hide-deepseek-api",
+      "token": "settings.models.provider-card",
+      "paths": [
+        "dsh-client-ui-settings-models/lib"
+      ],
+      "hint": "Models 页不再声明或渲染 settings.models.provider-card 子槽：标记元素无处挂载，DeepSeek API 卡片照常显示"
+    },
+    {
+      "id": "provider-card-dispatch-key",
+      "plugin": "dsh-models-page-hide-deepseek-api",
+      "token": "entryKey:row.adapterNs",
+      "paths": [
+        "dsh-client-ui-settings-models/lib"
+      ],
+      "hint": "子槽不再按行目录项的 adapterNs 派发：注册键 llm-deepseek 对不上任何卡片，标记不渲染"
+    },
+    {
+      "id": "provider-row-field",
+      "plugin": "dsh-models-page-hide-deepseek-api",
+      "token": "adapterNsOf(",
+      "paths": [
+        "dsh-client-ui-settings-models/lib"
+      ],
+      "hint": "行的 adapterNs 不再由设置命名空间推导：DeepSeek API 行的派发键不再是 llm-deepseek，标记挂不上"
+    },
+    {
+      "id": "provider-row-wrapper",
+      "plugin": "dsh-models-page-hide-deepseek-api",
+      "token": "`li`,{className:`${ModelsSection_module_css_default[`rowCard`]}",
+      "paths": [
+        "dsh-client-ui-settings-models/lib"
+      ],
+      "hint": "提供方卡片不再是上游渲染的 <li>（rowCard 形态）：li:has(> …) 找不到落点，隐藏规则整条失效"
+    },
+    {
+      "id": "provider-setup-wrapper",
+      "plugin": "dsh-models-page-hide-deepseek-api",
+      "token": "`li`,{className:ModelsSection_module_css_default[`setupCard`]",
+      "paths": [
+        "dsh-client-ui-settings-models/lib"
+      ],
+      "hint": "首次配置形态的提供方卡片不再是 <li>（setupCard 形态）：无可用提供方时 DeepSeek API 的设置卡会重新出现"
+    },
+    {
+      "id": "slot-outlet-anchor",
+      "plugin": "dsh-models-page-hide-deepseek-api",
+      "pattern": "\"data-plugin\":rootModule,\"data-slot\":slotKey",
+      "paths": [
+        "dsh-client-ui-renderer/lib"
+      ],
+      "hint": "渲染器不再把槽条目输出包在带 data-plugin / data-slot 的包装 div 里：样式里的直接子元素选择器对不上，隐藏不生效"
+    },
+    {
+      "id": "deepseek-api-route",
+      "plugin": "dsh-models-page-hide-deepseek-api",
+      "token": "deepseek-official",
+      "paths": [
+        "dsh-llm-deepseek-api-key/lib"
+      ],
+      "hint": "DeepSeek API 路由不再注册 deepseek-official：标记组件按 route id 判定，找不到时看不到任何可隐藏的卡片"
+    },
+    {
+      "id": "deepseek-api-display-name",
+      "plugin": "dsh-models-page-hide-deepseek-api",
+      "token": "DeepSeek API",
+      "paths": [
+        "dsh-llm-deepseek-api-key/lib"
+      ],
+      "hint": "DeepSeek API 的显示名变了：卡片标题不再是「DeepSeek API」，需要确认隐藏的仍是同一张卡片"
+    }
+  ]
+}

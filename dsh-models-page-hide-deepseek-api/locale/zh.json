@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "模型页隐藏 DeepSeek API",
+    "description": "「设置 → 模型」里不再出现 DeepSeek API 提供方卡片；DeepSeek 账号与其它提供方照常显示。只改页面：DeepSeek API 路由仍可用，但该页不再提供它的 API Key 配置入口。"
+  }
+}
