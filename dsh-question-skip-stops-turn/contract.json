@@ -1,0 +1,77 @@
+{
+  "description": "dsh-question-skip-stops-turn 的契约：提问工具名、跳过答案的字段、取消错误码、迟到答案的消息来源与 payload kind、会话事件发布，以及 Agent 取消入口。",
+  "checks": [
+    {
+      "id": "ask-tool-name",
+      "plugin": "dsh-question-skip-stops-turn",
+      "token": "ask_user_question",
+      "paths": [
+        "dsh-tool-ask-user/lib"
+      ],
+      "hint": "提问工具改名：tool/call 里认不出提问调用，跳过不再停回合（行为静默退回上游「跳过但继续」）"
+    },
+    {
+      "id": "skipped-answer-keys",
+      "plugin": "dsh-question-skip-stops-turn",
+      "pattern": "answers[\\s\\S]{0,400}?selected",
+      "paths": [
+        "dsh-tool-ask-user/lib"
+      ],
+      "hint": "结果字段 answers/selected 改名或换形：跳过判定读不到空选择，停回合永不触发"
+    },
+    {
+      "id": "cancelled-code",
+      "plugin": "dsh-question-skip-stops-turn",
+      "token": "ASK_CANCELLED",
+      "paths": [
+        "dsh-client-ui-user-questions/lib"
+      ],
+      "hint": "取消码改名：用户关闭提问卡被当成普通失败，取消不再停回合"
+    },
+    {
+      "id": "late-reply-source",
+      "plugin": "dsh-question-skip-stops-turn",
+      "token": "user-question-reply",
+      "paths": [
+        "dsh-user-questions/lib"
+      ],
+      "hint": "迟到答案的消息来源改名：跳过的迟到答案不再停回合"
+    },
+    {
+      "id": "late-reply-kind",
+      "plugin": "dsh-question-skip-stops-turn",
+      "token": "answer_to_pending_question",
+      "paths": [
+        "dsh-user-questions/lib"
+      ],
+      "hint": "迟到答案 payload kind 改名：跳过判定认不出迟到答案"
+    },
+    {
+      "id": "session-event-feed",
+      "plugin": "dsh-question-skip-stops-turn",
+      "token": "session/event",
+      "paths": [
+        "dsh-session-store/lib"
+      ],
+      "hint": "会话事件发布改名或移除：观察者收不到 tool/call 与 tool/result，停回合永不触发"
+    },
+    {
+      "id": "tool-events",
+      "plugin": "dsh-question-skip-stops-turn",
+      "token": "tool/call",
+      "paths": [
+        "dsh-tools/lib"
+      ],
+      "hint": "工具调用事件改名：记不下提问调用，结果无法归属"
+    },
+    {
+      "id": "agent-cancel-keep-inbox",
+      "plugin": "dsh-question-skip-stops-turn",
+      "token": "keepInbox",
+      "paths": [
+        "dsh-agent-loop/lib"
+      ],
+      "hint": "Agent.cancel 的 CancelOptions.keepInbox 改名：排队消息的保留语义失效，停回合会顺手清掉队列"
+    }
+  ]
+}

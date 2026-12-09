@@ -1,0 +1,5 @@
+# dsh-question-skip-stops-turn 的宿主半部挂载行：随 dsh.profile.bundles 自动挂载。
+# 本插件没有客户端半部：停回合完全由宿主事件与 Agent.cancel 完成。
+- insert:
+    - id: dsh-question-skip-stops-turn
+      name: dsh-question-skip-stops-turn

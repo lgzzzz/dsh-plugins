@@ -51,6 +51,7 @@
 | `dsh-git-guard` | git 操作保护：按可执行名识别 git 调用，`timeout` / `nice` / `xargs` / `ssh` / `docker exec` 等包装也拦得住；会展开被执行的脚本文件（`bash deploy.sh`、`./deploy.sh`）、管道喂给裸 shell 的文本（`printf 'git push' \| sh`）与引号里的远端命令；`echo` / `grep` 里的 git 字样不误判；敏感子命令要求用户授权 | — |
 | `dsh-plugin-manager-auto-approve` | 让 `plugin_manager` 的调用免授权（不再弹卡）；但操作对象是 `dsh-git-guard` 时仍弹一张授权卡，拒绝则不改 profile。宿主半部只挂 `tools/pre-execute` 与 `approval/request`，无客户端半部 | [说明](dsh-plugin-manager-auto-approve.md) |
 | `dsh-approval-reject-stops-turn` | 授权卡上点「拒绝」后立即停止当前回合（`turn/end: aborted(user)`，与点「停止」同一条通路）：被拒工具的结果留在历史里，会话保持打开，你下一条提示词作为新回合执行；`approval: 'never'` 的自动拒绝不停回合。宿主半部只挂 `approval/request`（只观察）与 `session/event` 的 `approval/decided`，无客户端半部 | [说明](dsh-approval-reject-stops-turn.md) |
+| `dsh-question-skip-stops-turn` | 提问卡上把整批问题都点「跳过」再提交、或直接关掉提问卡之后，立即停止当前回合（`turn/end: aborted(user)`，与授权卡点「拒绝」一致）：跳过结果留在历史里，会话保持打开，你下一条提示词作为新回合执行；定时提问超时后的迟到答案整批跳过同样停回合。宿主半部只挂 `session/event`，无客户端半部 | [说明](dsh-question-skip-stops-turn.md) |
 | `dsh-reverse-proxy` | 反向代理：监听 `0.0.0.0:8080` 并转发到 `127.0.0.1:3080`；左侧栏入口顶部显示运行状态与最近错误，下面列出本机 / 局域网地址、打开与复制，并可直接修改监听 / 目标端口；保留 DSH 启动令牌登录 | — |
 | `dsh-proxy` | 分流路由：规则是结构化 JSON，模型经 `proxy_routing_check` / `proxy_route_explain` / `proxy_routing_write` 校验与落盘，交给上游 Xray-core 执行（`xray -test` 通过才重启，失败回滚）；面板五个页签看流量统计、规则、节点、访问日志与内核日志；宿主另在 `<dataDir>/stats.sock` 上读内核计数器，把当前上下行速率与今日累计显示在会话面板的「流量」一栏，并按天累计最近 30 天供「流量统计」页签查看；随插件分发 `proxy-routing` 与仅用户的 `/ttft-node-selection` 技能（后者实测两个 API 订阅的逐出口首字节耗时，再把结果写进分流规则） | — |
 
@@ -112,12 +113,13 @@
 | `dsh-git-guard` | [`contract.json`](../dsh-git-guard/contract.json) | `tools/pre-execute` 与 `PreToolDecision` 的 ask 形状 + 提示词区段 `getSectionOrder` / `TEAM_POLICY` + 沙箱策略服务与 `danger-full-access` + 工作目录服务（共 7 条） |
 | `dsh-plugin-manager-auto-approve` | [`contract.json`](../dsh-plugin-manager-auto-approve/contract.json) | `tools/pre-execute` / `approval/request` 事件 + `plugin_manager` 工具名与 `approvedBuilds` 字段 + 提示词区段排序 + `allowed-once` 结果字面量（共 7 条） |
 | `dsh-approval-reject-stops-turn` | [`contract.json`](../dsh-approval-reject-stops-turn/contract.json) | `approval/request` 瀑布事件 + `approval/decided` 审计事件与 `rejected` 结果字面量 + `session/event` 发布 + `CancelOptions.keepInbox`（共 5 条） |
+| `dsh-question-skip-stops-turn` | [`contract.json`](../dsh-question-skip-stops-turn/contract.json) | `ask_user_question` 工具名 + 跳过答案的 `answers` / `selected` 字段 + `ASK_CANCELLED` 取消码 + `user-question-reply` 消息来源与 `answer_to_pending_question` kind + `session/event` 发布与 `tool/call` 事件 + `CancelOptions.keepInbox`（共 8 条） |
 | `dsh-restart` | [`contract.json`](../dsh-restart/contract.json) | 技能注册 `registerProvider` + `tools/pre-execute` 与 `callId` + `approval/request` 与 `allowed-once` + 沙箱升级 reason 前缀 `escalate sandbox to `（共 6 条） |
 | `dsh-auto-resume-card-off` | [`css-contract.json`](../dsh-auto-resume-card-off/css-contract.json) | `shell.overlay` 槽声明成 list 并渲染 + 上游恢复卡片的 id 与「不显式设 priority」+ slots 的默认 priority / 升序排列 / 同 id 只取首条 —— 遮蔽卡片所依赖的全部事实（共 7 条） |
 | `dsh-proxy` | [`css-contract.json`](../dsh-proxy/css-contract.json) | `sidebar.panellist` / `main` / `conversation.session.panel.section` 三个槽的声明与渲染 + 会话面板行标记 `data-session-panel-row` 与六个 `data-row-part` 取值 + 12 个 `--dsw-alias-*` 令牌（共 25 条） |
 | `dsh-reverse-proxy` | [`css-contract.json`](../dsh-reverse-proxy/css-contract.json) | `sidebar.panellist` / `main` 两个槽的声明与渲染 + 12 个 `--dsw-alias-*` 令牌（共 16 条） |
 
-根目录 `pnpm check` 跑各插件产物的 lib 语法检查，`pnpm check:css` 跑上面 37 份契约清单
+根目录 `pnpm check` 跑各插件产物的 lib 语法检查，`pnpm check:css` 跑上面 38 份契约清单
 （`pnpm -r --no-bail`：某个插件失败也照样跑完其余插件）。单个插件内也可 `pnpm check:css` 只跑契约。
 `pnpm check:shape` 跑 [`scripts/check-plugin-shape.mjs`](../scripts/check-plugin-shape.mjs)：包名 / patch id /
 导出 name 一致、描述不超过 80 字符、`engines.dsh` 落在仓库统一的补丁内区间、`icon.svg` 与 `locale` 齐全、`docs/README.md` 插件表双向对齐、
