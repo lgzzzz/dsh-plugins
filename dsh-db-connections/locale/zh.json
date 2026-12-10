@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "数据库连接",
+    "description": "在左侧栏创建和管理 MySQL / Redis / MongoDB 的连接配置。本插件只管理连接配置：不会连接数据库、不测试连通性、不执行 SQL。"
+  }
+}

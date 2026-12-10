@@ -1,0 +1,5 @@
+# 单行插件：id 是本 profile 里的 Loader 条目 id，name 必须等于 package.json 的 name。
+# 本插件没有可调配置项，因此不写 config。
+- insert:
+    - id: db-connections
+      name: dsh-db-connections
