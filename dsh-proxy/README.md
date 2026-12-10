@@ -136,7 +136,11 @@ The plugin ships two skills.
 - `ttft-node-selection` is user-only (`/ttft-node-selection`). It measures the
   time to first byte each exit actually delivers to the OpenCode Go and Command
   Code streaming endpoints, ranks exits by median, then writes the winners into
-  the routing rules. It never enters the model catalog and the `skill` tool
+  the routing rules. Its candidates are every node in the current inventory,
+  whichever subscription it came from, plus a direct (`direct`) baseline to
+  show whether the service needs a proxy at all: neither the skill body nor its
+  script names a node or a subscription, so adding or removing subscriptions
+  needs no skill change. It never enters the model catalog and the `skill` tool
   cannot load it: the measurement starts a separate Xray process, spends real
   API calls, and edits routing rules, so it must start from a user message.
 

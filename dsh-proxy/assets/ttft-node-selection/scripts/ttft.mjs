@@ -5,13 +5,15 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 
-const SKIP = new Set(['direct', 'block', 'proxy'])
+// block 与 proxy 不进候选：proxy 只是当前选中节点的别名，block 是拦截。
+// direct 保留：直连是必测的基线 —— 某些 API 直连比任何节点都快，没有基线就会误选。
+const SKIP = new Set(['block', 'proxy'])
 const argv = process.argv.slice(2)
 const arg = (name, fallback) => {
   const i = argv.indexOf(`--${name}`)
   return i === -1 ? fallback : argv[i + 1]
 }
-// 本技能只服务 OpenCode Go 和 Command Code 两个订阅，默认两个都测。
+// 本技能只服务 OpenCode Go 和 Command Code 两个 API 提供方，默认两个都测。
 const providers = arg('provider', 'opencode,commandcode').split(',')
 const wanted = (arg('nodes', '') ?? '').split(',').filter(Boolean)
 // 默认 2 轮：够做一轮全量扫描，又不至于在 30 多个出口上耗掉十几分钟。
@@ -84,22 +86,29 @@ for (const p of providers) {
   if (!TARGETS[p].key) throw new Error(`${p} 缺少 key：${META}/.credentials.yaml 里没有对应的 refs 条目`)
 }
 
-/** 出口名 → 展示名。读不到就退回出口名。 */
+/** 出口名 → 展示名。读不到就退回出口名；内置直连固定显示为「直连」。 */
 const LABELS = (() => {
+  const labels = {}
   try {
     const store = JSON.parse(readFileSync(join(META, 'storages', 'dsh_proxy.json'), 'utf8'))
     const nodes = Object.values(store?.tables?.nodes ?? {})
-    return Object.fromEntries(nodes.filter((n) => n?.tag).map((n) => [n.tag, n.name || n.tag]))
-  } catch {
-    return {}
-  }
+    for (const node of nodes) {
+      if (node?.tag) labels[node.tag] = node.name || node.tag
+    }
+  } catch {}
+  labels.direct = '直连'
+  return labels
 })()
 
 // 带凭据的节点定义只有这一份：插件启动内核时写下的配置。
+// 候选就是这里的全部节点，跨所有代理订阅；脚本不读订阅记录，也不按订阅过滤。
 const base = JSON.parse(readFileSync(join(META, 'proxy', 'config.generated.json'), 'utf8'))
 const all = base.outbounds.filter((o) => !SKIP.has(o.tag))
 const chosen = wanted.length === 0 ? all : all.filter((o) => wanted.includes(o.tag))
-if (chosen.length === 0) throw new Error(`没有匹配的出口：${wanted.join(', ') || '(全部)'}`)
+if (chosen.length === 0) {
+  const available = all.map((o) => o.tag)
+  throw new Error(`没有匹配的出口：${wanted.join(', ') || '(全部)'}${available.length === 0 ? '' : `；当前可用出口：${available.join(', ')}`}`)
+}
 
 const socks = new Map(chosen.map((node, i) => [node.tag, BASE_PORT + i]))
 const configPath = '/tmp/ttft-fanout.json'

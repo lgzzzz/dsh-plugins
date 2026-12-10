@@ -381,6 +381,10 @@ ctx.skills.register({
 加载不到，入口是用户的 `/ttft-node-selection`。原因：测量会起一份独立 Xray、发出真实 API
 请求并改分流规则，属于用户发起的操作，不该由模型自行决定。
 
+正文与脚本不写死节点或代理订阅：候选每次从 `config.generated.json` 的全部 outbound 生成，
+含内置 `direct` 直连基线，跨所有订阅；`--nodes` 只是可选的缩候选条件，示例里用占位符而不是
+真实 tag。新增、删除或更换订阅都不需要改这份技能。
+
 正文每次加载都按调用方的 signal 重读资产，改正文不用重启插件；`rank` 取
 `BUNDLED_SKILL_RANK`，`.agents/skills/` 或 `$DSH_HOME/skills` 下的同名技能优先。
 
