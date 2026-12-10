@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Workspace sessions always newest-first",
+    "description": "Workspace session lists stay sorted by most recent update: rows cannot be dragged into another order, and View options offers no manual ordering."
+  }
+}

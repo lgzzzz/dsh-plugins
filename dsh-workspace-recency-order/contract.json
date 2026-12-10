@@ -1,0 +1,86 @@
+{
+  "description": "dsh-workspace-recency-order 依赖的上游事实。数据层把 `sidebar.workspaces` 的视图 store 固定在「最近更新」：工作区包把 `viewStore.create` 覆写成固定返回同一个实例，插件的 `create()` 才能拿到组件正在用的实例；`setOrderBy` 在切到 `updated` 时清空手动顺序。页面层按 locale 文案认「手动排序」项、按 `role` 与 `data-row-key` 找菜单和会话行。这些锚点被改名 / 搬走时插件不报错，只静默退化（菜单里又能看见手动项、拖动又能开始，或数据层拿不到实例），所以用本清单把退化提前变成一次显式失败。",
+  "checks": [
+    {
+      "id": "view-store-singleton",
+      "plugin": "dsh-workspace-recency-order",
+      "token": "create:()=>viewInstance",
+      "paths": [
+        "dsh-client-ui-workspace/lib"
+      ],
+      "hint": "工作区包不再把视图 store 的 create 固定成单例：插件 create() 拿到的是新实例，写回作用不到组件正在读的那个，数据层静默失效（拖动与菜单仍由页面层挡住）"
+    },
+    {
+      "id": "slot-store-seat",
+      "plugin": "dsh-workspace-recency-order",
+      "token": "store:viewStore",
+      "paths": [
+        "dsh-client-ui-workspace/lib"
+      ],
+      "hint": "`sidebar.workspaces` 的注册不再挂 store：插件的 `entries('sidebar.workspaces')` 找不到 handle，数据层不接管"
+    },
+    {
+      "id": "order-by-updated-clears-manual",
+      "plugin": "dsh-workspace-recency-order",
+      "pattern": "sessionOrderByAccount=mode===\\`manual\\`",
+      "paths": [
+        "dsh-client-ui-workspace/lib"
+      ],
+      "hint": "`setOrderBy` 切到 updated 时不再清空手动顺序：页面会按最近更新排，但旧的手动顺序仍留在持久化状态里，下一次上游写到 manual 时会复活"
+    },
+    {
+      "id": "order-by-manual-label",
+      "plugin": "dsh-workspace-recency-order",
+      "token": "\"orderBy.manual\":",
+      "paths": [
+        "dsh-client-ui-workspace/lib"
+      ],
+      "hint": "「手动排序」的 locale 键消失：页面层认不出这一项，菜单里会重新出现手动排序"
+    },
+    {
+      "id": "order-by-updated-label",
+      "plugin": "dsh-workspace-recency-order",
+      "token": "\"orderBy.updated\":",
+      "paths": [
+        "dsh-client-ui-workspace/lib"
+      ],
+      "hint": "「最近更新」的 locale 键消失：页面层用同一张菜单里的这一项做安全判定，认不出就整张菜单不动，手动项会重新出现"
+    },
+    {
+      "id": "workspace-locale-namespace",
+      "plugin": "dsh-workspace-recency-order",
+      "token": "const NS=`workspace`",
+      "paths": [
+        "dsh-client-ui-workspace/lib"
+      ],
+      "hint": "工作区的 locale 命名空间改名：插件仍按 'workspace' 取文案，t() 退回键名，页面层认不出菜单项（手动项会重新出现）；数据层不受影响"
+    },
+    {
+      "id": "menu-role",
+      "plugin": "dsh-workspace-recency-order",
+      "pattern": "role:\\`menu\\`",
+      "paths": [
+        "dsh-client-ui-primitives/lib"
+      ],
+      "hint": "菜单根的 role 不再是 menu：页面层扫不到视图选项菜单，手动项会重新出现"
+    },
+    {
+      "id": "menu-item-role",
+      "plugin": "dsh-workspace-recency-order",
+      "pattern": "role:\\`menuitem\\`",
+      "paths": [
+        "dsh-client-ui-primitives/lib"
+      ],
+      "hint": "菜单项的 role 不再是 menuitem：认不出排序项，手动项会重新出现，点击也不会被吞掉"
+    },
+    {
+      "id": "session-row-key",
+      "plugin": "dsh-workspace-recency-order",
+      "token": "\"data-row-key\":`session:",
+      "paths": [
+        "dsh-client-ui-workspace/lib"
+      ],
+      "hint": "会话行的 data-row-key 前缀变了：拖动取消不再命中，会话行又能拖出顺序"
+    }
+  ]
+}

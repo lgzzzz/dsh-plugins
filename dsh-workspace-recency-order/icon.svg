@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 36 36" fill="none">
+  <defs>
+    <linearGradient id="recency-clock" x1="8" y1="8" x2="27" y2="27" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#FF9F6E"/>
+      <stop offset="1" stop-color="#E2683C"/>
+    </linearGradient>
+  </defs>
+  <rect x="6" y="9" width="15" height="2.4" rx="1.2" fill="#E2683C"/>
+  <rect x="6" y="15.2" width="13" height="2.2" rx="1.1" fill="#8FA0B8"/>
+  <rect x="6" y="21.2" width="14.5" height="2.2" rx="1.1" fill="#B4C0D3"/>
+  <rect x="6" y="27.2" width="11" height="2.2" rx="1.1" fill="#CBD3DF"/>
+  <circle cx="25.5" cy="21.5" r="7" stroke="url(#recency-clock)" stroke-width="2.2"/>
+  <path d="M25.5 17.6V21.7L28.1 23.4" stroke="url(#recency-clock)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
