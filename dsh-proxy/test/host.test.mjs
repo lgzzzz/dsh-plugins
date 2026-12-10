@@ -28,10 +28,10 @@ console.log('host: 装配')
 checkEqual(routes.length, 1, '注册了一个 HTTP 路由')
 checkEqual(routes[0].path, '/proxy-api', '路由前缀')
 check(routes[0].kind === 'prefix', '路由是 prefix 类型')
-checkEqual(tools.size, 9, '注册了 9 个工具')
+checkEqual(tools.size, 10, '注册了 10 个工具')
 checkEqual(
   [...tools.keys()].sort(),
-  ['proxy_latency_test', 'proxy_nodes_list', 'proxy_route_explain', 'proxy_routing_check', 'proxy_routing_read', 'proxy_routing_write', 'proxy_status', 'proxy_subscription_add', 'proxy_traffic_read'],
+  ['proxy_latency_test', 'proxy_nodes_list', 'proxy_route_explain', 'proxy_routing_check', 'proxy_routing_read', 'proxy_routing_write', 'proxy_status', 'proxy_subscription_add', 'proxy_subscription_remove', 'proxy_traffic_read'],
   '工具名齐全',
 )
 checkEqual(included.length, 1, '改写类工具通过一个按 Agent 的注册表挂进 ctx.tools')
@@ -242,6 +242,73 @@ checkEqual(explainFallback.json.fallbackOutLabel, '节点一', '默认出口的�
 const namedRead = await call('GET', '/state')
 checkEqual(namedRead.json.routing.exits.includes(node.tag), true, 'exits 里是出口名而不是名字')
 checkEqual(namedRead.json.routing.default, node.tag, '规则里存的仍是出口名')
+
+console.log('host: 移除订阅')
+
+const removeTool = tools.get('proxy_subscription_remove')
+check(removeTool !== undefined, '注册了 proxy_subscription_remove')
+
+const ruleWrite = await call('POST', '/write', {
+  mode: 'patch',
+  upsert: [{ id: 'hk', match: { domain: ['domain:hk.example'] }, out: node.tag }],
+  apply: false,
+})
+checkEqual(ruleWrite.json.saved, true, '写一条指向订阅节点的规则')
+
+const blockedRemoval = await removeTool.execute({ id: '香港' })
+checkEqual(blockedRemoval.removed, false, 'default 指向订阅节点时默认拒绝移除')
+checkEqual(blockedRemoval.defaultAffected, true, '报告 default 受影响')
+checkEqual(blockedRemoval.affectedRules, ['hk'], '报告引用该出口的规则')
+checkEqual(blockedRemoval.exits, [node.tag], '报告随订阅删除的出口')
+check(blockedRemoval.message.includes('force'), '拒绝消息提示 force')
+checkEqual(blockedRemoval.diagnostics[0]?.code, 'subscription/exit-in-use', '拒绝时给出结构化诊断')
+
+const forced = await removeTool.execute({ id: '香港', force: true })
+checkEqual(forced.removed, true, 'force 后移除成功')
+checkEqual(forced.nodeCount, 1, '连节点一起删除')
+checkEqual(forced.keptNodeCount, 0, 'keepNodes 未开启时不保留节点')
+checkEqual(forced.remainingNodeCount, 0, '删除后没有节点')
+checkEqual(forced.affectedRules, ['hk'], '列出引用被删出口的规则')
+checkEqual(forced.disabledRules, ['hk'], 'force 下禁用受影响的规则')
+checkEqual(forced.previousDefault, node.tag, '报告被改写的默认出口')
+checkEqual(forced.diagnostics[0]?.severity, 'warning', '禁用规则给出 warning 诊断')
+
+const afterRemoval = await call('GET', '/state')
+checkEqual(afterRemoval.json.nodes.nodes, [], '节点已删除')
+checkEqual(afterRemoval.json.nodes.subscriptions, [], '订阅记录已删除')
+checkEqual(afterRemoval.json.status.nodeCount, 0, '状态里的节点数同步')
+checkEqual(afterRemoval.json.routing.default, 'direct', '没有节点时 default 改为 direct')
+const hkRule = afterRemoval.json.routing.rules.find((rule) => rule.id === 'hk')
+checkEqual(hkRule.enabled, false, '受影响的规则被禁用')
+checkEqual(hkRule.out, 'direct', '受影响的规则改到可用出口')
+checkEqual(afterRemoval.json.status.selectedNode, null, '选中的节点被删后清空选中')
+checkEqual(afterRemoval.json.routing.diagnostics.length, 0, '改写后的规则集没有 error 诊断')
+
+const missingRemoval = await removeTool.execute({ id: '香港' })
+checkEqual(missingRemoval.removed, false, '已经删掉的订阅再删会拒绝')
+check(missingRemoval.message.includes('没有这个订阅'), '拒绝消息说明订阅不存在')
+const emptyRemoval = await removeTool.execute({})
+checkEqual(emptyRemoval.removed, false, '不给 id 时拒绝')
+check(emptyRemoval.message.includes('还没有导入任何订阅'), '没有订阅时说明现状')
+
+const keepSub = await call('POST', '/subscription', {
+  text: 'vless://11111111-2222-3333-4444-555555555555@127.0.0.1:9443?security=tls&sni=example.com#备用',
+  name: '备用',
+})
+checkEqual(keepSub.json.added, 1, '导入一份用于 keepNodes 的订阅')
+const keptRemoval = await removeTool.execute({ id: keepSub.json.subscription.id, keepNodes: true })
+checkEqual(keptRemoval.removed, true, 'keepNodes 也能移除订阅记录')
+checkEqual(keptRemoval.nodeCount, 0, 'keepNodes 不删除节点')
+checkEqual(keptRemoval.keptNodeCount, 1, 'keepNodes 保留节点')
+checkEqual(keptRemoval.remainingNodeCount, 1, '节点还在库存里')
+checkEqual(keptRemoval.exits, [], 'keepNodes 不影响任何出口')
+checkEqual(keptRemoval.previousDefault, null, 'keepNodes 不改写 default')
+
+const keptState = await call('GET', '/state')
+checkEqual(keptState.json.nodes.subscriptions, [], '订阅记录已删除')
+checkEqual(keptState.json.nodes.nodes.length, 1, '节点保留下来')
+check(keptState.json.nodes.nodes[0].subscriptionId === undefined, '保留的节点不再属于任何订阅')
+checkEqual(keptState.json.status.selectedNode?.label, '备用', '选中节点不受 keepNodes 影响')
 
 rmSync(home, { recursive: true, force: true })
 finish('host')

@@ -92,12 +92,13 @@ auto-start and the panel's start button.
 
 ## Tools
 
-Five read-only tools are always available; the four that change or prove rules
-appear only after the `proxy-routing` skill loads. Those four carry the bulk of
-the rule JSON schema — roughly 2.4k tokens between `check` and `write` alone —
-and their results (the difference between `uncertain`, `opaque`, and `missing`,
-what `patch` means, when a write rolls back) only make sense once the skill's
-instructions are in context.
+Five read-only tools are always available; the five that change or prove rules
+and subscriptions appear only after the `proxy-routing` skill loads. Those five
+carry most of the tool schema — roughly 2.4k tokens between `check` and `write`
+alone — and their results (the difference between `uncertain`, `opaque`, and
+`missing`, what `patch` means, when a write rolls back, what removing a
+subscription does to rules) only make sense once the skill's instructions are
+in context.
 
 | Tool | Available | Effect |
 |---|---|---|
@@ -110,6 +111,7 @@ instructions are in context.
 | `proxy_route_explain` | after `proxy-routing` | Simulate one flow against the saved rules |
 | `proxy_routing_write` | after `proxy-routing` | Save a rule change; applies it with rollback |
 | `proxy_subscription_add` | after `proxy-routing` | Import a subscription URI list, once or updated |
+| `proxy_subscription_remove` | after `proxy-routing` | Remove a subscription and its nodes; `force` when rules still use them |
 
 `proxy_route_explain` predicts; `proxy_traffic_read` reports what the kernel
 did. The access log only covers connections through the plugin's SOCKS/HTTP
@@ -121,7 +123,7 @@ Activation comes from either entry point: a model `skill` call, or the user's
 own `/proxy-routing` message. A native-mode session keeps the declarations in
 its request header, so resume and fork stay unlocked; a PTC session records
 only `run_code`, and the skill says to load it again when the tools are
-missing. Set `toolExposure: 'always'` in the plugin config to expose all nine
+missing. Set `toolExposure: 'always'` in the plugin config to expose all ten
 tools unconditionally.
 
 ## Skills
@@ -130,7 +132,7 @@ The plugin ships two skills.
 
 - `proxy-routing` is model-invocable and user-invocable (`/proxy-routing`). It
   carries the rule semantics, templates, and traps, and is the condition that
-  unlocks the four rule-changing tools.
+  unlocks the five rule-changing and subscription tools.
 - `ttft-node-selection` is user-only (`/ttft-node-selection`). It measures the
   time to first byte each exit actually delivers to the OpenCode Go and Command
   Code streaming endpoints, ranks exits by median, then writes the winners into

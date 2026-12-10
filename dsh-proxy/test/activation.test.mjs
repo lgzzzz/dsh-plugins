@@ -1,5 +1,5 @@
 /**
- * 工具暴露策略：常驻五个只读工具，另外四个等 `proxy-routing` 技能加载。
+ * 工具暴露策略：常驻五个只读工具，另外五个等 `proxy-routing` 技能加载。
  *
  * 暴露机制：把受控组注册进 `AgentToolRegistry`、用 `ctx.tools.include()` 挂载，
  * 再按 Agent `set()` 可见名字。覆盖的路径：
@@ -60,11 +60,11 @@ checkEqual(
 )
 checkEqual(
   [...SKILL_GATED_TOOLS].sort(),
-  ['proxy_route_explain', 'proxy_routing_check', 'proxy_routing_write', 'proxy_subscription_add'],
-  '受控组是校验 / 解释 / 写入 / 订阅',
+  ['proxy_route_explain', 'proxy_routing_check', 'proxy_routing_write', 'proxy_subscription_add', 'proxy_subscription_remove'],
+  '受控组是校验 / 解释 / 写入 / 订阅添加 / 订阅移除',
 )
 checkEqual(included.length, 1, '受控组通过一个 AgentToolRegistry 挂进 ctx.tools')
-checkEqual(ALWAYS_ON_TOOLS.length + SKILL_GATED_TOOLS.length, tools.size, '两组之和就是全部 9 个工具')
+checkEqual(ALWAYS_ON_TOOLS.length + SKILL_GATED_TOOLS.length, tools.size, '两组之和就是全部 10 个工具')
 
 console.log('activation: 新 Agent 默认看不到受控工具')
 
@@ -101,7 +101,7 @@ check(visible(invoked).has('proxy_routing_write'), '显式调用后解锁')
 
 console.log('activation: resume / fork 靠请求头解锁')
 
-const resumed = fakeAgent({ tools: ['proxy_status', 'proxy_routing_write', 'proxy_routing_check', 'proxy_route_explain', 'proxy_subscription_add'] })
+const resumed = fakeAgent({ tools: ['proxy_status', 'proxy_routing_write', 'proxy_routing_check', 'proxy_route_explain', 'proxy_subscription_add', 'proxy_subscription_remove'] })
 emit('agent/created', { agent: resumed })
 check(visible(resumed).has('proxy_routing_write'), '请求头声明过受控工具就解锁')
 
@@ -124,7 +124,7 @@ console.log('activation: toolExposure=always 全部常驻')
 const alwaysHost = createFakeHost()
 await apply(alwaysHost.ctx, { toolExposure: 'always', geoDir: join(home, 'geo') })
 checkEqual(alwaysHost.included.length, 0, 'always 策略下没有按 Agent 注册表')
-checkEqual(alwaysHost.tools.size, 9, 'always 策略下仍是 9 个工具')
+checkEqual(alwaysHost.tools.size, 10, 'always 策略下仍是 10 个工具')
 checkEqual(alwaysHost.skills.length, 1, 'always 策略下技能照常注册')
 
 rmSync(home, { recursive: true, force: true })

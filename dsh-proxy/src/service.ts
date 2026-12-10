@@ -37,7 +37,7 @@ import {
 import { TrafficMeter, type TrafficRate } from './stats.ts'
 import type { ProxyStore, SubscriptionRecord } from './store.ts'
 import { TrafficLedger, USAGE_WINDOW_DAYS, type TrafficDay } from './usage.ts'
-import { clip, isPlainObject } from './util.ts'
+import { clip, deepClone, isPlainObject } from './util.ts'
 import { CoreWatchdog, type WatchdogStatus } from './watchdog.ts'
 
 /** 一次规则写入请求；工具参数与 `/proxy-api/routing` 的请求体同构。 */
@@ -76,6 +76,42 @@ export interface SubscriptionResult {
   subscription: SubscriptionRecord | null
   /** 前几个节点（已脱敏），给模型一个「导进来了什么」的样本。 */
   sample: ReturnType<typeof redactNode>[]
+  message: string
+}
+
+/** 一次订阅移除的请求。 */
+export interface SubscriptionRemovalRequest {
+  /** 订阅 id 或名字（见 `proxy_nodes_list` 的 `subscriptions`）；先按 id 匹配，再按名字。 */
+  id?: string
+  /** true 只删订阅记录，节点保留为独立节点（清掉订阅归属）。 */
+  keepNodes?: boolean
+  /** 有规则或 `default` 指向将被删除的出口时，必须显式 true 才继续。 */
+  force?: boolean
+}
+
+/** 一次订阅移除的结果。 */
+export interface SubscriptionRemovalResult {
+  /** 是否真的移除了；被引用它的规则挡住时为 false。 */
+  removed: boolean
+  subscription: SubscriptionRecord | null
+  /** 删除的节点数。 */
+  nodeCount: number
+  /** `keepNodes` 时保留为独立节点的数量。 */
+  keptNodeCount: number
+  remainingNodeCount: number
+  /** 会随节点删除而消失的出口名；`keepNodes` 时为空。 */
+  exits: string[]
+  /** 仍指向这些出口的规则 id；没带 `force` 时就是拒绝的原因。 */
+  affectedRules: string[]
+  /** `default` 是否指向这些出口。 */
+  defaultAffected: boolean
+  /** `force` 下被禁用的规则 id。 */
+  disabledRules: string[]
+  /** `force` 下被改写的 `default` 原值。 */
+  previousDefault: string | null
+  /** 移除后的选中节点。 */
+  selectedNode: { id: string; tag: string; name: string; label: string } | null
+  diagnostics: Diagnostic[]
   message: string
 }
 
@@ -218,7 +254,6 @@ export class ProxyService {
   /** 状态视图。 */
   status(): StatusView {
     const snapshot = this.store.snapshot()
-    const selected = snapshot.nodes.find((node) => node.id === snapshot.selectedNode)
     const enabledRuleCount = snapshot.routing.rules.filter((rule) => rule.enabled !== false).length
     const geo = this.geoFacts()
     return {
@@ -226,10 +261,7 @@ export class ProxyService {
       ruleCount: snapshot.routing.rules.length,
       enabledRuleCount,
       nodeCount: snapshot.nodes.length,
-      selectedNode:
-        selected === undefined
-          ? null
-          : { id: selected.id, tag: selected.tag, name: selected.name, label: nodeLabel(selected) },
+      selectedNode: selectedNodeView(snapshot.nodes, snapshot.selectedNode),
       exits: this.exits(),
       exitLabels: this.exitLabels(),
       geo: { dir: this.config.geoDir, hasGeosite: geo.hasGeosite === true, hasGeoip: geo.hasGeoip === true },
@@ -588,6 +620,176 @@ export class ProxyService {
     }
   }
 
+  /**
+   * 移除一份订阅：默认连同它导入的节点一起删；`keepNodes: true` 只删记录。
+   *
+   * 删节点会让出口消失，所以先查规则：还有规则或 `default` 指向这些出口时，
+   * 不带 `force` 就拒绝，并把这些规则原样报回去。带 `force` 时把受影响的规则禁用、
+   * 出口改到仍然可用的 `proxy`（没有节点时 `direct`），`default` 同样改写 ——
+   * 这样规则集仍然通过校验，用户可以之后逐条改回来再启用。
+   *
+   * 内核不会自动重启：删除只改库，内核仍是删除前的配置；重启后才生效。
+   */
+  async removeSubscription(input: SubscriptionRemovalRequest): Promise<SubscriptionRemovalResult> {
+    const key = typeof input.id === 'string' ? input.id.trim() : ''
+    const subscriptions = this.store.subscriptions()
+    const record =
+      key === ''
+        ? undefined
+        : subscriptions.find((entry) => entry.id === key) ?? subscriptions.find((entry) => entry.name === key)
+    const nodes = this.store.nodes()
+    const current = this.store.routing()
+    const selectedId = this.store.selectedNode()
+
+    const refusal = (
+      message: string,
+      extra: Partial<SubscriptionRemovalResult> = {},
+    ): SubscriptionRemovalResult => ({
+      removed: false,
+      subscription: record ?? null,
+      nodeCount: 0,
+      keptNodeCount: 0,
+      remainingNodeCount: nodes.length,
+      exits: [],
+      affectedRules: [],
+      defaultAffected: false,
+      disabledRules: [],
+      previousDefault: null,
+      selectedNode: selectedNodeView(nodes, selectedId),
+      diagnostics: [],
+      message,
+      ...extra,
+    })
+
+    if (key === '') {
+      const list = subscriptions.map((entry) => `${entry.name}（${entry.id}，${entry.nodeCount} 个节点）`).join('、')
+      return refusal(subscriptions.length === 0 ? '还没有导入任何订阅' : `要移除哪个订阅？把 id 或名字写进 id：${list}`)
+    }
+    if (record === undefined) {
+      const list = subscriptions.map((entry) => `${entry.name}（${entry.id}，${entry.nodeCount} 个节点）`).join('、')
+      return refusal(`没有这个订阅：${key}${subscriptions.length === 0 ? '' : `；现有订阅：${list}`}`)
+    }
+
+    const keepNodes = input.keepNodes === true
+    const owned = nodes.filter((node) => node.subscriptionId === record.id)
+    const exits = keepNodes ? [] : owned.map((node) => node.tag)
+    const removed = new Set(exits)
+    const remaining = keepNodes ? nodes : nodes.filter((node) => node.subscriptionId !== record.id)
+    const affectedRules = removed.size === 0 ? [] : current.rules.filter((rule) => removed.has(rule.out))
+    const defaultAffected = removed.size > 0 && removed.has(current.default)
+
+    if (!keepNodes && (affectedRules.length > 0 || defaultAffected) && input.force !== true) {
+      const reasons: string[] = []
+      if (affectedRules.length > 0) {
+        reasons.push(`${affectedRules.length} 条规则仍指向要删除的出口（${affectedRules.map((rule) => rule.id).join('、')}）`)
+      }
+      if (defaultAffected) reasons.push(`default 也指向 "${current.default}"`)
+      return refusal(
+        `没有移除：${reasons.join('，')}。先用 proxy_routing_write 把这些规则改到别的出口，或传 force: true（受影响的规则会被禁用并改到 proxy / direct，default 也会改写）。`,
+        {
+          exits,
+          affectedRules: affectedRules.map((rule) => rule.id),
+          defaultAffected,
+          diagnostics: affectedRules.map((rule) => ({
+            severity: 'error' as const,
+            code: 'subscription/exit-in-use',
+            path: `routing.rules[${current.rules.indexOf(rule)}].out`,
+            message: `规则 #${rule.id} 的出口 "${rule.out}" 会随订阅「${record.name}」一起删除`,
+            ruleId: rule.id,
+          })),
+        },
+      )
+    }
+
+    let nextRouting = current
+    let rewriteExit: string | null = null
+    let previousDefault: string | null = null
+    const disabled: { id: string; path: string; previousOut: string }[] = []
+    if (!keepNodes && (affectedRules.length > 0 || defaultAffected)) {
+      const target = remaining.length > 0 ? 'proxy' : 'direct'
+      rewriteExit = target
+      const routed = deepClone(current)
+      routed.rules.forEach((rule, index) => {
+        if (!removed.has(rule.out)) return
+        disabled.push({ id: rule.id, path: `routing.rules[${index}].out`, previousOut: rule.out })
+        rule.enabled = false
+        rule.out = target
+      })
+      if (removed.has(routed.default)) {
+        previousDefault = routed.default
+        routed.default = target
+      }
+      const check = this.check(routed)
+      if (!check.valid) {
+        const firstError = check.diagnostics.find((entry) => entry.severity === 'error')
+        return refusal(
+          `没有移除：改写后的规则仍有 error（${firstError?.message ?? '未知原因'}）`,
+          { exits, affectedRules: affectedRules.map((rule) => rule.id), defaultAffected, diagnostics: check.diagnostics },
+        )
+      }
+      nextRouting = routed
+    }
+
+    if (nextRouting !== current) await this.store.setRouting(nextRouting)
+    for (const node of owned) {
+      if (keepNodes) {
+        const { subscriptionId: _dropped, ...standalone } = node
+        await this.store.putNode(standalone)
+      } else {
+        await this.store.deleteNode(node.id)
+      }
+    }
+    await this.store.deleteSubscription(record.id)
+
+    const removedIds = new Set(owned.map((node) => node.id))
+    let selectedAfter = this.store.selectedNode()
+    let selectionMoved = false
+    if (!keepNodes && selectedAfter !== null && removedIds.has(selectedAfter)) {
+      await this.store.selectNode(remaining[0]?.id ?? null)
+      selectedAfter = this.store.selectedNode()
+      selectionMoved = true
+    }
+    const selected = selectedNodeView(remaining, selectedAfter)
+
+    const parts: string[] = [
+      keepNodes
+        ? `已移除订阅「${record.name}」：${owned.length} 个节点保留为独立节点`
+        : `已移除订阅「${record.name}」：删除 ${owned.length} 个节点`,
+    ]
+    if (selectionMoved) {
+      parts.push(selected === null ? '选中的节点已被删除，现在没有选中节点' : `选中的节点已被删除，已切换到「${selected.label}」`)
+    }
+    if (disabled.length > 0) {
+      parts.push(`${disabled.length} 条规则指向的出口已删除，已把出口改到 ${rewriteExit} 并禁用（${disabled.map((entry) => entry.id).join('、')}）`)
+    }
+    if (previousDefault !== null) parts.push(`默认出口由「${previousDefault}」改为「${nextRouting.default}」`)
+    if (!keepNodes && owned.length > 0 && this.core.status().running) parts.push('内核仍是删除前的配置，重启后生效')
+
+    const message = parts.join('；')
+    this.log.push('action', message)
+    return {
+      removed: true,
+      subscription: record,
+      nodeCount: keepNodes ? 0 : owned.length,
+      keptNodeCount: keepNodes ? owned.length : 0,
+      remainingNodeCount: remaining.length,
+      exits,
+      affectedRules: affectedRules.map((rule) => rule.id),
+      defaultAffected,
+      disabledRules: disabled.map((entry) => entry.id),
+      previousDefault,
+      selectedNode: selected,
+      diagnostics: disabled.map((entry) => ({
+        severity: 'warning' as const,
+        code: 'subscription/rule-disabled',
+        path: entry.path,
+        message: `出口 "${entry.previousOut}" 随订阅删除，规则 #${entry.id} 已把出口改到 ${rewriteExit} 并禁用；改好出口后再启用`,
+        ruleId: entry.id,
+      })),
+      message,
+    }
+  }
+
   /** 测延迟；不给 id 就测全部节点。`ids` 里可以写节点 id、出口名或名字。 */
   async latency(ids?: string[]): Promise<{ results: LatencyResult[]; message: string }> {
     const nodes = this.store.nodes()
@@ -780,6 +982,14 @@ function describeChanges(changes: { added: string[]; replaced: string[]; removed
   if (changes.defaultChanged) parts.push('切换默认出口')
   if (parts.length === 0) parts.push('无实际变化')
   return `${parts.join('；')}（共 ${changes.total} 条）`
+}
+
+/** 选中节点的展示视图；没有选中或已经不存在时为 null。 */
+function selectedNodeView(nodes: ProxyNode[], id: string | null): { id: string; tag: string; name: string; label: string } | null {
+  const selected = nodes.find((node) => node.id === id)
+  return selected === undefined
+    ? null
+    : { id: selected.id, tag: selected.tag, name: selected.name, label: nodeLabel(selected) }
 }
 
 function slugKey(name: string): string {

@@ -174,6 +174,11 @@ export class ProxyStore {
     await this.handle.table('subscriptions').put(record.id, record)
   }
 
+  /** 删除一条订阅记录；返回它是否存在。节点要由调用方另行处理。 */
+  async deleteSubscription(id: string): Promise<boolean> {
+    return this.handle.table('subscriptions').delete(id)
+  }
+
   /** 关闭域；重复调用安全。 */
   async close(): Promise<void> {
     await this.handle.close()

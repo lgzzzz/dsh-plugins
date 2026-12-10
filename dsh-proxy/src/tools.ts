@@ -1,11 +1,11 @@
 /**
- * 给模型用的工具集：读、校验、解释、写四类，共 9 个。
+ * 给模型用的工具集：读、校验、解释、写四类，共 10 个。
  *
  * 读与写分离是关键设计：`proxy_routing_check` 与 `proxy_route_explain` 没有副作用，
  * 模型可以反复试错而不重启内核；真正落盘只有一个 `proxy_routing_write`。
  * 参数与 `/proxy-api/*` 的请求体同构，所以「先校验再写」的两次调用输入一致。
  *
- * 工具分两组暴露（见 `src/activation.ts`）：状态与读取常驻，校验 / 解释 / 写入 / 订阅
+ * 工具分两组暴露（见 `src/activation.ts`）：状态与读取常驻，校验 / 解释 / 写入 / 订阅添加与移除
  * 只在 `proxy-routing` 技能加载后出现。两组的分界不是"读与写"，而是"schema 是否便宜"：
  * `check` 与 `write` 各带一份内联的整份规则 schema，两者合计约占全部工具 schema 的八成。
  *
@@ -26,7 +26,7 @@ import type { ProxyService } from './service.ts'
 export const ALWAYS_ON_TOOLS = ['proxy_status', 'proxy_routing_read', 'proxy_nodes_list', 'proxy_latency_test', 'proxy_traffic_read'] as const
 
 /** 加载 `proxy-routing` 技能后才出现的工具：schema 贵，且用法要读完技能才清楚。 */
-export const SKILL_GATED_TOOLS = ['proxy_routing_check', 'proxy_route_explain', 'proxy_routing_write', 'proxy_subscription_add'] as const
+export const SKILL_GATED_TOOLS = ['proxy_routing_check', 'proxy_route_explain', 'proxy_routing_write', 'proxy_subscription_add', 'proxy_subscription_remove'] as const
 
 /** `match` 的 JSON Schema：字段内联，模型在工具边界就能拿到字段级约束。 */
 function matchSchema(): JsonSchemaNode {
@@ -156,11 +156,11 @@ const output = { schema: {} as JsonSchemaNode, render: renderJson }
 /**
  * 注册全部工具。
  *
- * 不传 `gate` 时 9 个工具都注册进 `ctx.tools`；传了则把受控组注册进它的私有
+ * 不传 `gate` 时 10 个工具都注册进 `ctx.tools`；传了则把受控组注册进它的私有
  * `AgentToolRegistry`，由 `gate.start()` 负责挂载与按 Agent 暴露。
  * @param ctx - 宿主 Context。
  * @param service - 应用逻辑。
- * @param gate - 改写类工具的按 Agent 暴露入口；省略时 9 个工具全部常驻。
+ * @param gate - 改写类工具的按 Agent 暴露入口；省略时 10 个工具全部常驻。
  * @returns 注销全部工具的 disposer。
  */
 export function registerTools(ctx: Context, service: ProxyService, gate?: SkillGatedTools): () => void {
@@ -288,6 +288,34 @@ export function registerTools(ctx: Context, service: ProxyService, gate?: SkillG
     },
   }
 
+  const subscriptionRemove: ToolDefinition = {
+    name: 'proxy_subscription_remove',
+    description:
+      '移除一份订阅：默认连同它导入的节点一起删除；keepNodes 只删订阅记录、节点保留为独立节点。'
+      + '删除的节点若仍被规则或 default 引用，需要显式 force: true —— 受影响的规则会被禁用并改到 proxy / direct，default 也会改写。'
+      + '不重启内核，重启后生效。写操作。',
+    parameters: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['id'],
+      properties: {
+        id: { type: 'string', description: '订阅 id 或名字，见 proxy_nodes_list 的 subscriptions；两者都匹配时按 id 优先。' },
+        keepNodes: {
+          type: 'boolean',
+          description: 'true 只删订阅记录，节点保留为独立节点（清掉订阅归属）；默认 false 连节点一起删。',
+        },
+        force: {
+          type: 'boolean',
+          description: '有规则或 default 指向将被删除的出口时必须为 true；受影响的规则会被禁用并改到 proxy / direct。',
+        },
+      },
+    },
+    output,
+    async execute(args) {
+      return service.removeSubscription(args as Parameters<ProxyService['removeSubscription']>[0])
+    },
+  }
+
   const latency: ToolDefinition = {
     name: 'proxy_latency_test',
     description:
@@ -349,7 +377,7 @@ export function registerTools(ctx: Context, service: ProxyService, gate?: SkillG
   // 前半组常驻，后半组等技能加载；`gate` 省略时两组都常驻。
   const gated = gate === undefined ? undefined : new Set<string>(gate.names)
   const registry = gate?.registry
-  for (const definition of [status, read, check, explain, write, nodes, subscription, latency, traffic]) {
+  for (const definition of [status, read, check, explain, write, nodes, subscription, subscriptionRemove, latency, traffic]) {
     disposers.push(gated?.has(definition.name) === true && registry !== undefined
       ? registry.register(definition)
       : ctx.tools.register(definition))
