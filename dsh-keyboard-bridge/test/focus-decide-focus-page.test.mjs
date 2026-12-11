@@ -1,7 +1,7 @@
 /**
- * 聚焦右栏页面纯决策:固定行声明的逻辑组合(`primary+alt+K`,macOS 落成 `⌘⌥K`、
- * Windows/Linux 落成 `Ctrl+Alt+K`)、准入(任何区域都放行,含终端与已被消费的按),
- * 以及"行不在 / 右栏折叠 / 没有会话就不出手"。
+ * 聚焦右边栏纯决策:固定行声明的逻辑组合(`primary+alt+K`,macOS 落成 `⌘⌥K`、
+ * Windows/Linux 落成 `Ctrl+Alt+K`)与名称、准入(任何区域都放行,含终端与已被消费
+ * 的按),以及"行不在 / 右栏折叠 / 没有会话就不出手"。
  */
 import { fixedRowOwns } from '../src/binding.ts'
 import {
@@ -24,6 +24,8 @@ console.log('--- W① 固定行本身:声明 primary+alt+K,键帽按平台落成
   check('固定行组合', macos.bindings[0], FOCUS_PAGE_BINDING)
   check('macOS 显示键', macos.keys, ['⌘', '⌥', 'K'])
   check('Windows 显示键', windows.keys, ['Ctrl', 'Alt', 'K'])
+  check('macOS 固定行名称', macos.label(), '聚焦右边栏')
+  check('Windows 固定行名称', windows.label(), '聚焦右边栏')
   check('固定行分组', macos.group, 'application')
 }
 

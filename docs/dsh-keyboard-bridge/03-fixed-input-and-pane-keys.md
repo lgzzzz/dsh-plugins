@@ -9,7 +9,7 @@
 插件挂两层固定键，共十二条只读行（七条官方命令 + 五条自挂）：
 
 - **七条官方命令固定键**（`fixed-keys.ts`）：`session.new`、`workspace.openLocal`、`sidebar.right.toggle`、`workspace.files`、`terminal.new`、`pane.fullscreen.toggle`、`page.close`。它们占住 `primary+alt+…` 组合，命中后调用官方命令注册表的 `registry.invoke()`；面板全屏与关页在 Web 上先走 `sidebarRight.commandTarget()` 的免聚焦回退。
-- **五条本插件自挂固定键**：聚焦输入框（`focus-composer`）、聚焦右栏页面（`focus-page`）、页面循环（`page-cycle`，右栏展开切页、折叠切会话视图）、全部会话导航（`session-cycle`）与活跃会话导航（`session-active-cycle`）。左栏开关与变更请求（`⌘⌥Y`）都已移除。其中 `focus-page`（`⌘⌥K` / `Ctrl+Alt+K`）**有意占用** Web 上内置 `session.search` 的默认键位（见 [第 5.6 节](03-fixed-input-and-pane-keys.md)）。固定键与可配置命令是两套目录。
+- **五条本插件自挂固定键**：聚焦输入框（`focus-composer`）、聚焦右边栏（`focus-page`）、页面循环（`page-cycle`，右栏展开切页、折叠切会话视图）、全部会话导航（`session-cycle`）与活跃会话导航（`session-active-cycle`）。左栏开关与变更请求（`⌘⌥Y`）都已移除。其中 `focus-page`（`⌘⌥K` / `Ctrl+Alt+K`）**有意占用** Web 上内置 `session.search` 的默认键位（见 [第 5.6 节](03-fixed-input-and-pane-keys.md)）。固定键与可配置命令是两套目录。
 
 除分屏外，其余内置命令不再由插件跟随生效绑定：固定行只按命令 id 转交，键位改绑 / 解绑 / 冲突都不影响固定行。用户要改这些键位，只能修改 `src/shortcuts.ts` 的 `TARGETS` 后重新构建。
 
@@ -24,19 +24,19 @@
 | 提问卡片 | 同一条 `pendingInteraction`，收窄到提问域：`kind` 为 `question` / `plan-review`、`key` 是字符串、带 `dismiss()` | `dismiss()`（卡片关闭 / 取消按钮用的同一个方法，**从不**调 `answer()`） |
 | 聚焦输入框 | 同一条"主视图持有的会话"的 scope，经 `conversation.input.for(scope)` 取到 composer 输入面 | 该输入面的 `focus()`（光标位置一并还原）；焦点在终端里时由捕获钩子投递同一判定（见第 4 节） |
 | 页面切换／会话视图 | 右栏**展开**时：`sidebar.mounted`（右侧栏正在画的会话）的页面列表 `tabsIn` 与当前页 `active()`；右栏**折叠**时：主会话此刻渲染出来的 `[data-conversation-tabs] [role="tab"]` 与 `aria-selected` | `focus(tabId)` 切页（与点击芯片同一操作，记入布局历史）；切页后在**下一帧**执行 `focusShownPage` 把键盘交给新显示的页面，页面自聚焦（如终端）则不抢。页签行另有两处补偿：注入一条作用域限定在右侧栏的样式规则消掉"先回到最左、再迅速滑过去"的动画，并在切页前后保持观察窗口（切页前记下 chip box 的位置，下一帧先还回去、只有目标不在窗口里时才最小推移）（见第 5.4 节）。**折叠态**改用同一对键切换会话视图：环状步进后 `click()` 目标页签按钮 —— 与用户点标签是同一次上游 `selectView`，所以持久化偏好、激活 target 与宽度预算折叠全由上游处理；候选只含此刻画在行里的页签（折进「更多会话视图」菜单的不算），不足两颗时不动作、不消费（见 `view-cycle.ts`） |
-| 聚焦右栏页面（`⌘⌥K` / `Ctrl+Alt+K`） | 插件自己的固定行 `dsh-keyboard-bridge.focus-page` 占用这一按（`fixedRowOwns`），且右栏展开、`sidebar.mounted` 有会话 | `focusShownPage(sessionId)`：与页面切换键共用同一条交棒判定（页面自持键盘就不抢，否则聚焦可见 pane 并下探页面自己的输入面，终端即 `.xterm-helper-textarea`）；不换页 |
+| 聚焦右边栏（`⌘⌥K` / `Ctrl+Alt+K`） | 插件自己的固定行 `dsh-keyboard-bridge.focus-page` 占用这一按（`fixedRowOwns`），且右栏展开、`sidebar.mounted` 有会话 | `focusShownPage(sessionId, { handOffPageInput: true })`：与页面切换键共用同一条交棒判定（页面自己的输入面已持键盘就不抢，否则聚焦可见 pane 并下探页面自己的输入面，终端即 `.xterm-helper-textarea`；焦点被页签 / 页内按钮占住时也把键盘落回该输入面）；不换页 |
 | 会话导航 | 左侧栏此刻渲染出来的会话行：`[data-row-key="workspace:…"]` / `session:…` 两类行里取前三个工作区的会话行；当前会话由 `sessions.list` 的 `retainedBy.mainView` 给出，活跃与否读 `uiSession.sessionStatus` | `uiWorkspace.openSession(id)`（与点击侧栏那一行同一操作）；`⌘↑/↓`（macOS）/ `Ctrl+↑/↓`（Windows/Linux）（`session-cycle`）在全部候选里环状走，`⌘⌥↑/↓`（macOS）/ `Ctrl+Alt+↑/↓`（Windows/Linux）（`session-active-cycle`）只走候选里带状态点的活跃会话（运行中 / 待交互 / 已完成未读） |
 | 全屏右栏关栏（`Esc`） | DOM 上 `[data-sidebar-right-panel="fullscreen"][data-sidebar-right-open]` 与 `sidebarRight.isExpanded()` 同时成立，且焦点不在终端、不在右栏自己的文本控件里；关栏后的 500ms 宽限内裸 `Esc` 也归它 | `toggleExpanded()`（与面板自带的折叠按钮同一个动词）；只关栏、不重置记录的模式，所以再次展开仍回到全屏。面板全屏时待答审批与提问卡片也不在这一按上作答——它们被这块浮层盖住；关栏宽限内同样不作答（见第 5.11 节） |
 
 审批桥与提问桥读的是同一个槽位、靠 `kind` 分工，所以两者不会认领同一按。
 
-七条官方固定键、聚焦输入框、聚焦右栏页面、页面切换与会话导航另有 window **捕获阶段**的 keydown 监听（早于一切冒泡 / 目标处理器）。固定输入通道挂在 window 的冒泡监听上，而终端在自己的 textarea 处理器里对每个经手的键 `preventDefault()+stopPropagation()`，焦点在终端里时按键根本到不了通道。捕获监听只对会落进 `.xterm` 的按键拦下（命中判定后 `preventDefault()+stopPropagation`，顺带不让终端把 `\x1b[1;7D`/`\x1b[1;7C`、`\x1b[1;7A`/`\x1b[1;7B`（Windows/Linux 的 `Ctrl+Alt+方向键`）与 `\x1b[1;5A`/`\x1b[1;5B`（Windows/Linux 的 `Ctrl+方向键`）这类转义序列塞给 shell；`Ctrl+Alt+J` / `Ctrl+Alt+M` / `Ctrl+Alt+N` 在 Windows/Linux 上常被当作 AltGr 输入字符，同样在这里被截下），其余按键放行给通道；两路共用同一个判定。macOS Web 另有一条只认 `⌘⌥N` 的捕获监听：Option+N 是死键，固定通道会把这一按标成组字中，监听直接认领并执行官方 `session.new`。
+七条官方固定键、聚焦输入框、聚焦右边栏、页面切换与会话导航另有 window **捕获阶段**的 keydown 监听（早于一切冒泡 / 目标处理器）。固定输入通道挂在 window 的冒泡监听上，而终端在自己的 textarea 处理器里对每个经手的键 `preventDefault()+stopPropagation()`，焦点在终端里时按键根本到不了通道。捕获监听只对会落进 `.xterm` 的按键拦下（命中判定后 `preventDefault()+stopPropagation`，顺带不让终端把 `\x1b[1;7D`/`\x1b[1;7C`、`\x1b[1;7A`/`\x1b[1;7B`（Windows/Linux 的 `Ctrl+Alt+方向键`）与 `\x1b[1;5A`/`\x1b[1;5B`（Windows/Linux 的 `Ctrl+方向键`）这类转义序列塞给 shell；`Ctrl+Alt+J` / `Ctrl+Alt+M` / `Ctrl+Alt+N` 在 Windows/Linux 上常被当作 AltGr 输入字符，同样在这里被截下），其余按键放行给通道；两路共用同一个判定。macOS Web 另有一条只认 `⌘⌥N` 的捕获监听：Option+N 是死键，固定通道会把这一按标成组字中，监听直接认领并执行官方 `session.new`。
 
 > 各捕获路径只在 `.xterm` 内出手，所以它们与冒泡通道互斥、一次按键最多只被处理一次：命中即 `stopPropagation()`，window 冒泡上的固定通道再也看不到这一按。聚焦输入框那条的冒泡准入（`focusComposerEligible`）仍对 `terminal` 区域让位 —— 终端那一半只由捕获路径负责。固定键的终端捕获调用官方命令；七条命令的页面 / 文本控件那一半由固定输入通道处理。分屏没有捕获钩子，终端内的 `⌘\` / `Ctrl+\` 不保证到达固定通道。
 
 全屏右栏关栏另有一条**不挑落点**的捕获监听：右栏全屏呈现时它认领整页的裸 `Esc`（终端与右栏自己的文本控件除外），命中即吞掉这一按再折叠右栏。它不注册固定行、也不开观察者，两条投递路径都不经过固定通道（见 [第 5.11 节](05-approval-key-bridge.md)）。
 
-下面逐条展开：固定键与分屏桥见 [第 5.3 节](03-fixed-input-and-pane-keys.md)，页签行的滚动补偿见 [第 5.4 节](03-fixed-input-and-pane-keys.md)，关页回退见 [第 5.5 节](03-fixed-input-and-pane-keys.md)，聚焦右栏页面键见 [第 5.6 节](03-fixed-input-and-pane-keys.md)；停止序列见 [第 4 册](04-stop-sequence-bridge.md)，审批键、提问卡片与全屏关栏见 [第 5 册](05-approval-key-bridge.md)；各固定键的行为对照与边界见 [第 6 册](06-boundaries-and-contracts.md)。
+下面逐条展开：固定键与分屏桥见 [第 5.3 节](03-fixed-input-and-pane-keys.md)，页签行的滚动补偿见 [第 5.4 节](03-fixed-input-and-pane-keys.md)，关页回退见 [第 5.5 节](03-fixed-input-and-pane-keys.md)，聚焦右边栏键见 [第 5.6 节](03-fixed-input-and-pane-keys.md)；停止序列见 [第 4 册](04-stop-sequence-bridge.md)，审批键、提问卡片与全屏关栏见 [第 5 册](05-approval-key-bridge.md)；各固定键的行为对照与边界见 [第 6 册](06-boundaries-and-contracts.md)。
 
 -----
 
@@ -244,9 +244,9 @@ handle(input) {
 
 **为什么只装 Web**：Desktop 上 `page.close` 在未聚焦面板时走 `closeWindow()`，本来就免聚焦；而 Desktop 的可配置键位由 Electron 原生键盘桥派发，DOM 侧再执行一次会关两次。所以 `createPageCloseBridge` 只在 `shortcuts.runtime === 'web'` 时创建；Desktop 上固定行仍调官方命令。
 
-### 5.6 聚焦右栏页面键桥接：`handleFocusPageInput` 逐行
+### 5.6 聚焦右边栏键桥接：`handleFocusPageInput` 逐行
 
-`⌘⌥K`（macOS）/ `Ctrl+Alt+K`（Windows/Linux）是插件自己挂的固定行（`dsh-keyboard-bridge.focus-page`，group `application`），动作只有一个：把键盘交给右栏**此刻显示**的那一页 —— 通常是终端，于是不必先点一下 `.xterm` 才能打字。它与页面切换键（`page-cycle.ts` 的 `⌘⌥←/→`）共用同一条交棒判定：`page-cycle.ts` 导出的 `focusShownPage(sessionId)`（定位该会话的右栏根节点 → 选出可见 pane → 页面自持键盘就不抢，否则聚焦 pane 并下探到页面自己的输入面，例如终端的 `.xterm-helper-textarea`）。差别只在"换不换页"：页面循环键先切页再交棒，本键不切页。
+`⌘⌥K`（macOS）/ `Ctrl+Alt+K`（Windows/Linux）是插件自己挂的固定行（`dsh-keyboard-bridge.focus-page`，group `application`），动作是**聚焦右边栏**：把键盘交给右栏**此刻显示**的那一页。交棒分两段 —— 先把焦点放到该页的 pane 容器（页签、页面空白、区域快捷键都从这一层开始），页面自己带输入面时再下探到它（终端即 `.xterm-helper-textarea`）。所以右边栏是终端时，这一按的落点仍是终端输入框，不必先点一下 `.xterm` 才能打字；右边栏是文件树 / 过程面板 / 轨迹 / 改动页时，焦点停在 pane 容器上，接着按 PageUp/PageDown 翻的是右边栏自己的内容。它与页面切换键（`page-cycle.ts` 的 `⌘⌥←/→`）共用同一条交棒判定：`page-cycle.ts` 导出的 `focusShownPage(sessionId, options)`。差别有两处：页面循环键先切页再交棒，本键不切页；本键额外打开 `handOffPageInput`，焦点被页签 / 页内按钮占住时也把键盘落回页面自己的输入面，而页面自己的输入面已持有键盘时两键都不抢。
 
 ```ts
 function handleFocusPageInput(shortcuts, sidebar, input) {
@@ -268,7 +268,7 @@ function focusPageTarget(shortcuts, sidebar, gesture, context) {
 
 - **①** 判定不通过时**不消费**：这一按留给别的 owner（折叠态下它落在内置 `session.search` 的冲突条目上，由快捷键服务吞掉、不弹错）。
 - **②** 先消费再动作 —— 与其余固定行桥同一条纪律：这一按归本桥，不再进输入控件，也不触发同一个键位上那条冲突的内置命令。
-- **③** `focusPage()` 就是 `focusShownPage()`：交棒是**幂等**的。键盘本来就在那一页里（终端自聚焦）时不重复聚焦，但仍然消费 —— 否则这一按会被 xterm 当成终端输入送进 shell。要补位的情形是"pane 容器自己持有焦点、而页面有输入面"（例如展开右栏之后键盘停在 pane 上），这一步会继续下探到 `.xterm-helper-textarea`；`readOnly` 的终端视为页面自己拒绝键盘，不再下探。
+- **③** `focusPage()` 就是 `focusShownPage(sessionId, { handOffPageInput: true })`：交棒是**幂等**的。键盘已经在页面自己的输入面里（终端自聚焦）时不重复聚焦，但仍然消费 —— 否则这一按会被 xterm 当成终端输入送进 shell。要补位的情形有两类：pane 容器自己持有焦点而页面有输入面（展开右栏之后键盘停在 pane 上），以及焦点被页签 / 页内按钮占住而这一页是终端；两者都会继续下探到 `.xterm-helper-textarea`。非终端页不抢页内控件，`readOnly` 的终端视为页面自己拒绝键盘，也不再下探。
 - **④** 准入与页面循环键**完全一致**：页面 / 文本控件 / 终端都放行，已被消费（`defaultPrevented`）的照常处理，只排除组字中、自动重复与模态层。捕获路径与固定通道共用这一个函数。
 - **⑤** `fixedRowOwns` 只认本插件自己挂的那一条行：行不存在（插件整体没装 / 已卸载）就不动作。固定行的存在本身就是占用，被重绑 / 摘除以行本身为准。
 - **⑥** 右栏折叠 → 不动作、不消费：折叠态没有"当前显示的页"，这与分屏键、页面切换键同一条边界（折叠时仍被绘制的只有浮动面板，本键不把它当作"右栏显示的页"）。
@@ -276,4 +276,4 @@ function focusPageTarget(shortcuts, sidebar, gesture, context) {
 
 终端那一半与另外两条桥同形：落在 `.xterm` 内的 keydown 到不了 window 上的 fixed-input 监听（终端在自己的 textarea 处理器里 `stopPropagation()`），所以本桥另装 window **捕获阶段**的 keydown，在事件进入终端前判定。命中即 `preventDefault() + stopPropagation()`：交棒此时是无操作（键盘本来就在终端里），但这一按不再被 xterm 翻译成终端输入送进 shell。未命中就放行，事件原样交给 xterm。
 
-**这条键位是有意"挤掉"内置会话搜索的**：Web 上 `session.search` 的默认键位就是 `primary+alt+K`（Desktop 上是 `primary+K`），固定行一挂上，那一行在快捷键目录里就变成冲突（`effectiveShortcuts` 把固定行算进 `conflicts`），按键不再打开搜索、设置里会给搜索项亮红，需要用户自行给搜索改绑。之所以仍然选它：固定行是唯一够得着终端那一格的通道（机制见 [第 4 节](03-fixed-input-and-pane-keys.md)），而"聚焦右栏页面"的主要用场正是终端。
+**这条键位是有意"挤掉"内置会话搜索的**：Web 上 `session.search` 的默认键位就是 `primary+alt+K`（Desktop 上是 `primary+K`），固定行一挂上，那一行在快捷键目录里就变成冲突（`effectiveShortcuts` 把固定行算进 `conflicts`），按键不再打开搜索、设置里会给搜索项亮红，需要用户自行给搜索改绑。之所以仍然选它：固定行是唯一够得着终端那一格的通道（机制见 [第 4 节](03-fixed-input-and-pane-keys.md)），而"聚焦右边栏"的主要用场之一正是终端。

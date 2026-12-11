@@ -143,32 +143,51 @@ export function steppedPageId<T extends string>(
 }
 
 /**
- * 把键盘交给右栏当前显示的页面，页面已自行取得焦点时不动它。
+ * 聚焦右边栏当前显示的页面；页面已自行取得键盘时不动它。
  *
  * 在相关 commit 之后运行：定位该 Session 的右栏根节点，选出可见 pane(优先 active
  * 标记，否则第一个可见 pane)并聚焦。pane 内部已有焦点则保持；仅 pane 元素自身
  * 持有焦点且页面有自己的输入面时，继续下探到该输入面。
+ *
+ * `handOffPageInput` 只给「聚焦右边栏」键用：焦点被页签 / 页内按钮这类控件占住、
+ * 而这一页自己的输入面（终端）存在时，仍把键盘落到该输入面。页面循环键不传它，
+ * 切页后保留页签上的焦点不变。
+ *
+ * @param sessionId - 要交棒的右栏所在 Session。
+ * @param options - 交棒策略；默认只在 pane 自持焦点或焦点在外时下探输入面。
  * @returns 是否找到可见 pane 并持有键盘。
  */
-export function focusShownPage(sessionId: SessionId): boolean {
+export function focusShownPage(sessionId: SessionId, options: FocusShownPageOptions = {}): boolean {
   const root = sidebarRoot(sessionId)
   if (root === undefined) return false
   const pane = activePane(root)
   if (pane === undefined) return false
+  const input = pageInput(pane)
   const focused = typeof document === 'undefined' ? null : document.activeElement
   if (focused !== null && pane.contains(focused)) {
-    // 页面自己取得焦点(如终端的 xterm 输入)时保持不变；只有 pane 元素自身持有
-    // 焦点时才下探到页面的输入面。
-    if (focused !== pane) return true
-    const input = pageInput(pane)
+    // 页面自己的输入面(如终端的 xterm 输入)已持有键盘时保持不变；其余位置只在
+    // 本页本来就没有输入面、或调用方没要求补交棒时保持原样。
+    if (focused === input) return true
+    if (focused !== pane && options.handOffPageInput !== true) return true
     if (input === undefined) return true
     focusElement(input, { preventScroll: true })
     return true
   }
   focusPane(pane)
-  const input = pageInput(pane)
   if (input !== undefined) focusElement(input, { preventScroll: true })
   return true
+}
+
+/** {@link focusShownPage} 的交棒策略。 */
+export interface FocusShownPageOptions {
+  /**
+   * 焦点已在 pane 内、但不在页面自己的输入面时，仍把键盘落到该输入面（终端）。
+   *
+   * 只有「聚焦右边栏」键打开它：那一按的语义就是「把键盘交给右边栏」，
+   * 而终端只认自己的 `.xterm-helper-textarea`。页面循环键关闭它，切页后
+   * 不抢页签 / 页内控件上的焦点。
+   */
+  readonly handOffPageInput?: boolean
 }
 
 /**
@@ -458,4 +477,3 @@ function whenLater(ms: number, run: () => void): void {
     window.setTimeout(run, ms)
   }
 }
-

@@ -1,11 +1,17 @@
 /**
- * 快捷键分组：`⌘⌥K`（macOS）/ `Ctrl+Alt+K`（Windows、Linux）把键盘交给右侧栏**当前显示**
- * 的那一页 —— 通常就是终端，于是不必先用鼠标点进 `.xterm` 才能打字。
+ * 快捷键分组：`⌘⌥K`（macOS）/ `Ctrl+Alt+K`（Windows、Linux）**聚焦右边栏** —— 把键盘
+ * 交给右栏当前显示的那一页。
+ *
+ * 交棒分两段：先把焦点放到右栏的 pane 容器（页签、页面空白、区域快捷键都从这一层
+ * 开始），页面自己带输入面时再下探到它 —— 终端即 `.xterm-helper-textarea`。所以
+ * 「右边栏是终端」时这一按的落点仍是终端输入框，旧用法原样保留；右边栏是文件树 /
+ * 过程面板 / 轨迹 / 改动页时，焦点停在 pane 容器上，接着按 PageUp/PageDown 翻的是
+ * 右边栏自己的内容（见 `dsh-keyboard-scroll-paging`）。
  *
  * 与页面切换键（`page-cycle.ts` 的 `⌘⌥←/→`）的关系：那一对是"换一页、再交还键盘"，
- * 本键不换页，只把键盘交给**眼下的**这一页；两者共用同一条交棒判定
- * （`focusShownPage`：定位该 Session 的右栏根节点、选出可见 pane，再下探到页面自己的
- * 输入面，例如终端的 `.xterm-helper-textarea`；页面已自行持有键盘时不动它）。
+ * 本键不换页，只聚焦**眼下的**这一页；两者共用同一条交棒判定（`focusShownPage`）。
+ * 本键额外打开 `handOffPageInput`：焦点被页签 / 页内按钮占住时也把键盘落回页面自己的
+ * 输入面；页面自己的输入面已经持有键盘时仍不动它。
  *
  * 固定行声明的是逻辑组合 `primary+alt`，注册表在 macOS 上展开成 `meta+alt`（⌘⌥）、在
  * Windows/Linux 上展开成 `control+alt`（Ctrl+Alt）。本插件自己注册固定行
@@ -63,7 +69,7 @@ export const FOCUS_PAGE_BINDING: ShortcutFixedCommand['bindings'][number] = {
 export function focusPageCommand(platform: ShortcutPlatform): ShortcutFixedCommand {
   return {
     id: FOCUS_PAGE_ID,
-    label: () => '聚焦右栏页面',
+    label: () => '聚焦右边栏',
     keys: bindingKeycaps(FOCUS_PAGE_BINDING, platform, 'K'),
     bindings: [FOCUS_PAGE_BINDING],
     group: 'application',
@@ -71,7 +77,7 @@ export function focusPageCommand(platform: ShortcutPlatform): ShortcutFixedComma
 }
 
 /**
- * 该次按键能否在没有 DOM 焦点时聚焦右栏页面。
+ * 该次按键能否在没有 DOM 焦点时聚焦右边栏。
  *
  * 任何输入区域都接受（这正是要从 composer / 终端键位之外抢键盘的场景），已消费的按键
  * 也照常处理；只保留输入法组合中、自动重复与存在模态这三项排除 —— 与页面切换键同一份
@@ -110,15 +116,16 @@ export interface FocusPageTarget {
 }
 
 /**
- * 把键盘交给该 Session 右栏当前显示的页面（页面已自行持有键盘时不动它）。
+ * 聚焦该 Session 的右边栏：把键盘交给当前显示的那一页，页面自带输入面时一并落到
+ * 该输入面（终端）；页面自己的输入面已持有键盘时不动它。
  * @returns 是否找到可见 pane 并持有键盘。
  */
 export function focusPage(sessionId: SessionId): boolean {
-  return focusShownPage(sessionId)
+  return focusShownPage(sessionId, { handOffPageInput: true })
 }
 
 /**
- * 桥接聚焦右栏页面键。
+ * 桥接聚焦右边栏键。
  *
  * 通过两条路径投递按键：观察者处理 DOM 通道收到的按键（命中即消费，避免这一按同时被
  * 输入控件或冲突的内置命令处理）；捕获阶段 window `keydown` 监听处理落在 `.xterm` 内、

@@ -15,6 +15,12 @@
  * 焦点所在的那个滚动口，而不是正文。分栏滚动口没有可滚内容时仍回退到正文，保持
  * 「在短面板里也能翻消息」。
  *
+ * 右栏还多一层：把键盘交给页面时，焦点常常落在 dockkit 的 pane 容器本身（`tabIndex=-1`，
+ * 右栏的指针观察者会主动 focus 它），而页面自己的滚动口是 pane 的**后代**。原生翻页只
+ * 滚焦点元素的可滚祖先，于是既不滚右栏、又会被本模块当成正文焦点去翻正文。这一段由
+ * `rightbar-paging.ts` 补上：焦点在可见的右栏 pane 里且不在任何滚动口时，翻 pane 自己
+ * 的主要内容滚动口，绝不落到正文。
+ *
  * 不注册固定行、不消费 fixed-input。命中时只 `preventDefault()`，不 `stopPropagation()`；
  * 另外在写 `scrollTop` 前向滚动口派发一次 `beforematch`：Chat 的 `onIntent` 只监听滚动
  * 口自身，焦点在 `<body>` 或 composer 时真实 keydown 到不了那一层，靠着它才能让 Chat
@@ -26,6 +32,7 @@
  * 不依赖具名选择器：按 `composedPath()` 找焦点链上第一个「确实有可滚内容」的容器。
  */
 import { modalOpen, pressElement, terminalTarget } from './capture.ts'
+import { handleRightbarPaging, rightbarPage } from './rightbar-paging.ts'
 import { name } from './runtime.ts'
 import type {Context} from '@deepseek-ai/cordis'
 
@@ -298,6 +305,7 @@ function releaseReaderAnchor(scroller: HTMLElement): void {
  * 只在 window 捕获阶段调用。Space 命中且没有内层可滚动容器时吞掉按键但不滚动；
  * PageUp/PageDown 在到达顶部 / 底部时返回 pass，让浏览器自行处理边界与滚动链。
  * 焦点在其它分栏的滚动口里时整次按键交回原生，由浏览器滚动焦点所在的滚动口。
+ * 焦点在右栏页面自身（pane 容器 / 页签 / 页面空白）时翻右栏内容，不落到正文。
  * 真正翻页前先派发阅读手势，释放 Chat 在历史页消费期间保留的锚点。
  * 其它按键不处理，也不拦截。
  */
@@ -317,6 +325,12 @@ export function handlePagingKeydown(event: KeyboardEvent): void {
     if (target.closest(owner) !== null) return
   }
   if (modalOpen()) return
+
+  // 焦点在右栏页面里、但不在任何滚动口上（pane 容器、页签、页面空白）：页面自己的
+  // 滚动口是 pane 的后代，原生翻页找不到它；这里直接翻那一页，不再落到正文。
+  const rightbar = rightbarPage(target)
+  if (rightbar !== null
+    && handleRightbarPaging(event, key, rightbar, key !== 'Space' && focusedScrollPort(event) !== null)) return
 
   const scroller = resolvePagingScroller(target)
   if (scroller === null) return

@@ -1,5 +1,5 @@
 {
-  "description": "dsh-keyboard-scroll-paging 的构建后契约：消息滚动口与 composer 座位标记，翻页补偿的可见带依赖它们。",
+  "description": "dsh-keyboard-scroll-paging 的构建后契约：消息滚动口与 composer 座位标记（可见带翻页依赖它们），以及右栏页面 / 停靠与浮动容器（焦点在右栏页面自身时翻那一页依赖它们）。",
   "checks": [
     {
       "id": "conversation-scroll",
@@ -27,6 +27,42 @@
         "dsh-client-ui-primitives/lib"
       ],
       "hint": "带搜索框的菜单不再输出 data-menu-popup：模态判定只剩 [role=menu]，搜索菜单打开时 PageUp/PageDown 会翻后面的消息而不是让给菜单"
+    },
+    {
+      "id": "sidebar-right-session",
+      "plugin": "dsh-keyboard-scroll-paging",
+      "token": "\"data-sidebar-right-session\":",
+      "paths": [
+        "dsh-client-ui-sidebar-right/lib"
+      ],
+      "hint": "右栏所有权标记消失：焦点在右栏 pane 容器上时认不出这块页面，翻页回退成翻正文"
+    },
+    {
+      "id": "sidebar-right-open",
+      "plugin": "dsh-keyboard-scroll-paging",
+      "token": "\"data-sidebar-right-open\":",
+      "paths": [
+        "dsh-client-ui-sidebar-right/lib"
+      ],
+      "hint": "右栏展开标记消失：分不清停靠面板是否展开，展开面板里的页面也会被判成不可见，右栏翻页不再生效（仍不会落到正文）"
+    },
+    {
+      "id": "dockkit-pane",
+      "plugin": "dsh-keyboard-scroll-paging",
+      "token": "\"data-dockkit-pane\":",
+      "paths": [
+        "dsh-client-ui-dockkit/lib"
+      ],
+      "hint": "停靠 pane 标记消失：定位不到页面容器，焦点在右栏页面自身时 PageUp/PageDown 又回去翻正文"
+    },
+    {
+      "id": "dockkit-float",
+      "plugin": "dsh-keyboard-scroll-paging",
+      "token": "\"data-dockkit-float\":",
+      "paths": [
+        "dsh-client-ui-dockkit/lib"
+      ],
+      "hint": "浮动 pane 标记消失：浮动页面不再被认成右栏页面，焦点在浮动页里时翻页落到正文"
     }
   ]
 }

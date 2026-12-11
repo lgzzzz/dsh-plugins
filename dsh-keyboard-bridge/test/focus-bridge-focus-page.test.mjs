@@ -1,7 +1,9 @@
 /**
- * 聚焦右栏页面桥:`Ctrl+Alt+K` / `⌘⌥K` 把键盘交给右栏当前显示的页面(通常是终端,
- * 落到 `.xterm-helper-textarea`),页面已自持键盘时不抢;折叠 / 没有会话 / 没有可见
- * pane 各按约定让位;缺服务即不装;终端内(`.xterm`)的按键在 window 捕获阶段拦下。
+ * 聚焦右边栏桥:`Ctrl+Alt+K` / `⌘⌥K` 聚焦右边栏 —— pane 容器先拿到焦点,页面自带
+ * 输入面(终端)时再落到 `.xterm-helper-textarea`;页面自己的输入面已持有键盘时不抢。
+ * 终端页上焦点被页签 / 页内按钮占住时也交回输入面,非终端页不抢页内控件;折叠 /
+ * 没有会话 / 没有可见 pane 各按约定让位;缺服务即不装;终端内的按键在 window 捕获
+ * 阶段拦下。
  */
 import { applyPlugin, captureWarnings, check, checkTrue, domComposer, FakeElement, fakeKeyEvent, fakePageSidebar, fakeSessions, fakeShortcuts, fakeUiSession, FakeCtx, finish, gesture, harness, keydown, session, shortcutContext, withWindowDom, FOCUS_PAGE_ID, FOCUS_PAGE_PRESS, UNUSED_PRESS } from './focus-helpers.mjs'
 
@@ -74,6 +76,42 @@ console.log('--- X③ 显示页不是终端:只把键盘交给 pane 本身 ---')
   }
 }
 
+console.log('--- X③b 终端页上焦点被页内控件占住:仍交回终端输入面 ---')
+{
+  const sidebar = fakePageSidebar({ mounted: 's1' })
+  const { app, pane, textarea } = column()
+  const chip = pane.append(new FakeElement('button'))
+  const dom = withWindowDom({ root: app, activeElement: chip })
+  const { shortcuts } = harness({ sidebar })
+  try {
+    const press = keydown(FOCUS_PAGE_PRESS, shortcutContext({ target: chip }))
+    shortcuts.emit(press.input)
+    check('消费', press.consumed.count, 1)
+    check('不重复聚焦 pane', pane.focusCount, 0)
+    check('键盘交回终端输入面', textarea.focusCount, 1)
+    check('输入面 preventScroll', textarea.lastFocusOptions, { preventScroll: true })
+  } finally {
+    dom.restore()
+  }
+}
+
+console.log('--- X③c 非终端页上焦点在页内按钮:不抢页内控件 ---')
+{
+  const sidebar = fakePageSidebar({ mounted: 's1' })
+  const { app, pane } = column({ terminal: false })
+  const chip = pane.append(new FakeElement('button'))
+  const dom = withWindowDom({ root: app, activeElement: chip })
+  const { shortcuts } = harness({ sidebar })
+  try {
+    const press = keydown(FOCUS_PAGE_PRESS, shortcutContext({ target: chip }))
+    shortcuts.emit(press.input)
+    check('消费', press.consumed.count, 1)
+    check('不搬动页内控件上的焦点', pane.focusCount, 0)
+  } finally {
+    dom.restore()
+  }
+}
+
 console.log('--- X④ 边界:面板展开但没有可见 pane 时只消费、不动作 ---')
 {
   const sidebar = fakePageSidebar({ mounted: 's1' })
@@ -117,7 +155,7 @@ console.log('--- X⑤ 让位:折叠 / 没有会话 / 别的键 / 模态 / repeat
 console.log('--- X⑥ 失败模式:缺 sidebarRight / 缺 observeFixedInput 即不装 ---')
 {
   const noSidebar = harness({ withSidebar: false })
-  check('缺 sidebarRight 时聚焦右栏页面固定行未挂载', noSidebar.shortcuts.fixedCatalog.getSnapshot().some((entry) => entry.id === FOCUS_PAGE_ID), false)
+  check('缺 sidebarRight 时聚焦右边栏固定行未挂载', noSidebar.shortcuts.fixedCatalog.getSnapshot().some((entry) => entry.id === FOCUS_PAGE_ID), false)
 
   const bare = new FakeCtx({
     shortcuts: { ...fakeShortcuts(), observeFixedInput: undefined },
@@ -126,7 +164,7 @@ console.log('--- X⑥ 失败模式:缺 sidebarRight / 缺 observeFixedInput 即�
     uiSession: fakeUiSession(),
   })
   const warnings = captureWarnings(() => applyPlugin(bare))
-  checkTrue('缺 observeFixedInput 时聚焦右栏页面桥告警', warnings.some((line) => line.includes('focus-page key not installed')))
+  checkTrue('缺 observeFixedInput 时聚焦右边栏桥告警', warnings.some((line) => line.includes('focus-page key not installed')))
   check('缺 observeFixedInput 时没有遗留的固定键无关效果', bare.effects.map((effect) => effect.label), [])
 }
 

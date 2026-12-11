@@ -5,7 +5,7 @@
   "engines": {
     "dsh": ">=0.2.3-alpha.4 <0.2.4-0"
   },
-  "description": "消息滚动口翻页补偿：PageUp/PageDown 按可见消息带翻页、Space 屏蔽，焦点在侧栏滚动口时让位原生。",
+  "description": "消息滚动口翻页补偿：PageUp/PageDown 按可见消息带翻页、Space 屏蔽；焦点在侧栏滚动口让位原生，在右栏页面自身则翻右栏内容。",
   "type": "module",
   "exports": {
     ".": {

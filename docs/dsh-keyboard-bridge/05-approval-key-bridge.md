@@ -186,7 +186,7 @@ function installApprovalCapture(shortcuts, sessions, uiSession) {
 - **⑤′ 全屏右栏的让位也在两路里。** 捕获路与固定通道路都读同一个 `fullscreenSidebarShown()` 与 `recentlyDismissedFullscreenSidebar()`（5.9.2 ⑤′、5.11 ⑨）：只写在一条路上时，另一条路仍会在浮层下面、或关栏宽限内答掉一个看不见的审批。
 - **⑥ 先吞，再答。** `stopPropagation()` 让事件到不了目标，卡片的 React 处理器不执行；`preventDefault()` 拦掉浏览器默认动作。只答不吞时，按一次 `Enter` 会既批准又折叠卡片。
 - **两路互斥，不会双答。** 捕获路命中并吞掉事件 → 固定通道收不到；捕获路放行 → 事件照常冒泡，固定通道再决定一次（判定相同）。无论焦点在 `<body>` 还是某张卡片上，每按恰好一个 owner。未命中捕获（例如捕获监听被卸载、或目标区域整体让位）时，固定通道仍是正常投递路径。
-- **`src/capture.ts` 提供共用的读数。** 按键落点（`composedElement` / `pressElement`）、原始手势（`captureGesture`）、归属上下文（`captureContext`，含区域与模态）与终端落点判定（`terminalTarget`）都由 `src/capture.ts` 导出；审批桥、页面循环桥、会话导航桥、聚焦输入框桥与聚焦右栏页面桥的捕获钩子共用它（各桥的捕获钩子清单见第 7 册第 9 节的源码表）。
+- **`src/capture.ts` 提供共用的读数。** 按键落点（`composedElement` / `pressElement`）、原始手势（`captureGesture`）、归属上下文（`captureContext`，含区域与模态）与终端落点判定（`terminalTarget`）都由 `src/capture.ts` 导出；审批桥、页面循环桥、会话导航桥、聚焦输入框桥与聚焦右边栏桥的捕获钩子共用它（各桥的捕获钩子清单见第 7 册第 9 节的源码表）。
 - **`suppressFocusRing` 抑制焦点环。** 作答会把键盘交回 composer，应用随即切到键盘模态；`ui-theme` 的 `focus.css` 只在 `html[data-input-modality=pointer]` 下把焦点环设为透明，切到 `keyboard` 后仍处于 `:focus-visible` 的过程卡片会显出边框。两条路都在作答前调用 `suppressFocusRing`（`src/focus-ring.ts`）：给该控件打上官方的 `data-dsh-automatic-focus`（"无环聚焦"标记），焦点不动、边框不画，并在 blur 或 Tab / 方向键导航时按官方同一套规则摘除标记。模态判定仍归应用（测试 I⑫；第 6 册第 8 节第 16、17 条）。
 - **让位条件一条不少。** 目标落在 `[data-approval-key]` 内、落在 `input/textarea/select/contenteditable` 或 `.xterm` 内、模态层打开、长按、组字中、别的键、固定行缺席、审批已作答、主视图歧义、审批属于别的会话——都由同一套判定否决，捕获监听既不作答也不吞事件（测试 I⑨、I⑩）。
 

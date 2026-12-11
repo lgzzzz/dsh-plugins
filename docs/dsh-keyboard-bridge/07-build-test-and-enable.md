@@ -26,7 +26,7 @@ node --check lib/client.js && node --check index.ts  # 语法检查（或 pnpm c
 | `src/stop-sequence.ts` | 停止序列 `Esc` `Esc` |
 | `src/approval-keys.ts` | 审批键 `Enter` 允许一次 / `Esc` 拒绝 |
 | `src/focus-composer.ts` | 聚焦输入框 `primary+alt+J`（macOS `⌘⌥J` / Windows/Linux `Ctrl+Alt+J`；固定键，终端内另走捕获拦截） |
-| `src/focus-page.ts` | 聚焦右栏当前显示的页面 `primary+alt+K`（macOS `⌘⌥K` / Windows/Linux `Ctrl+Alt+K`；复用页面切换桥的 `focusShownPage`；Web 上占用 `session.search` 的默认键位） |
+| `src/focus-page.ts` | 聚焦右边栏 `primary+alt+K`（macOS `⌘⌥K` / Windows/Linux `Ctrl+Alt+K`；复用页面切换桥的 `focusShownPage` 并打开 `handOffPageInput`；页面自带输入面时落到该输入面，终端即 `.xterm-helper-textarea`；Web 上占用 `session.search` 的默认键位） |
 | `src/page-cycle.ts` | 页面循环 `primary+alt+←` / `primary+alt+→`：右栏展开时切页并自动聚焦新页面，折叠时改切会话视图（分档与投递都在这里） |
 | `src/view-cycle.ts` | 会话视图标签的读数与步进：只认当前渲染出来的 `[data-conversation-tabs] [role="tab"]`，环状步进后 `click()` 目标页签 |
 | `src/strip-scroll.ts` | 右栏页签行的滚动补偿：`scroll-behavior: auto` + 切页前后保持观察窗口；纯视图补偿，不消费按键 |

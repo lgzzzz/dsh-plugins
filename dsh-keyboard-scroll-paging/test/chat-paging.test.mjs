@@ -23,6 +23,12 @@ import {
   pagingKeyFrom,
   pagingStep,
 } from '../src/chat-paging.ts'
+import {
+  PANE_OVERLAP,
+  findPaneScrollPort,
+  panePagingTop,
+  rightbarPage,
+} from '../src/rightbar-paging.ts'
 
 console.log('--- P① 键与步长 ---')
 {
@@ -495,6 +501,244 @@ console.log('--- P⑤ 翻页前释放 Chat 的历史锚点 ---')
     try {
       const event = press(dom, 'PageDown', [dom.message, dom.scroller, dom.root])
       check('没有 composer 座位时不派发手势', [event.prevented, intents.length], [0, 0])
+    } finally {
+      dom.dispose()
+    }
+  }
+}
+
+console.log('--- P⑥ 焦点在右栏页面：翻右栏内容，不落正文 ---')
+{
+  /** 把 `scrollable = true` 的假元素读成纵向 auto；其余 visible。 */
+  function withPaneStyles(run) {
+    const previous = globalThis.getComputedStyle
+    globalThis.getComputedStyle = (element) => ({
+      overflowY: element.scrollable === true ? 'auto' : 'visible',
+      overflowX: 'visible',
+    })
+    try {
+      return run()
+    } finally {
+      if (previous === undefined) delete globalThis.getComputedStyle
+      else globalThis.getComputedStyle = previous
+    }
+  }
+
+  /**
+   * 右栏场景：Session 根 + 展开的停靠面板（或浮动 pane）+ 页面内容滚动口。
+   * `range` 是内容比视口多出来的高度；0 表示短页面（没有可滚内容）。
+   */
+  function rightbarFixture({ open = true, floating = false, range = 2000, height = 400 } = {}) {
+    const dom = fixture()
+    const owner = dom.root.append(new FakeElement('div', { 'data-sidebar-right-session': 's1' }))
+    if (open) owner.setAttribute('data-sidebar-right-open', '')
+    const pane = owner.append(new FakeElement('section',
+      floating ? { 'data-dockkit-float': 'pane-1' } : { 'data-dockkit-pane': 'pane-1' }))
+    const body = pane.append(new FakeElement('div'))
+    const port = body.append(new FakeElement('div'))
+    port.scrollable = true
+    port.clientHeight = height
+    port.scrollHeight = height + range
+    port.scrollTop = 0
+    return { dom, owner, pane, body, port }
+  }
+
+  check('右栏翻页重叠量与正文一致', PANE_OVERLAP, PAGE_OVERLAP)
+  check('短视口仍至少 1px', panePagingTop('PageDown', { clientHeight: 40, scrollTop: 0, scrollHeight: 500 }), 1)
+  check('已在底部时不给落点', panePagingTop('PageDown', { clientHeight: 400, scrollTop: 2000, scrollHeight: 2400 }), null)
+  check('已在顶部时不给落点', panePagingTop('PageUp', { clientHeight: 400, scrollTop: 0, scrollHeight: 2400 }), null)
+  check('Space 不参与右栏翻页', panePagingTop('Space', { clientHeight: 400, scrollTop: 350, scrollHeight: 2400 }), null)
+
+  {
+    const { dom, owner, pane, port } = rightbarFixture()
+    try {
+      withPaneStyles(() => {
+        check('正文目标不算右栏', rightbarPage(dom.message), null)
+        check('解析出右栏页面', rightbarPage(pane)?.pane === pane, true)
+        check('展开的页面可见', rightbarPage(pane)?.visible, true)
+        check('页面里找到内容滚动口', findPaneScrollPort(pane) === port, true)
+
+        const down = press(dom, 'PageDown', [pane, owner, dom.root])
+        check('右栏焦点 PageDown 翻右栏', [down.prevented, port.scrollTop], [1, 350])
+        check('右栏翻页不动正文', dom.scroller.scrollTop, 1500)
+
+        const up = press(dom, 'PageUp', [pane, owner, dom.root])
+        check('右栏焦点 PageUp 翻回', [up.prevented, port.scrollTop], [1, 0])
+        check('顶部 PageUp 让位', press(dom, 'PageUp', [pane, owner, dom.root]).prevented, 0)
+        check('正文仍不动', dom.scroller.scrollTop, 1500)
+      })
+    } finally {
+      dom.dispose()
+    }
+  }
+
+  {
+    // 焦点在页签、页面空白这类非滚动元素上：仍翻页面主要内容，而不是正文。
+    const { dom, owner, pane, body, port } = rightbarFixture()
+    const chip = pane.append(new FakeElement('button'))
+    try {
+      withPaneStyles(() => {
+        const fromChip = press(dom, 'PageDown', [chip, pane, owner, dom.root])
+        check('页签上的 PageDown 翻右栏', [fromChip.prevented, port.scrollTop], [1, 350])
+        const fromBlank = press(dom, 'PageDown', [body, pane, owner, dom.root])
+        check('页面空白处的 PageDown 翻右栏', [fromBlank.prevented, port.scrollTop], [1, 700])
+        check('两次都不动正文', dom.scroller.scrollTop, 1500)
+      })
+    } finally {
+      dom.dispose()
+    }
+  }
+
+  {
+    // 焦点已经落在右栏自己的滚动口里：整次让回原生，浏览器滚那个滚动口。
+    const { dom, owner, pane, port } = rightbarFixture()
+    const row = port.append(new FakeElement('div', { tabindex: '0' }))
+    try {
+      withPaneStyles(() => {
+        port.scrollTop = 700
+        const event = press(dom, 'PageDown', [row, port, pane, owner, dom.root])
+        check('右栏滚动口内 PageDown 让位', event.prevented, 0)
+        check('让位时该滚动口位置不变', port.scrollTop, 700)
+        check('让位时正文不动', dom.scroller.scrollTop, 1500)
+      })
+    } finally {
+      dom.dispose()
+    }
+  }
+
+  {
+    // 短页面没有可滚内容：不消费按键，但也绝不回退去翻正文。
+    const { dom, owner, pane } = rightbarFixture({ range: 0 })
+    try {
+      withPaneStyles(() => {
+        const event = press(dom, 'PageDown', [pane, owner, dom.root])
+        check('短右栏页面不消费按键', event.prevented, 0)
+        check('短右栏页面不回退正文', dom.scroller.scrollTop, 1500)
+      })
+    } finally {
+      dom.dispose()
+    }
+  }
+
+  {
+    // 终端页让回原生：`.xterm` 的滚动条与键盘语义归 xterm 自己。
+    const { dom, owner, pane } = rightbarFixture()
+    const screen = pane.append(new FakeElement('div', { class: 'xterm' }))
+    const viewport = screen.append(new FakeElement('div'))
+    viewport.scrollable = true
+    viewport.clientHeight = 300
+    viewport.scrollHeight = 2000
+    viewport.scrollTop = 0
+    try {
+      withPaneStyles(() => {
+        const event = press(dom, 'PageDown', [pane, owner, dom.root])
+        check('终端页不翻页', event.prevented, 0)
+        check('终端页不动滚动口', viewport.scrollTop, 0)
+        check('终端页不动正文', dom.scroller.scrollTop, 1500)
+      })
+    } finally {
+      dom.dispose()
+    }
+  }
+
+  {
+    // 浮动页面不受「停靠面板展开」约束；隐藏子树里的滚动口不算页面内容。
+    const { dom, owner, pane, port } = rightbarFixture({ open: false, floating: true })
+    const hidden = pane.append(new FakeElement('div', { 'aria-hidden': 'true' }))
+    const hiddenPort = hidden.append(new FakeElement('div'))
+    hiddenPort.scrollable = true
+    hiddenPort.clientHeight = 300
+    hiddenPort.scrollHeight = 2000
+    hiddenPort.scrollTop = 0
+    // 放在可见内容之前：遍历必须先跳掉它，才说明隐藏子树真的被剪枝。
+    pane.children.unshift(hidden)
+    try {
+      withPaneStyles(() => {
+        check('浮动页面仍解析为右栏', rightbarPage(pane)?.visible, true)
+        check('跳过隐藏子树里的滚动口', findPaneScrollPort(pane) === port, true)
+        const event = press(dom, 'PageDown', [pane, owner, dom.root])
+        check('浮动页面 PageDown 翻它自己', [event.prevented, port.scrollTop], [1, 350])
+        check('隐藏子树不动', hiddenPort.scrollTop, 0)
+      })
+    } finally {
+      dom.dispose()
+    }
+  }
+
+  {
+    // 分栏页面：可视面积最大的页面主滚动口胜出；工具栏里先出现的小下拉不被选中。
+    const { dom, owner, pane, body } = rightbarFixture({ range: 0 })
+    const small = body.append(new FakeElement('div'))
+    small.scrollable = true
+    small.clientHeight = 120
+    small.clientWidth = 300
+    small.scrollHeight = 600
+    small.scrollTop = 0
+    small.getBoundingClientRect = () => ({ top: 0, left: 0, width: 300, height: 120 })
+    const big = body.append(new FakeElement('div'))
+    big.scrollable = true
+    big.clientHeight = 600
+    big.clientWidth = 800
+    big.scrollHeight = 2000
+    big.scrollTop = 0
+    big.getBoundingClientRect = () => ({ top: 0, left: 0, width: 800, height: 600 })
+    try {
+      withPaneStyles(() => {
+        check('面积最大的滚动口是页面主内容', findPaneScrollPort(pane) === big, true)
+        const event = press(dom, 'PageDown', [pane, owner, dom.root])
+        check('翻页落在主内容滚动口', [event.prevented, big.scrollTop], [1, 550])
+        check('小下拉不参与翻页', small.scrollTop, 0)
+      })
+    } finally {
+      dom.dispose()
+    }
+  }
+
+  {
+    // 收起的面板不算可翻页：仍认领这一按（不再落到正文），但不改任何滚动位置。
+    const { dom, owner, pane, port } = rightbarFixture({ open: false })
+    try {
+      withPaneStyles(() => {
+        check('收起面板仍解析为右栏', rightbarPage(pane)?.pane === pane, true)
+        check('收起面板不可翻页', rightbarPage(pane)?.visible, false)
+        const event = press(dom, 'PageDown', [pane, owner, dom.root])
+        check('收起面板不翻页面内容', port.scrollTop, 0)
+        check('收起面板不动正文', dom.scroller.scrollTop, 1500)
+        check('收起面板不消费按键', event.prevented, 0)
+      })
+    } finally {
+      dom.dispose()
+    }
+  }
+
+  {
+    // 一到边界就交回原生；连按在当前位置继续叠加。
+    const { dom, owner, pane, port } = rightbarFixture({ range: 700, height: 400 })
+    try {
+      withPaneStyles(() => {
+        press(dom, 'PageDown', [pane, owner, dom.root])
+        const second = press(dom, 'PageDown', [pane, owner, dom.root])
+        check('右栏连按叠加一页', [second.prevented, port.scrollTop], [1, 700])
+        const atBottom = press(dom, 'PageDown', [pane, owner, dom.root])
+        check('右栏到底让位', atBottom.prevented, 0)
+        check('右栏到底钳制', port.scrollTop, 700)
+        check('右栏到底不动正文', dom.scroller.scrollTop, 1500)
+      })
+    } finally {
+      dom.dispose()
+    }
+  }
+
+  {
+    // 右栏里的 Space 保持原路径：正文的 Space 屏蔽与分栏让位都不变。
+    const { dom, owner, pane, port } = rightbarFixture()
+    try {
+      withPaneStyles(() => {
+        const space = press(dom, ' ', [pane, owner, dom.root])
+        check('右栏 Page 焦点上的 Space 仍被吞掉', space.prevented, 1)
+        check('右栏 Space 不滚页面内容', port.scrollTop, 0)
+        check('右栏 Space 不滚正文', dom.scroller.scrollTop, 1500)
+      })
     } finally {
       dom.dispose()
     }
