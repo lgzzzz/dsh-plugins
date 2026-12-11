@@ -130,6 +130,7 @@ minimumReleaseAgeExclude:
   - '@deepseek-ai/dsh-session-projection-cache@0.2.2-rc.4 || 0.2.2-rc.5 || 0.2.3-alpha.2'
   - '@deepseek-ai/dsh-subprocess@0.2.2-rc.4 || 0.2.2-rc.5 || 0.2.3-alpha.2'
   - '@deepseek-ai/dsh-client-ui-session-status@0.2.3-alpha.2'
+  - mysql2@3.26.6
 
 allowBuilds:
   '@google/genai': false

@@ -1,0 +1,532 @@
+/**
+ * 连接记录的校验、规范化、脱敏视图与旧记录迁移。
+ *
+ * - `normalizeCreateInput` / `normalizePatchInput` 是严格校验，供 create / update 使用；
+ * - `normalizeStored` 是宽松迁移，只补默认值，不因为历史脏数据让整份状态失效；
+ * - `toView` 永远删除 `password`，URL 的 userinfo 替换成 `***:***`。
+ */
+
+import { randomBytes } from 'node:crypto'
+import { homedir } from 'node:os'
+import { isAbsolute, resolve } from 'node:path'
+import type {
+  ConnectionColor,
+  ConnectionRecord,
+  ConnectionView,
+  DbType,
+  SslMode,
+} from '../protocol.ts'
+import { DbError } from './errors.ts'
+import {
+  CONNECTION_COLORS,
+  DEFAULT_SSL_MODE,
+  SSL_MODES,
+  findConnectionType,
+  isSupportedType,
+  typeLabel,
+  type TypeDefinition,
+} from './types.ts'
+
+/** 连接名最大长度。 */
+export const NAME_MAX = 80
+/** 主机最大长度。 */
+export const HOST_MAX = 255
+/** 用户名最大长度。 */
+export const USERNAME_MAX = 128
+/** 密码最大长度。 */
+export const PASSWORD_MAX = 4096
+/** database 最大长度。 */
+export const DATABASE_MAX = 128
+/** schema 最大长度。 */
+export const SCHEMA_MAX = 128
+/** URL 最大长度。 */
+export const URL_MAX = 2048
+/** 备注最大长度。 */
+export const NOTES_MAX = 2000
+/** Redis 允许的库编号上限（含）。 */
+export const REDIS_MAX_DATABASE = 15
+/** id 形如 `c_` + 10 位 [a-z0-9]。 */
+export const ID_PATTERN = /^c_[a-z0-9]{10}$/
+
+/** 是否为普通对象（不含数组、null）。 */
+export function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+/** 可选字符串字段：去首尾空白、空串视为未提供、超长报错。 */
+function optionalText(value: unknown, label: string, max: number, field: string): string | undefined {
+  if (value === undefined || value === null) return undefined
+  if (typeof value !== 'string') {
+    throw new DbError('INVALID_INPUT', `${label}必须是字符串`, { field })
+  }
+  const text = value.trim()
+  if (text === '') return undefined
+  if (text.length > max) {
+    throw new DbError('INVALID_INPUT', `${label}不能超过 ${max} 个字符`, { field })
+  }
+  return text
+}
+
+/** 连接名：必填、trim 后 1–80 字符。 */
+export function normalizeName(value: unknown): string {
+  if (typeof value !== 'string') {
+    throw new DbError('INVALID_INPUT', `连接名必须是 1–${NAME_MAX} 个字符的字符串`, { field: 'name' })
+  }
+  const name = value.trim()
+  if (name === '') throw new DbError('INVALID_INPUT', '连接名不能为空', { field: 'name' })
+  if (name.length > NAME_MAX) {
+    throw new DbError('INVALID_INPUT', `连接名不能超过 ${NAME_MAX} 个字符`, { field: 'name' })
+  }
+  if (/[\u0000-\u001f\u007f]/.test(name)) {
+    throw new DbError('INVALID_INPUT', '连接名不能包含控制字符', { field: 'name' })
+  }
+  return name
+}
+
+/** 连接类型：必须是五种受支持类型之一。 */
+export function requireType(value: unknown): TypeDefinition {
+  const key = typeof value === 'string' ? value.trim() : undefined
+  const entry = findConnectionType(key)
+  if (entry === undefined) {
+    const shown = typeof value === 'string' && value.trim() !== '' ? `「${value}」` : ''
+    throw new DbError(
+      'UNKNOWN_TYPE',
+      `不支持的连接类型${shown}；只支持 mysql / postgres / sqlite / mongodb / redis`,
+      { field: 'type' },
+    )
+  }
+  return entry
+}
+
+/** 端口：1–65535 的整数；空值返回 undefined。 */
+function normalizePort(value: unknown): number | undefined {
+  if (value === undefined || value === null || value === '') return undefined
+  const number = typeof value === 'number'
+    ? value
+    : typeof value === 'string' && /^\d+$/.test(value.trim())
+      ? Number(value.trim())
+      : Number.NaN
+  if (!Number.isInteger(number) || number < 1 || number > 65535) {
+    throw new DbError('INVALID_INPUT', '端口必须是 1–65535 的整数', { field: 'port' })
+  }
+  return number
+}
+
+/** sslMode：四选一；空值返回 undefined（由调用方补默认值）。 */
+function normalizeSslMode(value: unknown): SslMode | undefined {
+  if (value === undefined || value === null) return undefined
+  const mode = typeof value === 'string' ? value.trim() : ''
+  if (!SSL_MODES.includes(mode as SslMode)) {
+    throw new DbError('INVALID_INPUT', `sslMode 只能是 ${SSL_MODES.join(' / ')}`, { field: 'sslMode' })
+  }
+  return mode as SslMode
+}
+
+/** database 的通用校验（长度、类型）；Redis 的库编号范围在合并类型后再查。 */
+function normalizeDatabaseText(value: unknown): string | undefined {
+  if (value === undefined || value === null) return undefined
+  let text = value
+  if (typeof text === 'number') {
+    if (!Number.isInteger(text) || text < 0) {
+      throw new DbError('INVALID_INPUT', 'database 必须是字符串或非负整数', { field: 'database' })
+    }
+    text = String(text)
+  }
+  if (typeof text !== 'string') {
+    throw new DbError('INVALID_INPUT', 'database 必须是字符串', { field: 'database' })
+  }
+  const database = text.trim()
+  if (database === '') return undefined
+  if (database.length > DATABASE_MAX) {
+    throw new DbError('INVALID_INPUT', `database 不能超过 ${DATABASE_MAX} 个字符`, { field: 'database' })
+  }
+  return database
+}
+
+/** 合并类型之后的 database 语义校验：Redis 必须是 0–15 的库编号整数串。 */
+function assertDatabaseForType(database: string | undefined, typeKey: string): void {
+  if (database === undefined || typeKey !== 'redis') return
+  if (!/^(0|[1-9][0-9]?)$/.test(database) || Number(database) > REDIS_MAX_DATABASE) {
+    throw new DbError(
+      'INVALID_INPUT',
+      `Redis 的 database 必须是 0–${REDIS_MAX_DATABASE} 的整数（库编号）`,
+      { field: 'database' },
+    )
+  }
+}
+
+/** password：保留原样（不 trim），只校验类型与长度；空串表示「没有密码」。 */
+function normalizePassword(value: unknown): string | undefined {
+  if (value === undefined || value === null) return undefined
+  if (typeof value !== 'string') {
+    throw new DbError('INVALID_INPUT', '密码必须是字符串', { field: 'password' })
+  }
+  if (value.length > PASSWORD_MAX) {
+    throw new DbError('INVALID_INPUT', `密码不能超过 ${PASSWORD_MAX} 个字符`, { field: 'password' })
+  }
+  return value === '' ? undefined : value
+}
+
+/** URL 的通用校验：长度与 `scheme://` 形状；scheme 与类型的匹配在合并类型后再查。 */
+function normalizeUrlText(value: unknown): string | undefined {
+  const url = optionalText(value, 'URL', URL_MAX, 'url')
+  if (url === undefined) return undefined
+  if (!/^[A-Za-z][A-Za-z0-9+.-]*:\/\//.test(url)) {
+    throw new DbError('INVALID_INPUT', 'URL 必须形如 scheme://host…，例如 mysql://localhost:3306/db', { field: 'url' })
+  }
+  return url
+}
+
+/** URL 的 scheme 必须属于该类型（大小写不敏感）。 */
+function assertUrlScheme(url: string | undefined, entry: TypeDefinition): void {
+  if (url === undefined) return
+  const scheme = `${url.slice(0, url.indexOf('://') + 3).toLowerCase()}`
+  if (!entry.urlSchemes.includes(scheme)) {
+    throw new DbError('INVALID_INPUT', `URL 的 scheme 必须是 ${entry.urlSchemes.join(' 或 ')}`, { field: 'url' })
+  }
+}
+
+/** 布尔字段；空值返回 undefined。 */
+function normalizeBoolean(value: unknown, field: string, label: string): boolean | undefined {
+  if (value === undefined || value === null) return undefined
+  if (typeof value !== 'boolean') {
+    throw new DbError('INVALID_INPUT', `${label}必须是布尔值`, { field })
+  }
+  return value
+}
+
+/** 颜色标记；空值返回 undefined。 */
+function normalizeColor(value: unknown): ConnectionColor | undefined {
+  if (value === undefined || value === null) return undefined
+  const color = typeof value === 'string' ? value.trim() : ''
+  if (!CONNECTION_COLORS.includes(color as ConnectionColor)) {
+    throw new DbError('INVALID_INPUT', `color 只能是 ${CONNECTION_COLORS.join(' / ')}`, { field: 'color' })
+  }
+  return color as ConnectionColor
+}
+
+/** 展开 `~` 并解析成绝对路径（SQLite 文件）。 */
+export function resolveSqlitePath(value: string): string {
+  let path = value
+  if (path === '~') path = homedir()
+  else if (path.startsWith('~/') || path.startsWith('~\\')) path = resolve(homedir(), path.slice(2))
+  return isAbsolute(path) ? path : resolve(process.cwd(), path)
+}
+
+/** 严格校验后的连接业务字段（不含 id / 时间戳）。 */
+export interface NormalizedProfile {
+  name: string
+  type: DbType
+  host?: string
+  port?: number
+  username?: string
+  password?: string
+  database?: string
+  schema?: string
+  sslMode?: SslMode
+  url?: string
+  notes?: string
+  allowWrites: boolean
+  color: ConnectionColor
+}
+
+/**
+ * 完整校验并规范化一条连接（create 与 update 合并后的候选都走这里）。
+ * 类型不适用的字段显式传入时报错，避免静默丢字段。
+ */
+export function normalizeComplete(record: unknown): NormalizedProfile {
+  if (!isPlainObject(record)) {
+    throw new DbError('INVALID_INPUT', '连接参数必须是对象')
+  }
+  const name = normalizeName(record.name)
+  const entry = requireType(record.type)
+  const file = entry.mode === 'file'
+
+  if (file && record.port !== undefined && record.port !== null && record.port !== '') {
+    throw new DbError('INVALID_INPUT', 'SQLite 连接不使用端口', { field: 'port' })
+  }
+  if (file && record.username !== undefined && record.username !== null && record.username !== '') {
+    throw new DbError('INVALID_INPUT', 'SQLite 连接不使用用户名', { field: 'username' })
+  }
+  if (file && record.password !== undefined && record.password !== null && record.password !== '') {
+    throw new DbError('INVALID_INPUT', 'SQLite 连接不使用密码', { field: 'password' })
+  }
+  if (file && record.database !== undefined && record.database !== null && record.database !== '') {
+    throw new DbError('INVALID_INPUT', 'SQLite 连接不使用 database 字段', { field: 'database' })
+  }
+  if (file && record.url !== undefined && record.url !== null && record.url !== '') {
+    throw new DbError('INVALID_INPUT', 'SQLite 连接不使用 URL，请填写文件路径', { field: 'url' })
+  }
+  if (file && record.sslMode !== undefined && record.sslMode !== null && record.sslMode !== '') {
+    throw new DbError('INVALID_INPUT', 'SQLite 连接不使用 sslMode', { field: 'sslMode' })
+  }
+  if (!entry.fields.schema && record.schema !== undefined && record.schema !== null && record.schema !== '') {
+    throw new DbError('INVALID_INPUT', `${entry.label} 连接不使用 schema 字段`, { field: 'schema' })
+  }
+
+  const rawHost = optionalText(record.host, file ? '文件路径' : '主机', file ? 4096 : HOST_MAX, 'host')
+  const host = rawHost === undefined ? undefined : file ? resolveSqlitePath(rawHost) : rawHost
+  const url = normalizeUrlText(record.url)
+  assertUrlScheme(url, entry)
+  if (host === undefined && url === undefined) {
+    throw new DbError('INVALID_INPUT', '主机（host）与连接 URL（url）至少填一个', { field: 'host' })
+  }
+  const port = file ? undefined : (normalizePort(record.port) ?? entry.defaultPort)
+  const username = file ? undefined : optionalText(record.username, '用户名', USERNAME_MAX, 'username')
+  const password = file ? undefined : normalizePassword(record.password)
+  const database = file ? undefined : normalizeDatabaseText(record.database)
+  assertDatabaseForType(database, entry.key)
+  const schema = file ? undefined : optionalText(record.schema, 'schema', SCHEMA_MAX, 'schema')
+  const sslMode = file ? undefined : (normalizeSslMode(record.sslMode) ?? DEFAULT_SSL_MODE)
+  const notes = optionalText(record.notes, '备注', NOTES_MAX, 'notes')
+  const allowWrites = normalizeBoolean(record.allowWrites, 'allowWrites', 'allowWrites') ?? false
+  const color = normalizeColor(record.color) ?? 'default'
+
+  return {
+    name,
+    type: entry.key,
+    ...(host === undefined ? {} : { host }),
+    ...(port === undefined ? {} : { port }),
+    ...(username === undefined ? {} : { username }),
+    ...(password === undefined ? {} : { password }),
+    ...(database === undefined ? {} : { database }),
+    ...(schema === undefined ? {} : { schema }),
+    ...(sslMode === undefined ? {} : { sslMode }),
+    ...(url === undefined ? {} : { url }),
+    ...(notes === undefined ? {} : { notes }),
+    allowWrites,
+    color,
+  }
+}
+
+/** 新建时的校验与规范化。 */
+export function normalizeCreateInput(profile: unknown): NormalizedProfile {
+  return normalizeComplete(profile)
+}
+
+/**
+ * 修改时的增量校验：只处理显式出现的字段。
+ * - 省略的字段不出现在返回值里，表示不改；
+ * - 空串 / null 规范化成 undefined，由 service 从合并后的记录里删除该字段（即清除）；
+ * - `password: ''` 表示清除密码；
+ * - 旧的 `readOnly: true` 迁移为 `allowWrites: false`，`readOnly: false` 不改写入开关。
+ */
+export function normalizePatchInput(patch: unknown): Record<string, unknown> {
+  if (!isPlainObject(patch)) {
+    throw new DbError('INVALID_INPUT', 'patch 必须是对象')
+  }
+  const normalized: Record<string, unknown> = {}
+  if (Object.hasOwn(patch, 'name')) normalized.name = normalizeName(patch.name)
+  if (Object.hasOwn(patch, 'type')) normalized.type = requireType(patch.type).key
+  if (Object.hasOwn(patch, 'host')) {
+    normalized.host = optionalText(patch.host, '主机', 4096, 'host')
+  }
+  if (Object.hasOwn(patch, 'port')) normalized.port = normalizePort(patch.port)
+  if (Object.hasOwn(patch, 'username')) {
+    normalized.username = optionalText(patch.username, '用户名', USERNAME_MAX, 'username')
+  }
+  if (Object.hasOwn(patch, 'password')) normalized.password = normalizePassword(patch.password)
+  if (Object.hasOwn(patch, 'database')) normalized.database = normalizeDatabaseText(patch.database)
+  if (Object.hasOwn(patch, 'schema')) {
+    normalized.schema = optionalText(patch.schema, 'schema', SCHEMA_MAX, 'schema')
+  }
+  if (Object.hasOwn(patch, 'sslMode')) normalized.sslMode = normalizeSslMode(patch.sslMode)
+  if (Object.hasOwn(patch, 'url')) normalized.url = normalizeUrlText(patch.url)
+  if (Object.hasOwn(patch, 'notes')) normalized.notes = optionalText(patch.notes, '备注', NOTES_MAX, 'notes')
+  if (Object.hasOwn(patch, 'allowWrites')) {
+    normalized.allowWrites = normalizeBoolean(patch.allowWrites, 'allowWrites', 'allowWrites')
+  }
+  if (Object.hasOwn(patch, 'color')) normalized.color = normalizeColor(patch.color)
+  if (Object.hasOwn(patch, 'readOnly')) {
+    const readOnly = normalizeBoolean(patch.readOnly, 'readOnly', 'readOnly')
+    if (readOnly === true && normalized.allowWrites === undefined) normalized.allowWrites = false
+  }
+  return normalized
+}
+
+/** 把规范化后的增量合并到现有记录上；值为 undefined 的显式字段被删除。 */
+export function mergePatch(
+  existing: Record<string, unknown>,
+  patch: Record<string, unknown>,
+): Record<string, unknown> {
+  const merged: Record<string, unknown> = { ...existing }
+  for (const key of Object.keys(patch)) {
+    if (patch[key] === undefined) delete merged[key]
+    else merged[key] = patch[key]
+  }
+  return merged
+}
+
+/**
+ * 宽松迁移一条落盘记录：补默认值、丢弃旧 `readOnly`，不因历史脏数据抛错。
+ * 类型不受支持时保留原字段（`supported:false` 在视图里体现）。
+ */
+export function normalizeStored(record: unknown): ConnectionRecord {
+  const source = isPlainObject(record) ? record : {}
+  const rawType = typeof source.type === 'string' ? source.type : ''
+  const supported = isSupportedType(rawType)
+  const entry = supported ? findConnectionType(rawType) : undefined
+  const file = entry?.mode === 'file'
+  const readString = (key: string): string | undefined => (
+    typeof source[key] === 'string' && source[key] !== '' ? source[key] : undefined
+  )
+  const port = typeof source.port === 'number' && Number.isInteger(source.port) && source.port >= 1 && source.port <= 65535
+    ? source.port
+    : entry?.defaultPort
+  const sslMode = typeof source.sslMode === 'string' && SSL_MODES.includes(source.sslMode as SslMode)
+    ? source.sslMode as SslMode
+    : file ? undefined : DEFAULT_SSL_MODE
+  const color = typeof source.color === 'string' && CONNECTION_COLORS.includes(source.color as ConnectionColor)
+    ? source.color as ConnectionColor
+    : 'default'
+  const createdAt = typeof source.createdAt === 'string' && source.createdAt !== ''
+    ? source.createdAt
+    : new Date(0).toISOString()
+  const updatedAt = typeof source.updatedAt === 'string' && source.updatedAt !== ''
+    ? source.updatedAt
+    : createdAt
+  return {
+    id: typeof source.id === 'string' ? source.id : '',
+    name: typeof source.name === 'string' && source.name.trim() !== '' ? source.name.trim() : '未命名连接',
+    type: rawType,
+    ...(readString('host') === undefined ? {} : { host: readString('host') }),
+    ...(port === undefined ? {} : { port }),
+    ...(readString('username') === undefined ? {} : { username: readString('username') }),
+    ...(readString('password') === undefined ? {} : { password: readString('password') }),
+    ...(readString('database') === undefined ? {} : { database: readString('database') }),
+    ...(readString('schema') === undefined ? {} : { schema: readString('schema') }),
+    ...(sslMode === undefined ? {} : { sslMode }),
+    ...(readString('url') === undefined ? {} : { url: readString('url') }),
+    ...(readString('notes') === undefined ? {} : { notes: readString('notes') }),
+    allowWrites: source.allowWrites === true,
+    color,
+    createdAt,
+    updatedAt,
+  }
+}
+
+/** URL 的 userinfo 脱敏：`scheme://user:pass@host` → `scheme://***:***@host`。 */
+export function maskUrl(url: unknown): string | undefined {
+  if (typeof url !== 'string' || url === '') return undefined
+  return url.replace(/^([A-Za-z][A-Za-z0-9+.-]*:\/\/)([^/?#]*@)/, '$1***:***@')
+}
+
+/** 从 URL 里读端口；解析失败或无端口返回 undefined。 */
+function portFromUrl(url: unknown): number | undefined {
+  if (typeof url !== 'string' || url === '') return undefined
+  try {
+    const parsed = new URL(url)
+    if (parsed.port === '') return undefined
+    const port = Number(parsed.port)
+    return Number.isInteger(port) && port >= 1 && port <= 65535 ? port : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/** 从 URL 里读主机名；解析失败返回 undefined。 */
+function hostFromUrl(url: unknown): string | undefined {
+  if (typeof url !== 'string' || url === '') return undefined
+  try {
+    const host = new URL(url).hostname
+    return host === '' ? undefined : host
+  } catch {
+    return undefined
+  }
+}
+
+/** 连接的外部地址展示：SQLite 为文件路径，网络类型为 host:port。 */
+export function resolveEndpoint(record: Pick<ConnectionRecord, 'type' | 'host' | 'port' | 'url'>): string {
+  const entry = findConnectionType(record.type)
+  if (entry?.mode === 'file') return record.host ?? ''
+  const host = record.host ?? hostFromUrl(record.url) ?? ''
+  const port = portFromUrl(record.url) ?? record.port ?? entry?.defaultPort
+  return host === '' ? '' : port === undefined ? host : `${host}:${port}`
+}
+
+/** 对外视图（脱敏）：删除 password，补 hasPassword / typeLabel / kind / endpoint。 */
+export function toView(record: ConnectionRecord): ConnectionView {
+  const entry = findConnectionType(record.type)
+  const label = typeLabel(record.type)
+  const maskedUrl = maskUrl(record.url)
+  return {
+    id: record.id,
+    name: record.name,
+    type: record.type,
+    supported: entry !== undefined,
+    typeLabel: label,
+    kind: entry?.kind ?? 'unsupported',
+    ...(record.host === undefined ? {} : { host: record.host }),
+    ...(record.port === undefined ? {} : { port: record.port }),
+    ...(record.username === undefined ? {} : { username: record.username }),
+    hasPassword: typeof record.password === 'string' && record.password !== '',
+    ...(record.database === undefined ? {} : { database: record.database }),
+    ...(record.schema === undefined ? {} : { schema: record.schema }),
+    ...(record.sslMode === undefined ? {} : { sslMode: record.sslMode }),
+    ...(maskedUrl === undefined ? {} : { url: maskedUrl }),
+    ...(record.notes === undefined ? {} : { notes: record.notes }),
+    allowWrites: record.allowWrites === true,
+    color: record.color,
+    endpoint: resolveEndpoint(record),
+    createdAt: record.createdAt,
+    updatedAt: record.updatedAt,
+  }
+}
+
+/** 名称的比较键：trim + 小写，用于大小写不敏感的唯一性判断。 */
+export function nameKey(name: unknown): string {
+  return typeof name === 'string' ? name.trim().toLowerCase() : ''
+}
+
+/** 名称是否已被其它连接占用（大小写不敏感）。 */
+export function isNameTaken(
+  name: string,
+  connections: readonly ConnectionRecord[],
+  exceptId?: string,
+): boolean {
+  const key = nameKey(name)
+  if (key === '') return false
+  return connections.some(entry => entry.id !== exceptId && nameKey(entry.name) === key)
+}
+
+/** 名称唯一性断言；冲突时抛 NAME_TAKEN。 */
+export function assertNameAvailable(
+  connections: readonly ConnectionRecord[],
+  name: string,
+  exceptId?: string,
+): void {
+  if (isNameTaken(name, connections, exceptId)) {
+    throw new DbError('NAME_TAKEN', `连接名「${name}」已存在（名称不区分大小写）`, { field: 'name' })
+  }
+}
+
+/** 按最大长度裁剪名称，为后缀留出空间。 */
+function fitName(base: string, suffix = ''): string {
+  const room = NAME_MAX - suffix.length
+  const head = base.length > room ? base.slice(0, room) : base
+  return `${head}${suffix}`
+}
+
+/** 复制连接时的默认名称：`${name} 副本`，重名自动追加 ` 2` / ` 3` … */
+export function uniqueCopyName(base: string, connections: readonly ConnectionRecord[]): string {
+  const trimmed = typeof base === 'string' && base.trim() !== '' ? base.trim() : '副本'
+  const primary = fitName(trimmed)
+  if (!isNameTaken(primary, connections)) return primary
+  for (let index = 2; index <= 999; index += 1) {
+    const candidate = fitName(trimmed, ` ${index}`)
+    if (!isNameTaken(candidate, connections)) return candidate
+  }
+  throw new DbError('LIMIT_REACHED', '同名副本过多，请换一个名称', { field: 'name' })
+}
+
+/** 生成一个新的连接 id：`c_` + 10 位 crypto 随机 [a-z0-9]，并避开已有 id。 */
+export function createConnectionId(connections: readonly ConnectionRecord[] = []): string {
+  const existing = new Set(connections.map(entry => entry.id))
+  const alphabet = 'abcdefghijklmnopqrstuvwxyz0123456789'
+  for (;;) {
+    const bytes = randomBytes(10)
+    let id = 'c_'
+    for (const byte of bytes) id += alphabet[byte % alphabet.length]
+    if (!existing.has(id)) return id
+  }
+}

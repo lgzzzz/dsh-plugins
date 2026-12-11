@@ -1,0 +1,626 @@
+/**
+ * SQLite 适配器（`node:sqlite` + worker 线程）。
+ *
+ * - `node:sqlite` 是同步 API，所有数据库操作都交给 `./sqlite-worker.mjs`
+ *   在独立线程里执行，主线程只负责超时、取消与结果归一化；
+ * - `record.host` 是数据库文件路径；`allowWrites !== true` 时以只读方式打开，
+ *   写权限由服务层与 SQLite 双重把关；
+ * - 适配器按连接配置哈希复用，配置或写入开关变化会换新实例。
+ */
+
+import { Worker } from 'node:worker_threads'
+import type {
+  ColumnInfo,
+  ColumnMeta,
+  ConnectionRecord,
+  DatabaseInfo,
+  ForeignKeyInfo,
+  IndexInfo,
+  SchemaInfo,
+  StatementResult,
+  TableDescription,
+  TableInfo,
+  TestResult,
+} from '../../protocol.ts'
+import { CONNECT_TIMEOUT_MS } from '../limits.ts'
+import { buildResult } from '../serialize.ts'
+import { DbError } from '../errors.ts'
+import { quoteIdentifier } from '../sql/identifiers.ts'
+import { wrapDriverError } from './errors.ts'
+import type {
+  DescribeOptions,
+  DriverAdapter,
+  DriverDeps,
+  ListTablesOptions,
+  RunStatementsOptions,
+  SqliteWorkerLike,
+} from './types.ts'
+
+/** 元数据查询（PRAGMA / sqlite_master）的超时（毫秒）。 */
+const METADATA_TIMEOUT_MS = 15000
+
+/** 元数据查询最多读取的行数。 */
+const METADATA_MAX_ROWS = 5000
+
+/** worker 回传的行结果。 */
+interface SqliteRowsPayload {
+  kind: 'rows'
+  columns: ColumnMeta[]
+  rows: unknown[][]
+  truncated: boolean
+}
+
+/** worker 回传的写结果。 */
+interface SqliteWritePayload {
+  kind: 'write'
+  affectedRows: number
+}
+
+/** 一个挂起的 worker 请求。 */
+interface PendingRequest {
+  resolve: (value: unknown) => void
+  reject: (error: unknown) => void
+  timer: NodeJS.Timeout
+}
+
+/** 已失效（超时 / 崩溃 / 退出）的 worker 错误：适配器据此丢弃实例并重建。 */
+const lostWorkers = new WeakSet<Error>()
+
+/** 是否为普通对象。 */
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+/** 读取对象上的非空字符串字段。 */
+function stringField(record: Record<string, unknown>, key: string): string | undefined {
+  const value = record[key]
+  return typeof value === 'string' && value !== '' ? value : undefined
+}
+
+/** 构造一条“worker 已不可用”的错误，并登记到失效集合。 */
+function lostWorkerError(message: string, detail?: string): DbError {
+  const error = new DbError('CONNECTION_FAILED', message, detail === undefined ? {} : { detail })
+  lostWorkers.add(error)
+  return error
+}
+
+/** 构造 SQLite worker 查询超时错误。 */
+function workerTimeoutError(): DbError {
+  const error = new DbError('TIMEOUT', '查询超时，已终止 SQLite worker')
+  lostWorkers.add(error)
+  return error
+}
+
+/** 把任意异常收口成 DbError。 */
+function toDbError(error: unknown): DbError {
+  return error instanceof DbError ? error : wrapDriverError(error)
+}
+
+/** 把 worker 回传的错误载荷转成 DbError，交给统一映射得到错误码与中文提示。 */
+function workerFailureError(failure: unknown): DbError {
+  const record: Record<string, unknown> = isRecord(failure) ? failure : {}
+  const error = new Error(stringField(record, 'message') ?? 'SQLite 操作失败') as Error & {
+    code?: string
+    errcode?: number
+  }
+  const code = stringField(record, 'code')
+  if (code !== undefined) error.code = code
+  const errcode = record.errcode
+  if (typeof errcode === 'number') error.errcode = errcode
+  return wrapDriverError(error)
+}
+
+/** 文件打开失败时，把 `SQLITE_CANTOPEN` 换成带路径提示的 `SQLITE_NOT_FOUND`。 */
+function missingFileError(error: unknown, file: string): DbError | undefined {
+  const wrapped = toDbError(error)
+  const detail = wrapped.detail ?? wrapped.message
+  const isMissing = wrapped.code === 'SQLITE_NOT_FOUND' || detail.includes('unable to open database file')
+  if (!isMissing) return undefined
+  return new DbError('SQLITE_NOT_FOUND', `SQLite 数据库文件不存在或无法打开：${file}`, {
+    hint: '检查连接里填写的文件路径；只读连接不会自动创建新文件。',
+    detail,
+  })
+}
+
+/** 把 SQL `LIKE` 模式转成正则：`%` 匹配任意串，`_` 匹配单个字符，大小写不敏感。 */
+function likeRegExp(like: string): RegExp {
+  let source = ''
+  for (const char of like) {
+    if (char === '%') source += '.*'
+    else if (char === '_') source += '.'
+    else source += char.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  }
+  return new RegExp(`^${source}$`, 'iu')
+}
+
+/** 按列下标取单元格；下标无效时视为缺列。 */
+function cellAt(row: unknown[], index: number): unknown {
+  return index >= 0 && index < row.length ? row[index] : undefined
+}
+
+/** 按列名定位列下标；找不到时用回退下标（PRAGMA 的列顺序是固定的）。 */
+function locateColumn(columns: readonly ColumnMeta[], name: string, fallback: number): number {
+  const found = columns.findIndex(column => column.name.toLowerCase() === name)
+  return found >= 0 ? found : fallback
+}
+
+/** 取数字单元格。 */
+function numberOf(value: unknown, fallback: number): number {
+  if (typeof value === 'number' && Number.isFinite(value)) return value
+  if (typeof value === 'bigint') return Number(value)
+  return fallback
+}
+
+/** 是否已经取消。 */
+function isAborted(signal: AbortSignal | undefined): boolean {
+  return signal?.aborted === true
+}
+
+/** 读取 worker 回传的行结果。 */
+function readRowsPayload(raw: unknown): SqliteRowsPayload | undefined {
+  if (!isRecord(raw) || raw.kind !== 'rows') return undefined
+  const columns: ColumnMeta[] = Array.isArray(raw.columns)
+    ? raw.columns.map((column, index) => ({
+        name: isRecord(column) && typeof column.name === 'string' && column.name !== ''
+          ? column.name
+          : `column_${index + 1}`,
+        dataType: isRecord(column) && typeof column.dataType === 'string' ? column.dataType : '',
+      }))
+    : []
+  const rows: unknown[][] = Array.isArray(raw.rows)
+    ? raw.rows.map(row => (Array.isArray(row) ? row : [row]))
+    : []
+  return { kind: 'rows', columns, rows, truncated: raw.truncated === true }
+}
+
+/** 读取 worker 回传的写结果。 */
+function readWritePayload(raw: unknown): SqliteWritePayload | undefined {
+  if (!isRecord(raw) || raw.kind !== 'write') return undefined
+  const affectedRows = raw.affectedRows
+  return {
+    kind: 'write',
+    affectedRows: typeof affectedRows === 'number' && Number.isFinite(affectedRows) ? affectedRows : 0,
+  }
+}
+
+/** 把单条语句的执行结果转成 {@link StatementResult}。 */
+function statementResultOf(index: number, raw: unknown, durationMs: number, maxRows: number): StatementResult {
+  const rowsPayload = readRowsPayload(raw)
+  if (rowsPayload !== undefined) {
+    const result = buildResult(rowsPayload.rows, rowsPayload.columns, {
+      maxRows,
+      durationMs,
+      hasMore: rowsPayload.truncated,
+    })
+    return {
+      index,
+      ok: true,
+      columns: result.columns,
+      rows: result.rows,
+      rowCount: result.rowCount,
+      durationMs: result.durationMs,
+    }
+  }
+  return {
+    index,
+    ok: true,
+    affectedRows: readWritePayload(raw)?.affectedRows ?? 0,
+    durationMs: Math.max(0, Math.round(durationMs)),
+  }
+}
+
+/**
+ * 用真实 worker 线程实现 {@link SqliteWorkerLike}：请求带超时与递增 id，
+ * worker 出错 / 退出时拒绝全部挂起请求。
+ */
+function createNodeSqliteWorker(): SqliteWorkerLike {
+  const worker = new Worker(new URL('./sqlite-worker.mjs', import.meta.url))
+  const pending = new Map<number, PendingRequest>()
+  let seq = 0
+  let closed = false
+
+  /** 拒绝全部挂起请求。 */
+  const settleAll = (error: DbError): void => {
+    for (const [id, entry] of pending) {
+      pending.delete(id)
+      clearTimeout(entry.timer)
+      entry.reject(error)
+    }
+  }
+
+  /** 收到回复：按 id 找到挂起请求并结算。 */
+  const onMessage = (reply: unknown): void => {
+    if (!isRecord(reply) || typeof reply.id !== 'number') return
+    const entry = pending.get(reply.id)
+    if (entry === undefined) return
+    pending.delete(reply.id)
+    clearTimeout(entry.timer)
+    if (reply.ok === true) {
+      entry.resolve(reply.result)
+      return
+    }
+    entry.reject(workerFailureError(reply.error))
+  }
+
+  worker.on('message', onMessage)
+  worker.on('error', (error: Error) => {
+    closed = true
+    settleAll(lostWorkerError('SQLite worker 异常退出', error.message))
+  })
+  worker.on('exit', (code: number) => {
+    closed = true
+    settleAll(lostWorkerError(`SQLite worker 已退出（code ${String(code)}）`))
+  })
+
+  /** 终止线程；超时与关闭路径共用。 */
+  const terminate = async (): Promise<void> => {
+    closed = true
+    settleAll(lostWorkerError('SQLite worker 已终止'))
+    try {
+      await worker.terminate()
+    } catch {
+      // 线程已退出时忽略。
+    }
+  }
+
+  return {
+    request(message: Record<string, unknown>, timeoutMs: number): Promise<unknown> {
+      if (closed) return Promise.reject(lostWorkerError('SQLite worker 已终止'))
+      seq += 1
+      const id = seq
+      return new Promise<unknown>((resolve, reject) => {
+        const timer = setTimeout(() => {
+          if (!pending.delete(id)) return
+          void terminate()
+          reject(workerTimeoutError())
+        }, Math.max(1, Math.round(timeoutMs)))
+        timer.unref()
+        pending.set(id, { resolve, reject, timer })
+        try {
+          worker.postMessage({ ...message, id })
+        } catch (error) {
+          pending.delete(id)
+          clearTimeout(timer)
+          reject(lostWorkerError('SQLite worker 不可用', error instanceof Error ? error.message : String(error)))
+        }
+      })
+    },
+
+    terminate,
+  }
+}
+
+/** 创建 SQLite 适配器。 */
+export function createSqliteAdapter(record: ConnectionRecord, deps: DriverDeps = {}): DriverAdapter {
+  /** 数据库文件路径。 */
+  const file = typeof record.host === 'string' ? record.host.trim() : ''
+  /** 只读模式：未显式允许写入时一律只读。 */
+  const readOnly = record.allowWrites !== true
+  const now = deps.now ?? Date.now
+  let worker: SqliteWorkerLike | null = null
+  let opening: Promise<SqliteWorkerLike> | null = null
+  let closed = false
+
+  /** 创建 worker（测试可注入假实现）。 */
+  const spawnWorker = (): SqliteWorkerLike =>
+    deps.createSqliteWorker === undefined
+      ? createNodeSqliteWorker()
+      : deps.createSqliteWorker({ file, readOnly })
+
+  /** 终止并丢弃 worker 实例；传 `target` 时只丢弃调用方手里的那个。 */
+  const dropWorker = async (target?: SqliteWorkerLike): Promise<void> => {
+    const instance = target ?? worker
+    if (instance === null || instance === undefined) return
+    if (worker === instance) worker = null
+    try {
+      await instance.terminate()
+    } catch {
+      // 关闭失败不改变插件卸载结果。
+    }
+  }
+
+  /** 懒启动：第一次请求时创建 worker 并打开数据库文件。 */
+  const openWorker = async (): Promise<SqliteWorkerLike> => {
+    if (closed) throw new DbError('CONNECTION_FAILED', '连接已关闭')
+    if (file === '') throw new DbError('INVALID_INPUT', 'SQLite 连接缺少数据库文件路径', { field: 'host' })
+    if (worker !== null) return worker
+    if (opening === null) {
+      opening = (async () => {
+        let created: SqliteWorkerLike
+        try {
+          created = spawnWorker()
+        } catch (error) {
+          throw new DbError('DRIVER_UNAVAILABLE', '无法启动 SQLite worker 线程：请确认插件文件完整', {
+            detail: error instanceof Error ? error.message : String(error),
+          })
+        }
+        try {
+          await created.request({ op: 'open', file, readOnly }, CONNECT_TIMEOUT_MS)
+        } catch (error) {
+          await dropWorker(created)
+          throw missingFileError(error, file) ?? toDbError(error)
+        }
+        worker = created
+        return created
+      })()
+    }
+    try {
+      return await opening
+    } finally {
+      opening = null
+    }
+  }
+
+  /** 发一条 worker 请求；实例失效（超时 / 崩溃）时丢弃，下次请求重建。 */
+  const request = async (message: Record<string, unknown>, timeoutMs: number): Promise<unknown> => {
+    const active = await openWorker()
+    try {
+      return await active.request(message, timeoutMs)
+    } catch (error) {
+      // 不等待线程真正退出：卡在原生 sqlite3_step 里的线程可能过很久才被回收，
+      // 超时应当立刻把错误交给调用方，回收在后台完成。
+      if (error instanceof Error && lostWorkers.has(error)) void dropWorker(active)
+      throw toDbError(error)
+    }
+  }
+
+  /** 执行一条只读查询，返回列与行。 */
+  const readRows = async (
+    sql: string,
+    params: unknown[],
+    maxRows: number,
+    timeoutMs: number,
+  ): Promise<SqliteRowsPayload> => {
+    const raw = await request({ op: 'statement', sql, params, maxRows }, timeoutMs)
+    return readRowsPayload(raw) ?? { kind: 'rows', columns: [], rows: [], truncated: false }
+  }
+
+  /** 包一次可取消的操作：中止时终止 worker 并抛 CANCELLED。 */
+  const withAbort = async <T>(signal: AbortSignal | undefined, task: () => Promise<T>): Promise<T> => {
+    if (isAborted(signal)) {
+      await dropWorker()
+      throw new DbError('CANCELLED', '操作已取消')
+    }
+    const onAbort = (): void => {
+      void dropWorker()
+    }
+    signal?.addEventListener('abort', onAbort, { once: true })
+    try {
+      const value = await task()
+      if (isAborted(signal)) throw new DbError('CANCELLED', '操作已取消')
+      return value
+    } catch (error) {
+      if (isAborted(signal)) throw new DbError('CANCELLED', '操作已取消')
+      throw error
+    } finally {
+      signal?.removeEventListener('abort', onAbort)
+    }
+  }
+
+  /** 按顺序执行多条语句，返回每条的结果。 */
+  const runStatements = async (options: RunStatementsOptions): Promise<StatementResult[]> => {
+    const maxRows = Math.max(0, Math.trunc(options.maxRows))
+    const results: StatementResult[] = []
+    let failed = false
+    let broken = false
+    let inTransaction = false
+
+    await withAbort(options.signal, async () => {
+      if (options.useTransaction) {
+        await request({ op: 'begin' }, options.timeoutMs)
+        inTransaction = true
+      }
+      for (let index = 0; index < options.statements.length; index += 1) {
+        if (isAborted(options.signal)) {
+          failed = true
+          broken = true
+          break
+        }
+        const statement = options.statements[index]
+        const started = now()
+        try {
+          const raw = await request(
+            { op: 'statement', sql: statement.sql, params: statement.params ?? [], maxRows },
+            options.timeoutMs,
+          )
+          results.push(statementResultOf(index, raw, now() - started, maxRows))
+        } catch (error) {
+          const wrapped = toDbError(error)
+          results.push({
+            index,
+            ok: false,
+            error: { code: wrapped.code, message: wrapped.message },
+            durationMs: Math.max(0, Math.round(now() - started)),
+          })
+          // worker 已不可用（超时 / 崩溃 / 取消）：事务随连接一起消失，不再补发回滚。
+          if (wrapped.code === 'TIMEOUT' || wrapped.code === 'CANCELLED' || lostWorkers.has(wrapped)) broken = true
+          if (options.stopOnError) failed = true
+          if (failed || broken) break
+        }
+      }
+      if (inTransaction && !broken) {
+        await request({ op: failed ? 'rollback' : 'commit' }, options.timeoutMs)
+      }
+    })
+
+    return results
+  }
+
+  return {
+    type: 'sqlite',
+
+    async test(signal?: AbortSignal): Promise<TestResult> {
+      const started = now()
+      const result = await withAbort(
+        signal,
+        async () => await readRows('SELECT sqlite_version() AS version', [], 1, CONNECT_TIMEOUT_MS),
+      )
+      return {
+        serverVersion: String(result.rows[0]?.[0] ?? ''),
+        latencyMs: now() - started,
+        database: 'main',
+      }
+    },
+
+    async listDatabases(): Promise<DatabaseInfo[]> {
+      // PRAGMA database_list 的列是 seq / name / file，name 在第 2 列。
+      const result = await readRows('PRAGMA database_list', [], METADATA_MAX_ROWS, METADATA_TIMEOUT_MS)
+      const nameIndex = locateColumn(result.columns, 'name', 1)
+      const databases: DatabaseInfo[] = []
+      for (const row of result.rows) {
+        const name = String(cellAt(row, nameIndex) ?? '')
+        if (name !== '') databases.push({ name })
+      }
+      return databases.length === 0 ? [{ name: 'main' }] : databases
+    },
+
+    async listSchemas(): Promise<SchemaInfo[]> {
+      return [{ name: 'main' }]
+    },
+
+    async listTables(options: ListTablesOptions): Promise<TableInfo[]> {
+      const result = await readRows(
+        "SELECT name, type FROM sqlite_master WHERE type IN ('table','view') AND name NOT LIKE 'sqlite_%' ORDER BY name",
+        [],
+        METADATA_MAX_ROWS,
+        METADATA_TIMEOUT_MS,
+      )
+      const nameIndex = locateColumn(result.columns, 'name', 0)
+      const typeIndex = locateColumn(result.columns, 'type', 1)
+      const like = typeof options.like === 'string' ? options.like.trim() : ''
+      const filter = like === '' ? undefined : likeRegExp(like)
+      const tables: TableInfo[] = []
+      for (const row of result.rows) {
+        const name = String(cellAt(row, nameIndex) ?? '')
+        if (name === '') continue
+        if (filter !== undefined && !filter.test(name)) continue
+        const kind = String(cellAt(row, typeIndex) ?? '').toLowerCase() === 'view' ? 'view' : 'table'
+        tables.push({ name, kind })
+      }
+      return tables
+    },
+
+    async describe(options: DescribeOptions): Promise<TableDescription> {
+      const table = quoteIdentifier(options.table, 'sqlite')
+
+      // 列：PRAGMA table_xinfo 给出 cid / name / type / notnull / dflt_value / pk / hidden。
+      const columnRows = await readRows(`PRAGMA table_xinfo(${table})`, [], METADATA_MAX_ROWS, METADATA_TIMEOUT_MS)
+      const columnIndex = {
+        cid: locateColumn(columnRows.columns, 'cid', 0),
+        name: locateColumn(columnRows.columns, 'name', 1),
+        type: locateColumn(columnRows.columns, 'type', 2),
+        notnull: locateColumn(columnRows.columns, 'notnull', 3),
+        defaultValue: locateColumn(columnRows.columns, 'dflt_value', 4),
+        pk: locateColumn(columnRows.columns, 'pk', 5),
+        hidden: locateColumn(columnRows.columns, 'hidden', 6),
+      }
+      const columns: ColumnInfo[] = []
+      for (const row of columnRows.rows) {
+        const hidden = numberOf(cellAt(row, columnIndex.hidden), 0)
+        // hidden = 1 是虚拟表的隐藏列（如 FTS 内部列），不对外展示。
+        if (hidden === 1) continue
+        const name = String(cellAt(row, columnIndex.name) ?? '')
+        if (name === '') continue
+        const pk = numberOf(cellAt(row, columnIndex.pk), 0)
+        let extra: string | undefined
+        if (hidden === 2) extra = 'generated virtual'
+        else if (hidden === 3) extra = 'generated stored'
+        columns.push({
+          name,
+          dataType: String(cellAt(row, columnIndex.type) ?? ''),
+          nullable: numberOf(cellAt(row, columnIndex.notnull), 0) === 0,
+          defaultValue: cellAt(row, columnIndex.defaultValue) ?? null,
+          key: pk > 0 ? 'PK' : null,
+          ...(extra === undefined ? {} : { extra }),
+          position: numberOf(cellAt(row, columnIndex.cid), columns.length),
+        })
+      }
+
+      // 索引：index_list 给出 seq / name / unique / origin / partial，列顺序再查 index_info。
+      const indexRows = await readRows(`PRAGMA index_list(${table})`, [], METADATA_MAX_ROWS, METADATA_TIMEOUT_MS)
+      const indexIndex = {
+        name: locateColumn(indexRows.columns, 'name', 1),
+        unique: locateColumn(indexRows.columns, 'unique', 2),
+        origin: locateColumn(indexRows.columns, 'origin', 3),
+      }
+      const indexes: IndexInfo[] = []
+      for (const row of indexRows.rows) {
+        const name = String(cellAt(row, indexIndex.name) ?? '')
+        if (name === '') continue
+        const infoRows = await readRows(
+          `PRAGMA index_info(${quoteIdentifier(name, 'sqlite')})`,
+          [],
+          METADATA_MAX_ROWS,
+          METADATA_TIMEOUT_MS,
+        )
+        const infoName = locateColumn(infoRows.columns, 'name', 2)
+        const indexColumns: string[] = []
+        for (const infoRow of infoRows.rows) {
+          const column = String(cellAt(infoRow, infoName) ?? '')
+          if (column !== '') indexColumns.push(column)
+        }
+        indexes.push({
+          name,
+          unique: numberOf(cellAt(row, indexIndex.unique), 0) === 1,
+          primary: String(cellAt(row, indexIndex.origin) ?? '') === 'pk',
+          columns: indexColumns,
+        })
+      }
+
+      // 外键：foreign_key_list 给出 id / seq / table / from / to / ...，同一 id 的多行合成为一个外键。
+      const foreignRows = await readRows(`PRAGMA foreign_key_list(${table})`, [], METADATA_MAX_ROWS, METADATA_TIMEOUT_MS)
+      const foreignIndex = {
+        id: locateColumn(foreignRows.columns, 'id', 0),
+        table: locateColumn(foreignRows.columns, 'table', 2),
+        from: locateColumn(foreignRows.columns, 'from', 3),
+        to: locateColumn(foreignRows.columns, 'to', 4),
+      }
+      const foreignKeys = new Map<number, ForeignKeyInfo>()
+      for (const row of foreignRows.rows) {
+        const id = numberOf(cellAt(row, foreignIndex.id), -1)
+        if (id < 0) continue
+        const entry = foreignKeys.get(id) ?? {
+          name: `fk_${String(id)}`,
+          columns: [],
+          refTable: String(cellAt(row, foreignIndex.table) ?? ''),
+          refColumns: [],
+        }
+        entry.columns.push(String(cellAt(row, foreignIndex.from) ?? ''))
+        entry.refColumns.push(String(cellAt(row, foreignIndex.to) ?? ''))
+        foreignKeys.set(id, entry)
+      }
+
+      // 选项：SQLite 只有 AUTOINCREMENT 能从建表语句里可靠识别。
+      const ddlRows = await readRows(
+        "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?",
+        [options.table],
+        1,
+        METADATA_TIMEOUT_MS,
+      )
+      const tableOptions: Record<string, unknown> = {}
+      const ddl = ddlRows.rows[0]?.[0]
+      if (typeof ddl === 'string' && /\bAUTOINCREMENT\b/i.test(ddl)) tableOptions.autoincrement = true
+
+      return {
+        columns,
+        indexes,
+        foreignKeys: [...foreignKeys.values()],
+        options: tableOptions,
+      }
+    },
+
+    runStatements,
+
+    async close(): Promise<void> {
+      closed = true
+      if (opening !== null) {
+        try {
+          await opening
+        } catch {
+          // 打开失败时实例已在 openWorker 里清理。
+        }
+      }
+      await dropWorker()
+    },
+  }
+}

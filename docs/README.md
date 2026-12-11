@@ -57,7 +57,7 @@
 | `dsh-question-skip-stops-turn` | 提问卡上把整批问题都点「跳过」再提交、或直接关掉提问卡之后，立即停止当前回合（`turn/end: aborted(user)`，与授权卡点「拒绝」一致）：跳过结果留在历史里，会话保持打开，你下一条提示词作为新回合执行；定时提问超时后的迟到答案整批跳过同样停回合。宿主半部只挂 `session/event`，无客户端半部 | [说明](dsh-question-skip-stops-turn.md) |
 | `dsh-reverse-proxy` | 反向代理：监听 `0.0.0.0:8080` 并转发到 `127.0.0.1:3080`；左侧栏入口顶部显示运行状态与最近错误，下面列出本机 / 局域网地址、打开与复制，并可直接修改监听 / 目标端口；保留 DSH 启动令牌登录 | — |
 | `dsh-proxy` | 分流路由：规则是结构化 JSON，模型经 `proxy_routing_check` / `proxy_route_explain` / `proxy_routing_write` 校验与落盘，交给上游 Xray-core 执行（`xray -test` 通过才重启，失败回滚）；面板五个页签看流量统计、规则、节点、访问日志与内核日志；宿主另在 `<dataDir>/stats.sock` 上读内核计数器，把当前上下行速率与今日累计显示在会话面板的「流量」一栏，并按天累计最近 30 天供「流量统计」页签查看；随插件分发 `proxy-routing` 与仅用户的 `/ttft-node-selection` 技能（后者实测两个 API 订阅的逐出口首字节耗时，再把结果写进分流规则） | — |
-| `dsh-db-connections` | 左侧栏「数据库连接」：管理 MySQL / Redis / MongoDB 的连接配置（名称、类型、`host:port`、数据库、SSL 模式、备注、只读），页面支持新建 / 编辑 / 复制 / 删除、搜索与按类型筛选；密码只写入不回显，浏览器半部与 7 个模型工具共用同一套校验与存储；只读写本机 JSON 配置，不连接数据库、不测试连通性、不执行 SQL；原子写 + 串行写队列，状态文件损坏先留档再以空列表启动 | [说明](../dsh-db-connections/README.md) |
+| `dsh-db-connections` | 左侧栏「数据库连接」：MySQL / PostgreSQL / SQLite / MongoDB / Redis 工作台——连接与测试、库表 / schema / 集合 / Redis 键空间浏览、只读 SQL 与脚本执行、表数据分页 / 排序 / 筛选 / 行内编辑 / 增删行、CSV / JSON 导入与 CSV / JSON / SQL 导出、MongoDB 文档读写、Redis 命令台；密码只写入不回显，写操作默认关闭、危险语句经审批；19 个 `db_*` 工具与同源 `/db-connections-api` 共用同一套服务 | [说明](../dsh-db-connections/README.md) |
 
 > `dsh-jobs-optimize` 已退役并从仓库移除：0.2.2-rc.2 起上游后台任务控件原生实现悬停 150ms 展开、离开 120ms 折叠与点击钉住，插件不再必要。
 

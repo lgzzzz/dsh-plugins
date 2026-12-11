@@ -1,0 +1,29 @@
+{
+  "description": "dsh-db-connections 依赖的 DSH 前端稳定契约：侧栏入口 sidebar.panellist（list 槽）与主面板 main（keyed 槽）由宿主声明并渲染；面板颜色全部取主题令牌。槽位或令牌改名时，工作台入口会静默消失或深色主题下文字 / 边框掉成继承色，条目逐条写明后果。",
+  "checks": [
+    {"id":"sidebar-panellist-declared","plugin":"dsh-db-connections","pattern":"\"sidebar\\.panellist\"\\s*:\\s*\\{kind:\\s*`list`","paths":["dsh-client-ui-sidebar/lib"],"hint":"侧栏不再声明 sidebar.panellist：本插件注册不进去，左侧栏不出现「数据库连接」入口"},
+    {"id":"sidebar-panellist-rendered","plugin":"dsh-db-connections","pattern":"renderSlot\\(\\s*[\"'`]sidebar\\.panellist[\"'`]","paths":["dsh-client-ui-sidebar/lib"],"hint":"侧栏不再渲染 sidebar.panellist：入口位置空出来，面板失去左侧栏入口"},
+    {"id":"main-declared","plugin":"dsh-db-connections","pattern":"\"main\"\\s*:\\s*\\{kind:\\s*`keyed`","paths":["dsh-client-ui-layout/lib"],"hint":"主面板槽不再是 keyed：注册时的 key 失去定位作用，点侧栏入口切不出工作台"},
+    {"id":"main-rendered","plugin":"dsh-db-connections","pattern":"renderSlot\\(\\s*[\"'`]main[\"'`]","paths":["dsh-client-ui-layout/lib"],"hint":"外壳不再渲染 main 槽：工作台永远不出现，点侧栏图标没有任何反应"},
+    {"id":"alias-bg-base-var","plugin":"dsh-db-connections","token":"--dsw-alias-bg-base","paths":["dsh-client-ui-theme/lib"],"hint":"--dsw-alias-bg-base 消失：面板与输入框底色整条失效、变透明，深色主题下与宿主背景糊在一起"},
+    {"id":"alias-bg-layer-1-var","plugin":"dsh-db-connections","token":"--dsw-alias-bg-layer-1","paths":["dsh-client-ui-theme/lib"],"hint":"--dsw-alias-bg-layer-1 消失：侧栏与代码块底色变透明，分不出导航区与内容区"},
+    {"id":"alias-bg-layer-2-var","plugin":"dsh-db-connections","token":"--dsw-alias-bg-layer-2","paths":["dsh-client-ui-theme/lib"],"hint":"--dsw-alias-bg-layer-2 消失：表头与徽标底色变透明，表头与数据行分不开"},
+    {"id":"alias-border-l1-var","plugin":"dsh-db-connections","token":"--dsw-alias-border-l1","paths":["dsh-client-ui-theme/lib"],"hint":"--dsw-alias-border-l1 消失：面板分区、表格与标签的分隔线一起失效"},
+    {"id":"alias-border-l2-var","plugin":"dsh-db-connections","token":"--dsw-alias-border-l2","paths":["dsh-client-ui-theme/lib"],"hint":"--dsw-alias-border-l2 消失：按钮与输入框描边消失，可编辑区域看不出边界"},
+    {"id":"alias-label-primary-var","plugin":"dsh-db-connections","token":"--dsw-alias-label-primary","paths":["dsh-client-ui-theme/lib"],"hint":"--dsw-alias-label-primary 消失：标题、表格文字与按钮文字掉成继承色，深色主题下对比不足"},
+    {"id":"alias-label-secondary-var","plugin":"dsh-db-connections","token":"--dsw-alias-label-secondary","paths":["dsh-client-ui-theme/lib"],"hint":"--dsw-alias-label-secondary 消失：副标题、提示与状态栏失去主次层级"},
+    {"id":"alias-brand-primary-var","plugin":"dsh-db-connections","token":"--dsw-alias-brand-primary","paths":["dsh-client-ui-theme/lib"],"hint":"--dsw-alias-brand-primary 消失：主按钮底色与键盘焦点环失去品牌色"},
+    {"id":"alias-state-error-primary-var","plugin":"dsh-db-connections","token":"--dsw-alias-state-error-primary","paths":["dsh-client-ui-theme/lib"],"hint":"--dsw-alias-state-error-primary 消失：错误横幅、失败状态点与危险按钮失去红色"},
+    {"id":"alias-state-success-primary-var","plugin":"dsh-db-connections","token":"--dsw-alias-state-success-primary","paths":["dsh-client-ui-theme/lib"],"hint":"--dsw-alias-state-success-primary 消失：已连接状态点与成功提示失去绿色"},
+    {"id":"alias-state-warn-primary-var","plugin":"dsh-db-connections","token":"--dsw-alias-state-warn-primary","paths":["dsh-client-ui-theme/lib"],"hint":"--dsw-alias-state-warn-primary 消失：写开关与截断提示失去琥珀色"},
+    {"id":"alias-state-warn-tertiary-var","plugin":"dsh-db-connections","token":"--dsw-alias-state-warn-tertiary","paths":["dsh-client-ui-theme/lib"],"hint":"--dsw-alias-state-warn-tertiary 消失：待保存单元格的提示底色消失，改动看不出"},
+    {"id":"alias-state-idle-primary-var","plugin":"dsh-db-connections","token":"--dsw-alias-state-idle-primary","paths":["dsh-client-ui-theme/lib"],"hint":"--dsw-alias-state-idle-primary 消失：未连接状态点与默认颜色标记失去灰色"},
+    {"id":"alias-interactive-bg-hover-var","plugin":"dsh-db-connections","token":"--dsw-alias-interactive-bg-hover","paths":["dsh-client-ui-theme/lib"],"hint":"--dsw-alias-interactive-bg-hover 消失：树节点与表格行的悬停反馈消失"},
+    {"id":"alias-bg-multi-select-var","plugin":"dsh-db-connections","token":"--dsw-alias-bg-multi-select","paths":["dsh-client-ui-theme/lib"],"hint":"--dsw-alias-bg-multi-select 消失：当前选中连接与行的选中底色消失"},
+    {"id":"alias-bg-overlay-var","plugin":"dsh-db-connections","token":"--dsw-alias-bg-overlay","paths":["dsh-client-ui-theme/lib"],"hint":"--dsw-alias-bg-overlay 消失：轻提示背景变透明，文字浮在页面上看不清"},
+    {"id":"alias-bg-mask-1-var","plugin":"dsh-db-connections","token":"--dsw-alias-bg-mask-1","paths":["dsh-client-ui-theme/lib"],"hint":"--dsw-alias-bg-mask-1 消失：对话框遮罩变透明，底层内容与弹窗混在一起"},
+    {"id":"radius-md-var","plugin":"dsh-db-connections","token":"--dsw-radius-md","paths":["dsh-client-ui-theme/lib"],"hint":"--dsw-radius-md 消失：按钮、输入框与标签的圆角消失，与宿主控件风格不一致"},
+    {"id":"radius-lg-var","plugin":"dsh-db-connections","token":"--dsw-radius-lg","paths":["dsh-client-ui-theme/lib"],"hint":"--dsw-radius-lg 消失：对话框圆角消失"},
+    {"id":"font-family-var","plugin":"dsh-db-connections","token":"--dsw-font-family","paths":["dsh-client-ui-theme/lib"],"hint":"--dsw-font-family 消失：面板字体掉成浏览器默认字体，与宿主其它面板不一致"}
+  ]
+}

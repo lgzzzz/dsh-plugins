@@ -1,22 +1,25 @@
 {
   "name": "dsh-db-connections",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
-  "description": "管理 MySQL / Redis / MongoDB 连接配置；密码不回显，不连接数据库。",
+  "description": "MySQL / PostgreSQL / SQLite / MongoDB / Redis 客户端：浏览、查询与编辑。",
   "engines": {
     "dsh": ">=0.2.3-alpha.4 <0.2.4-0"
   },
+  "main": "index.ts",
   "exports": {
-    ".": "./index.js",
-    "./client": "./client.js",
+    ".": {
+      "default": "./index.ts"
+    },
+    "./client": "./lib/client.js",
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg"
   },
   "files": [
-    "index.js",
-    "lib",
-    "client.js",
+    "index.ts",
+    "src",
+    "lib/client.js",
     "cordis.patch.yml",
     "locale/*.json",
     "icon.svg",
@@ -30,5 +33,34 @@
       "platform": "web",
       "immediately": true
     }
+  },
+  "scripts": {
+    "build": "tsdown",
+    "typecheck": "tsc --noEmit",
+    "check": "node --check lib/client.js",
+    "check:css": "node ../scripts/check-css.mjs",
+    "test": "node --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "ioredis": "^6.1.1",
+    "mongodb": "^7.10.0",
+    "mysql2": "^3.26.6",
+    "pg": "^8.23.1",
+    "pg-cursor": "^2.22.1"
+  },
+  "devDependencies": {
+    "@deepseek-ai/cordis": "~4.2.0-alpha.3",
+    "@deepseek-ai/dsh-client-locale": "^0.2.3-alpha.4",
+    "@deepseek-ai/dsh-client-ui-layout": "^0.2.3-alpha.4",
+    "@deepseek-ai/dsh-client-ui-renderer": "^0.2.3-alpha.4",
+    "@deepseek-ai/dsh-client-ui-sidebar": "^0.2.3-alpha.4",
+    "@deepseek-ai/dsh-host-webserver": "^0.2.3-alpha.4",
+    "@deepseek-ai/dsh-tools": "^0.2.3-alpha.4",
+    "@types/node": "^24.19.2",
+    "@types/pg": "^8.23.1",
+    "@types/react": "~19.3",
+    "react": "^19.3.1",
+    "tsdown": "^0.23.5",
+    "typescript": "^5.9.3"
   }
 }

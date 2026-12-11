@@ -1,0 +1,208 @@
+/**
+ * 数据服务门面：按连接类型把请求分派给 SQL / MongoDB / Redis 子服务。
+ *
+ * 工具与 HTTP 只依赖这个门面；子服务共享同一套参数校验、写开关与危险操作确认。
+ */
+
+import type { RedisScanResult, RedisValue, ResultSet } from '../protocol.ts'
+import { DbError, failureOf } from './errors.ts'
+import {
+  type DataContext,
+  type DataResult,
+  type ImportInput,
+  type MongoQueryInput,
+  type MongoWriteInput,
+  type QueryInput,
+  type RedisCommandInput,
+  type RedisGetInput,
+  type RedisScanInput,
+  type RedisWriteInput,
+  type RowWriteInput,
+  type ScriptInput,
+  type TablePageInput,
+  recordOf,
+} from './data-shared.ts'
+import { createMongoDataService, createRedisDataService } from './data-nosql.ts'
+import { createSqlDataService } from './data-sql.ts'
+
+/** 数据服务门面。 */
+export interface DataService {
+  listDatabases(input: { connectionId: unknown; signal?: AbortSignal }): Promise<DataResult<{ databases: { name: string }[] }>>
+  listSchemas(input: { connectionId: unknown; database?: unknown; signal?: AbortSignal }): Promise<DataResult<{ schemas: { name: string }[] }>>
+  listTables(input: { connectionId: unknown; database?: unknown; schema?: unknown; like?: unknown; signal?: AbortSignal }): Promise<DataResult<{ tables: { name: string; kind: string; schema?: string; database?: string }[] }>>
+  describe(input: { connectionId: unknown; database?: unknown; schema?: unknown; table: unknown; signal?: AbortSignal }): Promise<DataResult<{ description: unknown }>>
+  query(input: QueryInput): Promise<DataResult<{ result: ResultSet }>>
+  tablePage(input: TablePageInput): Promise<DataResult<{
+    columns: ResultSet['columns']
+    rows: unknown[][]
+    page: number
+    pageSize: number
+    hasMore: boolean
+    total?: number
+    durationMs: number
+    truncated: boolean
+  }>>
+  insertRow(input: RowWriteInput): Promise<DataResult<{ affectedRows?: number; statements?: { sql: string; params: unknown[] }[] }>>
+  updateRow(input: RowWriteInput): Promise<DataResult<{ affectedRows?: number; statements?: { sql: string; params: unknown[] }[] }>>
+  deleteRow(input: RowWriteInput): Promise<DataResult<{ affectedRows?: number; statements?: { sql: string; params: unknown[] }[] }>>
+  importRows(input: ImportInput): Promise<DataResult<{
+    columns: string[]
+    total: number
+    inserted?: number
+    preview?: unknown[][]
+    errors?: { row: number; message: string }[]
+  }>>
+  script(input: ScriptInput): Promise<DataResult<{
+    statements: { index: number; statementClass: string; sql: string }[]
+    results?: unknown[]
+    useTransaction?: boolean
+  }>>
+  mongoQuery(input: MongoQueryInput): Promise<DataResult<{ result: ResultSet }>>
+  mongoWrite(input: MongoWriteInput): Promise<DataResult<{ matched: number; modified: number; inserted: number; deleted: number }>>
+  redisScan(input: RedisScanInput): Promise<DataResult<RedisScanResult>>
+  redisGet(input: RedisGetInput): Promise<DataResult<RedisValue>>
+  redisCommand(input: RedisCommandInput): Promise<DataResult<{ result: { reply: unknown; class: string; durationMs: number }; command: string }>>
+  redisWrite(input: RedisWriteInput): Promise<DataResult<{ affected: number; command: string }>>
+}
+
+/** 创建数据服务门面。 */
+export function createDataService(context: DataContext): DataService {
+  const sql = createSqlDataService(context)
+  const mongo = createMongoDataService(context)
+  const redis = createRedisDataService(context)
+
+  const typeOf = (connectionId: unknown): string => recordOf(context.connections, connectionId).type
+
+  return {
+    async listDatabases(input) {
+      if (typeOf(input.connectionId) === 'redis') {
+        try {
+          const record = recordOf(context.connections, input.connectionId)
+          const databases = await context.pool.run(record, adapter => adapter.listDatabases())
+          return { ok: true, databases }
+        } catch (error) {
+          return failureOf(error)
+        }
+      }
+      return sql.listDatabases(input)
+    },
+
+    async listSchemas(input) {
+      if (typeOf(input.connectionId) === 'redis') {
+        try {
+          const record = recordOf(context.connections, input.connectionId)
+          const database = typeof input.database === 'string' && input.database.trim() !== ''
+            ? input.database.trim()
+            : record.database ?? '0'
+          return { ok: true, schemas: [{ name: database }] }
+        } catch (error) {
+          return failureOf(error)
+        }
+      }
+      return sql.listSchemas(input)
+    },
+
+    async listTables(input) {
+      if (typeOf(input.connectionId) === 'redis') {
+        return { ok: false, error: { code: 'UNSUPPORTED_OPERATION', message: 'Redis 连接请使用键空间浏览' } }
+      }
+      return sql.listTables(input)
+    },
+
+    async describe(input) {
+      if (typeOf(input.connectionId) === 'redis') {
+        return { ok: false, error: { code: 'UNSUPPORTED_OPERATION', message: 'Redis 连接没有表结构' } }
+      }
+      return sql.describe(input)
+    },
+
+    async query(input) {
+      const type = typeOf(input.connectionId)
+      if (type === 'mongodb') return mongo.query(input)
+      if (type === 'redis') {
+        return { ok: false, error: { code: 'UNSUPPORTED_OPERATION', message: 'Redis 连接请使用命令台（db_redis_command）' } }
+      }
+      return sql.query(input)
+    },
+
+    async tablePage(input) {
+      if (typeOf(input.connectionId) !== 'mysql' && typeOf(input.connectionId) !== 'postgres' && typeOf(input.connectionId) !== 'sqlite') {
+        return { ok: false, error: { code: 'UNSUPPORTED_OPERATION', message: '该连接不支持表格分页' } }
+      }
+      return sql.tablePage(input)
+    },
+
+    async insertRow(input) {
+      if (typeOf(input.connectionId) === 'mongodb') {
+        return { ok: false, error: { code: 'UNSUPPORTED_OPERATION', message: 'MongoDB 请使用文档写入接口' } }
+      }
+      return sql.insertRow(input)
+    },
+
+    async updateRow(input) {
+      if (typeOf(input.connectionId) === 'mongodb') {
+        return { ok: false, error: { code: 'UNSUPPORTED_OPERATION', message: 'MongoDB 请使用文档写入接口' } }
+      }
+      return sql.updateRow(input)
+    },
+
+    async deleteRow(input) {
+      if (typeOf(input.connectionId) === 'mongodb') {
+        return { ok: false, error: { code: 'UNSUPPORTED_OPERATION', message: 'MongoDB 请使用文档写入接口' } }
+      }
+      return sql.deleteRow(input)
+    },
+
+    async importRows(input) {
+      if (typeOf(input.connectionId) !== 'mysql' && typeOf(input.connectionId) !== 'postgres' && typeOf(input.connectionId) !== 'sqlite') {
+        return { ok: false, error: { code: 'UNSUPPORTED_OPERATION', message: '只有 SQL 连接支持导入' } }
+      }
+      return sql.importRows(input)
+    },
+
+    async script(input) {
+      if (typeOf(input.connectionId) !== 'mysql' && typeOf(input.connectionId) !== 'postgres' && typeOf(input.connectionId) !== 'sqlite') {
+        return { ok: false, error: { code: 'UNSUPPORTED_OPERATION', message: '只有 SQL 连接支持脚本执行' } }
+      }
+      return sql.script(input)
+    },
+
+    mongoQuery(input) {
+      return mongo.query(input)
+    },
+
+    mongoWrite(input) {
+      return mongo.write(input)
+    },
+
+    redisScan(input) {
+      return redis.scan(input)
+    },
+
+    redisGet(input) {
+      return redis.get(input)
+    },
+
+    redisCommand(input) {
+      return redis.command(input)
+    },
+
+    redisWrite(input) {
+      return redis.write(input)
+    },
+  }
+}
+
+/** 断言一个信封成功；失败时抛出原始 DbError。 */
+export function unwrap<T extends object>(
+  result: DataResult<T>,
+): ({ ok: true } & T) {
+  if (result.ok !== true) {
+    throw new DbError(result.error.code, result.error.message, {
+      ...(result.error.field === undefined ? {} : { field: result.error.field }),
+      ...(result.error.hint === undefined ? {} : { hint: result.error.hint }),
+      ...(result.error.detail === undefined ? {} : { detail: result.error.detail }),
+    })
+  }
+  return result
+}
