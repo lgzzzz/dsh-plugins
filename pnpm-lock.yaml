@@ -187,6 +187,8 @@ importers:
         specifier: ^5.9.3
         version: 5.9.3
 
+  dsh-db-connections: {}
+
   dsh-desktop-notify:
     devDependencies:
       '@deepseek-ai/cordis':
@@ -1101,6 +1103,18 @@ importers:
       '@types/node':
         specifier: ^24.19.2
         version: 24.19.2
+      tsdown:
+        specifier: ^0.23.5
+        version: 0.23.5(typescript@5.9.3)
+      typescript:
+        specifier: ^5.9.3
+        version: 5.9.3
+
+  dsh-workspace-drag-off:
+    devDependencies:
+      '@deepseek-ai/cordis':
+        specifier: ~4.2.0-alpha.3
+        version: 4.2.0-alpha.3(@deepseek-ai/cordis-plugin-include@1.2.0-alpha.3)(@deepseek-ai/cordis-plugin-loader@1.2.0-alpha.3)
       tsdown:
         specifier: ^0.23.5
         version: 0.23.5(typescript@5.9.3)

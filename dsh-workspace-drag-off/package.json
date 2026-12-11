@@ -1,0 +1,53 @@
+{
+  "name": "dsh-workspace-drag-off",
+  "version": "1.0.0",
+  "private": true,
+  "engines": {
+    "dsh": ">=0.2.3-alpha.4 <0.2.4-0"
+  },
+  "description": "左侧栏工作区行拖不动：工作区顺序固定为宿主顺序，不能手动拖动改序。",
+  "type": "module",
+  "main": "index.ts",
+  "exports": {
+    ".": {
+      "default": "./index.ts"
+    },
+    "./client": {
+      "default": "./lib/client.js"
+    },
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "dsh": {
+    "client": {
+      "platform": "web",
+      "immediately": true
+    },
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "files": [
+    "index.ts",
+    "src",
+    "lib/client.js",
+    "cordis.patch.yml",
+    "contract.json",
+    "locale/*.json",
+    "icon.svg",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "tsdown",
+    "typecheck": "tsc --noEmit",
+    "check": "node --check lib/client.js && node --check index.ts",
+    "check:css": "node ../scripts/check-css.mjs",
+    "test": "node test/run-all.mjs"
+  },
+  "devDependencies": {
+    "@deepseek-ai/cordis": "~4.2.0-alpha.3",
+    "tsdown": "^0.23.5",
+    "typescript": "^5.9.3"
+  }
+}

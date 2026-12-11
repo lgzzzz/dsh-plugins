@@ -1,0 +1,23 @@
+{
+  "description": "dsh-workspace-drag-off 依赖的上游事实：左侧栏的工作区分组行带 `data-row-key` 前缀 `workspace:`，且只有在该工作区拿到 `workspace/insertBefore` 访问权时渲染成可拖动。插件在 document 捕获阶段按这个前缀取消 `dragstart`，把工作区顺序钉在宿主顺序上。这两个锚点被改名 / 搬走时插件不报错、只静默退化（工作区行又能拖动改序），所以用本清单把退化提前变成一次显式失败。",
+  "checks": [
+    {
+      "id": "workspace-row-key",
+      "plugin": "dsh-workspace-drag-off",
+      "pattern": "\"data-row-key\":\\s*`workspace:",
+      "paths": [
+        "dsh-client-ui-workspace/lib"
+      ],
+      "hint": "工作区分组行的 key 前缀变了：拖动取消不再命中，工作区行又能拖出新的顺序"
+    },
+    {
+      "id": "workspace-reorder-access",
+      "plugin": "dsh-workspace-drag-off",
+      "token": "workspace/insertBefore",
+      "paths": [
+        "dsh-client-ui-workspace/lib"
+      ],
+      "hint": "工作区改序的访问权标识改名：行可能在别的条件下变成可拖动，或拖动改序改走另一条写入路径，当前取消点不再覆盖"
+    }
+  ]
+}

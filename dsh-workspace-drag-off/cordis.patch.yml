@@ -1,0 +1,8 @@
+# dsh-workspace-drag-off 的挂载行：随 dsh.profile.bundles 自动挂载。
+# 宿主半部 index.ts 是空实现（Node Type Stripping 直载）；浏览器半部 src/client.ts 由 tsdown
+# 打成 lib/client.js，在 document 捕获阶段取消工作区行的拖动，使左侧栏的工作区顺序不能被
+# 手动拖动改写。
+# 包名 / patch id / 导出 name 写成同一个字符串，约定见 docs/plugin-naming.md。
+- insert:
+    - id: dsh-workspace-drag-off
+      name: dsh-workspace-drag-off

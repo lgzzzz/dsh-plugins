@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Workspace rows cannot be dragged to reorder",
+    "description": "Workspace rows in the left sidebar cannot be dragged: the workspace order stays exactly as the Host stores it."
+  }
+}
