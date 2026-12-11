@@ -1,0 +1,272 @@
+/**
+ * 受保护路径的解析与匹配。
+ *
+ * 配置里的每一项先展开 `~` 与环境变量，再解析成绝对路径；匹配一律走 realpath，
+ * 因此 `../`、符号链接、别名路径都归一到同一个真实位置。目标还不存在时（例如写一个
+ * 尚不存在的文件），退回「解析父目录的符号链接 + 拼回文件名」。
+ *
+ * 每个条目还预先算好几份**字面写法**，供 shell 文本 / 解释器载荷做子串比对：
+ * `cat /x`、`cat "/x"`、`python -c "open('/x')"` 这类写法不经过词元解析也能命中。
+ */
+
+import { realpathSync, statSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path'
+
+/** macOS 与 Windows 的默认文件系统不区分大小写：比较前统一折叠。 */
+export const CASE_INSENSITIVE = process.platform === 'darwin' || process.platform === 'win32'
+
+/** 一个受保护的路径条目。 */
+export interface ProtectedEntry {
+  /** 配置里的原始写法。 */
+  readonly input: string
+  /** 展开 `~` 后的绝对路径（未解析符号链接）。 */
+  readonly absolute: string
+  /** 解析符号链接后的真实路径。 */
+  readonly real: string
+  /** 目录条目匹配整棵子树；不存在时按文件处理。 */
+  readonly directory: boolean
+  /** shell 文本 / 解释器载荷里可命中的字面写法。 */
+  readonly literals: readonly string[]
+  /**
+   * 目录名规则：`real` 是规则根，根下任意层级里出现这些名字的目录都算受保护
+   * （目录存在与否无关紧要，新出现的同名目录自动生效）。省略表示普通路径条目。
+   */
+  readonly directoryNames?: readonly string[]
+  /** 允许列目录 / 看文件名，只拒绝读取文件内容。 */
+  readonly listable?: boolean
+}
+
+/** 大小写折叠：只在大小写不敏感的平台生效。 */
+export function fold(path: string): string {
+  return CASE_INSENSITIVE ? path.toLowerCase() : path
+}
+
+/**
+ * 解析路径的物理位置：存在时用 realpath，不存在时解析父目录并拼回剩余部分。
+ * @param path - 任意写法（相对 / 绝对 / 含 `..`）。
+ * @returns 绝对路径。
+ */
+export function canonicalize(path: string): string {
+  const absolute = resolve(path)
+  try {
+    return realpathSync(absolute)
+  } catch {
+    // 目标不存在或不可访问：逐级向上找第一个能 realpath 的祖先。
+  }
+  let parent = dirname(absolute)
+  const tail: string[] = [basename(absolute)]
+  for (;;) {
+    try {
+      return join(realpathSync(parent), ...tail)
+    } catch {
+      const next = dirname(parent)
+      if (next === parent) return absolute
+      tail.unshift(basename(parent))
+      parent = next
+    }
+  }
+}
+
+/** `child` 是否等于 `parent` 或在它下面；两个入参都应该是同一口径的路径。 */
+export function isUnder(parent: string, child: string): boolean {
+  const root = fold(parent)
+  const target = fold(child)
+  if (target === root) return true
+  return target.startsWith(root.endsWith(sep) ? root : root + sep)
+}
+
+/** 展开配置里的 `~`；其余原样返回，相对路径由调用方按进程工作目录解析。 */
+export function expandUserPath(value: string): string {
+  if (value === '~') return homedir()
+  if (value.startsWith('~/') || value.startsWith(`~${sep}`)) return join(homedir(), value.slice(2))
+  return value
+}
+
+/** 一份路径在文本里可能出现的字面写法。 */
+function literalsOf(input: string, absolute: string, real: string): readonly string[] {
+  const set = new Set<string>()
+  for (const value of [input, absolute, real]) {
+    if (value.trim() !== '') set.add(value)
+  }
+  const home = homedir()
+  for (const value of [absolute, real]) {
+    if (!isUnder(home, value) || fold(value) === fold(home)) continue
+    const relative = value.slice(home.length + (value[home.length] === sep ? 1 : 0))
+    set.add(`~/${relative}`)
+    set.add(`$HOME/${relative}`)
+    set.add(`\${HOME}/${relative}`)
+  }
+  return [...set]
+}
+
+/**
+ * 把配置里的路径列表解析成条目。
+ * @param inputs - 配置里的 `paths`；相对路径按进程工作目录解析。
+ * @returns 去重后的条目，顺序保持配置顺序。
+ */
+export function resolveProtectedPaths(inputs: readonly string[] | undefined): ProtectedEntry[] {
+  const entries: ProtectedEntry[] = []
+  const seen = new Set<string>()
+  for (const raw of inputs ?? []) {
+    if (typeof raw !== 'string') continue
+    const input = raw.trim()
+    if (input === '') continue
+    const expanded = expandUserPath(input)
+    const absolute = isAbsolute(expanded) ? expanded : resolve(process.cwd(), expanded)
+    const real = canonicalize(absolute)
+    const key = fold(real)
+    if (seen.has(key)) continue
+    seen.add(key)
+    const info = statSync(real, { throwIfNoEntry: false })
+    entries.push({
+      input,
+      absolute,
+      real,
+      directory: info?.isDirectory() === true,
+      literals: literalsOf(input, absolute, real),
+    })
+  }
+  return entries
+}
+
+/** 配置里的一条目录名规则。 */
+export interface FolderRule {
+  /** 规则根：只在这个目录下面找同名目录。 */
+  readonly root: string
+  /** 目录名（区分大小写按平台折叠），例如 `tmp` / `.tmp`。 */
+  readonly names: readonly string[]
+  /** `allow`：可以列目录、看文件名，只拦文件内容；省略或 `deny` 时整棵子树都不可读。 */
+  readonly listing?: 'allow' | 'deny'
+}
+
+/**
+ * 把「根目录 + 目录名」规则解析成条目：根下任意层级的同名目录整棵子树都受保护。
+ * @param rules - 配置里的 `folders`。
+ * @returns 条目列表；名字为空或根重复的规则会被跳过 / 合并。
+ */
+export function resolveFolderRules(rules: readonly FolderRule[] | undefined): ProtectedEntry[] {
+  const entries: ProtectedEntry[] = []
+  const seen = new Set<string>()
+  for (const rule of rules ?? []) {
+    const rootInput = typeof rule?.root === 'string' ? rule.root.trim() : ''
+    if (rootInput === '') continue
+    const names = [...new Set((rule.names ?? []).map(name => name.trim()).filter(name => name !== ''))]
+    if (names.length === 0) continue
+    const expanded = expandUserPath(rootInput)
+    const absolute = isAbsolute(expanded) ? expanded : resolve(process.cwd(), expanded)
+    const real = canonicalize(absolute)
+    const key = `${fold(real)}\u0000${names.map(name => fold(name)).join('\u0000')}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    entries.push({
+      input: `${rootInput} 下名为 ${names.join(' / ')} 的目录`,
+      absolute,
+      real,
+      directory: true,
+      literals: literalsOf(rootInput, absolute, real),
+      directoryNames: names,
+      listable: rule.listing === 'allow',
+    })
+  }
+  return entries
+}
+
+/** 候选路径是否落在目录名规则里；命中时返回命中的目录路径。 */
+function matchDirectoryName(entry: ProtectedEntry, target: string): string | undefined {
+  if (entry.directoryNames === undefined || !isUnder(entry.real, target)) return undefined
+  const root = canonicalize(entry.real)
+  const relative = fold(target).slice(fold(root).length)
+  const parts = relative.split(sep).filter(part => part !== '')
+  const wanted = new Set(entry.directoryNames.map(name => fold(name)))
+  let prefix = root
+  for (const part of parts) {
+    prefix = join(prefix, part)
+    if (wanted.has(part)) return prefix
+  }
+  return undefined
+}
+
+/**
+ * 判断一个候选路径是否落在受保护条目上。
+ * @param entries - 受保护条目。
+ * @param candidate - 任意写法的路径；内部会 realpath。
+ * @returns 命中的条目，未命中返回 `undefined`。
+ */
+export function matchProtected(
+  entries: readonly ProtectedEntry[],
+  candidate: string,
+): ProtectedEntry | undefined {
+  const target = canonicalize(candidate)
+  for (const entry of entries) {
+    if (entry.directoryNames !== undefined) {
+      if (matchDirectoryName(entry, target) !== undefined) return entry
+      continue
+    }
+    if (entry.directory ? isUnder(entry.real, target) : fold(entry.real) === fold(target)) return entry
+  }
+  return undefined
+}
+
+/**
+ * 受保护条目是否是候选路径的后代（候选路径是包含它的目录）。
+ * @param entries - 受保护条目。
+ * @param ancestor - 要判断的目录。
+ * @returns 第一个落在该目录下的条目。
+ */
+export function protectedUnder(
+  entries: readonly ProtectedEntry[],
+  ancestor: string,
+): ProtectedEntry | undefined {
+  const root = canonicalize(ancestor)
+  for (const entry of entries) {
+    // 目录名规则：搜索目录在规则根里面（可能扫到同名目录），或者是规则根的祖先（必然包含它）。
+    if (entry.directoryNames !== undefined) {
+      if (isUnder(entry.real, root) || isUnder(root, entry.real)) return entry
+      continue
+    }
+    const nested = entry.directory ? isUnder(root, entry.real) : fold(dirname(entry.real)) === fold(root) || isUnder(root, entry.real)
+    if (nested) return entry
+  }
+  return undefined
+}
+
+/** 文本子串比对用的归一化：去掉引号与反斜杠转义，并按平台折叠大小写。 */
+export function normalizeText(text: string): string {
+  return fold(text.replace(/[\\'"`]/g, ''))
+}
+
+/**
+ * 在一段文本里找受保护路径的字面写法（解释器载荷、代码、脚本内容）。
+ * @param text - 要检查的文本。
+ * @param entries - 受保护条目。
+ * @returns 命中的条目，未命中返回 `undefined`。
+ */
+export function textMentions(
+  text: string,
+  entries: readonly ProtectedEntry[],
+): ProtectedEntry | undefined {
+  const haystack = normalizeText(text)
+  if (haystack === '') return undefined
+  for (const entry of entries) {
+    if (entry.directoryNames !== undefined) {
+      // 目录名规则：文本里出现规则根，并且根后面还有一段同名目录。
+      for (const literal of entry.literals) {
+        const needle = normalizeText(literal)
+        const at = haystack.indexOf(needle)
+        if (at === -1) continue
+        const tail = haystack.slice(at + needle.length)
+        for (const name of entry.directoryNames) {
+          const escaped = normalizeText(name).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+          if (new RegExp(`(?:^|/)${escaped}(?=$|[\\s/)\\]},;:'"])`).test(tail)) return entry
+        }
+      }
+      continue
+    }
+    for (const literal of entry.literals) {
+      const needle = normalizeText(literal)
+      if (needle !== '' && haystack.includes(needle)) return entry
+    }
+  }
+  return undefined
+}

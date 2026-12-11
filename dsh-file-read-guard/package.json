@@ -1,0 +1,47 @@
+{
+  "name": "dsh-file-read-guard",
+  "version": "0.1.0",
+  "description": "拒绝模型读取受保护的文件与目录：覆盖文件工具、搜索与 shell 命令。",
+  "type": "module",
+  "main": "index.ts",
+  "private": true,
+  "engines": {
+    "dsh": ">=0.2.3-alpha.4 <0.2.4-0"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "exports": {
+    ".": {
+      "default": "./index.ts"
+    },
+    "./locale/*.json": "./locale/*.json",
+    "./package.json": "./package.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.ts",
+    "src",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg",
+    "README.md"
+  ],
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "node test/run-all.mjs"
+  },
+  "dependencies": {
+    "@deepseek-ai/schemastery": "~3.20.0-alpha.3"
+  },
+  "devDependencies": {
+    "@deepseek-ai/cordis": "~4.2.0-alpha.3",
+    "@deepseek-ai/dsh-agent": "^0.2.3-alpha.4",
+    "@deepseek-ai/dsh-tools": "^0.2.3-alpha.4",
+    "@deepseek-ai/dsh-working-directory": "^0.2.3-alpha.4",
+    "@types/node": "^24.19.2",
+    "typescript": "^5.9.3"
+  }
+}

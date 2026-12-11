@@ -1,0 +1,21 @@
+# dsh-file-read-guard 的挂载行：随 dsh.profile.bundles 自动挂载。
+# 只有宿主半部 index.ts（Node Type Stripping 直载，挂在 tools/pre-execute 上），
+# 没有客户端半部。受保护路径在 profile 的 cordis.patch.yml 里用 config 配置：
+#
+#   - id: dsh-file-read-guard
+#     name: dsh-file-read-guard
+#     config:
+#       paths:                      # 精确路径：文件或目录（目录匹配整棵子树）
+#         - '~/secrets/'
+#         - '/Users/lz/work/app/.env'
+#       folders:                    # 目录名规则：root 下任意层级的同名目录
+#         - root: /Users/lz/IdeaProjects/lz-code
+#           names: [tmp, .tmp]
+#           listing: allow          # allow = 可列目录、看文件名，只拦文件内容
+#       protectMutations: true
+#       grepAncestor: deny
+#
+# 包名 / patch id / patch name / 导出 name 四者的分工见 docs/plugin-naming.md。
+- insert:
+    - id: dsh-file-read-guard
+      name: dsh-file-read-guard
