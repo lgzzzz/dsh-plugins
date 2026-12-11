@@ -41,6 +41,7 @@
 | `dsh-session-create-timeout` | 「新建会话」的创建请求加 1 秒超时兜底：Host 不回包时把这次 create 判失败，上游据此清掉按工作区缓存的卡死尝试并弹出「创建失败」提示，下一次点击重新发请求，不必刷新页面；健康路径与复用空白会话的语义都不变 | [说明](dsh-session-create-timeout.md) |
 | `dsh-keyboard-scroll-paging` | 消息滚动口翻页补偿：PageUp/PageDown 按可见消息带翻页、Space 的原生翻页被屏蔽；焦点落在左栏 / 右栏自己的滚动口里时整次让位，由原生滚那一栏；焦点在右栏页面自身（pane 容器 / 页签 / 页面空白）时翻该页的内容，不再落到正文 | [说明](dsh-keyboard-scroll-paging.md) |
 | `dsh-skill-technical-doc-writing` | 把「通用技术文档与文案标准」技能打包成插件自带资产（`technical-doc`，source `bundled`），宿主与用户两处都可调用 | [说明](dsh-skill-technical-doc-writing.md) |
+| `dsh-prompt-single-responsibility` | 编写代码时注入单一职责原则的系统提示词区段（`prompt-single-responsibility:policy`，排序 650）：一个单元一件事、一个修改理由，覆盖模块 / 函数 / 组件、编排与实现分离、改旧代码的范围与交付前自检；`enabled` / `order` / `extraRules` 可配置，补充要求按字面注入不解析变量 | [说明](dsh-prompt-single-responsibility.md) |
 | `dsh-restart` | 让 `ds restart` 免授权执行：`tools/pre-execute` 记下 `callId → 命令`，`approval/request` 认领这次沙箱升级并直接回 `allowed-once`，但只认单独一条 `ds restart`（串联、管道、`sudo`、`-f` 都照常询问）。自带两份技能资产：`dsh-restart`（重启守则，模型与用户都可调用）与 `ds-local-adapt`（**仅用户**：把自带的 `bin/ds` 适配到本机并装回 PATH）；`bin/ds` 是脚本真源，插件副本的绝对路径也在免授权名单里 | [说明](dsh-restart.md) |
 | `dsh-auto-resume-card-off` | 官方「会话续跑」照常恢复被中断的会话，但窗口右上角的恢复卡片不再渲染（在 `shell.overlay` 里用更低的 priority 占住上游卡片的同一个单元格并渲染空）；本包 patch 同时把上游 `policy` / `unsettledPolicy` 覆盖成 `resume`，安装即生效，不用手改 profile patch | [说明](dsh-auto-resume-card-off.md) |
 | `dsh-ui-layout-pins` | 布局固定：左右栏 / 右栏文件列表 / 主对话正文宽度都不可拖动改宽（含固定 280px 与宽度把手隐藏）；会话面板常开、停靠探针与固定宽高、层级抬高，启动期恢复被历史关掉的面板；左栏只允许因窗口变窄自动收起（守卫、按钮隐藏与官方绑定清空）；「本地变更」「变更请求」文件列表 280px | [说明](dsh-ui-layout-pins.md) |

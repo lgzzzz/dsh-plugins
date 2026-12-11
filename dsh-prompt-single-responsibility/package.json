@@ -1,0 +1,45 @@
+{
+  "name": "dsh-prompt-single-responsibility",
+  "version": "1.0.0",
+  "description": "编写代码时注入单一职责原则提示词：一个单元一件事、一个修改理由。",
+  "type": "module",
+  "main": "index.ts",
+  "private": true,
+  "engines": {
+    "dsh": ">=0.2.3-alpha.4 <0.2.4-0"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "exports": {
+    ".": {
+      "default": "./index.ts"
+    },
+    "./locale/*.json": "./locale/*.json",
+    "./package.json": "./package.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.ts",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg",
+    "README.md"
+  ],
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "node test/run-all.mjs",
+    "check": "node --check index.ts && node --check test/run-all.mjs"
+  },
+  "dependencies": {
+    "@deepseek-ai/schemastery": "~3.20.0-alpha.3"
+  },
+  "devDependencies": {
+    "@deepseek-ai/cordis": "~4.2.0-alpha.3",
+    "@deepseek-ai/dsh-system-prompt": "^0.2.3-alpha.4",
+    "@types/node": "^24.19.2",
+    "typescript": "^5.9.3"
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Single responsibility prompt",
+    "description": "Asks the model to follow the single responsibility principle when writing code: one job per unit, one reason to change."
+  }
+}
