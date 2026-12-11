@@ -14,6 +14,7 @@ import type {
 } from '../protocol.ts'
 import { LIMITS } from '../protocol.ts'
 import { DbError, failureOf, type FailureError } from './errors.ts'
+import type { HistoryStore } from './history.ts'
 import {
   assertNameAvailable,
   createConnectionId,
@@ -29,7 +30,7 @@ import {
   type NormalizedProfile,
 } from './model.ts'
 import type { PoolManager } from './pool.ts'
-import { STATE_VERSION, type JsonStore } from './store.ts'
+import { STATE_VERSION, type JsonStore, type StoreReporter } from './store.ts'
 import {
   CONNECTION_TYPES,
   connectionTypeInfos,
@@ -55,7 +56,7 @@ export interface ConnectionsService {
   list(input?: { query?: unknown; type?: unknown }): Promise<ServiceResult<{ total: number; connections: ConnectionView[] }>>
   get(id: unknown): Promise<ServiceResult<{ connection: ConnectionView }>>
   create(profile: unknown): Promise<ServiceResult<{ connection: ConnectionView }>>
-  update(id: unknown, patch: unknown): Promise<ServiceResult<{ connection: ConnectionView }>>
+  update(id: unknown, patch: unknown): Promise<ServiceResult<{ connection: ConnectionView; passwordCleared?: boolean }>>
   duplicate(id: unknown, newName?: unknown): Promise<ServiceResult<{ connection: ConnectionView }>>
   remove(id: unknown, confirmName: unknown): Promise<ServiceResult<{ deleted: { id: string; name: string } }>>
   test(input: { id?: unknown; profile?: unknown }): Promise<ServiceResult<{ result: TestResult }>>
@@ -74,15 +75,24 @@ export function emptyConnections(now: Date): ConnectionsState {
   return { version: STATE_VERSION, updatedAt: now.toISOString(), connections: [] }
 }
 
-/** 校验并迁移落盘状态。 */
-export function sanitizeConnections(value: unknown): ConnectionsState {
+/**
+ * 校验并迁移落盘状态。
+ *
+ * 超过 {@link LIMITS.maxConnections} 条不再按「文件损坏」处理：保留原文件，内存里截断到
+ * 上限并通过 `report` 说明原因；其它不可修复的形状问题仍然抛错，交给存储留档。
+ */
+export function sanitizeConnections(value: unknown, report?: StoreReporter): ConnectionsState {
   const source = value as Partial<ConnectionsState>
   if (!Array.isArray(source.connections)) throw new Error('状态文件缺少 connections 数组')
-  if (source.connections.length > LIMITS.maxConnections) {
-    throw new Error(`连接数超过上限 ${LIMITS.maxConnections}`)
+  const limit = LIMITS.maxConnections
+  if (source.connections.length > limit) {
+    report?.(
+      `连接配置有 ${source.connections.length} 条，超过上限 ${limit}；`
+      + `已截断到 ${limit} 条继续启动，原文件保留未改动`,
+    )
   }
   const connections: ConnectionRecord[] = []
-  for (const raw of source.connections) {
+  for (const raw of source.connections.slice(0, limit)) {
     if (!isPlainObject(raw)) continue
     if (typeof raw.id !== 'string' || raw.id === '') continue
     connections.push(normalizeStored(raw))
@@ -157,9 +167,12 @@ function findOrThrow(connections: readonly ConnectionRecord[], id: string): Conn
 export function createConnectionsService(options: {
   store: JsonStore<ConnectionsState>
   pool: PoolManager
+  /** 删除连接时同步清掉该连接的历史；缺省时只删配置。 */
+  history?: HistoryStore
   now?: () => Date
 }): ConnectionsService {
   const { store, pool } = options
+  const history = options.history
   const now = options.now ?? (() => new Date())
   const timestamp = (): string => now().toISOString()
 
@@ -258,14 +271,26 @@ export function createConnectionsService(options: {
     async update(id, patch) {
       try {
         const connectionId = requireId(id)
-        const existing = findOrThrow(records(), connectionId)
         const normalizedPatch = normalizePatchInput(patch ?? {})
-        const merged = mergePatch(existing as unknown as Record<string, unknown>, normalizedPatch)
-        const candidate = normalizeComplete(merged)
+        // 显式写了 password（包括空串 / null 表示清除）就不自动清空。
+        const explicitPassword = isPlainObject(patch) && Object.hasOwn(patch, 'password')
         const updatedAt = timestamp()
         let updated: ConnectionRecord | undefined
+        let passwordCleared = false
+        // 读-改-写全部在存储队列内完成：并发 update 不会互相覆盖。
         await store.update(current => {
           const target = findOrThrow(current.connections, connectionId)
+          const merged = mergePatch(target as unknown as Record<string, unknown>, normalizedPatch)
+          const candidate = normalizeComplete(merged)
+          // 凭据绑定在旧 endpoint 上：host / url / type 变化后不能把旧密码发往新目标。
+          const endpointChanged =
+            (Object.hasOwn(normalizedPatch, 'type') && normalizedPatch.type !== target.type)
+            || (Object.hasOwn(normalizedPatch, 'host') && normalizedPatch.host !== target.host)
+            || (Object.hasOwn(normalizedPatch, 'url') && normalizedPatch.url !== target.url)
+          if (endpointChanged && !explicitPassword) {
+            passwordCleared = typeof target.password === 'string' && target.password !== ''
+            delete candidate.password
+          }
           assertNameAvailable(current.connections, candidate.name, connectionId)
           updated = buildRecord(candidate, connectionId, target.createdAt, updatedAt)
           return {
@@ -275,7 +300,12 @@ export function createConnectionsService(options: {
         })
         // 配置可能影响连接语义：关闭旧适配器，下次使用时按新配置重建。
         await pool.invalidate(connectionId)
-        return { ok: true, connection: toView(updated ?? existing) }
+        const record = updated ?? findOrThrow(records(), connectionId)
+        return {
+          ok: true,
+          connection: toView(record),
+          ...(passwordCleared ? { passwordCleared: true } : {}),
+        }
       } catch (error) {
         return failureOf(error)
       }
@@ -335,6 +365,8 @@ export function createConnectionsService(options: {
           }
         })
         await pool.invalidate(connectionId)
+        // 连接已删除，它的查询历史也不再有任何归属；避免 /state 继续回显旧密码上下文。
+        if (history !== undefined) await history.clearConnection(connectionId)
         return { ok: true, deleted: { id: connectionId, name: existing.name } }
       } catch (error) {
         return failureOf(error)

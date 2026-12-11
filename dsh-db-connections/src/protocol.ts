@@ -212,6 +212,8 @@ export interface StatementResult {
   rows?: unknown[][]
   rowCount?: number
   truncated?: boolean
+  /** 因行数或字节上限提前停止读取（隐式多返回一行或字节预算耗尽）。 */
+  hasMore?: boolean
   error?: { code?: string; message: string }
   durationMs: number
 }

@@ -7,12 +7,11 @@ import type { TablePageResponse } from './api.ts'
 import type { ViewProps } from './types.ts'
 import { downloadText, formatDuration, readFileText, timestampSuffix } from './format.ts'
 import { toCsv, toJson, toSqlInsert } from './export-formats.ts'
-import { changeKey, DataGrid } from './DataGrid.tsx'
+import { DataGrid, type CellPosition } from './DataGrid.tsx'
 import {
   Badge,
   Button,
   ConfirmDialog,
-  EmptyState,
   ErrorBanner,
   errorText,
   Field,
@@ -33,28 +32,74 @@ type Dialog =
   | { kind: 'import' }
   | null
 
+/** 待保存的一行修改：主键是编辑时刻的快照，与当前页的行号无关。 */
+interface PendingRow {
+  /** 编辑时刻的主键值。 */
+  key: Record<string, unknown>
+  /** 列名 → 新值。 */
+  changes: Record<string, unknown>
+}
+
+/** 保存 / 导入失败的行。 */
+interface RowError {
+  label: string
+  message: string
+}
+
 /** 导出格式。 */
 type ExportFormat = 'csv' | 'json' | 'sql'
 
 /** 筛选运算符。 */
 const OPERATORS: TableFilter['operator'][] = ['=', '!=', '>', '>=', '<', '<=', 'LIKE', 'IS NULL', 'IS NOT NULL']
 
+/** 请求是否因取消而失败。 */
+function isAbortError(error: unknown): boolean {
+  return error instanceof Error && error.name === 'AbortError'
+}
+
+/** 主键快照的展示文本。 */
+function describeKey(key: Record<string, unknown>): string {
+  try {
+    return JSON.stringify(key)
+  } catch {
+    return String(key)
+  }
+}
+
+/** 参数值展示文本。 */
+function describeParams(params: readonly unknown[]): string {
+  try {
+    return JSON.stringify(params)
+  } catch {
+    return String(params)
+  }
+}
+
 /** 数据视图。 */
 export function DataView(props: ViewProps): React.ReactElement {
-  const { tab, api, t, onToast } = props
+  const { tab, api, t, onToast, onDirtyChange } = props
   const [data, setData] = React.useState<TablePageResponse | null>(null)
   const [loading, setLoading] = React.useState(true)
   const [error, setError] = React.useState<unknown>(null)
   const [page, setPage] = React.useState(1)
   const [pageSize, setPageSize] = React.useState<number>(LIMITS.defaultPageSize)
   const [sort, setSort] = React.useState<TableSort | undefined>()
-  const [filters, setFilters] = React.useState<TableFilter[]>([])
+  /** 筛选草稿（界面里正在编辑的）；点「应用」才成为 appliedFilters 并触发请求。 */
+  const [filterDraft, setFilterDraft] = React.useState<TableFilter[]>([])
+  const [appliedFilters, setAppliedFilters] = React.useState<TableFilter[]>([])
   const [showFilters, setShowFilters] = React.useState(false)
   const [selected, setSelected] = React.useState<Set<number>>(new Set())
-  const [changes, setChanges] = React.useState<Record<string, unknown>>({})
+  /** 权威的未保存修改：主键快照 → 行修改。 */
+  const [changes, setChanges] = React.useState<Record<string, PendingRow>>({})
   const [structure, setStructure] = React.useState<TableDescription | null>(null)
+  const [structureError, setStructureError] = React.useState<unknown>(null)
+  const [structureToken, setStructureToken] = React.useState(0)
   const [dialog, setDialog] = React.useState<Dialog>(null)
   const [busy, setBusy] = React.useState(false)
+  const [applyError, setApplyError] = React.useState<string | null>(null)
+  const [saveErrors, setSaveErrors] = React.useState<RowError[]>([])
+  const [confirmDiscard, setConfirmDiscard] = React.useState<{ run: () => void } | null>(null)
+  const [activeCell, setActiveCell] = React.useState<CellPosition | null>(null)
   const [exportOpen, setExportOpen] = React.useState(false)
   const [insertText, setInsertText] = React.useState('{}')
   const [insertError, setInsertError] = React.useState<string | null>(null)
@@ -62,8 +107,16 @@ export function DataView(props: ViewProps): React.ReactElement {
     format: 'csv', header: true, text: '', mapping: '', fileName: '',
   })
   const fileRef = React.useRef<HTMLInputElement>(null)
+  const exportRef = React.useRef<HTMLDivElement>(null)
+  const loadSeq = React.useRef(0)
+  const loadAbort = React.useRef<AbortController | null>(null)
 
-  const load = React.useCallback(async () => {
+  const load = React.useCallback(async (): Promise<void> => {
+    const seq = loadSeq.current + 1
+    loadSeq.current = seq
+    loadAbort.current?.abort()
+    const controller = new AbortController()
+    loadAbort.current = controller
     setLoading(true)
     setError(null)
     try {
@@ -75,94 +128,214 @@ export function DataView(props: ViewProps): React.ReactElement {
         page,
         pageSize,
         ...(sort === undefined ? {} : { sort }),
-        ...(filters.length === 0 ? {} : { filters }),
-      })
+        ...(appliedFilters.length === 0 ? {} : { filters: appliedFilters }),
+      }, { signal: controller.signal })
+      if (loadSeq.current !== seq) return
       setData(result)
       setSelected(new Set())
     } catch (loadError) {
+      if (loadSeq.current !== seq || isAbortError(loadError)) return
+      setData(null)
       setError(loadError)
     } finally {
-      setLoading(false)
+      if (loadSeq.current === seq) setLoading(false)
     }
-  }, [api, tab.connectionId, tab.database, tab.schema, tab.table, page, pageSize, sort, filters])
+  }, [api, tab.connectionId, tab.database, tab.schema, tab.table, page, pageSize, sort, appliedFilters])
 
   React.useEffect(() => {
     void load()
+    return () => loadAbort.current?.abort()
   }, [load])
 
+  // 导出菜单：点击外部或按 Esc 关闭。
   React.useEffect(() => {
-    let cancelled = false
+    if (!exportOpen) return
+    const onPointerDown = (event: MouseEvent): void => {
+      if (exportRef.current?.contains(event.target as Node) === true) return
+      setExportOpen(false)
+    }
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') setExportOpen(false)
+    }
+    document.addEventListener('mousedown', onPointerDown)
+    document.addEventListener('keydown', onKeyDown)
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown)
+      document.removeEventListener('keydown', onKeyDown)
+    }
+  }, [exportOpen])
+
+  // 结构单独加载：失败时显式报错，不能伪装成「该表没有主键」。
+  React.useEffect(() => {
+    const controller = new AbortController()
+    setStructure(null)
+    setStructureError(null)
     void api.describe({
       connectionId: tab.connectionId,
       database: tab.database,
       schema: tab.schema,
       table: tab.table ?? '',
-    }).then(result => {
-      if (!cancelled) setStructure(result.description)
-    }).catch(() => {
-      if (!cancelled) setStructure(null)
+    }, { signal: controller.signal }).then(result => {
+      if (!controller.signal.aborted) setStructure(result.description)
+    }).catch(describeError => {
+      if (controller.signal.aborted || isAbortError(describeError)) return
+      setStructureError(describeError)
     })
-    return () => { cancelled = true }
-  }, [api, tab.connectionId, tab.database, tab.schema, tab.table])
+    return () => controller.abort()
+  }, [api, tab.connectionId, tab.database, tab.schema, tab.table, structureToken])
 
-  React.useEffect(() => {
-    setChanges({})
-    setSelected(new Set())
-  }, [tab.connectionId, tab.database, tab.schema, tab.table])
-
-  const primaryKey = (structure?.columns ?? []).filter(column => column.key === 'PK').map(column => column.name)
-  const editable = props.connection?.allowWrites === true && primaryKey.length > 0
+  const primaryKey = React.useMemo(
+    () => (structure?.columns ?? []).filter(column => column.key === 'PK').map(column => column.name),
+    [structure],
+  )
+  const columnIndexByName = React.useMemo(() => {
+    const map = new Map<string, number>()
+    ;(data?.columns ?? []).forEach((column, index) => map.set(column.name, index))
+    return map
+  }, [data])
+  const editable = props.connection?.allowWrites === true && primaryKey.length > 0 && structureError === null
 
   const columnNames = data?.columns.map(column => column.name) ?? []
 
+  /** 某一行的主键快照（取当前已加载的数据）。 */
   const rowKey = (rowIndex: number): Record<string, unknown> => {
     if (data === null) return {}
     const row = data.rows[rowIndex] ?? []
     const key: Record<string, unknown> = {}
     for (const name of primaryKey) {
-      const index = data.columns.findIndex(column => column.name === name)
-      if (index >= 0) key[name] = row[index] ?? null
+      const index = columnIndexByName.get(name)
+      if (index !== undefined) key[name] = row[index] ?? null
     }
     return key
   }
 
-  const updateCell = (rowIndex: number, columnIndex: number, value: unknown): void => {
-    const column = data?.columns[columnIndex]
-    if (column === undefined) return
-    setChanges(previous => ({ ...previous, [changeKey(rowIndex, columnIndex)]: value }))
+  /** 主键快照的稳定 key；翻页 / 排序后仍然指向同一行。 */
+  const signatureOfRow = React.useCallback((rowIndex: number): string => {
+    if (data === null || primaryKey.length === 0) return ''
+    const row = data.rows[rowIndex] ?? []
+    return JSON.stringify(primaryKey.map(name => {
+      const index = columnIndexByName.get(name)
+      return index === undefined ? null : row[index] ?? null
+    }))
+  }, [columnIndexByName, data, primaryKey])
+
+  /** 保存时真正使用的行：主键取编辑时刻的快照。 */
+  const pendingRows = (): { signature: string; key: Record<string, unknown>; changes: Record<string, unknown>; label: string }[] => (
+    Object.entries(changes).map(([signature, row]) => ({
+      signature,
+      key: row.key,
+      changes: row.changes,
+      label: describeKey(row.key),
+    }))
+  )
+
+  const pendingCellCount = Object.values(changes).reduce((sum, row) => sum + Object.keys(row.changes).length, 0)
+  const pendingRowCount = Object.keys(changes).length
+
+  const dirty = pendingRowCount > 0
+  React.useEffect(() => {
+    onDirtyChange?.(dirty)
+  }, [dirty])
+
+  /** 有未保存修改时先确认；确认后丢弃修改再执行动作。 */
+  const guardPending = (action: () => void): void => {
+    if (pendingRowCount === 0) {
+      action()
+      return
+    }
+    setConfirmDiscard({ run: action })
   }
 
-  /** 按行汇总待保存修改。 */
-  const groupedChanges = (): Map<number, Record<string, unknown>> => {
-    const grouped = new Map<number, Record<string, unknown>>()
-    for (const [key, value] of Object.entries(changes)) {
-      const [rowText, columnText] = key.split(':')
-      const rowIndex = Number(rowText)
-      const columnIndex = Number(columnText)
-      const column = data?.columns[columnIndex]
-      if (column === undefined) continue
-      const row = grouped.get(rowIndex) ?? {}
-      row[column.name] = value
-      grouped.set(rowIndex, row)
+  const discardAndRun = (): void => {
+    const action = confirmDiscard?.run
+    setConfirmDiscard(null)
+    setChanges({})
+    setActiveCell(null)
+    action?.()
+  }
+
+  const editCell = (rowIndex: number, columnName: string, value: unknown): void => {
+    if (data === null || structure === null) return
+    const signature = signatureOfRow(rowIndex)
+    if (signature === '') return
+    const snapshot = rowKey(rowIndex)
+    setChanges(previous => {
+      const existing = previous[signature]
+      return {
+        ...previous,
+        [signature]: {
+          key: existing?.key ?? snapshot,
+          changes: { ...(existing?.changes ?? {}), [columnName]: value },
+        },
+      }
+    })
+  }
+
+  /** 每行待显示的修改：按当前页行的主键快照匹配。 */
+  const editsByRow = React.useMemo(() => {
+    const map: Record<number, Record<string, unknown>> = {}
+    if (data === null) return map
+    data.rows.forEach((_, index) => {
+      const pending = changes[signatureOfRow(index)]
+      if (pending !== undefined) map[index] = pending.changes
+    })
+    return map
+  }, [changes, data, signatureOfRow])
+
+  const replaceList = async (items: ReturnType<typeof pendingRows>): Promise<void> => {
+    setApplyError(null)
+    setSaveErrors([])
+    const failed: RowError[] = []
+    const failedSignatures = new Set<string>()
+    let succeeded = 0
+    for (const item of items) {
+      try {
+        await api.updateRow({
+          connectionId: tab.connectionId,
+          database: tab.database,
+          schema: tab.schema,
+          table: tab.table,
+          key: item.key,
+          changes: item.changes,
+        })
+        succeeded += 1
+      } catch (rowError) {
+        failed.push({ label: item.label, message: errorText(rowError) })
+        failedSignatures.add(item.signature)
+      }
     }
-    return grouped
+    // 成功的行从待保存里移除；失败的行保留，方便直接重试。
+    setChanges(previous => {
+      const next: Record<string, PendingRow> = {}
+      for (const [signature, value] of Object.entries(previous)) {
+        if (failedSignatures.has(signature)) next[signature] = value
+      }
+      return next
+    })
+    setDialog(null)
+    setSaveErrors(failed)
+    if (failed.length === 0) onToast('ok', t('rowsAffected', { count: succeeded }))
+    else onToast('error', t('savePartial', { failed: failed.length, total: items.length }))
+    await load()
   }
 
   const saveChanges = async (): Promise<void> => {
     if (data === null) return
-    const grouped = groupedChanges()
-    if (grouped.size === 0) return
+    const items = pendingRows()
+    if (items.length === 0) return
     setBusy(true)
+    setApplyError(null)
+    setSaveErrors([])
     try {
       const statements: { sql: string; params: unknown[] }[] = []
-      for (const [rowIndex, rowChanges] of grouped) {
+      for (const item of items) {
         const preview = await api.updateRow({
           connectionId: tab.connectionId,
           database: tab.database,
           schema: tab.schema,
           table: tab.table,
-          key: rowKey(rowIndex),
-          changes: rowChanges,
+          key: item.key,
+          changes: item.changes,
           dryRun: true,
         })
         statements.push(...(preview.statements ?? []))
@@ -171,21 +344,7 @@ export function DataView(props: ViewProps): React.ReactElement {
         kind: 'preview',
         title: t('saveChanges'),
         statements,
-        apply: async () => {
-          for (const [rowIndex, rowChanges] of grouped) {
-            await api.updateRow({
-              connectionId: tab.connectionId,
-              database: tab.database,
-              schema: tab.schema,
-              table: tab.table,
-              key: rowKey(rowIndex),
-              changes: rowChanges,
-            })
-          }
-          setChanges({})
-          onToast('ok', t('rowsAffected', { count: grouped.size }))
-          await load()
-        },
+        apply: () => replaceList(items),
       })
     } catch (saveError) {
       onToast('error', errorText(saveError))
@@ -196,7 +355,9 @@ export function DataView(props: ViewProps): React.ReactElement {
 
   const deleteSelected = async (): Promise<void> => {
     if (data === null) return
-    const keys = [...selected].map(rowIndex => rowKey(rowIndex))
+    const indexes = [...selected]
+    const keys = indexes.map(rowIndex => rowKey(rowIndex))
+    const removed = new Set(indexes.map(rowIndex => signatureOfRow(rowIndex)))
     setBusy(true)
     try {
       await api.deleteRow({
@@ -206,6 +367,13 @@ export function DataView(props: ViewProps): React.ReactElement {
         table: tab.table,
         keys,
         confirm: true,
+      })
+      setChanges(previous => {
+        const next: Record<string, PendingRow> = {}
+        for (const [signature, value] of Object.entries(previous)) {
+          if (!removed.has(signature)) next[signature] = value
+        }
+        return next
       })
       onToast('ok', t('rowsAffected', { count: keys.length }))
       setDialog(null)
@@ -240,6 +408,7 @@ export function DataView(props: ViewProps): React.ReactElement {
         values,
         dryRun: true,
       })
+      setApplyError(null)
       setDialog({
         kind: 'preview',
         title: t('insertRow'),
@@ -285,15 +454,16 @@ export function DataView(props: ViewProps): React.ReactElement {
         dryRun,
       })
       if (dryRun) {
+        setApplyError(null)
         setDialog({
           kind: 'preview',
           title: `${t('importPreview')} · ${t('rowCount', { count: result.total })}`,
-          statements: (result.preview ?? []).map(row => ({
-            sql: `-- ${row.map(value => (value === null ? 'NULL' : String(value))).join(' | ')}`,
-            params: [],
+          statements: (result.preview ?? []).map((row, index) => ({
+            sql: `-- ${index + 1}: ${row.map(value => (value === null ? 'NULL' : String(value))).join(' | ')}`,
+            params: row,
           })),
           apply: async () => {
-            await api.importRows({
+            const applied = await api.importRows({
               connectionId: tab.connectionId,
               database: tab.database,
               schema: tab.schema,
@@ -304,8 +474,14 @@ export function DataView(props: ViewProps): React.ReactElement {
               ...(mapping === undefined ? {} : { mapping }),
               dryRun: false,
             })
+            if (applied.errors !== undefined && applied.errors.length > 0) {
+              setSaveErrors(applied.errors.slice(0, 50).map(item => ({
+                label: t('rowNumber', { row: item.row }),
+                message: item.message,
+              })))
+            }
             setDialog(null)
-            onToast('ok', t('imported', { count: result.total }))
+            onToast('ok', t('imported', { count: applied.inserted ?? applied.total }))
             await load()
           },
         })
@@ -325,8 +501,9 @@ export function DataView(props: ViewProps): React.ReactElement {
       let columns = data.columns
       let rows = data.rows
       if (all) {
-        const collected: unknown[][] = [...rows]
-        let nextPage = page + 1
+        // 整表导出固定从第 1 页开始，不能拼接「当前页之后」的分页。
+        const collected: unknown[][] = []
+        let nextPage = 1
         while (collected.length < LIMITS.exportMaxRows) {
           const result = await api.rows({
             connectionId: tab.connectionId,
@@ -336,11 +513,11 @@ export function DataView(props: ViewProps): React.ReactElement {
             page: nextPage,
             pageSize: 500,
             ...(sort === undefined ? {} : { sort }),
-            ...(filters.length === 0 ? {} : { filters }),
+            ...(appliedFilters.length === 0 ? {} : { filters: appliedFilters }),
           })
           columns = result.columns
           collected.push(...result.rows)
-          if (!result.hasMore) break
+          if (result.hasMore !== true || result.rows.length === 0) break
           nextPage += 1
         }
         rows = collected.slice(0, LIMITS.exportMaxRows)
@@ -361,41 +538,62 @@ export function DataView(props: ViewProps): React.ReactElement {
   }
 
   const toggleSort = (column: string): void => {
-    setPage(1)
-    setSort(previous => {
-      if (previous?.column !== column) return { column, direction: 'asc' }
-      return previous.direction === 'asc' ? { column, direction: 'desc' } : undefined
+    guardPending(() => {
+      setPage(1)
+      setSort(previous => {
+        if (previous?.column !== column) return { column, direction: 'asc' }
+        return previous.direction === 'asc' ? { column, direction: 'desc' } : undefined
+      })
     })
   }
 
   const addFilter = (): void => {
-    setFilters(previous => [...previous, { column: columnNames[0] ?? '', operator: '=', value: '' }])
+    setFilterDraft(previous => [...previous, { column: columnNames[0] ?? '', operator: '=', value: '' }])
     setShowFilters(true)
   }
 
+  /** 只更新草稿；请求由「应用」触发，避免每敲一个字符发一次请求。 */
   const updateFilter = (index: number, patch: Partial<TableFilter>): void => {
-    setFilters(previous => previous.map((filter, position) => (position === index ? { ...filter, ...patch } : filter)))
+    setFilterDraft(previous => previous.map((filter, position) => (position === index ? { ...filter, ...patch } : filter)))
+  }
+
+  const applyFilters = (): void => {
+    guardPending(() => {
+      setAppliedFilters(filterDraft)
+      setPage(1)
+    })
+  }
+
+  const clearFilters = (): void => {
+    guardPending(() => {
+      setFilterDraft([])
+      setAppliedFilters([])
+      setPage(1)
+    })
   }
 
   const rowCount = data?.rows.length ?? 0
-  const pending = Object.keys(changes).length
 
   return (
     <div className="dbc-content">
       <div className="dbc-toolbar">
         <strong>{tab.table}</strong>
         {data?.truncated === true ? <Badge tone="warn">{t('truncated')}</Badge> : null}
-        {editable ? null : <Badge>{props.connection?.allowWrites !== true ? t('readonlyConnection') : t('readonlyTable')}</Badge>}
+        {structureError !== null
+          ? <Badge tone="error">{t('structureLoadFailed')}</Badge>
+          : editable
+            ? null
+            : <Badge>{props.connection?.allowWrites !== true ? t('readonlyConnection') : t('readonlyTable')}</Badge>}
         <span className="dbc-toolbar-spacer" />
-        {pending > 0 ? (
+        {pendingCellCount > 0 ? (
           <>
-            <span className="dbc-muted">{t('pendingChanges', { count: pending })}</span>
+            <span className="dbc-muted">{t('pendingChanges', { count: pendingCellCount })}</span>
             <Button variant="primary" loading={busy} onClick={() => { void saveChanges() }}>{t('saveChanges')}</Button>
             <Button onClick={() => setChanges({})}>{t('discardChanges')}</Button>
           </>
         ) : null}
-        <Button loading={loading} onClick={() => { void load() }} title={t('refresh')}><Icon name="refresh" />{t('refresh')}</Button>
-        <Button onClick={() => setShowFilters(previous => !previous)}>{t('filter')}{filters.length === 0 ? '' : ` (${filters.length})`}</Button>
+        <Button loading={loading} onClick={() => guardPending(() => { void load() })} title={t('refresh')}><Icon name="refresh" />{t('refresh')}</Button>
+        <Button onClick={() => setShowFilters(previous => !previous)}>{t('filter')}{appliedFilters.length === 0 ? '' : ` (${appliedFilters.length})`}</Button>
         <Button
           onClick={async () => {
             try {
@@ -407,7 +605,7 @@ export function DataView(props: ViewProps): React.ReactElement {
                 page,
                 pageSize,
                 ...(sort === undefined ? {} : { sort }),
-                ...(filters.length === 0 ? {} : { filters }),
+                ...(appliedFilters.length === 0 ? {} : { filters: appliedFilters }),
                 count: true,
               })
               setData(result)
@@ -418,7 +616,7 @@ export function DataView(props: ViewProps): React.ReactElement {
         >
           {t('total', { total: data?.total ?? '—' })}
         </Button>
-        <div style={{ position: 'relative' }}>
+        <div style={{ position: 'relative' }} ref={exportRef}>
           <Button onClick={() => setExportOpen(previous => !previous)}><Icon name="download" />{t('exportTitle')}</Button>
           {exportOpen ? (
             <div style={{
@@ -448,7 +646,7 @@ export function DataView(props: ViewProps): React.ReactElement {
 
       {showFilters ? (
         <div className="dbc-filters">
-          {filters.map((filter, index) => (
+          {filterDraft.map((filter, index) => (
             <div className="dbc-filter-row" key={index}>
               <Select
                 value={filter.column}
@@ -466,19 +664,39 @@ export function DataView(props: ViewProps): React.ReactElement {
                 onChange={event => updateFilter(index, { value: event.target.value })}
                 placeholder={t('value')}
               />
-              <Button size="small" variant="ghost" onClick={() => setFilters(previous => previous.filter((_, position) => position !== index))}>
+              <Button size="small" variant="ghost" onClick={() => setFilterDraft(previous => previous.filter((_, position) => position !== index))}>
                 <Icon name="close" size={12} />
               </Button>
             </div>
           ))}
           <div className="dbc-form-actions">
             <Button size="small" onClick={addFilter}><Icon name="plus" size={12} />{t('addFilter')}</Button>
-            <Button size="small" disabled={filters.length === 0} onClick={() => { setFilters([]); setPage(1) }}>{t('clearFilters')}</Button>
-            <Button size="small" variant="primary" onClick={() => { setPage(1); void load() }}>{t('apply')}</Button>
+            <Button size="small" disabled={filterDraft.length === 0} onClick={clearFilters}>{t('clearFilters')}</Button>
+            <Button size="small" variant="primary" onClick={applyFilters}>{t('apply')}</Button>
           </div>
         </div>
       ) : null}
 
+      {structureError !== null ? (
+        <ErrorBanner
+          error={structureError}
+          retryLabel={t('retry')}
+          onRetry={() => setStructureToken(value => value + 1)}
+        >
+          {`${t('structureLoadFailed')}\n${errorText(structureError)}`}
+        </ErrorBanner>
+      ) : null}
+      {saveErrors.length === 0 ? null : (
+        <div className="dbc-banner" role="alert">
+          <div className="dbc-banner-body">
+            <div>{t('saveFailedRows', { count: saveErrors.length })}</div>
+            {saveErrors.map(item => (
+              <div key={`${item.label}:${item.message}`} className="dbc-mono">{item.label} · {item.message}</div>
+            ))}
+          </div>
+          <Button size="small" onClick={() => setSaveErrors([])}>{t('close')}</Button>
+        </div>
+      )}
       {error !== null ? <ErrorBanner error={error} retryLabel={t('retry')} onRetry={() => { void load() }} /> : null}
       {loading && data === null ? <Loading label={t('loading')} /> : null}
       {data !== null ? (
@@ -493,32 +711,51 @@ export function DataView(props: ViewProps): React.ReactElement {
           sort={sort}
           onSort={toggleSort}
           editable={editable}
-          changes={changes}
-          onCellChange={updateCell}
+          edits={editsByRow}
+          onCellChange={editCell}
+          activeCell={activeCell}
+          onCellFocus={setActiveCell}
           onCellClick={(rowIndex, columnIndex) => setDialog({ kind: 'cell', rowIndex, columnIndex })}
           emptyText={t('noRows')}
+          selectAllLabel={t('selectAll')}
+          selectRowLabel={index => t('selectRow', { index })}
         />
       ) : null}
 
       <div className="dbc-footer">
         <span>{t('rowCount', { count: rowCount })}</span>
         {data?.total === undefined ? null : <span>{t('total', { total: data.total })}</span>}
+        {data?.warnings === undefined || data.warnings.length === 0 ? null : (
+          <span
+            className="dbc-warning-mark"
+            role="status"
+            title={data.warnings.join('\n')}
+            aria-label={t('warningCount', { count: data.warnings.length })}
+          >⚠</span>
+        )}
         {data?.durationMs === undefined ? null : <span>{formatDuration(data.durationMs, t)}</span>}
         <span className="dbc-grow" />
         <Select
           value={String(pageSize)}
           options={LIMITS.pageSizes.map(size => ({ value: String(size), label: `${t('pageSize')} ${size}` }))}
-          onChange={event => { setPageSize(Number(event.target.value)); setPage(1) }}
+          onChange={event => {
+            const next = Number(event.target.value)
+            guardPending(() => {
+              setPageSize(next)
+              setPage(1)
+            })
+          }}
         />
-        <Button size="small" disabled={page <= 1} onClick={() => setPage(previous => Math.max(1, previous - 1))}>{t('prev')}</Button>
+        <Button size="small" disabled={page <= 1} onClick={() => guardPending(() => setPage(previous => Math.max(1, previous - 1)))}>{t('prev')}</Button>
         <span>{t('page', { page })}</span>
-        <Button size="small" disabled={data?.hasMore !== true} onClick={() => setPage(previous => previous + 1)}>{t('next')}</Button>
+        <Button size="small" disabled={data?.hasMore !== true} onClick={() => guardPending(() => setPage(previous => previous + 1))}>{t('next')}</Button>
       </div>
 
       {dialog?.kind === 'cell' && data !== null ? (
         <Modal
           title={`${data.columns[dialog.columnIndex]?.name ?? ''}`}
           onClose={() => setDialog(null)}
+          closeLabel={t('close')}
           Portal={props.Portal}
           footer={<Button onClick={() => setDialog(null)}>{t('close')}</Button>}
         >
@@ -529,8 +766,9 @@ export function DataView(props: ViewProps): React.ReactElement {
       {dialog?.kind === 'preview' ? (
         <Modal
           title={dialog.title}
-          onClose={() => setDialog(null)}
+          onClose={() => { if (!busy) setDialog(null) }}
           wide
+          closeLabel={t('close')}
           Portal={props.Portal}
           footer={(
             <>
@@ -540,14 +778,23 @@ export function DataView(props: ViewProps): React.ReactElement {
                 loading={busy}
                 onClick={() => {
                   setBusy(true)
-                  void dialog.apply().catch(applyError => onToast('error', errorText(applyError))).finally(() => setBusy(false))
+                  setApplyError(null)
+                  void dialog.apply()
+                    .catch((applyFailure: unknown) => {
+                      setApplyError(errorText(applyFailure))
+                      onToast('error', errorText(applyFailure))
+                    })
+                    .finally(() => setBusy(false))
                 }}
               >{t('execute')}</Button>
             </>
           )}
         >
           <div className="dbc-hint" style={{ marginBottom: 8 }}>{t('confirmDangerHint')}</div>
-          <pre className="dbc-code-block">{dialog.statements.map(item => item.sql).join('\n')}</pre>
+          {applyError === null ? null : <ErrorBanner error={applyError} />}
+          <pre className="dbc-code-block">{dialog.statements.length === 0
+            ? '—'
+            : dialog.statements.map(item => `${item.sql}\n  ${t('params')}: ${describeParams(item.params)}`).join('\n\n')}</pre>
         </Modal>
       ) : null}
 
@@ -555,6 +802,7 @@ export function DataView(props: ViewProps): React.ReactElement {
         <Modal
           title={t('insertRow')}
           onClose={() => setDialog(null)}
+          closeLabel={t('close')}
           Portal={props.Portal}
           footer={(
             <>
@@ -563,8 +811,8 @@ export function DataView(props: ViewProps): React.ReactElement {
             </>
           )}
         >
-          <Field label="JSON">
-            <TextArea mono rows={8} value={insertText} onChange={event => setInsertText(event.target.value)} />
+          <Field label="JSON" htmlFor="dbc-insert-json">
+            <TextArea id="dbc-insert-json" mono rows={8} value={insertText} onChange={event => setInsertText(event.target.value)} />
           </Field>
           {insertError === null ? null : <ErrorBanner error={insertError} />}
         </Modal>
@@ -576,6 +824,7 @@ export function DataView(props: ViewProps): React.ReactElement {
           message={t('confirmDeleteRows', { count: selected.size })}
           confirmLabel={t('delete')}
           cancelLabel={t('cancel')}
+          closeLabel={t('close')}
           danger
           onCancel={() => setDialog(null)}
           onConfirm={() => { void deleteSelected() }}
@@ -587,6 +836,7 @@ export function DataView(props: ViewProps): React.ReactElement {
         <Modal
           title={t('importTitle')}
           onClose={() => setDialog(null)}
+          closeLabel={t('close')}
           Portal={props.Portal}
           footer={(
             <>
@@ -611,7 +861,7 @@ export function DataView(props: ViewProps): React.ReactElement {
                 onChange={async event => {
                   const file = event.target.files?.[0]
                   if (file === undefined) return
-                  const text = await readFileText(file)
+                  const text = await readFileText(file, t)
                   setImportState(previous => ({
                     ...previous,
                     text,
@@ -631,8 +881,9 @@ export function DataView(props: ViewProps): React.ReactElement {
                 {t('importHeader')}
               </label>
             </Field>
-            <Field label={t('importMapping')} span hint={t('optional')}>
+            <Field label={t('importMapping')} htmlFor="dbc-import-mapping" span hint={t('optional')}>
               <TextArea
+                id="dbc-import-mapping"
                 mono
                 rows={3}
                 value={importState.mapping}
@@ -644,6 +895,20 @@ export function DataView(props: ViewProps): React.ReactElement {
           {importState.fileName === '' ? <div className="dbc-hint">{t('importFile')}</div> : <div className="dbc-hint">{importState.fileName} · {importState.text.length} B</div>}
         </Modal>
       ) : null}
+
+      {confirmDiscard === null ? null : (
+        <ConfirmDialog
+          title={t('discardPendingTitle')}
+          message={t('discardPendingHint')}
+          confirmLabel={t('discardAndContinue')}
+          cancelLabel={t('cancel')}
+          closeLabel={t('close')}
+          danger
+          onCancel={() => setConfirmDiscard(null)}
+          onConfirm={discardAndRun}
+          Portal={props.Portal}
+        />
+      )}
     </div>
   )
 }

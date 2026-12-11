@@ -53,6 +53,8 @@ export interface RunStatementsOptions {
   stopOnError: boolean
   maxRows: number
   timeoutMs: number
+  /** 在数据库级只读事务里执行（PG `READ ONLY` / MySQL `READ ONLY`），只读查询必须传。 */
+  readOnly?: boolean
   signal?: AbortSignal
 }
 
@@ -182,6 +184,8 @@ export interface DriverDeps {
 export interface SqliteWorkerLike {
   request(message: Record<string, unknown>, timeoutMs: number): Promise<unknown>
   terminate(): Promise<void>
+  /** 实例自行失效（退出 / 崩溃）时回调；真实 worker 提供，测试替身可省略。 */
+  onLost?: (listener: (error: Error) => void) => void
 }
 
 /** 表引用：库 / schema / 表名。 */

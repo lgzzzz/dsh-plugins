@@ -1,9 +1,9 @@
 /** 左侧栏：连接列表 + 对象树（库 / schema / 表 / 集合 / Redis 键空间入口）。 */
 
 import React from 'react'
-import type { ConnectionView, DatabaseInfo, SchemaInfo, TableInfo } from '../protocol.ts'
+import type { ConnectionView, DatabaseInfo, SchemaInfo, TableInfo, TypeCapabilities } from '../protocol.ts'
 import type { Translate } from './format.ts'
-import { Badge, Button, EmptyState, Icon, Input, StatusDot } from './ui.tsx'
+import { Badge, Button, EmptyState, Icon, Input } from './ui.tsx'
 
 /** 树控制器：由 Panel 实现，Sidebar 只负责触发。 */
 export interface TreeController {
@@ -20,12 +20,16 @@ export interface TreeController {
   remove: (connection: ConnectionView) => void
   create: () => void
   refresh: () => void
+  /** 重新加载某个层级的节点；database / schema 为空时按层级推断。 */
+  retry: (connection: ConnectionView, database?: string, schema?: string) => void
 }
 
 /** Sidebar props。 */
 export interface SidebarProps {
   t: Translate
   connections: ConnectionView[]
+  /** 按连接 id 关联的类型能力（ConnectionView 本身不带 capabilities）。 */
+  capabilities: Record<string, TypeCapabilities | undefined>
   search: string
   onSearchChange: (value: string) => void
   selectedId: string | null
@@ -63,15 +67,33 @@ function TreeRow(props: {
   meta?: React.ReactNode
   actions?: React.ReactNode
   onClick?: () => void
+  onKeyDown?: (event: React.KeyboardEvent<HTMLDivElement>) => void
   title?: string
+  expanded?: boolean
+  selected?: boolean
+  level?: number
 }): React.ReactElement {
   return (
     <div
       className={`dbc-tree-node${props.active === true ? ' dbc-tree-node--active' : ''}`}
       style={{ paddingLeft: 4 + props.depth * 14 }}
       onClick={props.onClick}
+      onKeyDown={event => {
+        // 只处理行本身的按键；行内按钮（操作 / 折叠箭头）的 Enter / Space 不冒泡成整行点击。
+        if (event.target !== event.currentTarget) return
+        if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault()
+          props.onClick?.()
+          return
+        }
+        props.onKeyDown?.(event)
+      }}
       title={props.title}
       role="treeitem"
+      tabIndex={0}
+      aria-expanded={props.expanded}
+      aria-selected={props.selected}
+      aria-level={props.level ?? props.depth + 1}
     >
       {props.icon}
       <span className="dbc-tree-label">{props.label}</span>
@@ -84,7 +106,7 @@ function TreeRow(props: {
 }
 
 /** 折叠箭头。 */
-function Chevron(props: { open: boolean; onClick: () => void }): React.ReactElement {
+function Chevron(props: { open: boolean; onClick: () => void; expandLabel: string; collapseLabel: string }): React.ReactElement {
   return (
     <button
       type="button"
@@ -94,7 +116,7 @@ function Chevron(props: { open: boolean; onClick: () => void }): React.ReactElem
         event.stopPropagation()
         props.onClick()
       }}
-      aria-label={props.open ? 'collapse' : 'expand'}
+      aria-label={props.open ? props.collapseLabel : props.expandLabel}
     >
       <Icon name="chevron" size={12} />
     </button>
@@ -127,7 +149,12 @@ export function Sidebar(props: SidebarProps): React.ReactElement {
     if (!open) return null
     if (busy) return <div className="dbc-loading" style={{ paddingLeft: 8 + depth * 14 }}><span className="dbc-spinner" /><span>{t('loading')}</span></div>
     if (error !== undefined) {
-      return <div className="dbc-banner" style={{ marginLeft: 8 + depth * 14 }}>{error}</div>
+      return (
+        <div className="dbc-banner" style={{ marginLeft: 8 + depth * 14 }}>
+          <div className="dbc-banner-body">{error}</div>
+          <Button size="small" onClick={() => controller.retry(connection, database, schema)}>{t('retry')}</Button>
+        </div>
+      )
     }
     if (list.length === 0) return <div className="dbc-muted" style={{ padding: '2px 8px', paddingLeft: 8 + depth * 14 }}>{t('noTables')}</div>
     return (
@@ -177,14 +204,29 @@ export function Sidebar(props: SidebarProps): React.ReactElement {
       <React.Fragment key={key}>
         <TreeRow
           depth={depth}
-          icon={<Chevron open={open} onClick={() => controller.toggleDatabase(connection, database)} />}
+          icon={(
+            <Chevron
+              open={open}
+              onClick={() => controller.toggleDatabase(connection, database)}
+              expandLabel={t('expand')}
+              collapseLabel={t('collapse')}
+            />
+          )}
           label={database}
+          expanded={open}
           onClick={() => controller.toggleDatabase(connection, database)}
         />
         {open && hasSchema ? (
           props.loading[`schemas:${connection.id}|${database}`] === true
             ? <div className="dbc-loading" style={{ paddingLeft: 8 + (depth + 1) * 14 }}><span className="dbc-spinner" /><span>{t('loading')}</span></div>
-            : (props.schemas[`${connection.id}|${database}`] ?? []).map(schema => {
+            : props.errors[`schemas:${connection.id}|${database}`] !== undefined
+              ? (
+                <div className="dbc-banner" style={{ marginLeft: 8 + (depth + 1) * 14 }}>
+                  <div className="dbc-banner-body">{props.errors[`schemas:${connection.id}|${database}`]}</div>
+                  <Button size="small" onClick={() => controller.retry(connection, database)}>{t('retry')}</Button>
+                </div>
+              )
+              : (props.schemas[`${connection.id}|${database}`] ?? []).map(schema => {
               const skey = schemaKey(connection.id, database, schema.name)
               const sopen = props.expanded[skey] === true
               const tableKey = `${connection.id}|${database}|${schema.name}`
@@ -192,15 +234,23 @@ export function Sidebar(props: SidebarProps): React.ReactElement {
                 <React.Fragment key={skey}>
                   <TreeRow
                     depth={depth + 1}
-                    icon={<Chevron open={sopen} onClick={() => controller.toggleSchema(connection, database, schema.name)} />}
+                    icon={(
+                      <Chevron
+                        open={sopen}
+                        onClick={() => controller.toggleSchema(connection, database, schema.name)}
+                        expandLabel={t('expand')}
+                        collapseLabel={t('collapse')}
+                      />
+                    )}
                     label={schema.name}
                     meta={<Badge>{t('schema')}</Badge>}
+                    expanded={sopen}
                     onClick={() => controller.toggleSchema(connection, database, schema.name)}
                   />
                   {sopen ? renderTables(connection, database, schema.name, depth + 2, tableKey) : null}
                 </React.Fragment>
               )
-            })
+              })
         ) : null}
         {open && !hasSchema ? renderTables(connection, database, undefined, depth + 1, `${connection.id}|${database}`) : null}
       </React.Fragment>
@@ -230,7 +280,6 @@ export function Sidebar(props: SidebarProps): React.ReactElement {
           <EmptyState
             title={t('empty')}
             hint={t('emptyHint')}
-            action={<Button variant="primary" onClick={controller.create}>{t('create')}</Button>}
           />
         ) : visible.map(connection => {
           const key = connectionKey(connection.id)
@@ -244,8 +293,17 @@ export function Sidebar(props: SidebarProps): React.ReactElement {
               <TreeRow
                 depth={0}
                 active={selected}
+                selected={selected}
+                expanded={connection.supported ? open : undefined}
                 icon={connection.supported
-                  ? <Chevron open={open} onClick={() => controller.toggleConnection(connection)} />
+                  ? (
+                    <Chevron
+                      open={open}
+                      onClick={() => controller.toggleConnection(connection)}
+                      expandLabel={t('expand')}
+                      collapseLabel={t('collapse')}
+                    />
+                  )
                   : <span className="dbc-dot" />}
                 label={(
                   <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
@@ -266,8 +324,17 @@ export function Sidebar(props: SidebarProps): React.ReactElement {
                 }}
                 actions={(
                   <>
-                    {connection.supported ? (
+                    {props.capabilities[connection.id]?.sql === true ? (
                       <Button size="small" variant="ghost" title={t('newQuery')} onClick={() => controller.openSql(connection, connection.database)}>
+                        <Icon name="play" size={12} />
+                      </Button>
+                    ) : props.capabilities[connection.id]?.command === true ? (
+                      <Button
+                        size="small"
+                        variant="ghost"
+                        title={t('newQuery')}
+                        onClick={() => controller.openRedis(connection, connection.database ?? '0')}
+                      >
                         <Icon name="play" size={12} />
                       </Button>
                     ) : null}
@@ -287,7 +354,12 @@ export function Sidebar(props: SidebarProps): React.ReactElement {
                 busy
                   ? <div className="dbc-loading" style={{ paddingLeft: 20 }}><span className="dbc-spinner" /><span>{t('loading')}</span></div>
                   : error !== undefined
-                    ? <div className="dbc-banner" style={{ marginLeft: 20 }}>{error}</div>
+                    ? (
+                      <div className="dbc-banner" style={{ marginLeft: 20 }}>
+                        <div className="dbc-banner-body">{error}</div>
+                        <Button size="small" onClick={() => controller.retry(connection)}>{t('retry')}</Button>
+                      </div>
+                    )
                     : databases.length === 0
                       ? <div className="dbc-muted" style={{ paddingLeft: 20, fontSize: 12 }}>{t('databases')}: 0</div>
                       : databases.map(database => renderDatabase(connection, database.name, 1))

@@ -4,13 +4,13 @@
 
 ## 功能
 
-- **连接管理**：五种类型；新建 / 编辑 / 复制 / 删除 / 测试连通性；颜色标记；「允许写操作」开关（默认关闭）；密码只写入不回显。
+- **连接管理**：五种类型；新建 / 编辑 / 复制 / 删除 / 测试连通性；颜色标记；「允许写操作」开关（默认关闭；用户在面板里可直接切换，模型经 `db_*` 工具新建时打开、或把已有连接从关闭改为开启，要经用户批准）；删除连接配置经工具删除时也要批准；密码只写入不回显。
 - **结构浏览**：库 →（PostgreSQL 多一级 schema）→ 表 / 视图 / 集合；字段、索引、外键、集合选项。
-- **SQL 工作台**：只读查询（SELECT / SHOW / DESCRIBE / EXPLAIN / WITH，拒绝多语句、锁读、`EXPLAIN ANALYZE`）；执行脚本（事务包裹、遇错停止、危险语句二次确认）；结果网格、耗时、行数、截断提示、查询历史。
-- **表数据**：分页、列排序、筛选（列 / 运算符 / 值）；有主键的表支持行内编辑、新增行、删除行，保存前预览 SQL、事务提交、冲突检测；CSV / JSON 导入（预览 + 列映射 + 事务 + 逐行错误）；CSV / JSON / SQL 导出。
-- **MongoDB**：集合浏览、JSON 过滤与排序、文档查看 / 编辑 / 新增 / 删除（EJSON）。
-- **Redis**：0–15 库、SCAN 模式匹配、键类型与 TTL、按类型查看与编辑（string / hash / list / set / zset / stream 只读）、TTL / 重命名 / 删除、命令控制台（只读 / 写 / 高危分类）。
-- **Agent 工具**：19 个 `db_*` 工具；写工具需要连接开启「允许写操作」，危险 SQL / 危险 Redis 命令 / 批量 Mongo 写会经 `tools/pre-execute` 请求用户批准。
+- **SQL 工作台**：只读查询（SELECT / SHOW / DESCRIBE / EXPLAIN / WITH，拒绝多语句、锁读、`EXPLAIN ANALYZE`；MySQL 可执行注释、`SELECT … INTO`、`COPY … FROM`、`COPY … TO PROGRAM` 等绕过按危险处理；PostgreSQL / MySQL 的只读查询在数据库级只读事务里执行）；执行脚本（事务包裹、遇错停止、危险语句二次确认）；结果网格、耗时、行数、截断与 `hasMore` 提示、查询历史。
+- **表数据**：分页、列排序、筛选（列 / 运算符 / 值，点「应用」后才查询）；有主键的表支持行内编辑（单击进入；空串与 NULL 分开处理；JSON 列先校验）、新增行、删除行，保存前预览 SQL 与参数值（dryRun）、按编辑时的主键快照定位（翻页 / 排序不串行）、事务提交、冲突检测；有未保存修改时翻页 / 排序 / 筛选会先确认；CSV / JSON 导入（预览 + 列映射 + 事务 + 逐行错误 + `stopOnError`）；CSV / JSON / SQL 导出（整表导出固定从第 1 页开始）。
+- **MongoDB**：集合浏览、JSON 过滤与排序、文档查看 / 编辑 / 新增 / 删除（EJSON）；整文档覆盖写先展示 `_id` 与字段差异并二次确认；只读查询的聚合阶段走白名单，拒绝 `$out` / `$merge` / `$function` / `$accumulator` / `$where` / `$documents`。
+- **Redis**：0–15 库、SCAN 模式匹配、键类型与 TTL、按类型查看与编辑（string / hash / list / set / zset / stream 只读）、TTL / 重命名 / 删除、命令控制台（只读 / 写 / 高危分类；高危命令先由服务端返回 `APPROVAL_REQUIRED`，再在界面二次确认）；列表「删除这一行」只删第一个匹配元素（`LREM count 1`）。
+- **Agent 工具**：19 个 `db_*` 工具；写工具需要连接开启「允许写操作」，新建连接时打开写开关、危险 SQL / 危险 Redis 命令 / 批量 Mongo 写、删除连接会经 `tools/pre-execute` 请求用户批准。
 
 ## 连接字段
 
@@ -23,10 +23,12 @@
 | `username` / `password` | 认证信息；Redis 为 ACL 用户名 |
 | `database` | MySQL / PostgreSQL 默认库；MongoDB 认证库；Redis 库编号 0–15 |
 | `schema` | 仅 PostgreSQL，默认 `public` |
-| `sslMode` | `disable` / `prefer` / `require` / `verify-full`（真正生效，无自定义 CA） |
-| `url` | 连接 URL，优先于 host / port：`mysql://`、`postgres://`、`mongodb://`、`redis://` / `rediss://` |
-| `allowWrites` | 是否允许写操作，默认 `false`；SQLite 在关闭时以只读模式打开 |
+| `sslMode` | `disable` / `prefer` / `require` / `verify-full`。`prefer` 先试 TLS，仅在服务器明确不支持 TLS 时回落一次明文（认证 / 证书错误不回落）；`require` 加密但不校验证书；`verify-full` 校验证书链与主机名。无自定义 CA |
+| `url` | 连接 URL，优先于 host / port：`mysql://`、`postgres://`、`mongodb://`、`redis://` / `rediss://`。query 里的 `schema` / `sslmode`（或 `tls` / `ssl`）/ `authSource` 会并入连接参数，显式字段优先；视图里的 userinfo 与敏感 query 参数（`password`、`token`、`secret` 等）都替换成 `***` |
+| `allowWrites` | 是否允许写操作，默认 `false`；SQLite 在关闭时以只读模式打开。模型经工具打开这个开关需要用户批准；用户在面板里可直接切换 |
 | `color` | 侧栏颜色标记：default / blue / green / amber / red / purple |
+
+修改 `host` / `url` / `type` 时，如果没有同时显式给出新密码，旧密码会被清空（避免把凭据发往新主机）；需要重新输入。
 
 ## 工具（19 个）
 
@@ -35,18 +37,18 @@
 | `db_connection_types` | 类型目录与字段能力矩阵 | 只读 |
 | `db_connection_list` | 列连接（脱敏） | 只读 |
 | `db_connection_get` | 单条脱敏详情 | 只读 |
-| `db_connection_create` | 新建连接 | 写配置 |
-| `db_connection_update` | 修改连接 | 写配置 |
+| `db_connection_create` | 新建连接（打开写操作需审批） | 写配置 + 审批 |
+| `db_connection_update` | 修改连接（打开写操作需审批；改 endpoint 清密码） | 写配置 + 审批 |
 | `db_connection_duplicate` | 复制连接 | 写配置 |
-| `db_connection_delete` | 删除连接（需确认名） | 写配置 |
+| `db_connection_delete` | 删除连接（需确认名） | 写配置 + 审批 |
 | `db_connection_test` | 测试连通性 / 版本 / 延迟 | 只读 |
 | `db_list_databases` | 库列表（Redis 为 0–15） | 只读 |
 | `db_list_tables` | 表 / 视图 / 集合 | 只读 |
 | `db_describe_table` | 字段 / 索引 / 外键 / 集合选项 | 只读 |
 | `db_schema_context` | 紧凑 schema 摘要 | 只读 |
-| `db_query` | 只读 SQL 或 MongoDB 查询 | 只读 |
+| `db_query` | 只读 SQL 或 MongoDB 查询（PostgreSQL / MySQL 走只读事务；Mongo 走阶段白名单） | 只读 |
 | `db_execute` | 写 SQL（默认事务） | 写 + 审批 |
-| `db_mongo_write` | MongoDB 文档写入 | 写 + 审批 |
+| `db_mongo_write` | MongoDB 文档写入（批量删 / 改需审批） | 写 + 审批 |
 | `db_redis_scan` | SCAN 键（类型 + TTL） | 只读 |
 | `db_redis_get` | 读取单键值 | 只读 |
 | `db_redis_command` | 执行 Redis 命令 | 读 / 写 + 审批 |
@@ -54,9 +56,11 @@
 
 工具统一返回 JSON：成功 `{ ok:true, … }`，失败 `{ ok:false, error:{ code, message, field?, hint? } }`。
 
+「审批」指 `tools/pre-execute` 经 DSH 的审批通道请用户确认；面板里的写操作另有界面二次确认，两者不互相替代。
+
 ## HTTP 接口（Web UI 使用）
 
-前缀 `/db-connections-api`，同源会话 cookie 认证，只接受 GET / POST；普通请求体上限 256 KiB，导入 / 脚本 8 MiB。
+前缀 `/db-connections-api`，同源会话 cookie 认证，只接受 GET / POST（方法不匹配回 405）；`Sec-Fetch-Site` 存在且不是 `same-origin` / `none` 时回 403。普通请求体上限 256 KiB，导入 / 脚本 8 MiB；读取请求体超过 10 秒回 408，客户端断开时取消在途查询。
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
@@ -74,14 +78,20 @@
 | GET | `/history`、POST `/history/clear` | 查询历史 |
 | POST | `/sqlite/create` | 显式创建空 SQLite 文件 |
 
-错误码：`INVALID_INPUT`、`UNKNOWN_TYPE`、`NAME_TAKEN`、`NOT_FOUND`、`CONFIRM_MISMATCH`、`LIMIT_REACHED`、`IO_ERROR`、`DRIVER_UNAVAILABLE`、`CONNECTION_FAILED`、`AUTH_FAILED`、`TIMEOUT`、`CANCELLED`、`BUSY`、`WRITES_DISABLED`、`DANGEROUS_SQL`、`DANGEROUS_COMMAND`、`MULTIPLE_STATEMENTS`、`QUERY_FAILED`、`CONFLICT`、`IMPORT_FAILED`、`SQLITE_NOT_FOUND`、`APPROVAL_REQUIRED`、`UNSUPPORTED_OPERATION`。
+错误码：`INVALID_INPUT`、`FORBIDDEN`、`PAYLOAD_TOO_LARGE`、`REQUEST_TIMEOUT`、`UNKNOWN_TYPE`、`NAME_TAKEN`、`NOT_FOUND`、`CONFIRM_MISMATCH`、`LIMIT_REACHED`、`IO_ERROR`、`DRIVER_UNAVAILABLE`、`CONNECTION_FAILED`、`AUTH_FAILED`、`TIMEOUT`、`CANCELLED`、`BUSY`、`WRITES_DISABLED`、`DANGEROUS_SQL`、`DANGEROUS_COMMAND`、`MULTIPLE_STATEMENTS`、`QUERY_FAILED`、`CONFLICT`、`IMPORT_FAILED`、`SQLITE_NOT_FOUND`、`APPROVAL_REQUIRED`、`UNSUPPORTED_OPERATION`。
 
 ## 数据存储
 
 - 连接：`$DSH_HOME/state/db-connections/connections.json`（`$DSH_HOME` 未设置时为 `~/.dsh`）。
-- 历史：同目录 `history.json`，最多 500 条，单条文本截断 8 KiB。
-- 目录 `0700`、文件 `0600`；原子写（临时文件 + rename）；损坏文件改名为 `*.corrupt-<时间戳>.json` 后以空状态启动。
+- 历史：同目录 `history.json`，最多 500 条，单条文本截断 8 KiB；写盘按去抖批量合并。写入前对 SQL / Redis 命令里的凭据字面量（`AUTH <pass>`、`IDENTIFIED BY '<pass>'`、`SET PASSWORD`、`requirepass` 等）打码，旧历史在读取时也会再打码一次；删除连接会同时清掉该连接的历史。
+- 目录 `0700`、文件 `0600`；原子写（临时文件 + rename）；损坏文件改名为 `*.corrupt-<时间戳>-<随机后缀>.json` 后以空状态启动。
+- 连接数超过 200 条时启动阶段截断到上限继续运行并告警（不再当作损坏文件留档），下一次写入会以截断后的状态覆盖。
+- 新建 SQLite 空库必须显式确认；文件以 `0600` 创建、已存在不覆盖（`wx`），并拒绝在 `~/.ssh`、`~/.aws`、`~/.dsh`、`~/.gnupg`、`~/.kube` 与系统目录下创建。
 - **密码以明文保存在本机状态文件**（与旧版一致）：请勿保存生产环境密钥；同一系统用户可以读到该文件。所有 HTTP / 工具 / 日志输出都不回显密码。
+
+## 命名与挂载
+
+patch 的 `id` 是 `db-connections`，与包名 `dsh-db-connections` 不同：这是首版遗留的**命名例外**，客户端面板 id 与 locale 命名空间（`db-connections`、`db-connections.page`）沿用短名。重命名 id 会让既有 profile 的挂载行失效，也会让面板注册与词条查找一起失配，因此保留原 id；`cordis.patch.yml` 顶部已登记这条例外，新增插件不要照抄。
 
 ## 安装与构建
 
@@ -95,17 +105,23 @@ pnpm -r build         # 生成 lib/client.js（浏览器半部）
 
 然后用 DSH 的 `plugin_manager` 对插件目录的绝对路径执行 `install_bundle`，或对 profile 里已有的 `db-connections` 条目执行 `set_plugin enabled: true` 触发重组加载；浏览器半部更新后刷新页面。
 
+浏览器半部产物是 `lib/client.js`，sourcemap 为 `lib/client.js.map`，两者都声明在 `package.json` 的 `files` 里，安装 / 发布后 DevTools 能取到源码映射。
+
 驱动全部懒加载：缺依赖时工具与接口返回 `DRIVER_UNAVAILABLE` 并提示执行 `pnpm install`，插件本身仍可加载。
 
 ## 开发
 
 ```bash
 pnpm -r typecheck
-pnpm --filter dsh-db-connections test   # node:test：模型 / SQL 安全 / Redis / 存储 / HTTP / 工具 / SQLite 端到端
-pnpm check && pnpm check:css && pnpm check:shape
+pnpm --filter dsh-db-connections test        # node:test：模型 / SQL 安全 / Redis / 存储 / HTTP / 工具 / SQLite 端到端
+DSH_DB_MYSQL_URL='mysql://user:pass@127.0.0.1:3306/db' \
+  pnpm --filter dsh-db-connections test:live # 可选：四个非 SQLite 驱动的真实库冒烟测试
+pnpm check && pnpm check:css && pnpm check:shape  # check 已包含 check:bundle 产物断言
 ```
 
-## 限制
+`typecheck` 用 `allowJs` + `checkJs: false` 把 `test/**/*.mjs` 纳入语法检查，但不把测试里的 JS 语义当成类型错误；`check:bundle` 断言 `lib/client.js` 带入口 id、`data-plugin-css` 与 `sidebar.panellist`，并检查产物 ≥100 KiB、`.dbc-` 出现 ≥100 次且含真实 `.dbc-xxx{…}` 规则与 `var(--…)` 主题令牌，防止截断 / 假产物或样式再次静默丢失。
+
+## 限制与已知未验证项
 
 - 不支持 SSH 隧道、自定义 CA、Redis Cluster / Sentinel、JDBC / Agent 数据库。
 - MySQL 的 DDL 会隐式提交，事务包裹对 DDL 不成立；MongoDB 批量写非事务。
@@ -115,3 +131,18 @@ pnpm check && pnpm check:css && pnpm check:shape
 - 没有 ER 图、执行计划、结构 / 数据对比、整库 dump、存储过程浏览。
 - 每个请求独立执行，没有常驻执行会话。
 - 插件不删除任何数据库中的数据；禁用 / 卸载后连接配置与历史保留在状态目录。
+
+### 未验证项
+
+- **本机没有运行中的 MySQL / PostgreSQL / MongoDB / Redis 实例。** 四种驱动的结论来自假驱动注入、驱动源码与官方文档核对，没有真实服务器回归；需要时用「开发」里的 `test:live` 自备实例复核。
+- URL query 参数合并（`schema` / `sslmode` / `authSource` / Redis `db`）、`sslMode: prefer` 的 TLS → 明文回落，以及 `require` / `verify-full` 的证书链与主机名校验，都需要真实服务器复核。
+- SQL 分类是词法规则而不是数据库语义：函数副作用（如 PostgreSQL `setval()`、`pg_read_file()`）和数据库扩展语法不在拦截范围；PostgreSQL / MySQL 的只读事务是额外兜底，SQLite 只靠打开模式与分类结果。
+- MongoDB 只读查询按阶段 / 操作符白名单拒绝写集合与执行服务端 JS，但无法覆盖服务端扩展或未来新增阶段。
+- 历史脱敏是正则规则，覆盖常见的 `AUTH` / `IDENTIFIED BY` / `SET PASSWORD` / `requirepass` 写法，不保证覆盖所有方言的凭据语法；不要把密码直接写进 SQL 文本。
+- 打开已有 SQLite 文件不限制路径，只受进程文件权限约束；只有新建空库才做敏感目录拒绝与 `0600`。
+
+### 字段级取舍
+
+- 结果集上限：单格 64 KiB、二进制 4 KiB 截断、整次查询 8 MiB；`truncated` 表示单元格或字节预算被切，`hasMore` 表示还有未读取的行，两者分开报告，不再用行数猜。
+- DECIMAL / NUMERIC / MONEY 等定点列在写入时保留字符串，不经过 JS number；整数类型只在安全范围内转 number，超出保留字符串；浮点类型按 number 处理。
+- `hasPassword` 同时看显式 `password` 字段与 URL 里的密码段 / 敏感 query 参数；连接更新时若 endpoint 变化且没有显式传新密码，旧密码会被清空。

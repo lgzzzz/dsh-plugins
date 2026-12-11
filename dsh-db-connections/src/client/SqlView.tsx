@@ -10,14 +10,10 @@ import { DataGrid } from './DataGrid.tsx'
 import {
   Badge,
   Button,
-  ConfirmDialog,
   ErrorBanner,
-  errorText,
-  Field,
   Icon,
   Loading,
   Modal,
-  Select,
 } from './ui.tsx'
 
 /** 脚本确认状态。 */
@@ -28,9 +24,14 @@ interface ScriptConfirm {
   stopOnError: boolean
 }
 
+/** 请求是否因取消而失败。 */
+function isAbortError(error: unknown): boolean {
+  return error instanceof Error && error.name === 'AbortError'
+}
+
 /** SQL 视图。 */
 export function SqlView(props: ViewProps): React.ReactElement {
-  const { tab, api, t, onToast } = props
+  const { tab, api, t, onToast, onDirtyChange } = props
   const [sql, setSql] = React.useState(tab.initialSql ?? '')
   const [running, setRunning] = React.useState(false)
   const [error, setError] = React.useState<unknown>(null)
@@ -41,20 +42,50 @@ export function SqlView(props: ViewProps): React.ReactElement {
   const [confirm, setConfirm] = React.useState<ScriptConfirm | null>(null)
   const [cell, setCell] = React.useState<{ columns: ResultSet['columns']; row: unknown[]; index: number } | null>(null)
   const controller = React.useRef<AbortController | null>(null)
+  const runSeq = React.useRef(0)
   const fileRef = React.useRef<HTMLInputElement>(null)
+  const editorRef = React.useRef<HTMLTextAreaElement>(null)
 
   React.useEffect(() => {
     setSql(tab.initialSql ?? '')
     setResult(null)
     setScript(null)
     setError(null)
+    setConfirm(null)
   }, [tab.id, tab.initialSql])
 
-  const runQuery = async (): Promise<void> => {
-    const text = sql.trim()
-    if (text === '') return
+  // SQL 草稿与打开标签时的文本不同即为 dirty；Panel 关闭标签前会确认。
+  const dirty = sql !== (tab.initialSql ?? '')
+  React.useEffect(() => {
+    onDirtyChange?.(dirty)
+  }, [dirty])
+
+  React.useEffect(() => () => controller.current?.abort(), [])
+
+  /** 有选区时只执行选区（与编辑器提示一致），否则执行全文。 */
+  const currentSql = (): string => {
+    const editor = editorRef.current
+    if (editor !== null) {
+      const selected = editor.value.slice(editor.selectionStart, editor.selectionEnd).trim()
+      if (selected !== '') return selected
+    }
+    return sql.trim()
+  }
+
+  /** 开启一次新的请求；旧请求被取消，序号保证只有最新响应能写状态。 */
+  const beginRun = (): { seq: number; signal: AbortSignal } => {
     controller.current?.abort()
-    controller.current = new AbortController()
+    const next = new AbortController()
+    controller.current = next
+    const seq = runSeq.current + 1
+    runSeq.current = seq
+    return { seq, signal: next.signal }
+  }
+
+  const runQuery = async (): Promise<void> => {
+    const text = currentSql()
+    if (text === '') return
+    const { seq, signal } = beginRun()
     setRunning(true)
     setError(null)
     setScript(null)
@@ -65,19 +96,26 @@ export function SqlView(props: ViewProps): React.ReactElement {
         schema: tab.schema,
         sql: text,
         maxRows: LIMITS.uiMaxRows,
-      }, { signal: controller.current.signal })
+      }, { signal })
+      if (runSeq.current !== seq) return
       setResult(response.result)
     } catch (runError) {
-      if (runError instanceof Error && runError.name === 'AbortError') onToast('info', t('cancel'))
-      else setError(runError)
+      if (runSeq.current !== seq || isAbortError(runError)) {
+        if (isAbortError(runError) && runSeq.current === seq) onToast('info', t('cancel'))
+        return
+      }
+      setResult(null)
+      setError(runError)
     } finally {
-      setRunning(false)
+      // 旧请求不得提前复位新请求的 running。
+      if (runSeq.current === seq) setRunning(false)
     }
   }
 
   const executeScript = async (confirmed: boolean): Promise<void> => {
-    const text = sql.trim()
+    const text = currentSql()
     if (text === '') return
+    const { seq, signal } = beginRun()
     setRunning(true)
     setError(null)
     try {
@@ -88,7 +126,8 @@ export function SqlView(props: ViewProps): React.ReactElement {
           schema: tab.schema,
           sql: text,
           dryRun: true,
-        })
+        }, { signal })
+        if (runSeq.current !== seq) return
         const dangerous = preview.statements.some(item => item.statementClass === 'dangerous')
         setConfirm({ statements: preview.statements, dangerous, useTransaction, stopOnError })
         return
@@ -101,7 +140,8 @@ export function SqlView(props: ViewProps): React.ReactElement {
         useTransaction,
         stopOnError,
         confirm: true,
-      })
+      }, { signal })
+      if (runSeq.current !== seq) return
       setScript(response)
       setResult(null)
       setConfirm(null)
@@ -109,10 +149,17 @@ export function SqlView(props: ViewProps): React.ReactElement {
       if (failed !== undefined) onToast('error', failed.error?.message ?? t('failed'))
       else onToast('ok', t('statementCount', { count: response.statements.length }))
     } catch (scriptError) {
+      if (runSeq.current !== seq) return
+      if (isAbortError(scriptError)) {
+        onToast('info', t('cancel'))
+        return
+      }
+      setResult(null)
+      setScript(null)
       setError(scriptError)
       setConfirm(null)
     } finally {
-      setRunning(false)
+      if (runSeq.current === seq) setRunning(false)
     }
   }
 
@@ -199,7 +246,7 @@ export function SqlView(props: ViewProps): React.ReactElement {
           onChange={async event => {
             const file = event.target.files?.[0]
             if (file === undefined) return
-            setSql(await readFileText(file))
+            setSql(await readFileText(file, t))
           }}
         />
         <Button loading={running} onClick={() => { void runQuery() }} variant="primary"><Icon name="play" />{t('run')}</Button>
@@ -209,6 +256,7 @@ export function SqlView(props: ViewProps): React.ReactElement {
       <div className="dbc-split-view">
         <div className="dbc-editor-pane">
           <textarea
+            ref={editorRef}
             className="dbc-editor"
             value={sql}
             spellCheck={false}
@@ -233,6 +281,7 @@ export function SqlView(props: ViewProps): React.ReactElement {
           title={t('confirmDangerTitle')}
           onClose={() => setConfirm(null)}
           wide
+          closeLabel={t('close')}
           Portal={props.Portal}
           footer={(
             <>
@@ -256,6 +305,7 @@ export function SqlView(props: ViewProps): React.ReactElement {
         <Modal
           title={cell.columns[cell.index]?.name ?? t('viewCell')}
           onClose={() => setCell(null)}
+          closeLabel={t('close')}
           Portal={props.Portal}
           footer={<Button onClick={() => setCell(null)}>{t('close')}</Button>}
         >

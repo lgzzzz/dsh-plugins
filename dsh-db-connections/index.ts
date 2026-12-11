@@ -18,7 +18,7 @@ import { connectionsFile, historyFile } from './src/host/paths.ts'
 import { STATE_VERSION, createJsonStore } from './src/host/store.ts'
 import { registerTools } from './src/host/tools.ts'
 
-/** 插件标识：patch 行、客户端 bundle id、诊断前缀都用它。 */
+/** 插件标识：客户端 bundle id 与诊断前缀用它；patch 行的 id 见 cordis.patch.yml 的命名例外。 */
 export const name = 'dsh-db-connections'
 
 /** 硬依赖：没有 `tools` 就不加载。 */
@@ -74,7 +74,7 @@ export async function apply(ctx: HostContext, config: unknown): Promise<void> {
   await history.load()
 
   const pool = createPoolManager()
-  const connections = createConnectionsService({ store, pool })
+  const connections = createConnectionsService({ store, pool, history })
   const data = createDataService({ connections, pool, history, now: () => new Date() })
 
   ctx.effect(() => registerTools(ctx, { connections, data, history }), `${name}: tools`)
@@ -85,6 +85,11 @@ export async function apply(ctx: HostContext, config: unknown): Promise<void> {
       void pool.dispose()
     }
   }, `${name}: pool`)
+
+  // 历史写盘是去抖批量；禁用 / 卸载时把还没写出的条目落盘，避免丢最后一批。
+  ctx.effect(() => () => {
+    void history.flush()
+  }, `${name}: history`)
 
   ctx.effect(() => ctx.on('tools/pre-execute', async (exec, next) => {
     const decision = decidePreExecute(exec as PreToolExec, connections)

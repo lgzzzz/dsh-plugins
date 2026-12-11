@@ -229,19 +229,23 @@ export function requireDangerousApproval(approved: boolean, confirm: boolean, me
   throw new DbError('APPROVAL_REQUIRED', message, { hint: '在界面上确认，或让用户批准这次操作。' })
 }
 
-/** 把 StatementResult 转成 ResultSet。 */
-export function toResultSet(statement: StatementResult, maxRows: number): ResultSet {
+/**
+ * 把 StatementResult 转成 ResultSet。
+ *
+ * 截断标记只信驱动：`truncated` 表示单元格 / 字节预算真的被切掉，
+ * `hasMore` 表示还有未读取的行。不再用 `rowCount >= maxRows` 猜测——
+ * 恰好等于上限时会误报，字节上限命中时又会漏报。
+ */
+export function toResultSet(statement: StatementResult): ResultSet {
   const rows = statement.rows ?? []
-  const rowCount = statement.rowCount ?? rows.length
-  const truncated = statement.truncated === true || rowCount >= maxRows
   return {
     columns: statement.columns ?? [],
     rows,
-    rowCount,
-    truncated,
+    rowCount: statement.rowCount ?? rows.length,
+    truncated: statement.truncated === true,
     durationMs: statement.durationMs,
     ...(statement.affectedRows === undefined ? {} : { affectedRows: statement.affectedRows }),
-    ...(truncated ? { hasMore: true } : {}),
+    ...(statement.hasMore === true ? { hasMore: true } : {}),
   }
 }
 

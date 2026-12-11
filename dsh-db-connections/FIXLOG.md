@@ -1,0 +1,263 @@
+# 修复记录（2026-12-11）
+
+本文件记录 2026-12-11 这一轮修复的**过程、判断与证据**，供后续审核对照。审核发现全文见 [REVIEW.md](./REVIEW.md)（由 6 名审核员的只读审核报告汇总而来），本文件中的问题编号（P0-x / P1-#编号 / P2/P3）均沿用该报告。
+
+- 修复前基线：`2d27e4a feat(dsh-db-connections): 改造为五种数据库的工作台`
+- 修复后版本：`package.json` 0.3.0
+- 规模：54 个已跟踪文件改动（+4685 / −1519），另有 6 个新增测试文件与 3 个新增源码/脚本文件
+- 门禁结果：`tsc --noEmit` 0 错误；`node --test test/*.test.mjs` 124/124 通过；`test/live` 4 skipped；`check-css` 25/25；`check-plugin-shape` 通过；`check-bundle` 通过；客户端产物 263.94 kB（含 CSS）
+
+---
+
+## 1. 流程与协作方式
+
+1. **审核**（6 名只读审核员）：SQL/数据层、驱动与连接池、宿主 API 与审批、React 客户端、跨切面安全、DSH 集成与工程。产出报告 `REVIEW.md`；主线对最严重的 7 条独立复现后再定级。
+2. **修复**（7 个并行工作流，写范围互斥）：
+
+   | 工作流 | 写范围 | 交付 |
+   |---|---|---|
+   | fix-sql | `src/host/sql/**`、`limits.ts` | 词法/分类器加固 |
+   | fix-data | `src/host/data*.ts`、`csv.ts`、`values.ts`、`serialize.ts` | Mongo 白名单、只读事务传参、导入/精度/截断 |
+   | fix-http | `http.ts`、`tools.ts`、`approval.ts`、`errors.ts`、`protocol.ts` | 审批、状态码、超时、取消信号、schema 边界 |
+   | fix-store | `connections.ts`、`model.ts`、`store.ts`、`history.ts`、`paths.ts`、`sqlite-create.ts`、`index.ts` | 凭据、脱敏、历史、存储健壮性、装配 |
+   | fix-drivers | `src/host/drivers/**`、`pool.ts`、`redis/commands.ts` | 行形状、并发事务、SSL、超时、池 draining、LIKE、错误映射 |
+   | fix-client | `src/client/**`、`css-contract.json` | CSS 打包、行编辑定位、确认流程、竞态、可达性、i18n |
+   | fix-eng | `package.json`、`tsconfig.json`、`README.md`、`cordis.patch.yml`、`scripts/check-bundle.mjs`、删除 `index.js`、根 `docs/README.md` | 工程收尾与文档 |
+
+3. **主线保留的职责**：共享契约先行（`StatementResult.hasMore`、`RunStatementsOptions.readOnly`）、现有测试维护、最终构建、`pnpm install` 对齐 lockfile、独立复核。三处协作边界约定：
+   - 现有 `test/*.test.mjs` 归主线所有，任何工作流不得修改；由此产生的两条过期断言（`hasPassword` 计入 URL 凭据、`EXPLAIN ANALYZE` 改判 dangerous）由主线更新；
+   - 任何工作流不得执行 `pnpm`（仓库开启 `verifyDepsBeforeRun`，会触发自动 install 并改写 `pnpm-lock.yaml`），统一用 `node_modules/.bin/tsc`、`node --test`、`node`；
+   - `lib/client.js` 只在全部客户端改动完成后由主线重建一次。
+4. **独立复核**（verifier）：只读取审计 P0 修复是否真的成立、是否引入回归，结论见 `.scratch/verify-report.md`。
+
+---
+
+## 2. P0 处理明细
+
+| 编号 | 问题 | 判定 | 关键改动 | 验证 |
+|---|---|---|---|---|
+| P0-1 | `theme.css` 从未进入客户端产物，面板无样式 | 修复 | `client.tsx` 顶层 `import './styles/theme.css'`；新增 `src/client/css.d.ts`；新增 `scripts/check-bundle.mjs` 并把 `data-plugin-css` 设为发布门禁 | 重建后 `grep -c data-plugin-css` = 1，bundle 内含 `.dbc-` 规则；check-bundle 通过 |
+| P0-2 | MySQL `execute` 返回对象行，参数化查询在 `raw.map` 崩溃 | 修复 | `mysql.ts` 加 `rowsAsArray: true`；同路径修复 mysql2/promise `query()` 无 `.stream()` 的问题（无参流式改走底层连接） | 假驱动行形状用例（`test/drivers-fixes.test.mjs`）；待真实 MySQL 复核 |
+| P0-3 | 只读路径可写：SQL 分类器与 Mongo pipeline 可绕过 | 修复 | ① MySQL `/*!`/`/*M!` 可执行注释在 mysql 方言下 fail-closed 判 dangerous；② `SELECT/VALUES/TABLE/WITH` 顶层 `INTO` 判 dangerous；③ `EXPLAIN` 递归分类、`ANALYZE` 一律 dangerous；④ `COPY … FROM` / `TO … PROGRAM` 判 dangerous；⑤ Mongo 读操作阶段白名单（`$out/$merge/$function/$accumulator/$where/$documents`，含 `$facet/$lookup` 嵌套）；⑥ 读路径传 `readOnly: true`，PG `BEGIN READ ONLY`、MySQL `START TRANSACTION READ ONLY` 兜底 | 绕过样例逐个判 dangerous；正常 SQL 不误杀；Mongo 危险阶段返回 `UNSUPPORTED_OPERATION`；驱动层 readOnly 用例 |
+| P0-4 | `allowWrites` 可由模型自行打开 | 修复 | `approval.ts`：`db_connection_create` 显式 true → ask；`db_connection_update` false→true → ask（reason 含连接名与新值）；`db_connection_delete` → ask | 审批 allow/deny/ask 矩阵用例 |
+| P0-5 | SQLite 单连接事务串扰，静默丢写 | 修复 | `sqlite.ts` 适配器级互斥：单请求与整段 `runStatements` 都持锁，事务全程独占；等待中取消可摘除；`withAbort`/超时只丢弃本实例；worker `error/exit` 通过 `onLost` 清缓存 | 真实 SQLite 并发事务用例；待复核 |
+| P0-6 | `LIKE→正则` 的 ReDoS 可冻结主线程 | 修复 | 新增 `drivers/like.ts` 线性匹配，替换 SQLite/MongoDB 的正则实现 | 长表名 + 50/250 个 `%` 的耗时用例；语义（`%`/`_`/大小写）对齐 |
+| P0-7 | PG 切分器被 `E'\''`、`a$b$` 吞并后续语句，审批失效 | 修复 | `tokenize.ts`：`E''`/`e''`/`U&''` 只在标识符边界识别 `\` 转义；`$tag$` 校验左边界；`splitStatements` 与 `keywordsOutsideQuotes` 共用同一遍历；顺带修正 SQLite 误当 MySQL 处理反斜杠的问题 | 原绕过样例切成 2 条并判 `write,dangerous`；审批从放行变 ask |
+
+---
+
+## 3. P1 处理明细
+
+编号沿用 `REVIEW.md` 的 P1 表格。
+
+### 3.1 SQL 与数据层
+
+| 编号 | 问题 | 判定 | 改动 |
+|---|---|---|---|
+| P1-1 | 截断标记丢失、静默少返回行 | 修复 | `toResultSet` 只信 `statement.truncated/hasMore`，删除 `rowCount >= maxRows` 启发式；`tablePage.truncated` 如实返回；count 失败写入 `warnings` |
+| P1-2 | DECIMAL/NUMERIC 经 `Number()` 丢精度 | 修复 | `values.ts`：定点类型保留原始字符串；float 保持 number；整数仅安全范围内转换 |
+| P1-3 | 导入按大小写敏感取源列 → 整行 NULL | 修复 | 表头/映射/目标列全部大小写不敏感；`header:false` 无 mapping 时按目标列顺序位置映射；`stopOnError` 生效 |
+| P1-4 | 分页无稳定排序，翻页重复/漏行 | 修复 | `data-sql.ts`：主键经 describe 获取并缓存（60s / 100 条，失败退化无排序）；无 sort 默认按主键，有 sort 追加主键 tiebreaker |
+| P1-5 | CSV 丢单列空行、未闭合引号静默接受 | 修复 | 保留 `""`、`,` 显式空值行；EOF 在引号内抛「第 N 行有未闭合的引号」 |
+| P1-6 | `PRAGMA name(value)` 判 read | 修复 | 带参数（`=` 或括号）判 dangerous；只读白名单读；其余无参保守判 write |
+| P1-7 | `WITH … FOR SHARE/NO KEY` 判 read | 修复 | WITH 分支同样检查锁读短语，补 `NO KEY SHARE/UPDATE`、`KEY SHARE`、`NOWAIT`、`SKIP LOCKED` |
+| P1-8 | 错误信封不一致（校验在 try 外 → reject） | 修复 | `data.ts` / `data-sql.ts` / `data-nosql.ts` 的连接解析与参数校验全部移入 try，统一 `{ok:false,error}`；无有效连接时不写历史 |
+
+### 3.2 驱动与连接池
+
+| 编号 | 问题 | 判定 | 改动 |
+|---|---|---|---|
+| P1-10 | `sslMode` 语义不成立（prefer≡require、Mongo 静默明文、URL 被忽略） | 修复 | 新增 `drivers/ssl.ts` 统一解析 URL query 与 TLS 不支持判定；四驱动各自实现 prefer 只回落一次、require 加密不校验、verify-full 校验链+主机名；URL 的 `sslmode/tls/ssl` 生效 |
+| P1-11 | MySQL `verify-full` 不校验主机名 | 修复 | 追加 `ssl.verifyIdentity: true` |
+| P1-12 | MySQL 超时不取消查询且连接回池 | 修复 | 超时（`TIMEOUT` / `PROTOCOL_SEQUENCE_TIMEOUT`）时 `destroy()`，不再 `release()` |
+| P1-13 | 池失效/LRU 淘汰打断在途任务 | 修复 | `pool.ts` 加 draining/onIdle/retired，invalidate、配置哈希变化、空闲回收、容量淘汰、dispose 都等在途归零；PG `MAX_POOLS` 淘汰同理 |
+| P1-14 | Redis 库号静默截断到 15 | 修复 | 越界/非数字报 `INVALID_INPUT`；记录字段、per-request、URL 路径与 `?db=` 全部校验 |
+| P1-15 | Redis keyspace / Mongo 元数据无超时 | 修复 | Redis `scan/get/test` 用 `raceCommand` 超时；Mongo `listTables/describe` 的元数据命令加 `maxTimeMS` + `AbortSignal.timeout` |
+| P1-16 | Redis 命令解析丢空串参数 | 修复 | `parseCommandLine` 记录「token 已开始」，`SET k ""` 解析出 3 个 token |
+| P1-17 | 事务失败语义跨驱动不一致 | 修复 | MySQL/SQLite 事务内任一条失败即整体回滚（`stopOnError` 只决定是否继续执行），与 PG 对齐 |
+| P1-18 | IPv6 括号、URL query 丢失 | 修复 | `endpoint.ts` 去 MySQL/PG host 的方括号、Mongo 拼接补括号；`schema/sslmode/tls/ssl/authSource` 合并，优先级：显式字段 > URL query > 默认 |
+| P1-19 | 错误分类死分支 | 修复 | 按 `name`/数字 code/消息前缀匹配：Mongo 18/13/8000 → AUTH_FAILED、`MongoNetworkError` → CONNECTION_FAILED、ioredis `READONLY` → WRITES_DISABLED、`LOADING` → BUSY、PG 连接断开 → CONNECTION_FAILED、MySQL errno 1045 等 |
+
+### 3.3 宿主、安全与配置
+
+| 编号 | 问题 | 判定 | 改动 |
+|---|---|---|---|
+| P1-20 | 改 endpoint 保留旧密码 → 凭据被发往新主机 | 修复 | `connections.update` 在 type/host/url 实际变化且未显式给新密码时删除旧密码，返回 `passwordCleared: true`；读-改-写移入 store 队列 |
+| P1-21 | URL query 里的密码不脱敏、`hasPassword` 忽略 URL | 修复 | `maskUrl` 对敏感 query 参数打码；新增 `urlHasPassword`，`toView.hasPassword` = 字段密码 或 URL 凭据 |
+| P1-22 | 查询历史明文保存敏感 SQL、且可被模型读回 | 修复 | `history.ts` 新增 `redactHistoryText`（AUTH / IDENTIFIED BY / PASSWORD(...) / SET PASSWORD / requirepass / ACL SETUSER），写入与加载都脱敏；删除连接时清其历史 |
+| P1-23 | 危险确认只是客户端布尔 | **设计性接受**（见 §4.2） | HTTP 仍要求 `confirm:true`，服务端不注入；补 Sec-Fetch-Site 纵深防御 |
+| P1-24 | SQLite 任意路径建库、文件 0644 | 修复 | 建库 `wx` + 0600；拒绝 `~/.ssh`、`~/.aws`、`~/.dsh`、`~/.gnupg`、`~/.kube`、`/etc`、`/usr`、`/System`、`/bin`、`/sbin` 等（按展开路径 + 最近存在祖先 realpath 判断，防符号链接绕过） |
+
+### 3.4 客户端
+
+| 编号 | 问题 | 判定 | 改动 |
+|---|---|---|---|
+| P1-25 | 行编辑按 `rowIndex` 定位，翻页后写错行 | 修复 | `changes` 改为「主键快照 → {key, 列名→值}」；翻页/排序/筛选/刷新/改 pageSize 前若有未保存修改，弹确认（丢弃并继续 / 取消） |
+| P1-26 | 整表导出从当前页开始 | 修复 | 固定从第 1 页、每页 500 循环到上限，筛选用「已应用」条件 |
+| P1-27 | Redis 命令台写死 `confirm:true` | 修复 | 两阶段：先不带 confirm，收到 `APPROVAL_REQUIRED` 弹确认框（命令 + 分类），确认后带 confirm 重试 |
+| P1-28 | Redis 列表「删除这一行」删光同值元素 | 修复 | `LREM count 1`，确认文案明确「只删第一个匹配元素」 |
+| P1-29 | 编辑态 URL 回写脱敏串覆盖真实凭据 | 修复 | URL 编辑态只读 + 「重设 URL」；提交前拒绝含 `***:***` 的未重设值；密码不回显 |
+| P1-30 | Mongo `replaceOne` 无确认 | 修复 | 覆盖写前确认，展示 `_id` 与顶层字段差异；`writesAllowed === true` |
+| P1-31 | 错误被吞（describe 失败伪装成无主键、schema 失败无提示） | 修复 | describe 失败单独展示「表结构加载失败」+ 重试；PG schema 与侧栏各层加载失败显示错误条 + 重试 |
+| P1-32 | dryRun 不显示参数、弹窗不关、多行非事务 | 修复 | 预览显示 SQL + 参数；成功后关闭；多行逐行收集成功/失败并以可关闭横幅列出「主键 · 错误」 |
+| P1-33 | 视图未按 `tab.id` 加 key，切标签串台/丢状态 | 修复 | `key={tab.id}`，已打开标签保持挂载（隐藏非活动项），SQL/分页/筛选/未保存编辑切回不丢 |
+| P1-34 | 请求无取消/序号，乱序覆盖 + running 提前复位 | 修复 | DataView/SqlView/MongoView/树加载统一 AbortController + 序号；SqlView 只由最新请求复位 running；筛选改「草稿 + 应用」 |
+| P1-35 | 双击行内编辑被遮罩挡住 | 修复 | 可编辑网格单击即编辑（Enter/F2 也可）；只读网格单击看详情 |
+| P1-36 | 单元格转换静默改值 | 修复 | 空串与 NULL 显式区分（提供「∅ 置为 NULL」）；JSON 列不显示 `[object Object]`，非法 JSON 不提交 |
+| P1-37 | CSV 公式注入、二进制 SQL 非法 | 修复 | 导出对 `= + - @ \t \r` 前缀加 `'`；二进制 SQL 按方言 `X'<hex>'` / `decode('<hex>','hex')` |
+
+### 3.5 工程与测试
+
+| 编号 | 问题 | 判定 | 改动 |
+|---|---|---|---|
+| P1-38 | `index.js` 死入口 | 修复 | 删除 |
+| P1-39 | live 测试导入路径错误且不在测试范围 | 修复 | 改为 `../../src/...`；新增 `test:live` 脚本；无环境变量时全部 skip（实测 4 skipped） |
+| P1-40 | 测试盲区（客户端 0 覆盖、HTTP 端点未覆盖、审批接线未测、无产物断言） | 部分修复 | 新增 6 个测试文件（SQL 12、数据 14、HTTP/审批 11、存储 12、驱动 42、客户端 17）；新增 `check-bundle` 产物断言。仍无 React 组件测试栈 |
+| P1-41 | 8 个 `@deepseek-ai/*` devDependency 零使用 | 修复 | 删除 7 个；`@types/pg` 保留（pg 8.23.1 不自带类型，删除会 TS7016，已在记录中复核） |
+| P1-42 | tsconfig 严格度缺口 / 检查脚本抓不到关键故障 | 部分修复 | tsconfig 纳入 `test/**/*.mjs` 语法检查（`allowJs` + `checkJs:false`）；`check` 增加 `check-bundle`。`noUncheckedIndexedAccess` 等开关未启用（会引发全库改动，建议单独一轮） |
+
+---
+
+## 4. 关键设计取舍
+
+### 4.1 `allowWrites` 变更走审批，而不是禁止工具修改
+连接配置工具仍需与 UI 能力对齐（模型也能帮用户开写权限），因此保留字段，但在 `tools/pre-execute` 把「create 显式 true」「update false→true」和「delete」都升级为 `ask`。这样模型不可能在无人确认的情况下自己提权，同时不牺牲正常使用路径。
+
+### 4.2 危险 HTTP 操作仍是客户端 `confirm` 布尔：「设计性接受」
+审核建议改成服务端一次性确认令牌。最终判断为**不引入**，理由：
+- 威胁模型里能拿到会话 cookie 的攻击者（同源 XSS、同机脚本）与 UI 权限等价；即使换成服务端令牌，令牌也由同一会话申请，不改变可利用性；
+- 宿主已拒绝异源 Origin（实测 403），cookie 为 `HttpOnly; SameSite=Strict`，跨站 CSRF 不成立；
+- 真正有价值的加固是「危险操作必须显式确认 + 审批通道」，已在工具路径由 `tools/pre-execute` 覆盖、在 HTTP 路径由 `confirm:true` 要求，并补了 `Sec-Fetch-Site` 纵深防御。
+残余风险：同源脚本可直接带 `confirm:true` 调用写接口——与它直接操纵 UI 等价，记录在案。
+
+### 4.3 EXPLAIN 一律保守判 dangerous
+`EXPLAIN ANALYZE` 会真正执行被解释语句（PG 的 CTAS、MySQL 的 DML），而 `EXPLAIN (ANALYZE FALSE)` 实际不执行。解析布尔选项收益低、漏判代价高，故 `EXPLAIN` 后接写语句或任何 ANALYZE 一律 dangerous。
+
+### 4.4 `COPY … TO '<file>'` 保持 `write`
+审核建议 `TO` 与 `FROM` 同判 dangerous。最终只把 `COPY … FROM`（写入数据）与 `… PROGRAM`（执行 OS 命令）升级为 dangerous，单纯 `COPY … TO` 仍是 write——用户导出数据是常见操作，且受 `allowWrites` 与审批通道节制。若后续认为文件外泄风险不可接受，可再收紧。
+
+### 4.5 Redis 列表行删除用 `LREM count 1`
+宿主 `redisWrite` 目前只支持 value + count，没有按索引删除的能力。`count:1` 保证只删第一个匹配项，避免原实现的「删光全部同值元素」；确认文案明确说明。重复值场景若要精确按索引删，需要扩展宿主写接口，留待后续。
+
+### 4.6 `verify-ca` 映射为 `verify-full`
+URL query 里的 `sslmode=verify-ca` 在四档模型里没有对应档位，选择映射到更严格的 `verify-full`（校验证书链 + 主机名）。如需 `verify-ca` 的宽松语义，需要给协议加第五档。
+
+### 4.7 只读路径用数据库级只读事务兜底
+分类器再严也只是文本判断，`SELECT setval()`、`pg_read_file()` 这类函数副作用无法靠关键字覆盖。因此在读路径加 `readOnly` 并让 PG/MySQL 用只读事务包裹，作为纵深防御；SQLite 本来就以 `readOnly` 打开；Mongo 无对应机制，改由阶段白名单约束。
+
+### 4.8 历史脱敏用模式匹配而非 SQL 解析
+历史记录需要低成本、可预测的脱敏。采用「已知敏感字面量模式」列表（AUTH / IDENTIFIED BY / PASSWORD(...) / SET PASSWORD / requirepass / ACL SETUSER 等），覆盖常见场景；冷门扩展命令可能漏网，规则集中在 `history.ts` 一处，便于扩展。
+
+### 4.9 SQLite 以串行化换取正确性
+单 worker + 单 `DatabaseSync` 是既有架构，改成每请求独立连接成本与风险更高。用适配器级互斥把所有请求串行执行，牺牲并发换取「事务绝不串扰」；SQLite 本身的写入并发也有限，实际影响可接受。
+
+### 4.10 `@types/pg` 不删
+`pg@8.23.1` 不自带类型，`postgres.ts` 的 `await import('pg')` 在 strict 下删除 `@types/pg` 会报 TS7016（已隔离复现）。其余 7 个 `@deepseek-ai/*` devDep 确认零引用后删除；插件继续以「纯结构类型 + DSH 自带校验器」方式对接 DSH API，不引入值导入。
+
+### 4.11 `cordis.patch.yml` 的 id 不重命名
+`id: db-connections` 与包名 `dsh-db-connections` 不一致，违反仓库命名约定，但重命名会破坏既有 profile 挂载与客户端面板 id / locale 命名空间。选择登记为命名例外并说明理由，而不是重命名。
+
+---
+
+## 5. 验证证据（最终一次运行）
+
+| 检查 | 结果 |
+|---|---|
+| `node_modules/.bin/tsc -p tsconfig.json --noEmit` | exit 0，0 错误 |
+| `node --test test/*.test.mjs` | 135 tests / 135 pass / 0 fail |
+| `node --test test/live/*.test.mjs` | 4 skipped / 0 fail（无真实库环境变量） |
+| `node ../scripts/check-css.mjs` | 29/29 通过 |
+| `node scripts/check-bundle.mjs` | 8 项全部通过（入口 id、槽位注册、CSS 标记、样式注入代码、产物大小 ≥100 KiB、`.dbc-` ≥100 次、CSS 规则 ≥50 条、主题令牌 ≥20 次） |
+| `node ../scripts/check-plugin-shape.mjs` | 全部通过 |
+| `tsdown` 重建 | `lib/client.js` 274.83 kB（此前 219.99 kB，增量主要是 CSS、交互与无障碍） |
+| `git diff --check` | 无空白错误 |
+| 独立复核 | 见 `.scratch/verify-report.md` |
+
+新增测试文件：`test/sql-safety-fixes.test.mjs`（12）、`test/data-fixes.test.mjs`（14）、`test/http-approval-fixes.test.mjs`（11）、`test/connections-store-fixes.test.mjs`（12）、`test/drivers-fixes.test.mjs`（42）、`test/client-fixes.test.mjs`（17）。
+
+---
+
+## 6. 未验证 / 残余风险
+
+1. **四种非 SQLite 驱动没有真实服务器验证**：MySQL / PostgreSQL / MongoDB / Redis 本机均未运行，相关结论来自驱动源码、官方文档、假驱动注入与单测。需要真实实例复核的点：MySQL 数组行与 raw stream、TLS 不支持回落、`verifyIdentity`、只读事务；PG `BEGIN READ ONLY` 与明文服务器 SSL 回落；Redis 明文服务器握手、连接态命令丢弃后的行为；Mongo `maxTimeMS`/TLS 参数覆盖。
+2. **浏览器交互未做视觉/交互回归**：客户端修复经过 typecheck 与纯模块单测，但行编辑快照、两阶段确认、焦点陷阱、标签保活等没有组件测试栈，建议在页面里手工过一遍。
+3. **严格度开关未启用**：`noUncheckedIndexedAccess` / `exactOptionalPropertyTypes` 会引发全库改动，本轮未做，建议单独一轮（可配合 `pnpm typecheck` 全量验证）。
+4. **`pnpm-lock.yaml` 含另一插件的 importer**：工作区里并行存在未跟踪的 `dsh-prompt-single-responsibility` 插件（非本次改动），`pnpm install` 已把它写入 lockfile。提交时如需保持单一插件改动，应选择性暂存或等该插件一并提交。
+5. **`confirm` 布尔的设计性接受**（§4.2）与 **`COPY … TO` 保持 write**（§4.4）是明确的取舍，不是遗漏；后续如需更强保证可再收紧。
+6. 历史脱敏、URL 脱敏、SQL 分类都是「已知模式」策略，无法覆盖所有方言扩展；建议后续用真实库样本做回归语料。
+
+### 6.1 元数据路径的只读事务缺口
+`readOnly` 已覆盖用户 SQL、表分页、COUNT 与纯读脚本；`listDatabases` / `listTables` / `describe` / `schemaContext` 走的是驱动自带的元数据查询，没有包只读事务。这些语句由驱动生成、不接受用户文本，风险面远小于用户 SQL，属纵深防御缺口而非可利用漏洞，已在 README 的「限制」中声明。
+
+### 6.2 历史脱敏的剩余边界
+脱敏是模式匹配而非 SQL 解析：注释正文里写的密码（`/* password is x */`）不遮蔽；`PASSWORD 'a' || 'b'` 这类多段拼接只遮蔽第一个字面量；MySQL 字符集 introducer 的个别形态未纳入。这些边界已在 README 与 `.scratch/fix-store.md` 记录，规则集中在 `history.ts` 便于继续扩展。
+
+### 6.3 MySQL 会话级模式
+`ANSI_QUOTES`（双引号变标识符）与 `NO_BACKSLASH_ESCAPES` 会与词法器默认规则分歧，无法从 SQL 文本判断，依赖驱动侧只读事务兜底。需要在真实 MySQL 上按会话模式复核。
+
+---
+
+## 7. 独立复核与二轮修复
+
+独立复核（verifier）结论：审核报告列出的 **P0-1～P0-7 指定复现全部通过，无回退或假修复**，门禁全绿；同时发现 1 个本轮新引入的密码展示面与 3 处强度不足，已做第二轮定点修复：
+
+| 复核发现 | 处置 | 验证 |
+|---|---|---|
+| **新回归**：审批卡 `reason`/`displayReason` 展示 SQL/Redis 原文，`AUTH u p`、`IDENTIFIED BY 'p'` 会明文显示密码 | `approval.ts` 的展示文本统一先走 `redactHistoryText(detail, kind)` 再截断（kind 区分 sql / redis-command / mongo），规则仍只在 `history.ts` 一处；执行参数与审批判定不变 | 审批用例断言 reason 与 displayReason.zh/en 均不含密码；全量 130/130 |
+| 历史脱敏可被注释分隔绕过：`IDENTIFIED /*c*/ BY 'x'`、`PASSWORD E'…'`、`IDENTIFIED WITH … AS '…'`、`ACL SETUSER ">pass"` 等 | 分隔符允许「空白 / `/*…*/` / `--`」交替；补齐 `IDENTIFIED [WITH…] AS`、`PASSWORD(...)`、`SET PASSWORD`、`ALTER ROLE … PASSWORD`、`CONFIG SET requirepass`、`ACL SETUSER` 引号形态；正常 SQL 做了不误伤断言 | 13/13 专项用例；全量 130/130 |
+| MySQL 反引号内误用反斜杠转义：`` SELECT `x\` INTO OUTFILE … `` 被判 read | 反引号只认双写、反斜杠按字面；未闭合的各类引号与 dollar-quote 一律 fail-closed 判 dangerous | 走私样例判 dangerous 且审批 ask；正常反引号不误判；16/16 专项用例 |
+| `check-bundle` 只查三个字符串，184 字节假产物也能通过 | 增加 5 项强度地板（产物大小、`.dbc-` 次数、CSS 规则条数、主题令牌数、样式注入代码），正/负路径各四类验证 | 真实产物 8 项通过；假产物、截断产物、无 CSS 产物、缺失产物均 exit 1 |
+
+二轮修复后再次跑门禁：`tsc` exit 0、`node --test test/*.test.mjs` **130/130**、`test/live` 4 skipped、`check-bundle` 8 项通过、`check-css` 25/25、`check-plugin-shape` 通过、`git diff --check` 无问题。复核报告中其余两条（`readOnly` 仅覆盖部分路径、`check-bundle` 曾是启发式）分别按 §6.1 记录与本节加固处理。
+
+---
+
+## 8. UI 审核与浏览器实测
+
+用户要求对界面做审核与测试，且实测后反馈了「按钮上没有文字」「没有连接时有重复的创建入口」两个问题。为此新增一名 UI 审核/测试成员，用 **headless Chrome + 手写 CDP**（Node 24 自带 WebSocket，本机没有 playwright npm 包）驱动真实浏览器，认证 cookie 由 `dsh-web-ui-access` 技能生成；先用宿主 API 造 SQLite 演示库与测试连接，再走 UI 完整流程（对象树 → 数据网格 → SQL 查询 → 历史 → 编辑表单 → 危险操作确认 → 导出 → 窄视口），全程截图并采集控制台错误，结束后清理测试数据。
+
+### 8.1 首轮发现
+
+| 级别 | 问题 | 根因 |
+|---|---|---|
+| **P0** | 深色主题下所有主按钮「白底白字」不可见（新建连接 / 保存 / 执行 / 预览执行） | `.dbc-button--primary` 用 `--dsw-alias-brand-primary` 作背景却写死 `color:#fff`；DSH 深色主题的品牌主色是浅色（`#f9fafb`），正确前景是 `--dsw-alias-label-primary-foreground`（`#0f1115`） |
+| P1 | 侧栏高度不铺满、拖拽出现死区/压过 splitter | `.dbc-sidebar` 固定 `width:300px` 且无 `flex/height`，宽度由外层内联控制 |
+| P1 | 关闭标签直接丢弃未保存的 SQL 草稿与行内编辑 | 关闭标签只做 `closeTab`，没有 dirty 状态与确认 |
+| P1 | 编辑态「测试连接」测的是旧配置 | 未改密码时直接 `{ id }` 调 `/test` |
+| P1 | 改 endpoint 后密码被清空但界面无提示 | `passwordCleared` 字段未被客户端消费 |
+| P1 | 分页 `warnings` 被丢弃 | `api.ts` 的响应类型缺字段，UI 不展示 |
+| P1 | Mongo / Redis 也提供「新建查询」，打开必然报错的 SQL 标签 | 只判断 `supported`，未用 `capabilities` |
+| P2 | 15 项（硬编码文案、导出菜单不关、错误后旧结果不清理、Modal 不锁滚动、表单/草稿无脏检查、toast 对比度、label 未关联、键盘可达性等） | — |
+
+### 8.2 修复
+
+- **主按钮**：改用 `--dsw-alias-button-primary-fill` / `--dsw-alias-button-primary-hover` / `--dsw-alias-label-primary-foreground`；同步修 toast（`--dsw-alias-toast-bg` / `--dsw-alias-toast-label`）与主按钮上的加载圈（`currentColor`）。实测对比度：深色 **18.08:1**、浅色 **18.9:1**。
+- **空态去重**：侧栏 `EmptyState` 去掉 action，主区保留唯一文本 CTA，侧栏头部 icon-only `+` 保留。
+- **侧栏**：宽度/高度改 100%，容器宽度只由外层控制；220px 不再压 splitter、480px 无死区。
+- **未保存保护**：视图通过 `onDirtyChange` 上报，Panel 维护 `dirtyTabs`，关闭标签前确认（「保留 / 丢弃并关闭」，文案在复验后按建议改为保留/丢弃并关闭）。
+- **测试连接**：一律用当前表单构造 `profile` 调用；客户端拿不到已保存密码/脱敏 URL，失败提示里说明。
+- **其它**：`passwordCleared` toast、分页 warnings 提示、按 `capabilities` 决定「新建查询」打开 SQL / Redis 视图且 Mongo 不提供入口、导出菜单 Esc/外部点击关闭、Modal 锁背景滚动、SQL/数据出错清旧结果、若干硬编码文案走 locale、`focus-visible` 与 `htmlFor`。
+
+### 8.3 复验结果
+
+10/10 项通过，无阻断、无回归；干净重载后控制台 0 error / 0 exception / 0 个非 2xx（复验中故意的不可达连接 504/502 除外，UI 以本地化错误提示呈现）。主题在深/浅色间真实切换后已恢复原设置。截图 23 张在 `/private/tmp/ui-audit2/`，报告在 `.scratch/ui-reverify.md`。
+
+| 复验项 | 结果 |
+|---|---|
+| 主按钮深/浅色可见（对比度 18.08:1 / 18.9:1） | 通过 |
+| 0 连接时主区 1 个 CTA、侧栏 0 个按钮 | 通过 |
+| 侧栏拖到 220/480px 无死区、高度铺满 | 通过 |
+| 关闭未保存标签弹确认，取消可保留 | 通过 |
+| 编辑态测试连接请求体使用表单值（无 id） | 通过 |
+| 改 endpoint 保存后出现密码清除提示且 `hasPassword=false` | 通过 |
+| Mongo 无「新建查询」入口、Redis 打开 Redis 视图、SQL 仍可新建查询 | 通过 |
+| 导出菜单 Esc / 外部点击关闭 | 通过 |
+| Modal 打开时背景不可滚动 | 通过 |
+| 控制台 0 错误、测试数据清理、主题恢复 | 通过 |
+
+### 8.4 UI 侧遗留（记录在案）
+
+1. 对不可达主机的「测试连接」要等驱动超时才返回（约数十秒），期间保存禁用且没有取消按钮——属驱动超时行为，可后续加中断。
+2. Mongo 选中时标签栏 `+` 整体隐藏而非置灰；满足「不出现会打开 SQL 的入口」，但从可发现性角度可改为禁用态 + 说明。
+3. 键盘树导航与 splitter 可聚焦成本较高，本轮未做；标签、排序表头、Modal 焦点陷阱、Toast 键盘关闭已完成。
+4. 关键交互（行编辑快照、两阶段确认、标签保活等）由真实浏览器人工走查覆盖，仓库仍没有 React 组件测试栈。

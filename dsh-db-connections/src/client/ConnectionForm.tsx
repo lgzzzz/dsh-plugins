@@ -6,6 +6,7 @@ import { ApiError, type DataApi } from './api.ts'
 import type { Translate } from './format.ts'
 import {
   Button,
+  ConfirmDialog,
   ErrorBanner,
   errorText,
   Field,
@@ -25,7 +26,7 @@ interface ConnectionFormProps {
   api: DataApi
   t: Translate
   onClose: () => void
-  onSaved: (connection: ConnectionView) => void
+  onSaved: (connection: ConnectionView, passwordCleared?: boolean) => void
   /** 可选：父级提供时用于测试 / 建库 / 保存的即时提示。 */
   onToast?: (kind: 'ok' | 'error' | 'info', text: string) => void
   Portal?: PortalComponent | null
@@ -129,7 +130,8 @@ function initialForm(connection: ConnectionView | undefined, types: TypeInfo[]):
 /** 新建 / 编辑连接对话框。 */
 export function ConnectionForm(props: ConnectionFormProps): React.ReactElement {
   const { t } = props
-  const [form, setForm] = React.useState<FormState>(() => initialForm(props.connection, props.types))
+  const [initial] = React.useState<FormState>(() => initialForm(props.connection, props.types))
+  const [form, setForm] = React.useState<FormState>(initial)
   const [saving, setSaving] = React.useState(false)
   const [testing, setTesting] = React.useState(false)
   const [creating, setCreating] = React.useState(false)
@@ -138,10 +140,25 @@ export function ConnectionForm(props: ConnectionFormProps): React.ReactElement {
   const [testState, setTestState] = React.useState<{ ok: boolean; text: string } | null>(null)
   /** 密码框是否被用户动过：编辑态未动 = 保留原密码，动过再清空 = 传空串清除。 */
   const [passwordEdited, setPasswordEdited] = React.useState(false)
+  /** 关闭表单前的未保存修改确认。 */
+  const [confirmClose, setConfirmClose] = React.useState(false)
+  /** 编辑态里服务端回显的 URL 是脱敏串：默认只读，点「重设 URL」后才允许重填。 */
+  const originalUrl = props.mode === 'edit' ? props.connection?.url : undefined
+  const [urlEditing, setUrlEditing] = React.useState(props.mode === 'create' || originalUrl === undefined)
 
   /** 父级未接轻提示时静默跳过（测试结果与保存结果另有就地展示 / 父级提示）。 */
   const notify = (kind: 'ok' | 'error' | 'info', text: string): void => {
     props.onToast?.(kind, text)
+  }
+
+  /** 表单是否被改动（密码单独用 passwordEdited 判断）。 */
+  const dirty = passwordEdited || JSON.stringify(form) !== JSON.stringify(initial)
+
+  /** 关闭前若存在未保存修改，先确认。 */
+  const requestClose = (): void => {
+    if (saving || testing || creating) return
+    if (dirty) setConfirmClose(true)
+    else props.onClose()
   }
 
   const typeInfo = props.types.find(entry => entry.key === form.type)
@@ -211,7 +228,11 @@ export function ConnectionForm(props: ConnectionFormProps): React.ReactElement {
     if (fields.database) payload.database = form.database
     if (fields.schema) payload.schema = form.schema
     if (fields.ssl) payload.sslMode = form.sslMode
-    if (fields.url) payload.url = form.url
+    if (fields.url) {
+      // 脱敏串（`***:***`）永远不能当凭据提交：编辑态要么保持只读、不带该字段，要么重设后重填。
+      if (form.url.includes('***:***')) throw new Error(t('maskedUrlError'))
+      if (urlEditing || props.mode === 'create') payload.url = form.url
+    }
     return payload
   }
 
@@ -225,7 +246,7 @@ export function ConnectionForm(props: ConnectionFormProps): React.ReactElement {
     return true
   }
 
-  /** 测试连接：编辑态且密码没动过但有已存密码时，直接测已保存的配置。 */
+  /** 测试连接：始终用当前表单值构造 profile，编辑态的字段改动也会被测试到。 */
   const handleTest = async (): Promise<void> => {
     if (testing) return
     setTesting(true)
@@ -233,22 +254,18 @@ export function ConnectionForm(props: ConnectionFormProps): React.ReactElement {
     setFormError(null)
     setTestState(null)
     try {
-      const current = props.connection
-      const useStored = props.mode === 'edit'
-        && current !== undefined
-        && !passwordEdited
-        && form.password === ''
-        && current.hasPassword
-      const input: { id?: string; profile?: Record<string, unknown> } = useStored && current !== undefined
-        ? { id: current.id }
-        : { profile: buildPayload() }
-      const response = await props.api.test(input)
+      const response = await props.api.test({ profile: buildPayload() })
       const result = response.result
       const text = `${t('testSuccess')} · ${t('serverVersion')} ${result.serverVersion} · ${t('latency')} ${result.latencyMs} ms`
       setTestState({ ok: true, text })
       notify('ok', t('testSuccess'))
     } catch (error) {
-      const text = errorText(error)
+      // 客户端拿不到已保存的密码 / 脱敏 URL，未重填时测试只能按当前表单连接；失败文案里说明原因。
+      const savedSecretUntested = props.mode === 'edit'
+        && !passwordEdited
+        && form.password === ''
+        && (props.connection?.hasPassword === true || (!urlEditing && originalUrl !== undefined))
+      const text = savedSecretUntested ? `${errorText(error)} · ${t('testSavedPasswordHint')}` : errorText(error)
       setTestState({ ok: false, text })
       markFieldError(error)
       notify('error', text)
@@ -287,20 +304,19 @@ export function ConnectionForm(props: ConnectionFormProps): React.ReactElement {
     try {
       const payload = buildPayload()
       let saved: ConnectionView | undefined
+      let passwordCleared = false
       if (props.mode === 'create') {
         const response = await props.api.action({ action: 'create', profile: payload })
         saved = response.connection
       } else {
         const original = props.connection
         if (original === undefined) throw new Error(t('loadFailed'))
-        // 编辑视图里的 URL 是脱敏的：用户没有改动时不要回写 `***:***`。
-        if (original.url !== undefined && form.url === original.url) delete payload.url
         const response = await props.api.action({ action: 'update', id: original.id, patch: payload })
         saved = response.connection
+        passwordCleared = response.passwordCleared === true
       }
       if (saved === undefined) throw new Error(t('loadFailed'))
-      notify('ok', t('save'))
-      props.onSaved(saved)
+      props.onSaved(saved, passwordCleared)
       props.onClose()
     } catch (error) {
       notify('error', errorText(error))
@@ -318,14 +334,15 @@ export function ConnectionForm(props: ConnectionFormProps): React.ReactElement {
     : props.types.map(entry => ({ value: entry.key, label: entry.label }))
 
   return (
-    <Modal
-      title={props.mode === 'create' ? t('createTitle') : t('editTitle')}
-      onClose={props.onClose}
-      closeLabel={t('close')}
-      Portal={props.Portal}
-      footer={(
+    <>
+      <Modal
+        title={props.mode === 'create' ? t('createTitle') : t('editTitle')}
+        onClose={requestClose}
+        closeLabel={t('close')}
+        Portal={props.Portal}
+        footer={(
         <>
-          <Button onClick={props.onClose} disabled={saving}>{t('cancel')}</Button>
+          <Button onClick={requestClose} disabled={saving}>{t('cancel')}</Button>
           <Button
             onClick={() => { void handleTest() }}
             loading={testing}
@@ -338,24 +355,26 @@ export function ConnectionForm(props: ConnectionFormProps): React.ReactElement {
             disabled={testing}
           >{saving ? t('saving') : t('save')}</Button>
         </>
-      )}
-    >
+        )}
+      >
       <div className={gridClass}>
-        <Field label={t('name')} required error={fieldErrors.name ?? null}>
+        <Field label={t('name')} htmlFor="dbc-conn-name" required error={fieldErrors.name ?? null}>
           <Input
+            id="dbc-conn-name"
             value={form.name}
             onChange={event => update({ name: event.target.value })}
           />
         </Field>
-        <Field label={t('type')} error={fieldErrors.type ?? null}>
+        <Field label={t('type')} htmlFor="dbc-conn-type" error={fieldErrors.type ?? null}>
           {props.mode === 'create' ? (
             <Select
+              id="dbc-conn-type"
               value={form.type}
               options={typeOptions}
               onChange={event => changeType(event.target.value)}
             />
           ) : (
-            <Input value={props.connection?.typeLabel ?? typeInfo?.label ?? form.type} readOnly />
+            <Input id="dbc-conn-type" value={props.connection?.typeLabel ?? typeInfo?.label ?? form.type} readOnly />
           )}
         </Field>
 
@@ -363,11 +382,13 @@ export function ConnectionForm(props: ConnectionFormProps): React.ReactElement {
           fileMode ? (
             <Field
               label={t('sqlitePath')}
+              htmlFor="dbc-conn-host"
               hint={t('sqlitePathHint')}
               error={fieldErrors.host ?? null}
               span={span}
             >
               <Input
+                id="dbc-conn-host"
                 value={form.host}
                 spellCheck={false}
                 placeholder="/absolute/path/database.sqlite"
@@ -385,8 +406,9 @@ export function ConnectionForm(props: ConnectionFormProps): React.ReactElement {
               </div>
             </Field>
           ) : (
-            <Field label={t('host')} error={fieldErrors.host ?? null}>
+            <Field label={t('host')} htmlFor="dbc-conn-host" error={fieldErrors.host ?? null}>
               <Input
+                id="dbc-conn-host"
                 value={form.host}
                 spellCheck={false}
                 placeholder="localhost"
@@ -397,8 +419,9 @@ export function ConnectionForm(props: ConnectionFormProps): React.ReactElement {
         ) : null}
 
         {fields.port ? (
-          <Field label={t('port')} error={fieldErrors.port ?? null}>
+          <Field label={t('port')} htmlFor="dbc-conn-port" error={fieldErrors.port ?? null}>
             <Input
+              id="dbc-conn-port"
               type="number"
               min={1}
               max={65535}
@@ -410,8 +433,9 @@ export function ConnectionForm(props: ConnectionFormProps): React.ReactElement {
         ) : null}
 
         {fields.username ? (
-          <Field label={t('username')} error={fieldErrors.username ?? null}>
+          <Field label={t('username')} htmlFor="dbc-conn-username" error={fieldErrors.username ?? null}>
             <Input
+              id="dbc-conn-username"
               value={form.username}
               autoComplete="off"
               onChange={event => update({ username: event.target.value })}
@@ -420,8 +444,9 @@ export function ConnectionForm(props: ConnectionFormProps): React.ReactElement {
         ) : null}
 
         {fields.password ? (
-          <Field label={t('password')} hint={passwordHint} error={fieldErrors.password ?? null}>
+          <Field label={t('password')} htmlFor="dbc-conn-password" hint={passwordHint} error={fieldErrors.password ?? null}>
             <Input
+              id="dbc-conn-password"
               type="password"
               value={form.password}
               autoComplete="new-password"
@@ -437,10 +462,12 @@ export function ConnectionForm(props: ConnectionFormProps): React.ReactElement {
         {fields.database ? (
           <Field
             label={databaseLabel}
+            htmlFor="dbc-conn-database"
             hint={databaseKind === 'index' ? '0–15' : undefined}
             error={fieldErrors.database ?? null}
           >
             <Input
+              id="dbc-conn-database"
               type={databaseKind === 'index' ? 'number' : 'text'}
               min={databaseKind === 'index' ? 0 : undefined}
               max={databaseKind === 'index' ? 15 : undefined}
@@ -451,8 +478,9 @@ export function ConnectionForm(props: ConnectionFormProps): React.ReactElement {
         ) : null}
 
         {fields.schema ? (
-          <Field label={t('schema')} error={fieldErrors.schema ?? null}>
+          <Field label={t('schema')} htmlFor="dbc-conn-schema" error={fieldErrors.schema ?? null}>
             <Input
+              id="dbc-conn-schema"
               value={form.schema}
               spellCheck={false}
               placeholder="public"
@@ -462,8 +490,9 @@ export function ConnectionForm(props: ConnectionFormProps): React.ReactElement {
         ) : null}
 
         {fields.ssl ? (
-          <Field label={t('sslMode')} error={fieldErrors.sslMode ?? null}>
+          <Field label={t('sslMode')} htmlFor="dbc-conn-ssl" error={fieldErrors.sslMode ?? null}>
             <Select
+              id="dbc-conn-ssl"
               value={form.sslMode}
               options={SSL_OPTIONS}
               onChange={event => update({ sslMode: event.target.value as SslMode })}
@@ -471,8 +500,9 @@ export function ConnectionForm(props: ConnectionFormProps): React.ReactElement {
           </Field>
         ) : null}
 
-        <Field label={t('color')} error={fieldErrors.color ?? null}>
+        <Field label={t('color')} htmlFor="dbc-conn-color" error={fieldErrors.color ?? null}>
           <Select
+            id="dbc-conn-color"
             value={form.color}
             options={COLOR_OPTIONS}
             onChange={event => update({ color: event.target.value as ConnectionColor })}
@@ -480,18 +510,40 @@ export function ConnectionForm(props: ConnectionFormProps): React.ReactElement {
         </Field>
 
         {fields.url ? (
-          <Field label={t('url')} span={span} error={fieldErrors.url ?? null}>
-            <Input
-              value={form.url}
-              spellCheck={false}
-              placeholder={typeInfo?.urlSchemes[0] ?? 'scheme://…'}
-              onChange={event => update({ url: event.target.value })}
-            />
+          <Field
+            label={t('url')}
+            htmlFor="dbc-conn-url"
+            span={span}
+            error={fieldErrors.url ?? null}
+            hint={urlEditing ? t('urlHint') : t('urlMaskedHint')}
+          >
+            {urlEditing ? (
+              <Input
+                id="dbc-conn-url"
+                value={form.url}
+                spellCheck={false}
+                className="dbc-mono"
+                placeholder={typeInfo?.urlSchemes[0] ?? 'scheme://…'}
+                onChange={event => update({ url: event.target.value })}
+              />
+            ) : (
+              <div className="dbc-form-actions">
+                <Input id="dbc-conn-url" value={originalUrl ?? ''} readOnly className="dbc-mono" spellCheck={false} />
+                <Button
+                  size="small"
+                  onClick={() => {
+                    setUrlEditing(true)
+                    update({ url: '' })
+                  }}
+                >{t('resetUrl')}</Button>
+              </div>
+            )}
           </Field>
         ) : null}
 
-        <Field label={t('notes')} span={span} error={fieldErrors.notes ?? null}>
+        <Field label={t('notes')} htmlFor="dbc-conn-notes" span={span} error={fieldErrors.notes ?? null}>
           <TextArea
+            id="dbc-conn-notes"
             rows={3}
             value={form.notes}
             onChange={event => update({ notes: event.target.value })}
@@ -520,6 +572,23 @@ export function ConnectionForm(props: ConnectionFormProps): React.ReactElement {
           {testState.ok ? testState.text : `${t('testFailed')} · ${testState.text}`}
         </div>
       )}
-    </Modal>
+      </Modal>
+      {confirmClose ? (
+        <ConfirmDialog
+          title={t('discardFormTitle')}
+          message={t('discardFormHint')}
+          confirmLabel={t('discardAndContinue')}
+          cancelLabel={t('cancel')}
+          closeLabel={t('close')}
+          danger
+          Portal={props.Portal}
+          onCancel={() => setConfirmClose(false)}
+          onConfirm={() => {
+            setConfirmClose(false)
+            props.onClose()
+          }}
+        />
+      ) : null}
+    </>
   )
 }

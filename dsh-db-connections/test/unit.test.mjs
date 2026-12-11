@@ -80,7 +80,8 @@ test('模型：旧记录迁移与脱敏视图', () => {
   assert.equal(stored.readOnly, undefined)
   assert.equal(stored.sslMode, 'prefer')
   const view = toView(stored)
-  assert.equal(view.hasPassword, false)
+  // URL 里的 userinfo 密码同样算「有密码」，否则界面会误报未设置凭据。
+  assert.equal(view.hasPassword, true)
   assert.ok(view.url.includes('***:***'))
   assert.ok(!JSON.stringify(view).includes('secret'))
   assert.equal(view.supported, true)
@@ -111,7 +112,8 @@ test('SQL 安全：单语句分类', () => {
   assert.equal(classifyStatement('WITH x AS (SELECT 1) SELECT * FROM x', 'postgres'), 'read')
   assert.equal(classifyStatement('WITH x AS (SELECT 1) INSERT INTO t SELECT * FROM x', 'postgres'), 'write')
   assert.equal(classifyStatement('EXPLAIN SELECT 1', 'postgres'), 'read')
-  assert.equal(classifyStatement('EXPLAIN ANALYZE SELECT 1', 'postgres'), 'write')
+  // EXPLAIN ANALYZE 会真正执行被解释语句，按 dangerous 处理。
+  assert.equal(classifyStatement('EXPLAIN ANALYZE SELECT 1', 'postgres'), 'dangerous')
   assert.equal(classifyStatement('SELECT * FROM t FOR UPDATE', 'mysql'), 'write')
   assert.equal(classifyStatement("SELECT * FROM t INTO OUTFILE '/tmp/x'", 'mysql'), 'dangerous')
   assert.equal(classifyStatement('PRAGMA table_info(t)', 'sqlite'), 'read')

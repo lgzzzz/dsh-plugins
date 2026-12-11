@@ -27,6 +27,7 @@ import { buildResult } from '../serialize.ts'
 import { firstKeyword } from '../sql/tokenize.ts'
 import { resolveNetworkEndpoint } from './endpoint.ts'
 import { wrapDriverError } from './errors.ts'
+import { isTlsUnsupportedError } from './ssl.ts'
 import type {
   DescribeOptions,
   DriverAdapter,
@@ -257,6 +258,21 @@ interface PgCursorLike {
 /** pg-cursor 构造函数形状。 */
 type PgCursorConstructor = new (text: string, values: unknown[], config: Record<string, unknown>) => PgCursorLike
 
+/** 一个库的连接池条目：带在途借出计数，淘汰时等排空再关。 */
+interface PgPoolEntry {
+  pool: any
+  /** 该池是否按 TLS 建的；prefer 回落明文后置 false。 */
+  tls: boolean
+  /** 已借出、尚未释放的连接数。 */
+  active: number
+  /** 已从 `pools` 摘除，正在等排空。 */
+  draining: boolean
+  /** 排空后结束池的 promise（retire 时创建）。 */
+  closed?: Promise<void>
+  /** 排空时触发结束的钩子。 */
+  onDrained?: () => void
+}
+
 /**
  * OID → 类型展示名。
  * @param oid 行描述里的 `dataTypeID`。
@@ -411,8 +427,10 @@ function foreignKeyInfosOf(rows: readonly Record<string, unknown>[]): ForeignKey
 export function createPostgresAdapter(record: ConnectionRecord, deps: DriverDeps = {}): DriverAdapter {
   const endpoint = resolveNetworkEndpoint(record)
   const now = deps.now ?? Date.now
-  /** database → 连接池；迭代顺序即淘汰顺序（最近使用会重新插到末尾）。 */
-  const pools = new Map<string, any>()
+  /** database → 连接池条目；迭代顺序即淘汰顺序（最近使用会重新插到末尾）。 */
+  const pools = new Map<string, PgPoolEntry>()
+  /** prefer 已经回落成明文的库：后续重建池不再先试 TLS。 */
+  const plainFallback = new Set<string>()
   let pgModulePromise: Promise<PgModuleLike> | undefined
   let cursorClassPromise: Promise<PgCursorConstructor> | undefined
   let closed = false
@@ -424,9 +442,13 @@ export function createPostgresAdapter(record: ConnectionRecord, deps: DriverDeps
    */
   const databaseOf = (requested?: string): string => requested ?? endpoint.database ?? DEFAULT_DATABASE
 
-  /** sslMode → pg 的 ssl 选项：关闭时 false，其余一律走 TLS（verify-full 才校验证书）。 */
-  const sslOptions = (): false | { rejectUnauthorized: boolean } => {
-    if (endpoint.sslMode === 'disable') return false
+  /**
+   * sslMode → pg 的 ssl 选项。
+   * @param useTls 本次建池是否走 TLS（prefer 回落明文后为 false）。
+   * @returns disable / 回落明文时为 false；verify-full 校验证书（含主机名），其余只加密。
+   */
+  const sslOptions = (useTls: boolean): false | { rejectUnauthorized: boolean } => {
+    if (!useTls) return false
     return { rejectUnauthorized: endpoint.sslMode === 'verify-full' }
   }
 
@@ -480,18 +502,43 @@ export function createPostgresAdapter(record: ConnectionRecord, deps: DriverDeps
     return await cursorClassPromise
   }
 
-  /**
-   * 结束并移除一个库的连接池；淘汰与关闭共用。
-   * @param database 库名。
-   */
-  const retirePool = async (database: string): Promise<void> => {
-    const pool = pools.get(database)
-    if (pool === undefined) return
-    pools.delete(database)
+  /** 结束一个池，错误只吞掉（淘汰失败不应影响调用方）。 */
+  const endEntry = async (entry: PgPoolEntry): Promise<void> => {
     try {
-      await pool.end()
+      await entry.pool.end()
     } catch {
-      // 池已结束或连接异常时忽略：淘汰失败不应影响调用方。
+      // 池已结束或连接异常时忽略。
+    }
+  }
+
+  /**
+   * 摘除并退役一个池：在途任务归零后才结束，不打断正在执行的查询。
+   * @param database 库名。
+   * @param entry 池条目。
+   * @returns 池结束（或在途归零后结束）的 promise。
+   */
+  const retireEntry = (database: string, entry: PgPoolEntry): Promise<void> => {
+    if (pools.get(database) === entry) pools.delete(database)
+    entry.draining = true
+    if (entry.closed === undefined) {
+      entry.closed = new Promise<void>(resolve => {
+        const finish = (): void => {
+          void endEntry(entry).then(resolve, resolve)
+        }
+        if (entry.active === 0) finish()
+        else entry.onDrained = finish
+      })
+    }
+    return entry.closed
+  }
+
+  /** 归还一个借出名额；若池已退役且排空则结束它。 */
+  const releaseEntry = (entry: PgPoolEntry): void => {
+    entry.active = Math.max(0, entry.active - 1)
+    if (entry.draining && entry.active === 0 && entry.onDrained !== undefined) {
+      const finish = entry.onDrained
+      entry.onDrained = undefined
+      finish()
     }
   }
 
@@ -500,7 +547,7 @@ export function createPostgresAdapter(record: ConnectionRecord, deps: DriverDeps
    * @param database 目标库名。
    * @returns pg.Pool 实例；已关闭或创建失败时抛 DbError。
    */
-  const getPool = async (database: string): Promise<any> => {
+  const getPool = async (database: string): Promise<PgPoolEntry> => {
     const cached = pools.get(database)
     if (cached !== undefined) {
       // 刷新 LRU 位置：Map 的插入顺序就是淘汰顺序。
@@ -513,13 +560,14 @@ export function createPostgresAdapter(record: ConnectionRecord, deps: DriverDeps
     if (closed) throw new DbError('CONNECTION_FAILED', '连接已关闭')
     let pool: any
     try {
+      const useTls = endpoint.sslMode !== 'disable' && !plainFallback.has(database)
       pool = new pg.Pool({
         host: endpoint.host,
         port: endpoint.port,
         user: endpoint.username,
         password: endpoint.password,
         database,
-        ssl: sslOptions(),
+        ssl: sslOptions(useTls),
         max: 4,
         connectionTimeoutMillis: CONNECT_TIMEOUT_MS,
         idleTimeoutMillis: 30000,
@@ -533,26 +581,68 @@ export function createPostgresAdapter(record: ConnectionRecord, deps: DriverDeps
         // 具体错误由下次取连接时的查询感知。
       })
     }
-    pools.set(database, pool)
+    const entry: PgPoolEntry = {
+      pool,
+      tls: endpoint.sslMode !== 'disable' && !plainFallback.has(database),
+      active: 0,
+      draining: false,
+    }
+    pools.set(database, entry)
     while (pools.size > MAX_POOLS) {
       const oldest = pools.keys().next()
       if (oldest.done === true) break
-      void retirePool(oldest.value)
+      const entryToRetire = pools.get(oldest.value)
+      if (entryToRetire === undefined) {
+        pools.delete(oldest.value)
+        continue
+      }
+      // 淘汰在途池不打断查询：摘出 Map 后等 active 归零再 end。
+      void retireEntry(oldest.value, entryToRetire)
     }
-    return pool
+    return entry
   }
 
   /**
-   * 从目标库的连接池借一条连接。
+   * 从目标库的连接池借一条连接；prefer 遇到「服务器不支持 TLS」时回落明文一次。
    * @param database 目标库名。
-   * @returns pg 的 PoolClient。
+   * @returns 连接与幂等的释放函数（`destroy` 时销毁连接，不回池）。
    */
-  const connectClient = async (database: string): Promise<any> => {
-    const pool = await getPool(database)
+  const connectClient = async (
+    database: string,
+  ): Promise<{ client: any; release: (destroy?: boolean) => void }> => {
+    let entry = await getPool(database)
+    let client: any
     try {
-      return await pool.connect()
+      client = await entry.pool.connect()
     } catch (error) {
-      throw wrapDriverError(error)
+      if (endpoint.sslMode !== 'prefer' || !entry.tls || !isTlsUnsupportedError(error)) {
+        throw wrapDriverError(error)
+      }
+      // 只回落一次：该库后续重建池直接走明文。
+      plainFallback.add(database)
+      void retireEntry(database, entry)
+      entry = await getPool(database)
+      try {
+        client = await entry.pool.connect()
+      } catch (retryError) {
+        throw wrapDriverError(retryError)
+      }
+    }
+    entry.active += 1
+    let released = false
+    return {
+      client,
+      release: (destroy = false): void => {
+        if (released) return
+        released = true
+        try {
+          if (destroy) client.release(true)
+          else client.release()
+        } catch {
+          // 已销毁的连接再释放会抛错，忽略。
+        }
+        releaseEntry(entry)
+      },
     }
   }
 
@@ -571,13 +661,10 @@ export function createPostgresAdapter(record: ConnectionRecord, deps: DriverDeps
     signal?: AbortSignal,
   ): Promise<Record<string, unknown>[]> => {
     if (isAborted(signal)) throw new DbError('CANCELLED', '操作已取消')
-    const client = await connectClient(database)
+    const lease = await connectClient(database)
+    const client = lease.client
     const onAbort = (): void => {
-      try {
-        client.release(true)
-      } catch {
-        // 已释放 / 已断开时忽略。
-      }
+      lease.release(true)
     }
     signal?.addEventListener('abort', onAbort, { once: true })
     try {
@@ -589,11 +676,7 @@ export function createPostgresAdapter(record: ConnectionRecord, deps: DriverDeps
       throw wrapDriverError(error)
     } finally {
       signal?.removeEventListener('abort', onAbort)
-      try {
-        client.release()
-      } catch {
-        // 已销毁的连接再释放会抛错，忽略。
-      }
+      lease.release()
     }
   }
 
@@ -654,6 +737,8 @@ export function createPostgresAdapter(record: ConnectionRecord, deps: DriverDeps
       columns: result.columns,
       rows: result.rows,
       rowCount: result.rowCount,
+      truncated: result.truncated,
+      ...(result.hasMore === true ? { hasMore: true } : {}),
       durationMs: result.durationMs,
     }
   }
@@ -689,24 +774,21 @@ export function createPostgresAdapter(record: ConnectionRecord, deps: DriverDeps
    */
   const runStatements = async (options: RunStatementsOptions): Promise<StatementResult[]> => {
     const database = databaseOf(options.database)
-    const client = await connectClient(database)
+    const lease = await connectClient(database)
+    const client = lease.client
     const results: StatementResult[] = []
     let failed = false
     let transactionOpen = false
     let timeoutSet = false
     const onAbort = (): void => {
-      try {
-        // 直接销毁连接，让正在等待的查询立即失败。
-        client.release(true)
-      } catch {
-        // 已释放时忽略。
-      }
+      // 直接销毁连接，让正在等待的查询立即失败。
+      lease.release(true)
     }
     options.signal?.addEventListener('abort', onAbort, { once: true })
     try {
       if (isAborted(options.signal)) throw new DbError('CANCELLED', '操作已取消')
-      if (options.useTransaction) {
-        await client.query('BEGIN')
+      if (options.useTransaction || options.readOnly === true) {
+        await client.query(options.readOnly === true ? 'BEGIN READ ONLY' : 'BEGIN')
         transactionOpen = true
       }
       for (let index = 0; index < options.statements.length; index += 1) {
@@ -777,11 +859,7 @@ export function createPostgresAdapter(record: ConnectionRecord, deps: DriverDeps
         }
       }
       options.signal?.removeEventListener('abort', onAbort)
-      try {
-        client.release()
-      } catch {
-        // 已销毁的连接再释放会抛错，忽略。
-      }
+      lease.release()
     }
   }
 
@@ -867,8 +945,8 @@ export function createPostgresAdapter(record: ConnectionRecord, deps: DriverDeps
 
     async close(): Promise<void> {
       closed = true
-      const names = [...pools.keys()]
-      await Promise.all(names.map(database => retirePool(database)))
+      const entries = [...pools.entries()]
+      await Promise.all(entries.map(([database, entry]) => retireEntry(database, entry)))
     },
   }
 }

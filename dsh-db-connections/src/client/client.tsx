@@ -4,6 +4,9 @@
  * 侧栏 id 与主面板 key 都是 `db-connections`，点侧栏图标即切到工作台。
  */
 
+/** 面板样式：必须由入口 import，共享构建预设才会把 CSS 注入产物。 */
+import './styles/theme.css'
+
 import { EN, ZH } from './locale.ts'
 import { PanelIcon } from './PanelIcon.tsx'
 import { WorkspacePanel } from './Panel.tsx'

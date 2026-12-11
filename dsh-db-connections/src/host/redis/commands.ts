@@ -104,10 +104,42 @@ const DANGEROUS_COMMANDS = new Set([
   'XGROUP',
   'RESTORE',
   'SHUTDOWN',
+  'MULTI',
+  'EXEC',
+  'DISCARD',
+  'WATCH',
+  'UNWATCH',
+  'SUBSCRIBE',
+  'PSUBSCRIBE',
+  'UNSUBSCRIBE',
+  'AUTH',
+  'HELLO',
+  'RESET',
+  'SLOWLOG',
 ])
 
 /** 高危命令前缀（脚本 / 集群 / 复制类）。 */
 const DANGEROUS_PREFIXES = ['EVAL', 'FCALL', 'SCRIPT', 'FUNCTION', 'ACL', 'CLIENT', 'CLUSTER', 'CONFIG', 'MODULE']
+
+/** 会改变共享连接状态的命令：执行后必须丢弃该客户端，避免污染后续请求。 */
+const CONNECTION_STATE_COMMANDS = new Set([
+  'MULTI',
+  'EXEC',
+  'DISCARD',
+  'WATCH',
+  'UNWATCH',
+  'SUBSCRIBE',
+  'PSUBSCRIBE',
+  'UNSUBSCRIBE',
+  'SSUBSCRIBE',
+  'SUNSUBSCRIBE',
+  'AUTH',
+  'HELLO',
+  'RESET',
+  'MONITOR',
+  'CLIENT',
+  'SLOWLOG',
+])
 
 /** 命令名是否合法。 */
 function assertCommandName(name: string): string {
@@ -127,19 +159,21 @@ export function parseCommandLine(text: string): string[] {
   }
   const tokens: string[] = []
   let current = ''
+  let tokenStarted = false
   let quote: string | null = null
   let index = 0
   const flush = (): void => {
-    if (current !== '') {
-      tokens.push(current)
-      current = ''
-    }
+    if (!tokenStarted) return
+    tokens.push(current)
+    current = ''
+    tokenStarted = false
   }
   while (index < text.length) {
     const char = text[index]
     if (quote !== null) {
       if (char === '\\' && index + 1 < text.length) {
         current += text[index + 1]
+        tokenStarted = true
         index += 2
         continue
       }
@@ -149,11 +183,14 @@ export function parseCommandLine(text: string): string[] {
         continue
       }
       current += char
+      tokenStarted = true
       index += 1
       continue
     }
     if (char === '"' || char === '\'') {
       quote = char
+      // 空串参数（`SET k ""`）也要保留：进入引号即视为 token 已开始。
+      tokenStarted = true
       index += 1
       continue
     }
@@ -163,6 +200,7 @@ export function parseCommandLine(text: string): string[] {
       continue
     }
     current += char
+    tokenStarted = true
     index += 1
   }
   if (quote !== null) {
@@ -170,6 +208,18 @@ export function parseCommandLine(text: string): string[] {
   }
   flush()
   return tokens
+}
+
+/**
+ * 是否为会改变连接状态的命令（事务 / 订阅 / 认证 / 监控等）。
+ * 这类命令执行后共享客户端可能停在事务、订阅或切换后的身份上，必须丢弃重建。
+ * @param tokens 命令 token 数组。
+ * @returns 需要丢弃客户端时为 true。
+ */
+export function isConnectionStateCommand(tokens: readonly string[]): boolean {
+  if (tokens.length === 0) return false
+  const name = typeof tokens[0] === 'string' ? tokens[0].toUpperCase() : ''
+  return CONNECTION_STATE_COMMANDS.has(name)
 }
 
 /** 分类一条 Redis 命令。 */

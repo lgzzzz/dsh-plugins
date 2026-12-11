@@ -11,10 +11,10 @@
 
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createMysqlAdapter } from '../src/host/drivers/mysql.ts'
-import { createPostgresAdapter } from '../src/host/drivers/postgres.ts'
-import { createMongoAdapter } from '../src/host/drivers/mongodb.ts'
-import { createRedisAdapter } from '../src/host/drivers/redis.ts'
+import { createMysqlAdapter } from '../../src/host/drivers/mysql.ts'
+import { createPostgresAdapter } from '../../src/host/drivers/postgres.ts'
+import { createMongoAdapter } from '../../src/host/drivers/mongodb.ts'
+import { createRedisAdapter } from '../../src/host/drivers/redis.ts'
 
 /** 由 URL 拼一条临时连接记录。 */
 function recordOf(type, url, extra = {}) {

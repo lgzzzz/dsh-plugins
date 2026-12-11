@@ -8,6 +8,9 @@
 /** 稳定错误码。 */
 export type ErrorCode =
   | 'INVALID_INPUT'
+  | 'FORBIDDEN'
+  | 'PAYLOAD_TOO_LARGE'
+  | 'REQUEST_TIMEOUT'
   | 'UNKNOWN_TYPE'
   | 'NAME_TAKEN'
   | 'NOT_FOUND'
@@ -60,6 +63,9 @@ export class DbError extends Error {
 /** 错误码 → HTTP 状态码。 */
 export const STATUS_OF_CODE: Record<ErrorCode, number> = {
   INVALID_INPUT: 400,
+  FORBIDDEN: 403,
+  PAYLOAD_TOO_LARGE: 413,
+  REQUEST_TIMEOUT: 408,
   UNKNOWN_TYPE: 400,
   NAME_TAKEN: 400,
   NOT_FOUND: 404,

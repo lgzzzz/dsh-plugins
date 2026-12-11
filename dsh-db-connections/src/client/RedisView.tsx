@@ -176,7 +176,7 @@ function replyText(reply: unknown): string {
 /** Redis 键空间视图。 */
 export function RedisView(props: ViewProps): React.ReactElement {
   const { tab, api, t, onToast } = props
-  const writesAllowed = props.connection?.allowWrites !== false
+  const writesAllowed = props.connection?.allowWrites === true
 
   const [database, setDatabase] = React.useState(tab.database ?? '0')
   const [pattern, setPattern] = React.useState('*')
@@ -207,8 +207,11 @@ export function RedisView(props: ViewProps): React.ReactElement {
   const [commandResult, setCommandResult] = React.useState<{ command: string; result: RedisCommandResult } | null>(null)
   const [commandError, setCommandError] = React.useState<unknown>(null)
   const [commandBusy, setCommandBusy] = React.useState(false)
+  const [commandApproval, setCommandApproval] = React.useState<{ command: string } | null>(null)
   const scanSeq = React.useRef(0)
   const valueSeq = React.useRef(0)
+  const scanAbort = React.useRef<AbortController | null>(null)
+  const valueAbort = React.useRef<AbortController | null>(null)
 
   /** 写操作失败的统一提示：写开关关闭时引导用户去打开。 */
   const reportWriteError = (writeError: unknown): void => {
@@ -223,10 +226,13 @@ export function RedisView(props: ViewProps): React.ReactElement {
   const loadValue = async (key: string): Promise<void> => {
     const seq = valueSeq.current + 1
     valueSeq.current = seq
+    valueAbort.current?.abort()
+    const controller = new AbortController()
+    valueAbort.current = controller
     setValueLoading(true)
     setValueError(null)
     try {
-      const next = await api.redisValue({ connectionId: tab.connectionId, database, key })
+      const next = await api.redisValue({ connectionId: tab.connectionId, database, key }, { signal: controller.signal })
       if (valueSeq.current !== seq) return
       setValue(next)
       setStringDraft(
@@ -238,6 +244,7 @@ export function RedisView(props: ViewProps): React.ReactElement {
       )))
     } catch (loadError) {
       if (valueSeq.current !== seq) return
+      if (loadError instanceof Error && loadError.name === 'AbortError') return
       setValueError(loadError)
     } finally {
       if (valueSeq.current === seq) setValueLoading(false)
@@ -253,6 +260,9 @@ export function RedisView(props: ViewProps): React.ReactElement {
     if (mode === 'more' && cursor === '0') return
     const seq = scanSeq.current + 1
     scanSeq.current = seq
+    scanAbort.current?.abort()
+    const controller = new AbortController()
+    scanAbort.current = controller
     setScanning(true)
     setKeysError(null)
     try {
@@ -262,7 +272,7 @@ export function RedisView(props: ViewProps): React.ReactElement {
         pattern: targetPattern,
         cursor: mode === 'reset' ? '0' : cursor,
         count: SCAN_COUNT,
-      })
+      }, { signal: controller.signal })
       if (scanSeq.current !== seq) return
       setKeys(previous => {
         if (mode === 'reset') return response.keys
@@ -278,6 +288,7 @@ export function RedisView(props: ViewProps): React.ReactElement {
       setCursor(response.cursor)
     } catch (scanError) {
       if (scanSeq.current !== seq) return
+      if (scanError instanceof Error && scanError.name === 'AbortError') return
       setKeysError(scanError)
     } finally {
       if (scanSeq.current === seq) setScanning(false)
@@ -314,6 +325,8 @@ export function RedisView(props: ViewProps): React.ReactElement {
     setKeysError(null)
     scanSeq.current += 1
     valueSeq.current += 1
+    scanAbort.current?.abort()
+    valueAbort.current?.abort()
     void scanKeys(next, 'reset')
   }
 
@@ -432,15 +445,15 @@ export function RedisView(props: ViewProps): React.ReactElement {
     })
   }
 
-  /** 删除列表元素（LREM count 0：删除全部相同元素）。 */
+  /** 删除列表里的一个元素：`LREM count 1` 只删第一个匹配项，不会删光重复值。 */
   const removeListItem = (index: number, item: string): void => {
     const key = selectedKey
     if (key === null) return
-    confirmWrite(`LREM ${key} 0 ${shorten(item)}`, () => {
+    confirmWrite(`${t('listRemoveOneHint')}\nLREM ${key} 1 ${shorten(item)}`, () => {
       void (async () => {
-        if (await write({ op: 'listRemove', key, value: item, count: 0 })) await loadValue(key)
+        if (await write({ op: 'listRemove', key, value: item, count: 1 })) await loadValue(key)
       })()
-    })
+    }, { title: t('removeMember'), danger: true, confirmLabel: t('delete') })
   }
 
   /** 添加 set 成员。 */
@@ -574,9 +587,14 @@ export function RedisView(props: ViewProps): React.ReactElement {
     }, { title: t('deleteKey'), danger: true, confirmLabel: t('delete') })
   }
 
-  /** 执行命令台里的一条命令（危险命令由服务端确认门控）。 */
-  const runCommand = async (): Promise<void> => {
-    const command = commandText.trim()
+  /**
+   * 执行命令台里的一条命令。
+   *
+   * 两阶段确认：先发不带 `confirm` 的请求；服务端返回 `APPROVAL_REQUIRED` 时弹确认框，
+   * 用户确认后才带 `confirm: true` 重试同一条命令。
+   */
+  const runCommand = async (options: { command?: string; confirm?: boolean } = {}): Promise<void> => {
+    const command = (options.command ?? commandText).trim()
     if (command === '') {
       onToast('error', t('required'))
       return
@@ -588,11 +606,17 @@ export function RedisView(props: ViewProps): React.ReactElement {
         connectionId: tab.connectionId,
         database,
         command,
-        confirm: true,
+        ...(options.confirm === true ? { confirm: true } : {}),
       })
       setCommandResult({ command: response.command, result: response.result })
       onToast('ok', response.command)
     } catch (commandFailure) {
+      if (options.confirm !== true && commandFailure instanceof ApiError && commandFailure.code === 'APPROVAL_REQUIRED') {
+        setCommandResult(null)
+        setCommandError(null)
+        setCommandApproval({ command })
+        return
+      }
       setCommandResult(null)
       setCommandError(commandFailure)
       if (commandFailure instanceof ApiError && commandFailure.code === 'WRITES_DISABLED') {
@@ -618,10 +642,17 @@ export function RedisView(props: ViewProps): React.ReactElement {
     setKeyFilter('')
     scanSeq.current += 1
     valueSeq.current += 1
+    scanAbort.current?.abort()
+    valueAbort.current?.abort()
     void scanKeys(initialDatabase, 'reset', '*')
     // 只在切换到另一个 Redis 标签时重置；scanKeys 使用显式参数，不依赖状态。
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tab.id])
+
+  React.useEffect(() => () => {
+    scanAbort.current?.abort()
+    valueAbort.current?.abort()
+  }, [])
 
   /** 按键名过滤已加载的键。 */
   const visibleKeys = React.useMemo(() => {
@@ -642,8 +673,9 @@ export function RedisView(props: ViewProps): React.ReactElement {
       return (
         <>
           {editable ? (
-            <Field label={t('redisValue')} hint={current.truncated ? t('truncated') : undefined}>
+            <Field label={t('redisValue')} htmlFor="dbc-redis-string" hint={current.truncated ? t('truncated') : undefined}>
               <TextArea
+                id="dbc-redis-string"
                 mono
                 rows={10}
                 value={stringDraft}
@@ -1084,6 +1116,7 @@ export function RedisView(props: ViewProps): React.ReactElement {
           message={pending.message}
           confirmLabel={pending.confirmLabel}
           cancelLabel={t('cancel')}
+          closeLabel={t('close')}
           danger={pending.danger}
           Portal={props.Portal}
           onCancel={() => setPending(null)}
@@ -1091,6 +1124,24 @@ export function RedisView(props: ViewProps): React.ReactElement {
             const task = pending
             setPending(null)
             task.run()
+          }}
+        />
+      )}
+
+      {commandApproval === null ? null : (
+        <ConfirmDialog
+          title={t('confirmDangerTitle')}
+          message={`${t('commandApprovalHint')}\n\n${t('command')}: ${shorten(commandApproval.command, 500)}\n${t('commandClass')}: ${t('commandDangerous')}`}
+          confirmLabel={t('execute')}
+          cancelLabel={t('cancel')}
+          closeLabel={t('close')}
+          danger
+          Portal={props.Portal}
+          onCancel={() => setCommandApproval(null)}
+          onConfirm={() => {
+            const command = commandApproval.command
+            setCommandApproval(null)
+            void runCommand({ command, confirm: true })
           }}
         />
       )}

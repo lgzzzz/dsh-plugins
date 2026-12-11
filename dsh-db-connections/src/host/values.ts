@@ -12,6 +12,21 @@ function isNumericType(dataType: string): boolean {
   return /(int|serial|decimal|numeric|float|double|real|money|number)/i.test(dataType)
 }
 
+/** 是否定点数值类型：这类列必须保留原始字符串，转 number 会丢精度。 */
+function isExactNumericType(dataType: string): boolean {
+  return /(decimal|numeric|money|smallmoney|dec\b|fixed)/i.test(dataType)
+}
+
+/** 是否浮点类型：本来就是近似值，可以安全转 number。 */
+function isFloatType(dataType: string): boolean {
+  return /(float|double|real)/i.test(dataType)
+}
+
+/** 是否整数类型。 */
+function isIntegerType(dataType: string): boolean {
+  return /(tinyint|smallint|mediumint|bigint|integer|int2|int4|int8|\bint\b|serial)/i.test(dataType)
+}
+
 /** 是否布尔类型。 */
 function isBooleanType(dataType: string): boolean {
   return /^(bool|boolean|bit)/i.test(dataType)
@@ -51,12 +66,23 @@ export function coerceValue(value: unknown, dataType: string | undefined, dialec
   }
   if (isNumericType(type) && typeof value === 'string' && value.trim() !== '') {
     const text = value.trim()
+    // DECIMAL / NUMERIC / MONEY 等定点类型：原样交给驱动，绝不经过 JS number。
+    if (isExactNumericType(type)) return text
+    if (isFloatType(type)) {
+      const number = Number(text)
+      return Number.isFinite(number) ? number : text
+    }
+    if (isIntegerType(type)) {
+      // 只有值确实是安全整数才转 number；超出安全范围（bigint）保留字符串。
+      const number = Number(text)
+      return Number.isSafeInteger(number) ? number : text
+    }
+    // 其他数值类型（驱动给的 number 等）：整数且安全才转 number。
     if (/^-?\d+$/.test(text)) {
       const number = Number(text)
       return Number.isSafeInteger(number) ? number : text
     }
-    const number = Number(text)
-    return Number.isFinite(number) ? number : text
+    return text
   }
   if (isJsonType(type) && typeof value === 'string') {
     try {

@@ -27,6 +27,7 @@ import { buildResult } from '../serialize.ts'
 import { DbError } from '../errors.ts'
 import { quoteIdentifier } from '../sql/identifiers.ts'
 import { wrapDriverError } from './errors.ts'
+import { createLikeMatcher } from './like.ts'
 import type {
   DescribeOptions,
   DriverAdapter,
@@ -122,17 +123,6 @@ function missingFileError(error: unknown, file: string): DbError | undefined {
   })
 }
 
-/** 把 SQL `LIKE` 模式转成正则：`%` 匹配任意串，`_` 匹配单个字符，大小写不敏感。 */
-function likeRegExp(like: string): RegExp {
-  let source = ''
-  for (const char of like) {
-    if (char === '%') source += '.*'
-    else if (char === '_') source += '.'
-    else source += char.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  }
-  return new RegExp(`^${source}$`, 'iu')
-}
-
 /** 按列下标取单元格；下标无效时视为缺列。 */
 function cellAt(row: unknown[], index: number): unknown {
   return index >= 0 && index < row.length ? row[index] : undefined
@@ -198,6 +188,8 @@ function statementResultOf(index: number, raw: unknown, durationMs: number, maxR
       columns: result.columns,
       rows: result.rows,
       rowCount: result.rowCount,
+      truncated: result.truncated,
+      ...(result.hasMore === true ? { hasMore: true } : {}),
       durationMs: result.durationMs,
     }
   }
@@ -216,8 +208,23 @@ function statementResultOf(index: number, raw: unknown, durationMs: number, maxR
 function createNodeSqliteWorker(): SqliteWorkerLike {
   const worker = new Worker(new URL('./sqlite-worker.mjs', import.meta.url))
   const pending = new Map<number, PendingRequest>()
+  const lostListeners: Array<(error: Error) => void> = []
   let seq = 0
   let closed = false
+  let terminating = false
+
+  /** 通知适配器：实例已自行失效，缓存里该清掉。主动 terminate 不通知（调用方已知情）。 */
+  const notifyLost = (error: Error): void => {
+    if (terminating) return
+    const listeners = lostListeners.splice(0)
+    for (const listener of listeners) {
+      try {
+        listener(error)
+      } catch {
+        // 监听器自身异常不影响线程收尾。
+      }
+    }
+  }
 
   /** 拒绝全部挂起请求。 */
   const settleAll = (error: DbError): void => {
@@ -246,14 +253,17 @@ function createNodeSqliteWorker(): SqliteWorkerLike {
   worker.on('error', (error: Error) => {
     closed = true
     settleAll(lostWorkerError('SQLite worker 异常退出', error.message))
+    notifyLost(error)
   })
   worker.on('exit', (code: number) => {
     closed = true
     settleAll(lostWorkerError(`SQLite worker 已退出（code ${String(code)}）`))
+    notifyLost(new Error(`SQLite worker 已退出（code ${String(code)}）`))
   })
 
   /** 终止线程；超时与关闭路径共用。 */
   const terminate = async (): Promise<void> => {
+    terminating = true
     closed = true
     settleAll(lostWorkerError('SQLite worker 已终止'))
     try {
@@ -287,6 +297,14 @@ function createNodeSqliteWorker(): SqliteWorkerLike {
     },
 
     terminate,
+
+    onLost(listener: (error: Error) => void): void {
+      if (closed) {
+        listener(new Error('SQLite worker 已退出'))
+        return
+      }
+      lostListeners.push(listener)
+    },
   }
 }
 
@@ -300,6 +318,67 @@ export function createSqliteAdapter(record: ConnectionRecord, deps: DriverDeps =
   let worker: SqliteWorkerLike | null = null
   let opening: Promise<SqliteWorkerLike> | null = null
   let closed = false
+
+  // --- 请求互斥：worker 只有一条连接，事务又跨多条消息，必须整体独占 ---
+  interface LockWaiter {
+    grant: () => void
+    fail: (error: unknown) => void
+  }
+  let lockHeld = false
+  const lockWaiters: LockWaiter[] = []
+
+  /** 生成一个幂等的锁释放函数：释放后把锁直接交给下一个等待者。 */
+  const makeReleaser = (): (() => void) => {
+    let released = false
+    return () => {
+      if (released) return
+      released = true
+      const next = lockWaiters.shift()
+      if (next === undefined) {
+        lockHeld = false
+        return
+      }
+      next.grant()
+    }
+  }
+
+  /**
+   * 申请适配器独占权；等待中的请求被取消时从队列摘除并抛 CANCELLED。
+   * @param signal 中止信号。
+   * @returns 幂等的释放函数。
+   */
+  const acquireLock = (signal?: AbortSignal): Promise<() => void> => {
+    if (isAborted(signal)) return Promise.reject(new DbError('CANCELLED', '操作已取消'))
+    if (!lockHeld) {
+      lockHeld = true
+      return Promise.resolve(makeReleaser())
+    }
+    return new Promise<() => void>((resolve, reject) => {
+      let onAbort: (() => void) | undefined
+      const waiter: LockWaiter = {
+        grant: () => {
+          cleanup()
+          resolve(makeReleaser())
+        },
+        fail: (error: unknown) => {
+          cleanup()
+          reject(error)
+        },
+      }
+      function cleanup(): void {
+        const index = lockWaiters.indexOf(waiter)
+        if (index >= 0) lockWaiters.splice(index, 1)
+        if (onAbort !== undefined) signal?.removeEventListener('abort', onAbort)
+      }
+      if (signal !== undefined) {
+        onAbort = (): void => {
+          waiter.fail(new DbError('CANCELLED', '操作已取消'))
+        }
+        signal.addEventListener('abort', onAbort, { once: true })
+      }
+      lockWaiters.push(waiter)
+    })
+  }
 
   /** 创建 worker（测试可注入假实现）。 */
   const spawnWorker = (): SqliteWorkerLike =>
@@ -340,6 +419,10 @@ export function createSqliteAdapter(record: ConnectionRecord, deps: DriverDeps =
           await dropWorker(created)
           throw missingFileError(error, file) ?? toDbError(error)
         }
+        // 线程自己退出 / 崩溃时清掉缓存：下次请求会重建，不会一直用一个死实例。
+        created.onLost?.(() => {
+          if (worker === created) worker = null
+        })
         worker = created
         return created
       })()
@@ -351,9 +434,12 @@ export function createSqliteAdapter(record: ConnectionRecord, deps: DriverDeps =
     }
   }
 
-  /** 发一条 worker 请求；实例失效（超时 / 崩溃）时丢弃，下次请求重建。 */
-  const request = async (message: Record<string, unknown>, timeoutMs: number): Promise<unknown> => {
-    const active = await openWorker()
+  /** 用指定实例发一条 worker 请求；实例失效（超时 / 崩溃）时丢弃该实例。 */
+  const sendRequest = async (
+    active: SqliteWorkerLike,
+    message: Record<string, unknown>,
+    timeoutMs: number,
+  ): Promise<unknown> => {
     try {
       return await active.request(message, timeoutMs)
     } catch (error) {
@@ -370,23 +456,36 @@ export function createSqliteAdapter(record: ConnectionRecord, deps: DriverDeps =
     params: unknown[],
     maxRows: number,
     timeoutMs: number,
+    signal?: AbortSignal,
   ): Promise<SqliteRowsPayload> => {
-    const raw = await request({ op: 'statement', sql, params, maxRows }, timeoutMs)
-    return readRowsPayload(raw) ?? { kind: 'rows', columns: [], rows: [], truncated: false }
+    const release = await acquireLock(signal)
+    try {
+      return await withAbort(signal, async (active) => {
+        const raw = await sendRequest(active, { op: 'statement', sql, params, maxRows }, timeoutMs)
+        return readRowsPayload(raw) ?? { kind: 'rows', columns: [], rows: [], truncated: false }
+      })
+    } finally {
+      release()
+    }
   }
 
-  /** 包一次可取消的操作：中止时终止 worker 并抛 CANCELLED。 */
-  const withAbort = async <T>(signal: AbortSignal | undefined, task: () => Promise<T>): Promise<T> => {
+  /** 包一次可取消的操作：中止时只终止这次操作持有的实例并抛 CANCELLED。 */
+  const withAbort = async <T>(
+    signal: AbortSignal | undefined,
+    task: (active: SqliteWorkerLike) => Promise<T>,
+  ): Promise<T> => {
+    if (isAborted(signal)) throw new DbError('CANCELLED', '操作已取消')
+    const active = await openWorker()
     if (isAborted(signal)) {
-      await dropWorker()
+      await dropWorker(active)
       throw new DbError('CANCELLED', '操作已取消')
     }
     const onAbort = (): void => {
-      void dropWorker()
+      void dropWorker(active)
     }
     signal?.addEventListener('abort', onAbort, { once: true })
     try {
-      const value = await task()
+      const value = await task(active)
       if (isAborted(signal)) throw new DbError('CANCELLED', '操作已取消')
       return value
     } catch (error) {
@@ -404,46 +503,64 @@ export function createSqliteAdapter(record: ConnectionRecord, deps: DriverDeps =
     let failed = false
     let broken = false
     let inTransaction = false
-
-    await withAbort(options.signal, async () => {
-      if (options.useTransaction) {
-        await request({ op: 'begin' }, options.timeoutMs)
-        inTransaction = true
+    // 事务期间独占适配器：别的请求（读或写）不会插进 BEGIN…COMMIT 之间。
+    const release = await acquireLock(options.signal)
+    try {
+      if (isAborted(options.signal)) throw new DbError('CANCELLED', '操作已取消')
+      const active = await openWorker()
+      const onAbort = (): void => {
+        void dropWorker(active)
       }
-      for (let index = 0; index < options.statements.length; index += 1) {
-        if (isAborted(options.signal)) {
-          failed = true
-          broken = true
-          break
+      options.signal?.addEventListener('abort', onAbort, { once: true })
+      try {
+        if (options.useTransaction) {
+          await sendRequest(active, { op: 'begin' }, options.timeoutMs)
+          inTransaction = true
         }
-        const statement = options.statements[index]
-        const started = now()
-        try {
-          const raw = await request(
-            { op: 'statement', sql: statement.sql, params: statement.params ?? [], maxRows },
-            options.timeoutMs,
-          )
-          results.push(statementResultOf(index, raw, now() - started, maxRows))
-        } catch (error) {
-          const wrapped = toDbError(error)
-          results.push({
-            index,
-            ok: false,
-            error: { code: wrapped.code, message: wrapped.message },
-            durationMs: Math.max(0, Math.round(now() - started)),
-          })
-          // worker 已不可用（超时 / 崩溃 / 取消）：事务随连接一起消失，不再补发回滚。
-          if (wrapped.code === 'TIMEOUT' || wrapped.code === 'CANCELLED' || lostWorkers.has(wrapped)) broken = true
-          if (options.stopOnError) failed = true
-          if (failed || broken) break
+        for (let index = 0; index < options.statements.length; index += 1) {
+          if (isAborted(options.signal)) {
+            failed = true
+            broken = true
+            break
+          }
+          const statement = options.statements[index]
+          const started = now()
+          try {
+            const raw = await sendRequest(
+              active,
+              { op: 'statement', sql: statement.sql, params: statement.params ?? [], maxRows },
+              options.timeoutMs,
+            )
+            results.push(statementResultOf(index, raw, now() - started, maxRows))
+          } catch (error) {
+            const wrapped = toDbError(error)
+            results.push({
+              index,
+              ok: false,
+              error: { code: wrapped.code, message: wrapped.message },
+              durationMs: Math.max(0, Math.round(now() - started)),
+            })
+            // 与 PostgreSQL 一致：事务里任一条失败就整体回滚，除非显式要求跳过失败继续。
+            failed = true
+            // worker 已不可用（超时 / 崩溃 / 取消）：事务随连接一起消失，不再补发回滚。
+            if (wrapped.code === 'TIMEOUT' || wrapped.code === 'CANCELLED' || lostWorkers.has(wrapped)) broken = true
+            if (options.stopOnError || broken) break
+          }
         }
+        if (inTransaction && !broken) {
+          await sendRequest(active, { op: failed ? 'rollback' : 'commit' }, options.timeoutMs)
+        }
+      } finally {
+        options.signal?.removeEventListener('abort', onAbort)
       }
-      if (inTransaction && !broken) {
-        await request({ op: failed ? 'rollback' : 'commit' }, options.timeoutMs)
-      }
-    })
-
-    return results
+      if (isAborted(options.signal)) throw new DbError('CANCELLED', '操作已取消')
+      return results
+    } catch (error) {
+      if (isAborted(options.signal)) throw new DbError('CANCELLED', '操作已取消')
+      throw toDbError(error)
+    } finally {
+      release()
+    }
   }
 
   return {
@@ -451,10 +568,7 @@ export function createSqliteAdapter(record: ConnectionRecord, deps: DriverDeps =
 
     async test(signal?: AbortSignal): Promise<TestResult> {
       const started = now()
-      const result = await withAbort(
-        signal,
-        async () => await readRows('SELECT sqlite_version() AS version', [], 1, CONNECT_TIMEOUT_MS),
-      )
+      const result = await readRows('SELECT sqlite_version() AS version', [], 1, CONNECT_TIMEOUT_MS, signal)
       return {
         serverVersion: String(result.rows[0]?.[0] ?? ''),
         latencyMs: now() - started,
@@ -488,12 +602,12 @@ export function createSqliteAdapter(record: ConnectionRecord, deps: DriverDeps =
       const nameIndex = locateColumn(result.columns, 'name', 0)
       const typeIndex = locateColumn(result.columns, 'type', 1)
       const like = typeof options.like === 'string' ? options.like.trim() : ''
-      const filter = like === '' ? undefined : likeRegExp(like)
+      const matches = like === '' ? undefined : createLikeMatcher(like)
       const tables: TableInfo[] = []
       for (const row of result.rows) {
         const name = String(cellAt(row, nameIndex) ?? '')
         if (name === '') continue
-        if (filter !== undefined && !filter.test(name)) continue
+        if (matches !== undefined && !matches(name)) continue
         const kind = String(cellAt(row, typeIndex) ?? '').toLowerCase() === 'view' ? 'view' : 'table'
         tables.push({ name, kind })
       }

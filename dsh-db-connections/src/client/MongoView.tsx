@@ -10,7 +10,7 @@ import type { ColumnMeta, ResultSet } from '../protocol.ts'
 import { LIMITS } from '../protocol.ts'
 import { ApiError } from './api.ts'
 import type { ViewProps } from './types.ts'
-import { cellText, copyText, formatDuration, formatValue } from './format.ts'
+import { cellText, copyText, formatDuration, formatValue, type Translate } from './format.ts'
 import {
   Badge,
   Button,
@@ -85,12 +85,48 @@ function shorten(text: string, max = 120): string {
   return text.length > max ? `${text.slice(0, max)}…` : text
 }
 
+/** 覆盖写前的字段差异摘要（顶层字段）。 */
+interface ReplacementSummary {
+  added: string[]
+  removed: string[]
+  changed: string[]
+}
+
+/** 计算顶层字段差异；嵌套值整体算作一个字段的变化。 */
+function replacementSummary(before: Record<string, unknown>, after: Record<string, unknown>): ReplacementSummary {
+  const added: string[] = []
+  const removed: string[] = []
+  const changed: string[] = []
+  for (const key of Object.keys(after)) {
+    if (!Object.hasOwn(before, key)) added.push(key)
+    else if (JSON.stringify(before[key]) !== JSON.stringify(after[key])) changed.push(key)
+  }
+  for (const key of Object.keys(before)) {
+    if (!Object.hasOwn(after, key)) removed.push(key)
+  }
+  return { added, removed, changed }
+}
+
+/** 请求是否因取消而失败。 */
+function isAbortError(error: unknown): boolean {
+  return error instanceof Error && error.name === 'AbortError'
+}
+
+/** 覆盖写确认框的正文：_id + 顶层字段差异摘要。 */
+function replacementMessage(summary: ReplacementSummary, document: Record<string, unknown>, t: Translate): string {
+  const lines = [t('mongoReplaceHint'), `_id: ${formatValue(document._id, t)}`]
+  if (summary.added.length > 0) lines.push(`+ ${t('mongoFieldsAdded')}: ${summary.added.join(', ')}`)
+  if (summary.removed.length > 0) lines.push(`- ${t('mongoFieldsRemoved')}: ${summary.removed.join(', ')}`)
+  if (summary.changed.length > 0) lines.push(`~ ${t('mongoFieldsChanged')}: ${summary.changed.join(', ')}`)
+  return lines.join('\n')
+}
+
 /** MongoDB 文档视图。 */
 export function MongoView(props: ViewProps): React.ReactElement {
   const { tab, api, t, onToast } = props
   const collection = tab.table ?? ''
   const database = tab.database
-  const writesAllowed = props.connection?.allowWrites !== false
+  const writesAllowed = props.connection?.allowWrites === true
 
   const [filterJson, setFilterJson] = React.useState('{}')
   const [sortJson, setSortJson] = React.useState('{}')
@@ -108,6 +144,14 @@ export function MongoView(props: ViewProps): React.ReactElement {
   const [insertError, setInsertError] = React.useState<string | null>(null)
   const [busy, setBusy] = React.useState(false)
   const [pendingDelete, setPendingDelete] = React.useState<DocumentDetail | null>(null)
+  const [pendingDiscard, setPendingDiscard] = React.useState<'detail' | 'insert' | null>(null)
+  const [pendingReplace, setPendingReplace] = React.useState<{
+    target: DocumentDetail
+    document: Record<string, unknown>
+    summary: ReplacementSummary
+  } | null>(null)
+  const querySeq = React.useRef(0)
+  const queryAbort = React.useRef<AbortController | null>(null)
 
   /** 写操作失败的统一提示：写开关关闭时引导用户去打开。 */
   const reportWriteError = (writeError: unknown): void => {
@@ -131,6 +175,11 @@ export function MongoView(props: ViewProps): React.ReactElement {
       return
     }
     setInputError(null)
+    queryAbort.current?.abort()
+    const controller = new AbortController()
+    queryAbort.current = controller
+    const seq = querySeq.current + 1
+    querySeq.current = seq
     setLoading(true)
     setError(null)
     try {
@@ -144,12 +193,15 @@ export function MongoView(props: ViewProps): React.ReactElement {
           sort: sort.value,
           limit: clampLimit(limitValue),
         },
-      })
+      }, { signal: controller.signal })
+      if (querySeq.current !== seq) return
       setResult(response.result)
     } catch (queryError) {
+      if (querySeq.current !== seq || isAbortError(queryError)) return
+      setResult(null)
       setError(queryError)
     } finally {
-      setLoading(false)
+      if (querySeq.current === seq) setLoading(false)
     }
   }
 
@@ -163,10 +215,13 @@ export function MongoView(props: ViewProps): React.ReactElement {
     setInsertOpen(false)
     setError(null)
     setInputError(null)
+    queryAbort.current?.abort()
     void runQuery('{}', '{}', String(LIMITS.toolDefaultRows))
     // 只在切换到另一个 Mongo 标签时重置；runQuery 使用显式参数，不依赖状态。
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tab.id])
+
+  React.useEffect(() => () => queryAbort.current?.abort(), [])
 
   /** 复制单元格文本。 */
   const copyCell = async (value: unknown): Promise<void> => {
@@ -197,7 +252,29 @@ export function MongoView(props: ViewProps): React.ReactElement {
     setEditing(true)
   }
 
-  /** 用 replaceOne 保存编辑后的文档。 */
+  /** 详情 / 新增弹窗里有未保存草稿时，关闭前确认。 */
+  const detailDraftDirty = editing && detail !== null && draft !== JSON.stringify(detail.document, null, 2)
+  const insertDraftDirty = insertOpen && insertDraft !== '{}'
+
+  const closeDetail = (): void => {
+    setDetail(null)
+    setEditing(false)
+    setDraftError(null)
+  }
+
+  const requestCloseDetail = (): void => {
+    if (busy) return
+    if (detailDraftDirty) setPendingDiscard('detail')
+    else closeDetail()
+  }
+
+  const requestCloseInsert = (): void => {
+    if (busy) return
+    if (insertDraftDirty) setPendingDiscard('insert')
+    else setInsertOpen(false)
+  }
+
+  /** 解析编辑结果，并弹出覆盖写确认（不直接写库）。 */
   const saveDocument = async (target: DocumentDetail): Promise<void> => {
     const parsed = parseJsonObject(draft)
     if (!parsed.ok) {
@@ -211,16 +288,28 @@ export function MongoView(props: ViewProps): React.ReactElement {
     }
     const document = parsed.value
     if (document._id === undefined) document._id = id
-    setBusy(true)
     setDraftError(null)
+    const summary = replacementSummary(target.document, document)
+    if (summary.added.length === 0 && summary.removed.length === 0 && summary.changed.length === 0) {
+      onToast('info', t('noDocumentChanges'))
+      return
+    }
+    setPendingReplace({ target, document, summary })
+  }
+
+  /** 确认后用 replaceOne 整文档覆盖。 */
+  const replaceDocument = async (): Promise<void> => {
+    if (pendingReplace === null) return
+    const id = pendingReplace.target.document._id
+    setBusy(true)
     try {
       const response = await api.mongoWrite({
         connectionId: tab.connectionId,
         database,
-        operation: { op: 'replaceOne', collection, filter: { _id: id }, document },
-        confirm: true,
+        operation: { op: 'replaceOne', collection, filter: { _id: id }, document: pendingReplace.document },
       })
       onToast('ok', t('rowsAffected', { count: response.matched }))
+      setPendingReplace(null)
       setDetail(null)
       setEditing(false)
       await runQuery(filterJson, sortJson, limitText)
@@ -244,7 +333,6 @@ export function MongoView(props: ViewProps): React.ReactElement {
         connectionId: tab.connectionId,
         database,
         operation: { op: 'deleteOne', collection, filter: { _id: id } },
-        confirm: true,
       })
       onToast('ok', t('rowsAffected', { count: response.deleted }))
       setPendingDelete(null)
@@ -271,7 +359,6 @@ export function MongoView(props: ViewProps): React.ReactElement {
         connectionId: tab.connectionId,
         database,
         operation: { op: 'insertOne', collection, document: parsed.value },
-        confirm: true,
       })
       onToast('ok', t('rowsAffected', { count: response.inserted }))
       setInsertOpen(false)
@@ -410,11 +497,7 @@ export function MongoView(props: ViewProps): React.ReactElement {
       {detail === null ? null : (
         <Modal
           title={editing ? t('editDocument') : t('document')}
-          onClose={() => {
-            if (busy) return
-            setDetail(null)
-            setEditing(false)
-          }}
+          onClose={requestCloseDetail}
           wide
           closeLabel={t('close')}
           Portal={props.Portal}
@@ -447,8 +530,9 @@ export function MongoView(props: ViewProps): React.ReactElement {
               <span className="dbc-mono">{formatValue(detail.document._id, t)}</span>
             </div>
             {editing ? (
-              <Field label={t('document')} hint={t('ejsonHint')} error={draftError}>
+              <Field label={t('document')} htmlFor="dbc-mongo-document" hint={t('ejsonHint')} error={draftError}>
                 <TextArea
+                  id="dbc-mongo-document"
                   mono
                   rows={18}
                   value={draft}
@@ -475,6 +559,7 @@ export function MongoView(props: ViewProps): React.ReactElement {
           message={`${t('deleteDocument')}\n${shorten(JSON.stringify(pendingDelete.document._id ?? null))}`}
           confirmLabel={t('delete')}
           cancelLabel={t('cancel')}
+          closeLabel={t('close')}
           danger
           Portal={props.Portal}
           onCancel={() => setPendingDelete(null)}
@@ -482,10 +567,43 @@ export function MongoView(props: ViewProps): React.ReactElement {
         />
       )}
 
+      {pendingReplace === null ? null : (
+        <ConfirmDialog
+          title={t('mongoReplaceTitle')}
+          message={replacementMessage(pendingReplace.summary, pendingReplace.document, t)}
+          confirmLabel={t('saveDocument')}
+          cancelLabel={t('cancel')}
+          closeLabel={t('close')}
+          danger
+          Portal={props.Portal}
+          onCancel={() => setPendingReplace(null)}
+          onConfirm={() => { void replaceDocument() }}
+        />
+      )}
+
+      {pendingDiscard === null ? null : (
+        <ConfirmDialog
+          title={t('discardDraftTitle')}
+          message={t('discardDraftHint')}
+          confirmLabel={t('discardAndContinue')}
+          cancelLabel={t('cancel')}
+          closeLabel={t('close')}
+          danger
+          Portal={props.Portal}
+          onCancel={() => setPendingDiscard(null)}
+          onConfirm={() => {
+            const target = pendingDiscard
+            setPendingDiscard(null)
+            if (target === 'detail') closeDetail()
+            else setInsertOpen(false)
+          }}
+        />
+      )}
+
       {insertOpen ? (
         <Modal
           title={t('newDocument')}
-          onClose={() => { if (!busy) setInsertOpen(false) }}
+          onClose={requestCloseInsert}
           wide
           closeLabel={t('close')}
           Portal={props.Portal}
@@ -501,8 +619,9 @@ export function MongoView(props: ViewProps): React.ReactElement {
             </>
           )}
         >
-          <Field label={t('document')} hint={t('ejsonHint')} error={insertError}>
+          <Field label={t('document')} htmlFor="dbc-mongo-insert" hint={t('ejsonHint')} error={insertError}>
             <TextArea
+              id="dbc-mongo-insert"
               mono
               rows={14}
               value={insertDraft}

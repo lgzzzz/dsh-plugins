@@ -22,6 +22,7 @@ import { DbError } from '../errors.ts'
 import type { ConnectionRecord } from '../../protocol.ts'
 import { resolveNetworkEndpoint } from './endpoint.ts'
 import { wrapDriverError } from './errors.ts'
+import { isTlsUnsupportedError } from './ssl.ts'
 import type {
   DescribeOptions,
   DriverAdapter,
@@ -65,6 +66,8 @@ function statementResultOf(
       columns: result.columns,
       rows: result.rows,
       rowCount: result.rowCount,
+      truncated: result.truncated,
+      ...(result.hasMore === true ? { hasMore: true } : {}),
       durationMs: result.durationMs,
     }
   }
@@ -79,6 +82,8 @@ export function createMysqlAdapter(record: ConnectionRecord, deps: DriverDeps = 
   const endpoint = resolveNetworkEndpoint(record)
   const now = deps.now ?? Date.now
   let poolPromise: Promise<any> | undefined
+  /** 是否仍在尝试 TLS；prefer 只在服务器不支持 TLS 时回落一次明文。 */
+  let tlsEnabled = endpoint.sslMode !== 'disable'
   let closed = false
 
   const loadDriver = async (): Promise<any> => {
@@ -117,8 +122,11 @@ export function createMysqlAdapter(record: ConnectionRecord, deps: DriverDeps = 
           multipleStatements: false,
           charset: 'utf8mb4',
         }
-        if (endpoint.sslMode !== 'disable') {
-          options.ssl = { rejectUnauthorized: endpoint.sslMode === 'verify-full' }
+        if (tlsEnabled) {
+          // prefer / require：只加密，不校验证书；verify-full：校验证书链与主机名。
+          options.ssl = endpoint.sslMode === 'verify-full'
+            ? { rejectUnauthorized: true, verifyIdentity: true }
+            : { rejectUnauthorized: false }
         }
         try {
           return mysql.createPool(options)
@@ -135,6 +143,51 @@ export function createMysqlAdapter(record: ConnectionRecord, deps: DriverDeps = 
     }
   }
 
+  /** 丢弃一个池（失败 / 回落时调用），错误不影响调用方。 */
+  const dropPool = async (pool: any): Promise<void> => {
+    try {
+      await pool.end()
+    } catch {
+      // 池已结束时忽略。
+    }
+  }
+
+  /** 回落前清掉 TLS 池缓存：只清理仍指向该池的那个 promise。 */
+  const resetPool = (pool: any): void => {
+    const current = poolPromise
+    poolPromise = undefined
+    if (current === undefined) {
+      void dropPool(pool)
+      return
+    }
+    void current.then(value => (value === pool ? dropPool(value) : Promise.resolve())).catch(() => undefined)
+  }
+
+  /** 从池里借一条连接；prefer 模式下证书之外的不支持 TLS 错误回落一次明文。 */
+  const acquireConnection = async (): Promise<any> => {
+    const pool = await getPool()
+    try {
+      return await pool.getConnection()
+    } catch (error) {
+      if (endpoint.sslMode !== 'prefer' || !isTlsUnsupportedError(error)) throw error
+      if (tlsEnabled) {
+        // 只回落一次：标记后重建不加密的池。
+        tlsEnabled = false
+        resetPool(pool)
+      }
+      const plain = await getPool()
+      return await plain.getConnection()
+    }
+  }
+
+  /** 查询 / 操作超时后连接不能回池：标记后统一 destroy。 */
+  const isTimeoutFailure = (error: unknown): boolean => {
+    const wrapped = wrapDriverError(error)
+    if (wrapped.code === 'TIMEOUT') return true
+    const message = error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase()
+    return message.includes('inactivity timeout') || message.includes('query inactivity timeout')
+  }
+
   const query = async (
     sql: string,
     params: unknown[] | undefined,
@@ -142,25 +195,35 @@ export function createMysqlAdapter(record: ConnectionRecord, deps: DriverDeps = 
     timeoutMs: number,
     signal: AbortSignal | undefined,
   ): Promise<ResultSet> => {
-    const pool = await getPool()
     const started = now()
     let connection: any
     try {
-      connection = await pool.getConnection()
+      connection = await acquireConnection()
     } catch (error) {
       throw wrapDriverError(error)
     }
-    const onAbort = (): void => {
+    let destroyed = false
+    const destroy = (): void => {
+      destroyed = true
       try {
         connection.destroy()
       } catch {
         // 已断开时忽略。
       }
     }
+    const onAbort = (): void => {
+      destroy()
+    }
     signal?.addEventListener('abort', onAbort, { once: true })
     try {
       if (params !== undefined && params.length > 0) {
-        const [rows, fields] = await connection.execute({ sql, values: params, timeout: timeoutMs })
+        // mysql2 的 execute 默认返回对象行；buildResult 需要数组行，显式要求数组。
+        const [rows, fields] = await connection.execute({
+          sql,
+          values: params,
+          timeout: timeoutMs,
+          rowsAsArray: true,
+        })
         if (!Array.isArray(rows)) {
           return buildResult([], [], {
             maxRows,
@@ -177,7 +240,12 @@ export function createMysqlAdapter(record: ConnectionRecord, deps: DriverDeps = 
       let fields: unknown
       let hasMore = false
       await new Promise<void>((resolve, reject) => {
-        const queryHandle = connection.query({ sql, timeout: timeoutMs, rowsAsArray: true })
+        // mysql2/promise 的 connection.query 返回 Promise（没有 .stream()）；
+        // 流式读取必须走它暴露的原始 callback 连接。
+        const raw = connection.connection
+        const queryHandle = typeof raw?.query === 'function'
+          ? raw.query({ sql, timeout: timeoutMs, rowsAsArray: true })
+          : connection.query({ sql, timeout: timeoutMs, rowsAsArray: true })
         queryHandle.on('fields', (value: unknown) => {
           fields = value
         })
@@ -185,11 +253,7 @@ export function createMysqlAdapter(record: ConnectionRecord, deps: DriverDeps = 
         stream.on('data', (row: unknown) => {
           if (rows.length >= maxRows) {
             hasMore = true
-            try {
-              connection.destroy()
-            } catch {
-              // 忽略。
-            }
+            destroy()
             resolve()
             return
           }
@@ -206,37 +270,55 @@ export function createMysqlAdapter(record: ConnectionRecord, deps: DriverDeps = 
       })
     } catch (error) {
       if (signal?.aborted === true) throw new DbError('CANCELLED', '操作已取消')
+      if (isTimeoutFailure(error)) destroy()
       throw wrapDriverError(error)
     } finally {
       signal?.removeEventListener('abort', onAbort)
-      try {
-        connection.release()
-      } catch {
-        // 连接已被销毁时 release 会抛错，忽略。
+      if (destroyed) {
+        try {
+          connection.destroy()
+        } catch {
+          // 已断开时忽略。
+        }
+      } else {
+        try {
+          connection.release()
+        } catch {
+          // 连接已被销毁时 release 会抛错，忽略。
+        }
       }
     }
   }
 
   const runStatements = async (options: RunStatementsOptions): Promise<StatementResult[]> => {
-    const pool = await getPool()
     let connection: any
     try {
-      connection = await pool.getConnection()
+      connection = await acquireConnection()
     } catch (error) {
       throw wrapDriverError(error)
     }
     const results: StatementResult[] = []
     let failed = false
-    const onAbort = (): void => {
+    let destroyed = false
+    /** readOnly 单独使用时也要开事务，保证语句跑在只读事务里。 */
+    const transactional = options.useTransaction || options.readOnly === true
+    const destroy = (): void => {
+      destroyed = true
       try {
         connection.destroy()
       } catch {
-        // 忽略。
+        // 已断开时忽略。
       }
+    }
+    const onAbort = (): void => {
+      destroy()
     }
     options.signal?.addEventListener('abort', onAbort, { once: true })
     try {
-      if (options.useTransaction) await connection.beginTransaction()
+      if (transactional) {
+        if (options.readOnly === true) await connection.query('START TRANSACTION READ ONLY')
+        else await connection.beginTransaction()
+      }
       for (let index = 0; index < options.statements.length; index += 1) {
         if (options.signal?.aborted === true) {
           failed = true
@@ -269,13 +351,13 @@ export function createMysqlAdapter(record: ConnectionRecord, deps: DriverDeps = 
             error: { code: wrapped.code, message: wrapped.message },
             durationMs: now() - started,
           })
-          if (options.stopOnError) {
-            failed = true
-            break
-          }
+          // 与 PostgreSQL 一致：事务里任一条失败就整体回滚，除非调用方明确要求继续。
+          failed = true
+          if (isTimeoutFailure(error)) destroy()
+          if (options.stopOnError || destroyed) break
         }
       }
-      if (options.useTransaction) {
+      if (transactional && !destroyed) {
         if (failed || options.signal?.aborted === true) await connection.rollback()
         else await connection.commit()
       }
@@ -286,10 +368,14 @@ export function createMysqlAdapter(record: ConnectionRecord, deps: DriverDeps = 
       throw wrapDriverError(error)
     } finally {
       options.signal?.removeEventListener('abort', onAbort)
-      try {
-        connection.release()
-      } catch {
-        // 忽略。
+      if (destroyed) {
+        destroy()
+      } else {
+        try {
+          connection.release()
+        } catch {
+          // 忽略。
+        }
       }
     }
   }

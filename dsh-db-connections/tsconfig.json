@@ -6,6 +6,8 @@
     "lib": ["esnext", "dom", "dom.iterable"],
     "jsx": "react-jsx",
     "noEmit": true,
+    "allowJs": true,
+    "checkJs": false,
     "allowImportingTsExtensions": true,
     "erasableSyntaxOnly": true,
     "verbatimModuleSyntax": true,
@@ -14,6 +16,6 @@
     "skipLibCheck": true,
     "forceConsistentCasingInFileNames": true
   },
-  "include": ["index.ts", "src/**/*.ts", "src/**/*.tsx"],
-  "exclude": ["node_modules", "lib", "test"]
+  "include": ["index.ts", "src/**/*.ts", "src/**/*.tsx", "test/**/*.mjs"],
+  "exclude": ["node_modules", "lib"]
 }

@@ -1,3 +1,9 @@
+# 命名例外（已登记）：patch 的 id 是 `db-connections`，包名是 `dsh-db-connections`。
+# 仓库约定要求两者一致，但这里的 id 从首版起就是客户端面板 id / locale 命名空间
+# （`db-connections`、`db-connections.page`）的一部分，改名会让既有 profile 的挂载行
+# 指向不存在的 id，也会让面板注册与词条查找一起失配。因此保留短 id，仅在此登记例外；
+# 新增插件不要照抄这个不一致。
+#
 # 单行插件：id 是本 profile 里的 Loader 条目 id，name 必须等于 package.json 的 name。
 # 本插件没有可调配置项，因此不写 config。
 - insert:

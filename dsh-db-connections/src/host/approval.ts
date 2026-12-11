@@ -3,12 +3,17 @@
  *
  * - `db_execute` / `db_mongo_write` / `db_redis_command` 先看连接是否开启「允许写操作」，
  *   未开启直接拒绝（比执行到服务层再报错更早、信息更清楚）；
+ * - 配置写里模型不能自行提权：`db_connection_create` / `db_connection_update` 打开
+ *   「允许写操作」、`db_connection_delete` 删除配置都必须返回 `ask`；
  * - 危险 SQL（DDL / 权限 / 事务控制等）、批量 Mongo 写、Redis 高危命令返回 `ask`，
  *   由 DSH 的审批通道交给用户确认；审批服务缺席时调用按拒绝处理。
+ *
+ * 本模块只导出纯判定函数；`tools/pre-execute` 监听器由 `index.ts` 内联注册。
  */
 
-import type { ConnectionRecord } from '../protocol.ts'
+import type { ConnectionRecord, HistoryEntry } from '../protocol.ts'
 import type { ConnectionsService } from './connections.ts'
+import { redactHistoryText } from './history.ts'
 import { classifyScript } from './sql/safety.ts'
 import type { SqlDialect } from './sql/tokenize.ts'
 import { classifyRedisCommand, parseCommandLine } from './redis/commands.ts'
@@ -23,11 +28,6 @@ export type PreToolDecision =
 export interface PreToolExec {
   name: string
   arguments: unknown
-}
-
-/** 审批钩子依赖。 */
-export interface ApprovalDependencies {
-  connections: ConnectionsService
 }
 
 /** 参数对象。 */
@@ -58,14 +58,56 @@ function writesDisabled(record: ConnectionRecord): PreToolDecision {
   }
 }
 
+/** 展示文本：先按历史规则脱敏（保留注释 / 换行供规则匹配），再折叠空白、截断。 */
+function displayDetail(detail: string, kind: HistoryEntry['kind']): string {
+  return clip(redactHistoryText(detail, kind).replace(/\s+/g, ' '))
+}
+
 /** 构造一次审批请求。 */
-function askFor(record: ConnectionRecord, what: string, detail: string): PreToolDecision {
+function askFor(
+  record: ConnectionRecord,
+  what: string,
+  detail: string,
+  kind: HistoryEntry['kind'] = 'sql',
+): PreToolDecision {
+  const safeDetail = displayDetail(detail, kind)
   return {
     kind: 'ask',
-    reason: `连接「${record.name}」要执行${what}：${clip(detail)}`,
+    reason: `连接「${record.name}」要执行${what}：${safeDetail}`,
     displayReason: {
-      zh: `连接「${record.name}」要执行${what}：${clip(detail)}`,
-      en: `Connection "${record.name}" will run a risky ${what}: ${clip(detail)}`,
+      zh: `连接「${record.name}」要执行${what}：${safeDetail}`,
+      en: `Connection "${record.name}" will run a risky ${what}: ${safeDetail}`,
+    },
+  }
+}
+
+/** 写开关 false → true 的审批：连接名、旧值、新值都要写进 reason。 */
+function askForWrites(name: string, before: boolean, after: boolean, created = false): PreToolDecision {
+  const label = name.trim() === '' ? '未命名连接' : name.trim()
+  const reason = created
+    ? `新建连接「${label}」将打开「允许写操作」（${before} → ${after}）；确认后该连接可执行写操作。`
+    : `连接「${label}」要把「允许写操作」从 ${before} 改为 ${after}；确认后该连接可执行写操作。`
+  return {
+    kind: 'ask',
+    reason,
+    displayReason: {
+      zh: reason,
+      en: created
+        ? `Creating connection "${label}" with writes enabled (${before} → ${after}).`
+        : `Connection "${label}" will change "allow writes" from ${before} to ${after}.`,
+    },
+  }
+}
+
+/** 删除连接配置的审批：只删本机配置，不可恢复。 */
+function askForDelete(record: ConnectionRecord): PreToolDecision {
+  const reason = `连接「${record.name}」的配置将被删除（不可恢复）；只删除本机保存的配置，不操作数据库。`
+  return {
+    kind: 'ask',
+    reason,
+    displayReason: {
+      zh: reason,
+      en: `Connection "${record.name}" will be deleted (irreversible). This only removes the saved local configuration.`,
     },
   }
 }
@@ -76,6 +118,15 @@ function askFor(record: ConnectionRecord, what: string, detail: string): PreTool
  */
 export function decidePreExecute(exec: PreToolExec, connections: ConnectionsService): PreToolDecision | undefined {
   const args = objectOf(exec.arguments)
+
+  // create 没有连接 id：显式打开写操作必须经用户确认，模型不能自我授权。
+  if (exec.name === 'db_connection_create') {
+    if (args.allowWrites === true) {
+      return askForWrites(typeof args.name === 'string' ? args.name : '', false, true, true)
+    }
+    return undefined
+  }
+
   const connectionId = args.id ?? args.connectionId
   if (typeof connectionId !== 'string' || connectionId === '') return undefined
   let record: ConnectionRecord
@@ -85,6 +136,16 @@ export function decidePreExecute(exec: PreToolExec, connections: ConnectionsServ
     return undefined
   }
 
+  if (exec.name === 'db_connection_update') {
+    // 只拦「从关闭改成打开」的提权；已经允许写、或把开关关掉都不需要审批。
+    if (record.allowWrites !== true && args.allowWrites === true) {
+      return askForWrites(record.name, false, true)
+    }
+    return undefined
+  }
+
+  if (exec.name === 'db_connection_delete') return askForDelete(record)
+
   if (exec.name === 'db_execute') {
     if (record.allowWrites !== true) return writesDisabled(record)
     const dialect = dialectOf(record)
@@ -92,7 +153,7 @@ export function decidePreExecute(exec: PreToolExec, connections: ConnectionsServ
     const classified = classifyScript(args.sql, dialect)
     if (classified.some(item => item.class === 'dangerous')) {
       const keywords = [...new Set(classified.filter(item => item.class === 'dangerous').map(item => item.keyword))].join(' / ')
-      return askFor(record, '危险 SQL', `${keywords}；${clip(args.sql.replace(/\s+/g, ' '), 120)}`)
+      return askFor(record, '危险 SQL', `${keywords}；${args.sql}`, 'sql')
     }
     return undefined
   }
@@ -102,7 +163,7 @@ export function decidePreExecute(exec: PreToolExec, connections: ConnectionsServ
     const operation = objectOf(args.operation)
     const op = operation.op
     if (op === 'deleteMany' || op === 'updateMany') {
-      return askFor(record, '批量文档操作', `${String(op)} ${String(operation.collection ?? '')}`)
+      return askFor(record, '批量文档操作', `${String(op)} ${String(operation.collection ?? '')}`, 'mongo')
     }
     return undefined
   }
@@ -125,26 +186,10 @@ export function decidePreExecute(exec: PreToolExec, connections: ConnectionsServ
     if (commandClass === 'read') return undefined
     if (record.allowWrites !== true) return writesDisabled(record)
     if (commandClass === 'dangerous') {
-      return askFor(record, '高危 Redis 命令', tokens.join(' '))
+      return askFor(record, '高危 Redis 命令', tokens.join(' '), 'redis-command')
     }
     return undefined
   }
 
   return undefined
-}
-
-/**
- * 注册审批钩子；返回注销函数。
- */
-export function registerApproval(
-  ctx: {
-    on: (event: 'tools/pre-execute', listener: (exec: PreToolExec, next: () => Promise<unknown>) => Promise<unknown>) => () => void
-  },
-  deps: ApprovalDependencies,
-): () => void {
-  return ctx.on('tools/pre-execute', async (exec, next) => {
-    const decision = decidePreExecute(exec, deps.connections)
-    if (decision === undefined) return await next()
-    return decision
-  })
 }

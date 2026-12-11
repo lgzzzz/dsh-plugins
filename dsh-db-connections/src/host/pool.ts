@@ -26,6 +26,12 @@ interface PoolEntry {
   lastUsed: number
   active: number
   queue: Array<{ grant: () => void; timer: NodeJS.Timeout }>
+  /** 已从池里摘除，等 active 归零后关闭。 */
+  draining: boolean
+  /** 排空时触发的关闭钩子。 */
+  onIdle?: () => void
+  /** 退役 → 关闭的幂等 promise。 */
+  retired?: Promise<void>
 }
 
 /** 池管理器。 */
@@ -95,7 +101,8 @@ export function createPoolManager(options: PoolManagerOptions = {}): PoolManager
 
   const createAdapter = options.createAdapter ?? ((record: ConnectionRecord) => defaultCreateAdapter(record, deps))
 
-  const closeEntry = async (entry: PoolEntry): Promise<void> => {
+  /** 关闭适配器；错误只吞掉，不影响池状态。 */
+  const closeAdapter = async (entry: PoolEntry): Promise<void> => {
     try {
       await entry.adapter.close()
     } catch {
@@ -103,16 +110,35 @@ export function createPoolManager(options: PoolManagerOptions = {}): PoolManager
     }
   }
 
+  /**
+   * 退役一个条目：立刻从池里摘除，但在途任务归零后才关闭适配器。
+   * @param entry 池条目。
+   * @returns 关闭完成的 promise（幂等）。
+   */
+  const retireEntry = (entry: PoolEntry): Promise<void> => {
+    if (entry.retired !== undefined) return entry.retired
+    entry.draining = true
+    if (entries.get(entry.key) === entry) entries.delete(entry.key)
+    if (entry.active === 0) {
+      entry.retired = closeAdapter(entry)
+      return entry.retired
+    }
+    entry.retired = new Promise<void>(resolve => {
+      entry.onIdle = (): void => {
+        void closeAdapter(entry).then(resolve, resolve)
+      }
+    })
+    return entry.retired
+  }
+
   /** 按空闲时间与 LRU 淘汰，直到数量不超过上限。 */
   const enforceCap = (): void => {
     if (entries.size <= MAX_ADAPTERS) return
-    const idle = [...entries.values()]
-      .filter(entry => entry.active === 0)
-      .sort((left, right) => left.lastUsed - right.lastUsed)
-    for (const entry of idle) {
+    const candidates = [...entries.values()].sort((left, right) => left.lastUsed - right.lastUsed)
+    for (const entry of candidates) {
       if (entries.size <= MAX_ADAPTERS) break
-      entries.delete(entry.key)
-      void closeEntry(entry)
+      // 在途条目不打断：摘出 Map 后等归零再关。
+      void retireEntry(entry)
     }
   }
 
@@ -126,8 +152,8 @@ export function createPoolManager(options: PoolManagerOptions = {}): PoolManager
       return existing
     }
     if (existing !== undefined) {
-      entries.delete(record.id)
-      void closeEntry(existing)
+      // 配置变化：旧条目在途任务继续跑完，新条目立即接替。
+      void retireEntry(existing)
     }
     const adapter = createAdapter(record)
     const entry: PoolEntry = {
@@ -137,6 +163,7 @@ export function createPoolManager(options: PoolManagerOptions = {}): PoolManager
       lastUsed: now(),
       active: 0,
       queue: [],
+      draining: false,
     }
     entries.set(record.id, entry)
     enforceCap()
@@ -173,6 +200,12 @@ export function createPoolManager(options: PoolManagerOptions = {}): PoolManager
     entry.lastUsed = now()
     const next = entry.queue.shift()
     if (next !== undefined) next.grant()
+    // grant 会同步把 active 加回去；只有真的归零才触发退役关闭。
+    if (entry.active === 0 && entry.draining && entry.onIdle !== undefined) {
+      const finish = entry.onIdle
+      entry.onIdle = undefined
+      finish()
+    }
   }
 
   return {
@@ -181,31 +214,37 @@ export function createPoolManager(options: PoolManagerOptions = {}): PoolManager
       task: (adapter: DriverAdapter) => Promise<T>,
       waitMs = 30000,
     ): Promise<T> {
-      const entry = ensureEntry(record)
-      await acquire(entry, waitMs)
-      try {
-        return await task(entry.adapter)
-      } finally {
-        release(entry)
+      // 排队期间条目可能因配置变化被退役；拿到槽位后若已退役，换新条目重试一次。
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        const entry = ensureEntry(record)
+        await acquire(entry, waitMs)
+        if (entry.draining) {
+          release(entry)
+          continue
+        }
+        try {
+          return await task(entry.adapter)
+        } finally {
+          release(entry)
+        }
       }
+      throw new DbError('BUSY', '连接正在切换，请稍后重试')
     },
 
     async invalidate(connectionId: string): Promise<void> {
       const entry = entries.get(connectionId)
       if (entry === undefined) return
-      entries.delete(connectionId)
-      await closeEntry(entry)
+      await retireEntry(entry)
     },
 
     start(): void {
       if (sweepTimer !== undefined || disposed) return
       sweepTimer = setInterval(() => {
         const timestamp = now()
-        for (const [key, entry] of entries) {
+        for (const entry of entries.values()) {
           if (entry.active !== 0) continue
           if (timestamp - entry.lastUsed <= IDLE_ADAPTER_MS) continue
-          entries.delete(key)
-          void closeEntry(entry)
+          void retireEntry(entry)
         }
         enforceCap()
       }, IDLE_SWEEP_MS)
@@ -219,8 +258,7 @@ export function createPoolManager(options: PoolManagerOptions = {}): PoolManager
         sweepTimer = undefined
       }
       const all = [...entries.values()]
-      entries.clear()
-      await Promise.all(all.map(entry => closeEntry(entry)))
+      await Promise.all(all.map(entry => retireEntry(entry)))
     },
 
     size(): number {

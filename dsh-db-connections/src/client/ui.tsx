@@ -98,6 +98,8 @@ export function Button(props: {
 /** 字段容器。 */
 export function Field(props: {
   label: React.ReactNode
+  /** 关联控件的 id；点击 label 时聚焦对应输入。 */
+  htmlFor?: string
   hint?: React.ReactNode
   error?: string | null
   required?: boolean
@@ -106,7 +108,7 @@ export function Field(props: {
 }): React.ReactElement {
   return (
     <div className={`dbc-field${props.span === true ? ' dbc-span-2' : ''}`}>
-      <label className="dbc-field-label">
+      <label className="dbc-field-label" htmlFor={props.htmlFor}>
         {props.label}
         {props.required === true ? <span className="dbc-badge dbc-badge--warn" style={{ marginLeft: 6 }}>*</span> : null}
       </label>
@@ -184,7 +186,7 @@ export function EmptyState(props: {
 /** 错误文案：ApiError 带 hint 时拼在消息后面。 */
 export function errorText(error: unknown): string {
   if (error instanceof ApiError) {
-    return error.hint === undefined ? error.message : `${error.message}（${error.hint}）`
+    return error.hint === undefined ? error.message : `${error.message} · ${error.hint}`
   }
   if (error instanceof Error) return error.message
   return String(error)
@@ -211,6 +213,14 @@ export function ErrorBanner(props: {
 /** 对话框 Portal 类型。 */
 export type PortalComponent = React.ComponentType<{ children?: React.ReactNode }>
 
+/** 对话框内可聚焦的元素（去掉禁用与不可见的）。 */
+function focusableElements(root: HTMLElement): HTMLElement[] {
+  const nodes = root.querySelectorAll<HTMLElement>(
+    'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+  )
+  return [...nodes].filter(node => node.getClientRects().length > 0)
+}
+
 /** 对话框。 */
 export function Modal(props: {
   title: React.ReactNode
@@ -222,10 +232,18 @@ export function Modal(props: {
   closeLabel?: string
 }): React.ReactElement {
   const ref = React.useRef<HTMLDivElement>(null)
+  const titleId = React.useId()
   React.useEffect(() => {
     const previous = document.activeElement as HTMLElement | null
-    ref.current?.focus()
-    return () => previous?.focus?.()
+    const previousOverflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    const root = ref.current
+    const first = root === null ? undefined : focusableElements(root)[0]
+    ;(first ?? root)?.focus()
+    return () => {
+      document.body.style.overflow = previousOverflow
+      previous?.focus?.()
+    }
   }, [])
   const content = (
     <div
@@ -239,16 +257,39 @@ export function Modal(props: {
         className={`dbc-modal${props.wide === true ? ' dbc-modal--wide' : ''}`}
         role="dialog"
         aria-modal="true"
+        aria-labelledby={titleId}
         tabIndex={-1}
         onKeyDown={event => {
           if (event.key === 'Escape') {
             event.stopPropagation()
             props.onClose()
+            return
+          }
+          if (event.key !== 'Tab') return
+          const root = ref.current
+          if (root === null) return
+          const items = focusableElements(root)
+          if (items.length === 0) {
+            event.preventDefault()
+            root.focus()
+            return
+          }
+          const first = items[0]
+          const last = items[items.length - 1]
+          const active = document.activeElement
+          if (event.shiftKey) {
+            if (active === first || active === root || active === null || !root.contains(active)) {
+              event.preventDefault()
+              last.focus()
+            }
+          } else if (active === last) {
+            event.preventDefault()
+            first.focus()
           }
         }}
       >
         <div className="dbc-modal-head">
-          <h2 className="dbc-modal-title">{props.title}</h2>
+          <h2 className="dbc-modal-title" id={titleId}>{props.title}</h2>
           <span className="dbc-grow" />
           <Button variant="ghost" size="small" ariaLabel={props.closeLabel ?? 'Close'} onClick={props.onClose}>
             <Icon name="close" />
@@ -269,6 +310,8 @@ export function ConfirmDialog(props: {
   message: React.ReactNode
   confirmLabel: string
   cancelLabel: string
+  /** 右上角关闭按钮的无障碍文案；缺省回落到 Close。 */
+  closeLabel?: string
   danger?: boolean
   onConfirm: () => void
   onCancel: () => void
@@ -278,6 +321,7 @@ export function ConfirmDialog(props: {
     <Modal
       title={props.title}
       onClose={props.onCancel}
+      {...(props.closeLabel === undefined ? {} : { closeLabel: props.closeLabel })}
       Portal={props.Portal}
       footer={(
         <>
@@ -295,6 +339,7 @@ export function ConfirmDialog(props: {
 export function Toast(props: {
   toast: { kind: 'ok' | 'error' | 'info'; text: string } | null
   onDismiss: () => void
+  closeLabel?: string
 }): React.ReactElement | null {
   if (props.toast === null) return null
   return (
@@ -303,7 +348,16 @@ export function Toast(props: {
       role="status"
       onClick={props.onDismiss}
     >
-      {props.toast.text}
+      <span className="dbc-toast-text">{props.toast.text}</span>
+      <button
+        type="button"
+        className="dbc-toast-close"
+        aria-label={props.closeLabel ?? 'Close'}
+        onClick={event => {
+          event.stopPropagation()
+          props.onDismiss()
+        }}
+      >×</button>
     </div>
   )
 }

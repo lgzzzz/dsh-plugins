@@ -1,7 +1,7 @@
 /** 数据库工作台主面板：连接 / 对象树、标签页、视图分派、连接表单与全局提示。 */
 
 import React from 'react'
-import type { ConnectionView, DatabaseInfo, SchemaInfo, TableInfo, TypeInfo } from '../protocol.ts'
+import type { ConnectionView, DatabaseInfo, SchemaInfo, TableInfo, TypeCapabilities, TypeInfo } from '../protocol.ts'
 import type { DataApi } from './api.ts'
 import { createDataApi } from './api.ts'
 import type { Translate } from './format.ts'
@@ -62,9 +62,16 @@ export function WorkspacePanel(props: WorkspacePanelProps): React.ReactElement {
   const [treeErrors, setTreeErrors] = React.useState<Record<string, string>>({})
   const [tabs, setTabs] = React.useState<Tab[]>([])
   const [activeTabId, setActiveTabId] = React.useState<string | null>(null)
+  /** 各标签是否有未保存内容（SQL 草稿 / 行内编辑）；关闭前据此确认。 */
+  const [dirtyTabs, setDirtyTabs] = React.useState<Record<string, boolean>>({})
+  const [pendingCloseTab, setPendingCloseTab] = React.useState<Tab | null>(null)
   const [dialog, setDialog] = React.useState<DialogState>(null)
   const [toast, setToast] = React.useState<ToastState | null>(null)
   const [sidebarWidth, setSidebarWidth] = React.useState(300)
+  const [refreshing, setRefreshing] = React.useState(false)
+  const stateSeq = React.useRef(0)
+  const treeSeq = React.useRef<Record<string, number>>({})
+  const resizeCleanup = React.useRef<(() => void) | null>(null)
 
   const showToast = React.useCallback((kind: ToastState['kind'], text: string): void => {
     setToast({ kind, text })
@@ -77,8 +84,12 @@ export function WorkspacePanel(props: WorkspacePanelProps): React.ReactElement {
   }, [toast])
 
   const loadState = React.useCallback(async (): Promise<void> => {
+    const seq = stateSeq.current + 1
+    stateSeq.current = seq
+    setRefreshing(true)
     try {
       const state = await api.state()
+      if (stateSeq.current !== seq) return
       setConnections(state.connections)
       setTypes(state.types)
       setPhase('ready')
@@ -87,8 +98,11 @@ export function WorkspacePanel(props: WorkspacePanelProps): React.ReactElement {
         setSelectedId(previous => previous ?? state.connections[0].id)
       }
     } catch (loadError) {
+      if (stateSeq.current !== seq) return
       setError(loadError)
       setPhase('failed')
+    } finally {
+      if (stateSeq.current === seq) setRefreshing(false)
     }
   }, [api])
 
@@ -104,6 +118,8 @@ export function WorkspacePanel(props: WorkspacePanelProps): React.ReactElement {
   /** 加载某连接的库列表。 */
   const loadDatabases = React.useCallback(async (connection: ConnectionView): Promise<void> => {
     const key = `conn:${connection.id}`
+    const seq = (treeSeq.current[key] ?? 0) + 1
+    treeSeq.current[key] = seq
     setTreeLoading(previous => ({ ...previous, [key]: true }))
     setTreeErrors(previous => {
       const next = { ...previous }
@@ -112,25 +128,36 @@ export function WorkspacePanel(props: WorkspacePanelProps): React.ReactElement {
     })
     try {
       const result = await api.databases(connection.id)
+      if (treeSeq.current[key] !== seq) return
       setDatabases(previous => ({ ...previous, [connection.id]: result.databases }))
     } catch (loadError) {
+      if (treeSeq.current[key] !== seq) return
       setTreeErrors(previous => ({ ...previous, [key]: errorText(loadError) }))
     } finally {
-      setTreeLoading(previous => ({ ...previous, [key]: false }))
+      if (treeSeq.current[key] === seq) setTreeLoading(previous => ({ ...previous, [key]: false }))
     }
   }, [api])
 
   /** 加载某库的 schema（PostgreSQL）。 */
   const loadSchemas = React.useCallback(async (connection: ConnectionView, database: string): Promise<void> => {
     const key = `schemas:${connection.id}|${database}`
+    const seq = (treeSeq.current[key] ?? 0) + 1
+    treeSeq.current[key] = seq
     setTreeLoading(previous => ({ ...previous, [key]: true }))
+    setTreeErrors(previous => {
+      const next = { ...previous }
+      delete next[key]
+      return next
+    })
     try {
       const result = await api.schemas(connection.id, database)
+      if (treeSeq.current[key] !== seq) return
       setSchemas(previous => ({ ...previous, [`${connection.id}|${database}`]: result.schemas }))
     } catch (loadError) {
+      if (treeSeq.current[key] !== seq) return
       setTreeErrors(previous => ({ ...previous, [key]: errorText(loadError) }))
     } finally {
-      setTreeLoading(previous => ({ ...previous, [key]: false }))
+      if (treeSeq.current[key] === seq) setTreeLoading(previous => ({ ...previous, [key]: false }))
     }
   }, [api])
 
@@ -141,6 +168,8 @@ export function WorkspacePanel(props: WorkspacePanelProps): React.ReactElement {
     schema?: string,
   ): Promise<void> => {
     const key = `${connection.id}|${database}${schema === undefined ? '' : `|${schema}`}`
+    const seq = (treeSeq.current[key] ?? 0) + 1
+    treeSeq.current[key] = seq
     setTreeLoading(previous => ({ ...previous, [key]: true }))
     setTreeErrors(previous => {
       const next = { ...previous }
@@ -149,38 +178,66 @@ export function WorkspacePanel(props: WorkspacePanelProps): React.ReactElement {
     })
     try {
       const result = await api.tables(connection.id, database, schema)
+      if (treeSeq.current[key] !== seq) return
       setTables(previous => ({ ...previous, [key]: result.tables }))
     } catch (loadError) {
+      if (treeSeq.current[key] !== seq) return
       setTreeErrors(previous => ({ ...previous, [key]: errorText(loadError) }))
     } finally {
-      setTreeLoading(previous => ({ ...previous, [key]: false }))
+      if (treeSeq.current[key] === seq) setTreeLoading(previous => ({ ...previous, [key]: false }))
     }
   }, [api])
 
   const openTab = React.useCallback((tab: Omit<Tab, 'id'>): void => {
-    setTabs(previous => {
-      const existing = previous.find(item => sameTab(item, tab))
-      if (existing !== undefined) {
-        setActiveTabId(existing.id)
-        return previous
-      }
-      const created: Tab = { ...tab, id: newTabId() }
-      setActiveTabId(created.id)
-      return [...previous, created]
-    })
-  }, [])
+    const existing = tabs.find(item => sameTab(item, tab))
+    if (existing !== undefined) {
+      setActiveTabId(existing.id)
+      return
+    }
+    const created: Tab = { ...tab, id: newTabId() }
+    setTabs(previous => [...previous, created])
+    setActiveTabId(created.id)
+  }, [tabs])
 
   const closeTab = React.useCallback((id: string): void => {
-    setTabs(previous => {
-      const index = previous.findIndex(tab => tab.id === id)
-      const next = previous.filter(tab => tab.id !== id)
-      setActiveTabId(current => {
-        if (current !== id) return current
-        return next[Math.min(index, next.length - 1)]?.id ?? null
-      })
-      return next
+    const index = tabs.findIndex(tab => tab.id === id)
+    const next = tabs.filter(tab => tab.id !== id)
+    setTabs(next)
+    setDirtyTabs(previous => {
+      if (previous[id] === undefined) return previous
+      const copy = { ...previous }
+      delete copy[id]
+      return copy
     })
+    if (activeTabId === id) setActiveTabId(next[Math.min(index, next.length - 1)]?.id ?? null)
+  }, [activeTabId, tabs])
+
+  /** 视图上报 dirty 状态；关闭标签时按它决定是否确认。 */
+  const reportDirty = React.useCallback((tabId: string, dirty: boolean): void => {
+    setDirtyTabs(previous => (previous[tabId] === dirty ? previous : { ...previous, [tabId]: dirty }))
   }, [])
+
+  const requestCloseTab = React.useCallback((tab: Tab): void => {
+    if (dirtyTabs[tab.id] === true) setPendingCloseTab(tab)
+    else closeTab(tab.id)
+  }, [closeTab, dirtyTabs])
+
+  /** 删除连接后关闭它的标签，避免留下指向已删除连接的视图。 */
+  const closeTabsForConnection = React.useCallback((connectionId: string): void => {
+    const removedIds = new Set(tabs.filter(tab => tab.connectionId === connectionId).map(tab => tab.id))
+    const next = tabs.filter(tab => tab.connectionId !== connectionId)
+    setTabs(next)
+    setDirtyTabs(previous => {
+      const affected = [...removedIds].filter(id => previous[id] !== undefined)
+      if (affected.length === 0) return previous
+      const copy = { ...previous }
+      for (const id of affected) delete copy[id]
+      return copy
+    })
+    setActiveTabId(current => (
+      next.some(tab => tab.id === current) ? current : next[next.length - 1]?.id ?? null
+    ))
+  }, [tabs])
 
   const controller = React.useMemo<TreeController>(() => ({
     toggleConnection: connection => {
@@ -266,10 +323,27 @@ export function WorkspacePanel(props: WorkspacePanelProps): React.ReactElement {
       setExpanded({})
       void loadState()
     },
+    retry: (connection, database, schema) => {
+      if (database === undefined) void loadDatabases(connection)
+      else if (schema === undefined && connection.type === 'postgres') void loadSchemas(connection, database)
+      else void loadTables(connection, database, schema)
+    },
   }), [api, databases, expanded, loadDatabases, loadSchemas, loadState, loadTables, openTab, schemas, showToast, t, tables])
 
-  const activeTab = tabs.find(tab => tab.id === activeTabId) ?? null
   const selected = selectedId === null ? undefined : connectionById(selectedId)
+
+  /** 类型目录里每条连接的能力（ConnectionView 不带 capabilities，需要按 type 关联）。 */
+  const capabilitiesById = React.useMemo(() => {
+    const typeByKey = new Map<string, TypeInfo>()
+    for (const entry of types) typeByKey.set(entry.key, entry)
+    const map: Record<string, TypeCapabilities | undefined> = {}
+    for (const connection of connections) map[connection.id] = typeByKey.get(connection.type)?.capabilities
+    return map
+  }, [connections, types])
+
+  const selectedCapabilities = selected === undefined ? undefined : capabilitiesById[selected.id]
+  const canOpenSqlTab = selected !== undefined && selectedCapabilities?.sql === true
+  const canOpenRedisTab = selected !== undefined && selectedCapabilities?.command === true
 
   const viewProps = (tab: Tab): React.ReactElement => {
     const shared = {
@@ -279,21 +353,22 @@ export function WorkspacePanel(props: WorkspacePanelProps): React.ReactElement {
       connection: connectionById(tab.connectionId),
       onToast: showToast,
       onOpenTab: openTab,
+      onDirtyChange: (dirty: boolean) => reportDirty(tab.id, dirty),
       Portal,
     }
     switch (tab.kind) {
       case 'data':
-        return <DataView {...shared} />
+        return <DataView key={tab.id} {...shared} />
       case 'structure':
-        return <StructureView {...shared} />
+        return <StructureView key={tab.id} {...shared} />
       case 'sql':
-        return <SqlView {...shared} />
+        return <SqlView key={tab.id} {...shared} />
       case 'mongo':
-        return <MongoView {...shared} />
+        return <MongoView key={tab.id} {...shared} />
       case 'redis':
-        return <RedisView {...shared} />
+        return <RedisView key={tab.id} {...shared} />
       case 'history':
-        return <HistoryView {...shared} />
+        return <HistoryView key={tab.id} {...shared} />
       default:
         return <div className="dbc-empty"><p className="dbc-empty-title">{t('empty')}</p></div>
     }
@@ -301,6 +376,7 @@ export function WorkspacePanel(props: WorkspacePanelProps): React.ReactElement {
 
   const startResize = (event: React.MouseEvent<HTMLDivElement>): void => {
     event.preventDefault()
+    resizeCleanup.current?.()
     const startX = event.clientX
     const startWidth = sidebarWidth
     const move = (moveEvent: MouseEvent): void => {
@@ -309,9 +385,33 @@ export function WorkspacePanel(props: WorkspacePanelProps): React.ReactElement {
     const up = (): void => {
       window.removeEventListener('mousemove', move)
       window.removeEventListener('mouseup', up)
+      resizeCleanup.current = null
     }
+    resizeCleanup.current = up
     window.addEventListener('mousemove', move)
     window.addEventListener('mouseup', up)
+  }
+
+  // 组件卸载时清掉仍在监听的拖拽处理器。
+  React.useEffect(() => () => resizeCleanup.current?.(), [])
+
+  /** 标签上的键盘操作：Enter / Space 激活，左右方向键在标签间移动。 */
+  const handleTabKey = (event: React.KeyboardEvent<HTMLDivElement>, tab: Tab): void => {
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault()
+      setActiveTabId(tab.id)
+      return
+    }
+    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
+    event.preventDefault()
+    const index = tabs.findIndex(item => item.id === tab.id)
+    if (index < 0) return
+    const offset = event.key === 'ArrowLeft' ? -1 : 1
+    const next = tabs[(index + offset + tabs.length) % tabs.length]
+    if (next === undefined) return
+    setActiveTabId(next.id)
+    const node = document.getElementById(`dbc-tab-${next.id}`)
+    node?.focus()
   }
 
   return (
@@ -323,10 +423,10 @@ export function WorkspacePanel(props: WorkspacePanelProps): React.ReactElement {
         </div>
         <div className="dbc-header-actions">
           <Badge>{t('total', { total: connections.length })}</Badge>
-          <Button onClick={() => { setTabs([]); setActiveTabId(null); openTab({ kind: 'history', connectionId: '', connectionName: '', title: t('history') }) }}>
+          <Button onClick={() => openTab({ kind: 'history', connectionId: '', connectionName: '', title: t('history') })}>
             <Icon name="history" />{t('history')}
           </Button>
-          <Button loading={phase === 'loading'} onClick={() => { void loadState() }}><Icon name="refresh" />{t('refresh')}</Button>
+          <Button loading={refreshing} onClick={() => { void loadState() }}><Icon name="refresh" />{t('refresh')}</Button>
           <Button variant="primary" onClick={() => setDialog({ kind: 'connection', mode: 'create' })}><Icon name="plus" />{t('create')}</Button>
         </div>
       </header>
@@ -335,10 +435,21 @@ export function WorkspacePanel(props: WorkspacePanelProps): React.ReactElement {
       {phase === 'loading' && connections.length === 0 ? <Loading label={t('loading')} /> : null}
 
       <div className="dbc-body">
-        <div style={{ width: sidebarWidth, display: 'flex', flexDirection: 'column', minHeight: 0 }}>
+        <div
+          style={{
+            width: sidebarWidth,
+            display: 'flex',
+            flexDirection: 'column',
+            flex: 'none',
+            alignSelf: 'stretch',
+            minHeight: 0,
+            overflow: 'hidden',
+          }}
+        >
           <Sidebar
             t={t}
             connections={connections}
+            capabilities={capabilitiesById}
             search={search}
             onSearchChange={setSearch}
             selectedId={selectedId}
@@ -358,10 +469,13 @@ export function WorkspacePanel(props: WorkspacePanelProps): React.ReactElement {
             {tabs.map(tab => (
               <div
                 key={tab.id}
+                id={`dbc-tab-${tab.id}`}
                 className={`dbc-tab${tab.id === activeTabId ? ' dbc-tab--active' : ''}`}
                 role="tab"
                 aria-selected={tab.id === activeTabId}
+                tabIndex={tab.id === activeTabId ? 0 : -1}
                 onClick={() => setActiveTabId(tab.id)}
+                onKeyDown={event => handleTabKey(event, tab)}
                 title={tab.title}
               >
                 <span>{tab.title}</span>
@@ -372,30 +486,43 @@ export function WorkspacePanel(props: WorkspacePanelProps): React.ReactElement {
                   aria-label={t('closeTab')}
                   onClick={event => {
                     event.stopPropagation()
-                    closeTab(tab.id)
+                    requestCloseTab(tab)
                   }}
                 >×</button>
               </div>
             ))}
-            <Button
-              size="small"
-              variant="ghost"
-              title={t('newQuery')}
-              disabled={selected === undefined || selected.supported !== true}
-              onClick={() => {
-                if (selected === undefined) return
-                controller.openSql(selected, selected.database)
-              }}
-            ><Icon name="plus" size={12} /></Button>
+            {!canOpenSqlTab && !canOpenRedisTab ? null : (
+              <Button
+                size="small"
+                variant="ghost"
+                title={t('newQuery')}
+                onClick={() => {
+                  if (selected === undefined) return
+                  if (canOpenSqlTab) controller.openSql(selected, selected.database)
+                  else controller.openRedis(selected, selected.database ?? '0')
+                }}
+              ><Icon name="plus" size={12} /></Button>
+            )}
           </div>
           <div className="dbc-content">
-            {activeTab === null ? (
+            {tabs.length === 0 ? (
               <div className="dbc-empty">
                 <p className="dbc-empty-title">{t('title')}</p>
                 <p className="dbc-hint">{t('emptyHint')}</p>
                 <Button variant="primary" onClick={() => setDialog({ kind: 'connection', mode: 'create' })}>{t('create')}</Button>
               </div>
-            ) : viewProps(activeTab)}
+            ) : tabs.map(tab => (
+              // 所有标签保持挂载：切回时不会丢掉 SQL 文本、分页 / 筛选与未保存的行内编辑。
+              <div
+                key={tab.id}
+                className="dbc-view"
+                role="tabpanel"
+                aria-labelledby={`dbc-tab-${tab.id}`}
+                hidden={tab.id !== activeTabId}
+              >
+                {viewProps(tab)}
+              </div>
+            ))}
           </div>
         </div>
       </div>
@@ -411,7 +538,7 @@ export function WorkspacePanel(props: WorkspacePanelProps): React.ReactElement {
           </>
         )}
         <span className="dbc-grow" />
-        <span>{tabs.length} tabs</span>
+        <span>{t('tabCount', { count: tabs.length })}</span>
       </div>
 
       {dialog?.kind === 'connection' ? (
@@ -423,10 +550,11 @@ export function WorkspacePanel(props: WorkspacePanelProps): React.ReactElement {
           t={t}
           Portal={Portal}
           onClose={() => setDialog(null)}
-          onSaved={saved => {
+          onSaved={(saved, passwordCleared) => {
             setDialog(null)
             setSelectedId(saved.id)
-            showToast('ok', t('save'))
+            if (passwordCleared === true) showToast('error', t('passwordClearedHint'))
+            else showToast('ok', t('save'))
             void loadState()
           }}
         />
@@ -438,6 +566,7 @@ export function WorkspacePanel(props: WorkspacePanelProps): React.ReactElement {
           message={`${t('deleteHint')}\n\n${dialog.connection.name}`}
           confirmLabel={t('delete')}
           cancelLabel={t('cancel')}
+          closeLabel={t('close')}
           danger
           Portal={Portal}
           onCancel={() => setDialog(null)}
@@ -445,6 +574,10 @@ export function WorkspacePanel(props: WorkspacePanelProps): React.ReactElement {
             const target = dialog.connection
             setDialog(null)
             void api.action({ action: 'delete', id: target.id, confirmName: target.name })
+              .then(() => {
+                closeTabsForConnection(target.id)
+                setSelectedId(previous => (previous === target.id ? null : previous))
+              })
               .then(() => loadState())
               .then(() => showToast('ok', t('delete')))
               .catch(deleteError => showToast('error', errorText(deleteError)))
@@ -452,7 +585,25 @@ export function WorkspacePanel(props: WorkspacePanelProps): React.ReactElement {
         />
       ) : null}
 
-      <Toast toast={toast} onDismiss={() => setToast(null)} />
+      {pendingCloseTab === null ? null : (
+        <ConfirmDialog
+          title={t('discardTabTitle')}
+          message={t('discardTabHint', { title: pendingCloseTab.title })}
+          confirmLabel={t('discardTabConfirm')}
+          cancelLabel={t('keepTab')}
+          closeLabel={t('close')}
+          danger
+          Portal={Portal}
+          onCancel={() => setPendingCloseTab(null)}
+          onConfirm={() => {
+            const tab = pendingCloseTab
+            setPendingCloseTab(null)
+            closeTab(tab.id)
+          }}
+        />
+      )}
+
+      <Toast toast={toast} onDismiss={() => setToast(null)} closeLabel={t('close')} />
     </div>
   )
 }

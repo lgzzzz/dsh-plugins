@@ -51,7 +51,7 @@ export function HistoryView(props: ViewProps): React.ReactElement {
       const response = await api.clearHistory()
       setEntries(response.entries)
       setConfirmClear(false)
-      props.onToast('ok', t('noHistory'))
+      props.onToast('ok', t('historyCleared'))
     } catch (clearError) {
       props.onToast('error', errorText(clearError))
     } finally {
@@ -149,6 +149,7 @@ export function HistoryView(props: ViewProps): React.ReactElement {
           message={`${t('clearHistory')}?`}
           confirmLabel={t('clearHistory')}
           cancelLabel={t('cancel')}
+          closeLabel={t('close')}
           danger
           Portal={props.Portal}
           onCancel={() => setConfirmClear(false)}

@@ -41,6 +41,7 @@ export interface DataService {
     total?: number
     durationMs: number
     truncated: boolean
+    warnings?: string[]
   }>>
   insertRow(input: RowWriteInput): Promise<DataResult<{ affectedRows?: number; statements?: { sql: string; params: unknown[] }[] }>>
   updateRow(input: RowWriteInput): Promise<DataResult<{ affectedRows?: number; statements?: { sql: string; params: unknown[] }[] }>>
@@ -53,6 +54,11 @@ export interface DataService {
     errors?: { row: number; message: string }[]
   }>>
   script(input: ScriptInput): Promise<DataResult<{
+    statements: { index: number; statementClass: string; sql: string }[]
+    results?: unknown[]
+    useTransaction?: boolean
+  }>>
+  execute(input: ScriptInput): Promise<DataResult<{
     statements: { index: number; statementClass: string; sql: string }[]
     results?: unknown[]
     useTransaction?: boolean
@@ -73,9 +79,27 @@ export function createDataService(context: DataContext): DataService {
 
   const typeOf = (connectionId: unknown): string => recordOf(context.connections, connectionId).type
 
+  /** 先解析连接类型；连接不存在时直接给失败信封，保证门面不 reject。 */
+  const typeResult = (connectionId: unknown): DataResult<{ type: string }> => {
+    try {
+      return { ok: true, type: typeOf(connectionId) }
+    } catch (error) {
+      return failureOf(error)
+    }
+  }
+
+  const unsupported = (message: string): { ok: false; error: { code: 'UNSUPPORTED_OPERATION'; message: string } } => ({
+    ok: false,
+    error: { code: 'UNSUPPORTED_OPERATION', message },
+  })
+
+  const isSqlType = (type: string): boolean => type === 'mysql' || type === 'postgres' || type === 'sqlite'
+
   return {
     async listDatabases(input) {
-      if (typeOf(input.connectionId) === 'redis') {
+      const typed = typeResult(input.connectionId)
+      if (typed.ok !== true) return typed
+      if (typed.type === 'redis') {
         try {
           const record = recordOf(context.connections, input.connectionId)
           const databases = await context.pool.run(record, adapter => adapter.listDatabases())
@@ -88,7 +112,9 @@ export function createDataService(context: DataContext): DataService {
     },
 
     async listSchemas(input) {
-      if (typeOf(input.connectionId) === 'redis') {
+      const typed = typeResult(input.connectionId)
+      if (typed.ok !== true) return typed
+      if (typed.type === 'redis') {
         try {
           const record = recordOf(context.connections, input.connectionId)
           const database = typeof input.database === 'string' && input.database.trim() !== ''
@@ -103,68 +129,74 @@ export function createDataService(context: DataContext): DataService {
     },
 
     async listTables(input) {
-      if (typeOf(input.connectionId) === 'redis') {
-        return { ok: false, error: { code: 'UNSUPPORTED_OPERATION', message: 'Redis 连接请使用键空间浏览' } }
-      }
+      const typed = typeResult(input.connectionId)
+      if (typed.ok !== true) return typed
+      if (typed.type === 'redis') return unsupported('Redis 连接请使用键空间浏览')
       return sql.listTables(input)
     },
 
     async describe(input) {
-      if (typeOf(input.connectionId) === 'redis') {
-        return { ok: false, error: { code: 'UNSUPPORTED_OPERATION', message: 'Redis 连接没有表结构' } }
-      }
+      const typed = typeResult(input.connectionId)
+      if (typed.ok !== true) return typed
+      if (typed.type === 'redis') return unsupported('Redis 连接没有表结构')
       return sql.describe(input)
     },
 
     async query(input) {
-      const type = typeOf(input.connectionId)
-      if (type === 'mongodb') return mongo.query(input)
-      if (type === 'redis') {
-        return { ok: false, error: { code: 'UNSUPPORTED_OPERATION', message: 'Redis 连接请使用命令台（db_redis_command）' } }
-      }
+      const typed = typeResult(input.connectionId)
+      if (typed.ok !== true) return typed
+      if (typed.type === 'mongodb') return mongo.query(input)
+      if (typed.type === 'redis') return unsupported('Redis 连接请使用命令台（db_redis_command）')
       return sql.query(input)
     },
 
     async tablePage(input) {
-      if (typeOf(input.connectionId) !== 'mysql' && typeOf(input.connectionId) !== 'postgres' && typeOf(input.connectionId) !== 'sqlite') {
-        return { ok: false, error: { code: 'UNSUPPORTED_OPERATION', message: '该连接不支持表格分页' } }
-      }
+      const typed = typeResult(input.connectionId)
+      if (typed.ok !== true) return typed
+      if (!isSqlType(typed.type)) return unsupported('该连接不支持表格分页')
       return sql.tablePage(input)
     },
 
     async insertRow(input) {
-      if (typeOf(input.connectionId) === 'mongodb') {
-        return { ok: false, error: { code: 'UNSUPPORTED_OPERATION', message: 'MongoDB 请使用文档写入接口' } }
-      }
+      const typed = typeResult(input.connectionId)
+      if (typed.ok !== true) return typed
+      if (typed.type === 'mongodb') return unsupported('MongoDB 请使用文档写入接口')
       return sql.insertRow(input)
     },
 
     async updateRow(input) {
-      if (typeOf(input.connectionId) === 'mongodb') {
-        return { ok: false, error: { code: 'UNSUPPORTED_OPERATION', message: 'MongoDB 请使用文档写入接口' } }
-      }
+      const typed = typeResult(input.connectionId)
+      if (typed.ok !== true) return typed
+      if (typed.type === 'mongodb') return unsupported('MongoDB 请使用文档写入接口')
       return sql.updateRow(input)
     },
 
     async deleteRow(input) {
-      if (typeOf(input.connectionId) === 'mongodb') {
-        return { ok: false, error: { code: 'UNSUPPORTED_OPERATION', message: 'MongoDB 请使用文档写入接口' } }
-      }
+      const typed = typeResult(input.connectionId)
+      if (typed.ok !== true) return typed
+      if (typed.type === 'mongodb') return unsupported('MongoDB 请使用文档写入接口')
       return sql.deleteRow(input)
     },
 
     async importRows(input) {
-      if (typeOf(input.connectionId) !== 'mysql' && typeOf(input.connectionId) !== 'postgres' && typeOf(input.connectionId) !== 'sqlite') {
-        return { ok: false, error: { code: 'UNSUPPORTED_OPERATION', message: '只有 SQL 连接支持导入' } }
-      }
+      const typed = typeResult(input.connectionId)
+      if (typed.ok !== true) return typed
+      if (!isSqlType(typed.type)) return unsupported('只有 SQL 连接支持导入')
       return sql.importRows(input)
     },
 
     async script(input) {
-      if (typeOf(input.connectionId) !== 'mysql' && typeOf(input.connectionId) !== 'postgres' && typeOf(input.connectionId) !== 'sqlite') {
-        return { ok: false, error: { code: 'UNSUPPORTED_OPERATION', message: '只有 SQL 连接支持脚本执行' } }
-      }
+      const typed = typeResult(input.connectionId)
+      if (typed.ok !== true) return typed
+      if (!isSqlType(typed.type)) return unsupported('只有 SQL 连接支持脚本执行')
       return sql.script(input)
+    },
+
+    async execute(input) {
+      const typed = typeResult(input.connectionId)
+      if (typed.ok !== true) return typed
+      if (!isSqlType(typed.type)) return unsupported('只有 SQL 连接支持 SQL 执行')
+      return sql.execute(input)
     },
 
     mongoQuery(input) {

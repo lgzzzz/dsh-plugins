@@ -3,7 +3,7 @@
  *
  * - `normalizeCreateInput` / `normalizePatchInput` 是严格校验，供 create / update 使用；
  * - `normalizeStored` 是宽松迁移，只补默认值，不因为历史脏数据让整份状态失效；
- * - `toView` 永远删除 `password`，URL 的 userinfo 替换成 `***:***`。
+ * - `toView` 永远删除 `password`，URL 的 userinfo 与敏感 query 参数替换成 `***`。
  */
 
 import { randomBytes } from 'node:crypto'
@@ -17,6 +17,7 @@ import type {
   SslMode,
 } from '../protocol.ts'
 import { DbError } from './errors.ts'
+import { sslModeFromQuery } from './drivers/ssl.ts'
 import {
   CONNECTION_COLORS,
   DEFAULT_SSL_MODE,
@@ -120,6 +121,21 @@ function normalizeSslMode(value: unknown): SslMode | undefined {
     throw new DbError('INVALID_INPUT', `sslMode 只能是 ${SSL_MODES.join(' / ')}`, { field: 'sslMode' })
   }
   return mode as SslMode
+}
+
+/**
+ * 缺省 sslMode 时从 URL query 推断，保证「记录字段权威」且与驱动实际生效值一致：
+ * 显式字段 > URL 的 `sslmode` / `tls` / `ssl` > 默认 `prefer`。
+ * 解析语义与驱动共用 {@link sslModeFromQuery}（例如 `verify-ca` 按更严格的 verify-full 处理）。
+ */
+function sslModeFromUrl(url: string | undefined): SslMode | undefined {
+  if (url === undefined) return undefined
+  try {
+    return sslModeFromQuery(new URL(url).searchParams)
+  } catch {
+    // URL 形状已在 normalizeUrlText 校验；这里只防御无法解析的极端输入。
+    return undefined
+  }
 }
 
 /** database 的通用校验（长度、类型）；Redis 的库编号范围在合并类型后再查。 */
@@ -277,7 +293,9 @@ export function normalizeComplete(record: unknown): NormalizedProfile {
   const database = file ? undefined : normalizeDatabaseText(record.database)
   assertDatabaseForType(database, entry.key)
   const schema = file ? undefined : optionalText(record.schema, 'schema', SCHEMA_MAX, 'schema')
-  const sslMode = file ? undefined : (normalizeSslMode(record.sslMode) ?? DEFAULT_SSL_MODE)
+  const sslMode = file
+    ? undefined
+    : (normalizeSslMode(record.sslMode) ?? sslModeFromUrl(url) ?? DEFAULT_SSL_MODE)
   const notes = optionalText(record.notes, '备注', NOTES_MAX, 'notes')
   const allowWrites = normalizeBoolean(record.allowWrites, 'allowWrites', 'allowWrites') ?? false
   const color = normalizeColor(record.color) ?? 'default'
@@ -373,9 +391,10 @@ export function normalizeStored(record: unknown): ConnectionRecord {
   const port = typeof source.port === 'number' && Number.isInteger(source.port) && source.port >= 1 && source.port <= 65535
     ? source.port
     : entry?.defaultPort
+  const url = readString('url')
   const sslMode = typeof source.sslMode === 'string' && SSL_MODES.includes(source.sslMode as SslMode)
     ? source.sslMode as SslMode
-    : file ? undefined : DEFAULT_SSL_MODE
+    : file ? undefined : (sslModeFromUrl(url) ?? DEFAULT_SSL_MODE)
   const color = typeof source.color === 'string' && CONNECTION_COLORS.includes(source.color as ConnectionColor)
     ? source.color as ConnectionColor
     : 'default'
@@ -396,7 +415,7 @@ export function normalizeStored(record: unknown): ConnectionRecord {
     ...(readString('database') === undefined ? {} : { database: readString('database') }),
     ...(readString('schema') === undefined ? {} : { schema: readString('schema') }),
     ...(sslMode === undefined ? {} : { sslMode }),
-    ...(readString('url') === undefined ? {} : { url: readString('url') }),
+    ...(url === undefined ? {} : { url }),
     ...(readString('notes') === undefined ? {} : { notes: readString('notes') }),
     allowWrites: source.allowWrites === true,
     color,
@@ -405,10 +424,90 @@ export function normalizeStored(record: unknown): ConnectionRecord {
   }
 }
 
+/**
+ * URL query 中可能携带凭据的参数名（比较前规范化为小写、去掉非字母数字）。
+ * `tlsCertificateKeyFilePassword`、`client_secret` 之类由规则的后缀 / 包含判断覆盖。
+ */
+const SENSITIVE_URL_QUERY_KEYS: ReadonlySet<string> = new Set([
+  'password',
+  'pass',
+  'passwd',
+  'pwd',
+  'auth',
+  'authorization',
+  'token',
+  'secret',
+  'apikey',
+  'accesskey',
+  'tlscertificatekeyfilepassword',
+])
+
+/** query 参数名是否敏感；键名先解码，再做大小写与分隔符无关的匹配。 */
+function isSensitiveUrlQueryKey(rawKey: string): boolean {
+  let key = rawKey
+  try {
+    key = decodeURIComponent(rawKey)
+  } catch {
+    // 非法百分号编码：保留原串继续判断，不能让脱敏因为坏字符失效。
+  }
+  const normalized = key.toLowerCase().replace(/[^a-z0-9]/g, '')
+  if (normalized === '') return false
+  return SENSITIVE_URL_QUERY_KEYS.has(normalized)
+    || normalized.includes('password')
+    || normalized.includes('secret')
+    || normalized.endsWith('token')
+    || normalized.endsWith('apikey')
+}
+
+/** 把 query 中非空的敏感参数值替换成 `***`，其余参数保持原样。 */
+function maskUrlQuery(query: string): string {
+  return query.split('&').map(part => {
+    const equals = part.indexOf('=')
+    if (equals <= 0) return part
+    const key = part.slice(0, equals)
+    const value = part.slice(equals + 1)
+    if (value === '' || !isSensitiveUrlQueryKey(key)) return part
+    return `${key}=***`
+  }).join('&')
+}
+
 /** URL 的 userinfo 脱敏：`scheme://user:pass@host` → `scheme://***:***@host`。 */
 export function maskUrl(url: unknown): string | undefined {
   if (typeof url !== 'string' || url === '') return undefined
-  return url.replace(/^([A-Za-z][A-Za-z0-9+.-]*:\/\/)([^/?#]*@)/, '$1***:***@')
+  const fragmentIndex = url.indexOf('#')
+  const beforeFragment = fragmentIndex === -1 ? url : url.slice(0, fragmentIndex)
+  const fragment = fragmentIndex === -1 ? '' : url.slice(fragmentIndex)
+  const queryIndex = beforeFragment.indexOf('?')
+  const address = queryIndex === -1 ? beforeFragment : beforeFragment.slice(0, queryIndex)
+  const maskedAddress = address.replace(/^([A-Za-z][A-Za-z0-9+.-]*:\/\/)([^/?#]*@)/, '$1***:***@')
+  if (queryIndex === -1) return `${maskedAddress}${fragment}`
+  const query = beforeFragment.slice(queryIndex + 1)
+  return `${maskedAddress}?${maskUrlQuery(query)}${fragment}`
+}
+
+/**
+ * URL 是否携带凭据：userinfo 里的密码段，或任一非空的敏感 query 参数。
+ * 只有用户名（`scheme://user@host`）不算密码。
+ */
+export function urlHasPassword(url: unknown): boolean {
+  if (typeof url !== 'string' || url === '') return false
+  const fragmentIndex = url.indexOf('#')
+  const beforeFragment = fragmentIndex === -1 ? url : url.slice(0, fragmentIndex)
+  const queryIndex = beforeFragment.indexOf('?')
+  const address = queryIndex === -1 ? beforeFragment : beforeFragment.slice(0, queryIndex)
+  const userinfo = /^[A-Za-z][A-Za-z0-9+.-]*:\/\/([^/?#]*)@/.exec(address)
+  if (userinfo !== null) {
+    const credentials = userinfo[1] ?? ''
+    const colon = credentials.indexOf(':')
+    if (colon !== -1 && credentials.slice(colon + 1) !== '') return true
+  }
+  if (queryIndex === -1) return false
+  for (const part of beforeFragment.slice(queryIndex + 1).split('&')) {
+    const equals = part.indexOf('=')
+    if (equals <= 0) continue
+    if (part.slice(equals + 1) !== '' && isSensitiveUrlQueryKey(part.slice(0, equals))) return true
+  }
+  return false
 }
 
 /** 从 URL 里读端口；解析失败或无端口返回 undefined。 */
@@ -449,6 +548,8 @@ export function toView(record: ConnectionRecord): ConnectionView {
   const entry = findConnectionType(record.type)
   const label = typeLabel(record.type)
   const maskedUrl = maskUrl(record.url)
+  const hasPassword = (typeof record.password === 'string' && record.password !== '')
+    || urlHasPassword(record.url)
   return {
     id: record.id,
     name: record.name,
@@ -459,7 +560,7 @@ export function toView(record: ConnectionRecord): ConnectionView {
     ...(record.host === undefined ? {} : { host: record.host }),
     ...(record.port === undefined ? {} : { port: record.port }),
     ...(record.username === undefined ? {} : { username: record.username }),
-    hasPassword: typeof record.password === 'string' && record.password !== '',
+    hasPassword,
     ...(record.database === undefined ? {} : { database: record.database }),
     ...(record.schema === undefined ? {} : { schema: record.schema }),
     ...(record.sslMode === undefined ? {} : { sslMode: record.sslMode }),

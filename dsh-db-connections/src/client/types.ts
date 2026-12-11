@@ -32,6 +32,8 @@ export interface ViewProps {
   onToast: (kind: 'ok' | 'error' | 'info', text: string) => void
   /** 打开一个新标签（不带 id，由 Panel 分配）。 */
   onOpenTab: (tab: Omit<Tab, 'id'>) => void
+  /** 上报当前标签是否有未保存内容；Panel 关闭标签前据此确认。 */
+  onDirtyChange?: (dirty: boolean) => void
   Portal?: PortalComponent | null
 }
 

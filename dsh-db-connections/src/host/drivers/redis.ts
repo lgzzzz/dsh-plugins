@@ -24,9 +24,14 @@ import { LIMITS } from '../../protocol.ts'
 import { CONNECT_TIMEOUT_MS } from '../limits.ts'
 import { DbError } from '../errors.ts'
 import { normalizeRedisReply } from '../serialize.ts'
-import { buildRedisWriteCommand, classifyRedisCommand } from '../redis/commands.ts'
+import {
+  buildRedisWriteCommand,
+  classifyRedisCommand,
+  isConnectionStateCommand,
+} from '../redis/commands.ts'
 import { resolveNetworkEndpoint } from './endpoint.ts'
 import { wrapDriverError } from './errors.ts'
+import { isTlsUnsupportedError } from './ssl.ts'
 import type {
   DriverAdapter,
   DriverDeps,
@@ -49,27 +54,48 @@ const STRING_GET_MAX_BYTES = 64 * 1024
 /** SCAN 单次 COUNT 上限。 */
 const SCAN_COUNT_MAX = LIMITS.redisScanMaxKeys
 
+/** 键空间浏览（SCAN / 取值）的命令级超时（毫秒）。 */
+const KEYSPACE_TIMEOUT_MS = LIMITS.defaultTimeoutMs
+
+/** 连接测试（PING / INFO）的超时（毫秒）。 */
+const TEST_TIMEOUT_MS = CONNECT_TIMEOUT_MS
+
 /** 空实现：用于吞掉无需处理的错误。 */
 function noop(): void {
   // 忽略。
 }
 
-/** 解析库编号：非法值回退 0，超出上限按上限处理。 */
+/** 解析库编号：只接受 0–15 的整数，越界 / 非数字一律报 INVALID_INPUT（不静默截断）。 */
 function databaseIndexOf(value: string | undefined): number {
-  const index = Number(value ?? '0')
-  if (!Number.isInteger(index) || index < 0) return 0
-  return Math.min(index, REDIS_MAX_DATABASE)
+  if (value === undefined || value === '') return 0
+  const text = String(value).trim()
+  if (!/^\d+$/.test(text)) {
+    throw new DbError('INVALID_INPUT', `Redis 库号必须是 0–${REDIS_MAX_DATABASE} 的整数：${text}`, {
+      field: 'database',
+    })
+  }
+  const index = Number(text)
+  if (!Number.isInteger(index) || index < 0 || index > REDIS_MAX_DATABASE) {
+    throw new DbError('INVALID_INPUT', `Redis 库号超出范围（0–${REDIS_MAX_DATABASE}）：${text}`, {
+      field: 'database',
+    })
+  }
+  return index
 }
 
-/** 从连接串里读显式库编号；没写时返回 undefined（Redis 默认 0 号库）。 */
+/**
+ * 从连接串里读显式库编号（路径 `/2` 或 query `db=2`）；没写时返回 undefined。
+ * 写了的库号同样按 0–15 校验，非法直接报错而不是忽略。
+ */
 function databaseFromUrl(url: string): number | undefined {
   try {
     const parsed = new URL(url)
     const text = parsed.pathname.replace(/^\//, '')
-    if (text === '') return undefined
-    const index = Number(text)
-    return Number.isInteger(index) && index >= 0 ? index : undefined
-  } catch {
+    if (text !== '') return databaseIndexOf(text)
+    const fromQuery = parsed.searchParams.get('db')
+    return fromQuery === null || fromQuery === '' ? undefined : databaseIndexOf(fromQuery)
+  } catch (error) {
+    if (error instanceof DbError) throw error
     return undefined
   }
 }
@@ -194,10 +220,21 @@ export function createRedisAdapter(record: ConnectionRecord, deps: DriverDeps = 
     return pending
   }
 
-  /** 按库编号创建客户端：连接串优先，否则用 host / port 等字段。 */
-  const createClient = async (database: number): Promise<any> => {
+  /** sslMode → ioredis 的 tls 选项：false 关闭，对象开启（verify-full 才校验证书与主机名）。 */
+  const tlsOption = (): false | { rejectUnauthorized: boolean } => {
+    if (endpoint.sslMode === 'disable') return false
+    return { rejectUnauthorized: endpoint.sslMode === 'verify-full' }
+  }
+
+  /**
+   * 按库编号创建客户端：连接串优先，否则用 host / port 等字段。
+   * @param database 目标库编号。
+   * @param useTls 是否建立 TLS 连接（prefer 回落明文时为 false）。
+   * @returns ioredis 客户端（lazyConnect，尚未连接）。
+   */
+  const createClient = async (database: number, useTls: boolean): Promise<any> => {
     const Redis = await loadRedisCtor()
-    const options = {
+    const options: Record<string, unknown> = {
       host: endpoint.host,
       port: endpoint.port,
       ...(endpoint.username === undefined ? {} : { username: endpoint.username }),
@@ -208,14 +245,16 @@ export function createRedisAdapter(record: ConnectionRecord, deps: DriverDeps = 
       enableReadyCheck: true,
       lazyConnect: true,
       retryStrategy: (times: number): number | null => (times > 2 ? null : Math.min(times * 200, 1000)),
+      // 显式传 tls：URL 里的 rediss:// / ?tls= 不能盖过记录上的 sslMode。
+      tls: useTls ? tlsOption() : false,
     }
     let client: any
     try {
       if (typeof endpoint.url === 'string' && endpoint.url !== '') {
-        // URL 自带地址、认证与 TLS（rediss://）；超时 / 重试等运行参数仍按统一配置。
+        // URL 自带地址与认证；TLS 由上面的 tls 选项按 sslMode 覆盖。
         client = new Redis(endpoint.url, options)
       } else {
-        client = new Redis({ ...options, tls: endpoint.sslMode !== 'disable' })
+        client = new Redis(options)
       }
     } catch (error) {
       throw wrapDriverError(error)
@@ -285,7 +324,8 @@ export function createRedisAdapter(record: ConnectionRecord, deps: DriverDeps = 
     if (inFlight !== undefined) return await inFlight
     const creation = (async (): Promise<ClientEntry> => {
       evictClients(MAX_CLIENTS - 1)
-      const client = await createClient(database)
+      let useTls = endpoint.sslMode !== 'disable'
+      const client = await createClient(database, useTls)
       if (closed) {
         try {
           client.disconnect()
@@ -294,13 +334,36 @@ export function createRedisAdapter(record: ConnectionRecord, deps: DriverDeps = 
         }
         throw new DbError('CONNECTION_FAILED', '连接已关闭')
       }
-      const entry: ClientEntry = { client, ready: Promise.resolve() }
+      const entry: ClientEntry = { client, tls: useTls, ready: Promise.resolve() }
       entry.ready = (async (): Promise<void> => {
-        await connectClient(client, database)
-      })().catch((error: unknown) => {
-        dropClient(database, client)
-        throw wrapDriverError(rootError(client, error))
-      })
+        try {
+          await connectClient(client, database)
+          return
+        } catch (error) {
+          const original = rootError(client, error)
+          // prefer：只有「服务器不支持 TLS」才回落一次明文；认证 / 证书错误直接上抛。
+          if (!(endpoint.sslMode === 'prefer' && useTls && isTlsUnsupportedError(original))) {
+            dropClient(database, client)
+            throw wrapDriverError(original)
+          }
+          useTls = false
+          try {
+            try {
+              client.disconnect()
+            } catch {
+              // TLS 客户端已断开时忽略。
+            }
+            const plain = await createClient(database, false)
+            entry.client = plain
+            entry.tls = false
+            await connectClient(plain, database)
+            return
+          } catch (fallbackError) {
+            dropClient(database, entry.client)
+            throw wrapDriverError(rootError(entry.client, fallbackError))
+          }
+        }
+      })()
       // 连接可能在被 getClient 等待前就失败，先挂处理器避免未处理拒绝。
       void entry.ready.catch(noop)
       clients.set(database, entry)
@@ -327,16 +390,22 @@ export function createRedisAdapter(record: ConnectionRecord, deps: DriverDeps = 
     return entry.client
   }
 
-  /** 执行一条命令；超时 / 取消时断开客户端并抛 DbError。 */
-  const executeTokens = async (
+  /**
+   * 给一条已在执行的命令加超时 / 取消竞速。
+   * @param database 库编号。
+   * @param client 命令使用的客户端。
+   * @param execution 已启动的命令 promise。
+   * @param timeoutMs 超时毫秒数。
+   * @param signal 中止信号。
+   * @returns 命令结果；超时或取消时断开客户端并抛 DbError。
+   */
+  const raceCommand = async <T>(
     database: number,
     client: any,
-    tokens: string[],
+    execution: Promise<T>,
     timeoutMs: number,
     signal: AbortSignal | undefined,
-  ): Promise<unknown> => {
-    if (isAborted(signal)) throw new DbError('CANCELLED', '操作已取消')
-    const execution = runRedisTokens(client, tokens)
+  ): Promise<T> => {
     // 竞速结束后命令可能才 reject，先兜住避免未处理拒绝。
     execution.catch(noop)
     let timer: ReturnType<typeof setTimeout> | undefined
@@ -349,7 +418,7 @@ export function createRedisAdapter(record: ConnectionRecord, deps: DriverDeps = 
       }, timeoutMs)
     })
 
-    const racers: Array<Promise<unknown>> = [execution, timedOut]
+    const racers: Array<Promise<T>> = [execution, timedOut]
     if (signal !== undefined) {
       racers.push(new Promise<never>((_, reject) => {
         onAbort = (): void => {
@@ -372,156 +441,190 @@ export function createRedisAdapter(record: ConnectionRecord, deps: DriverDeps = 
     }
   }
 
+  /** 执行一条命令；超时 / 取消时断开客户端并抛 DbError。 */
+  const executeTokens = async (
+    database: number,
+    client: any,
+    tokens: string[],
+    timeoutMs: number,
+    signal: AbortSignal | undefined,
+  ): Promise<unknown> => {
+    if (isAborted(signal)) throw new DbError('CANCELLED', '操作已取消')
+    return await raceCommand(database, client, runRedisTokens(client, tokens), timeoutMs, signal)
+  }
+
   /** 不支持的 SQL 类操作统一报错。 */
   const unsupported = (): DbError => new DbError(
     'UNSUPPORTED_OPERATION',
     'Redis 连接不支持该操作，请使用键空间浏览或命令台',
   )
 
+  /**
+   * 按类型读取一个键的值（调用方负责超时 / 错误包装）。
+   * @param client 已连接的客户端。
+   * @param key 键名。
+   * @param cursor SCAN 系列命令的游标。
+   * @param itemLimit 单次展示的元素上限。
+   * @returns 归一化的键值；模块类型只返回元数据。
+   */
+  const readValue = async (client: any, key: string, cursor: string, itemLimit: number): Promise<RedisValue> => {
+    const type = String(await client.type(key))
+    const ttlMs = numberOr(await client.pttl(key), -1)
+    if (type === 'string') {
+      const length = numberOr(await client.strlen(key), 0)
+      const truncated = length > STRING_GET_MAX_BYTES
+      const raw = truncated
+        ? await client.getrange(key, 0, STRING_GET_MAX_BYTES - 1)
+        : await client.get(key)
+      return {
+        key,
+        type,
+        ttlMs,
+        length,
+        value: raw === null || raw === undefined ? null : String(raw),
+        truncated,
+      }
+    }
+    if (type === 'hash') {
+      const length = numberOr(await client.hlen(key), 0)
+      const page = scanPageOf(await client.hscan(key, cursor, 'COUNT', itemLimit))
+      const fields: Array<[string, string]> = []
+      for (let index = 0; index + 1 < page.items.length && fields.length < itemLimit; index += 2) {
+        fields.push([String(page.items[index]), String(page.items[index + 1])])
+      }
+      return {
+        key,
+        type,
+        ttlMs,
+        length,
+        value: { fields },
+        truncated: length > fields.length,
+        cursor: page.cursor,
+      }
+    }
+    if (type === 'list') {
+      const length = numberOr(await client.llen(key), 0)
+      const raw: unknown[] = await client.lrange(key, 0, itemLimit - 1)
+      const items = (Array.isArray(raw) ? raw : []).slice(0, itemLimit).map(item => String(item))
+      return {
+        key,
+        type,
+        ttlMs,
+        length,
+        value: { items },
+        truncated: length > items.length,
+      }
+    }
+    if (type === 'set') {
+      const length = numberOr(await client.scard(key), 0)
+      const page = scanPageOf(await client.sscan(key, cursor, 'COUNT', itemLimit))
+      const members = page.items.slice(0, itemLimit).map(item => String(item))
+      return {
+        key,
+        type,
+        ttlMs,
+        length,
+        value: { members },
+        truncated: length > members.length,
+        cursor: page.cursor,
+      }
+    }
+    if (type === 'zset') {
+      const length = numberOr(await client.zcard(key), 0)
+      const raw: unknown[] = await client.zrange(key, 0, itemLimit - 1, 'WITHSCORES')
+      const flat = Array.isArray(raw) ? raw : []
+      const members: Array<{ member: string; score: number }> = []
+      for (let index = 0; index + 1 < flat.length && members.length < itemLimit; index += 2) {
+        members.push({ member: String(flat[index]), score: numberOr(flat[index + 1], 0) })
+      }
+      return {
+        key,
+        type,
+        ttlMs,
+        length,
+        value: { members },
+        truncated: length > members.length,
+      }
+    }
+    if (type === 'stream') {
+      const length = numberOr(await client.xlen(key), 0)
+      const streamLimit = Math.min(itemLimit, LIMITS.redisStreamMaxItems)
+      const raw: unknown[] = await client.xrange(key, '-', '+', 'COUNT', streamLimit)
+      const entries: Array<{ id: string; fields: string[] }> = []
+      for (const item of Array.isArray(raw) ? raw : []) {
+        if (entries.length >= streamLimit) break
+        if (!Array.isArray(item)) continue
+        const fields = Array.isArray(item[1]) ? item[1].map(value => String(value)) : []
+        entries.push({ id: String(item[0] ?? ''), fields })
+      }
+      return {
+        key,
+        type,
+        ttlMs,
+        length,
+        value: { entries },
+        truncated: length > entries.length,
+      }
+    }
+    // 未知 / 模块类型（json、向量集等）：只给键元数据。
+    return { key, type, ttlMs, length: 0, value: null, truncated: false }
+  }
+
   /** 键空间能力。 */
   const keyspace: KeyspaceOps = {
     async scan(options: RedisScanOptions): Promise<RedisScanResult> {
-      const client = await getClient(databaseOf(options.database))
+      const database = databaseOf(options.database)
+      const client = await getClient(database)
       const cursor = typeof options.cursor === 'string' && options.cursor !== '' ? options.cursor : '0'
       const pattern = typeof options.pattern === 'string' && options.pattern !== '' ? options.pattern : '*'
       const count = clampInteger(options.count, 100, 1, SCAN_COUNT_MAX)
       try {
-        const reply = await client.scan(cursor, 'MATCH', pattern, 'COUNT', count)
-        const nextCursor = Array.isArray(reply) ? String(reply[0] ?? '0') : '0'
-        const rawKeys: unknown[] = Array.isArray(reply) && Array.isArray(reply[1]) ? reply[1] : []
-        const keys = rawKeys.slice(0, SCAN_COUNT_MAX).map(key => String(key))
-        if (keys.length === 0) {
-          return { keys: [], cursor: nextCursor, scanned: 0, finished: nextCursor === '0' }
-        }
-        // TYPE / PTTL 各下发一次，一次 pipeline 拿回全部键的元数据。
-        const pipeline = client.pipeline()
-        for (const key of keys) {
-          pipeline.type(key)
-          pipeline.pttl(key)
-        }
-        const replies: unknown = await pipeline.exec()
-        const keyInfos: RedisKeyInfo[] = keys.map((key, index) => ({
-          key,
-          type: String(pipelineValue(replies, index * 2) ?? 'none'),
-          ttlMs: numberOr(pipelineValue(replies, index * 2 + 1), -1),
-        }))
-        return {
-          keys: keyInfos,
-          cursor: nextCursor,
-          scanned: keyInfos.length,
-          finished: nextCursor === '0',
-        }
+        return await raceCommand(database, client, (async (): Promise<RedisScanResult> => {
+          const reply = await client.scan(cursor, 'MATCH', pattern, 'COUNT', count)
+          const nextCursor = Array.isArray(reply) ? String(reply[0] ?? '0') : '0'
+          const rawKeys: unknown[] = Array.isArray(reply) && Array.isArray(reply[1]) ? reply[1] : []
+          const keys = rawKeys.slice(0, SCAN_COUNT_MAX).map(key => String(key))
+          if (keys.length === 0) {
+            return { keys: [], cursor: nextCursor, scanned: 0, finished: nextCursor === '0' }
+          }
+          // TYPE / PTTL 各下发一次，一次 pipeline 拿回全部键的元数据。
+          const pipeline = client.pipeline()
+          for (const key of keys) {
+            pipeline.type(key)
+            pipeline.pttl(key)
+          }
+          const replies: unknown = await pipeline.exec()
+          const keyInfos: RedisKeyInfo[] = keys.map((key, index) => ({
+            key,
+            type: String(pipelineValue(replies, index * 2) ?? 'none'),
+            ttlMs: numberOr(pipelineValue(replies, index * 2 + 1), -1),
+          }))
+          return {
+            keys: keyInfos,
+            cursor: nextCursor,
+            scanned: keyInfos.length,
+            finished: nextCursor === '0',
+          }
+        })(), KEYSPACE_TIMEOUT_MS, undefined)
       } catch (error) {
         throw wrapDriverError(rootError(client, error))
       }
     },
 
     async get(options: RedisGetOptions): Promise<RedisValue> {
-      const client = await getClient(databaseOf(options.database))
+      const database = databaseOf(options.database)
+      const client = await getClient(database)
       const key = options.key
       const cursor = typeof options.cursor === 'string' && options.cursor !== '' ? options.cursor : '0'
       const itemLimit = clampInteger(options.count, LIMITS.redisValueMaxItems, 1, LIMITS.redisValueMaxItems)
       try {
-        const type = String(await client.type(key))
-        const ttlMs = numberOr(await client.pttl(key), -1)
-        if (type === 'string') {
-          const length = numberOr(await client.strlen(key), 0)
-          const truncated = length > STRING_GET_MAX_BYTES
-          const raw = truncated
-            ? await client.getrange(key, 0, STRING_GET_MAX_BYTES - 1)
-            : await client.get(key)
-          return {
-            key,
-            type,
-            ttlMs,
-            length,
-            value: raw === null || raw === undefined ? null : String(raw),
-            truncated,
-          }
-        }
-        if (type === 'hash') {
-          const length = numberOr(await client.hlen(key), 0)
-          const page = scanPageOf(await client.hscan(key, cursor, 'COUNT', itemLimit))
-          const fields: Array<[string, string]> = []
-          for (let index = 0; index + 1 < page.items.length && fields.length < itemLimit; index += 2) {
-            fields.push([String(page.items[index]), String(page.items[index + 1])])
-          }
-          return {
-            key,
-            type,
-            ttlMs,
-            length,
-            value: { fields },
-            truncated: length > fields.length,
-            cursor: page.cursor,
-          }
-        }
-        if (type === 'list') {
-          const length = numberOr(await client.llen(key), 0)
-          const raw: unknown[] = await client.lrange(key, 0, itemLimit - 1)
-          const items = (Array.isArray(raw) ? raw : []).slice(0, itemLimit).map(item => String(item))
-          return {
-            key,
-            type,
-            ttlMs,
-            length,
-            value: { items },
-            truncated: length > items.length,
-          }
-        }
-        if (type === 'set') {
-          const length = numberOr(await client.scard(key), 0)
-          const page = scanPageOf(await client.sscan(key, cursor, 'COUNT', itemLimit))
-          const members = page.items.slice(0, itemLimit).map(item => String(item))
-          return {
-            key,
-            type,
-            ttlMs,
-            length,
-            value: { members },
-            truncated: length > members.length,
-            cursor: page.cursor,
-          }
-        }
-        if (type === 'zset') {
-          const length = numberOr(await client.zcard(key), 0)
-          const raw: unknown[] = await client.zrange(key, 0, itemLimit - 1, 'WITHSCORES')
-          const flat = Array.isArray(raw) ? raw : []
-          const members: Array<{ member: string; score: number }> = []
-          for (let index = 0; index + 1 < flat.length && members.length < itemLimit; index += 2) {
-            members.push({ member: String(flat[index]), score: numberOr(flat[index + 1], 0) })
-          }
-          return {
-            key,
-            type,
-            ttlMs,
-            length,
-            value: { members },
-            truncated: length > members.length,
-          }
-        }
-        if (type === 'stream') {
-          const length = numberOr(await client.xlen(key), 0)
-          const streamLimit = Math.min(itemLimit, LIMITS.redisStreamMaxItems)
-          const raw: unknown[] = await client.xrange(key, '-', '+', 'COUNT', streamLimit)
-          const entries: Array<{ id: string; fields: string[] }> = []
-          for (const item of Array.isArray(raw) ? raw : []) {
-            if (entries.length >= streamLimit) break
-            if (!Array.isArray(item)) continue
-            const fields = Array.isArray(item[1]) ? item[1].map(value => String(value)) : []
-            entries.push({ id: String(item[0] ?? ''), fields })
-          }
-          return {
-            key,
-            type,
-            ttlMs,
-            length,
-            value: { entries },
-            truncated: length > entries.length,
-          }
-        }
-        // 未知 / 模块类型（json、向量集等）：只给键元数据。
-        return { key, type, ttlMs, length: 0, value: null, truncated: false }
+        return await raceCommand(
+          database,
+          client,
+          readValue(client, key, cursor, itemLimit),
+          KEYSPACE_TIMEOUT_MS,
+          undefined,
+        )
       } catch (error) {
         throw wrapDriverError(rootError(client, error))
       }
@@ -544,6 +647,9 @@ export function createRedisAdapter(record: ConnectionRecord, deps: DriverDeps = 
       } catch (error) {
         if (isAborted(options.signal)) throw new DbError('CANCELLED', '操作已取消')
         throw wrapDriverError(rootError(client, error))
+      } finally {
+        // 事务 / 订阅 / 认证等命令会改变连接状态：执行后丢弃客户端，避免污染后续请求。
+        if (isConnectionStateCommand(options.tokens)) dropClient(database, client)
       }
     },
 
@@ -572,17 +678,19 @@ export function createRedisAdapter(record: ConnectionRecord, deps: DriverDeps = 
       try {
         client = await getClient(database)
         const started = now()
-        await client.ping()
-        const latencyMs = Math.max(0, now() - started)
-        const info = String(await client.info('server'))
-        if (isAborted(signal)) throw new DbError('CANCELLED', '操作已取消')
-        const matched = /(?:^|\r?\n)redis_version:([^\r\n]+)/.exec(info)
-        const version = matched?.[1]?.trim() ?? ''
-        return {
-          serverVersion: version === '' ? 'Redis' : `Redis ${version}`,
-          latencyMs,
-          database: String(database),
-        }
+        return await raceCommand(database, client, (async (): Promise<TestResult> => {
+          await client.ping()
+          const latencyMs = Math.max(0, now() - started)
+          const info = String(await client.info('server'))
+          if (isAborted(signal)) throw new DbError('CANCELLED', '操作已取消')
+          const matched = /(?:^|\r?\n)redis_version:([^\r\n]+)/.exec(info)
+          const version = matched?.[1]?.trim() ?? ''
+          return {
+            serverVersion: version === '' ? 'Redis' : `Redis ${version}`,
+            latencyMs,
+            database: String(database),
+          }
+        })(), TEST_TIMEOUT_MS, signal)
       } catch (error) {
         if (isAborted(signal)) throw new DbError('CANCELLED', '操作已取消')
         throw wrapDriverError(rootError(client, error))
@@ -629,6 +737,8 @@ export function createRedisAdapter(record: ConnectionRecord, deps: DriverDeps = 
 /** 按库编号缓存的客户端条目。 */
 interface ClientEntry {
   client: any
+  /** 当前客户端是否走 TLS（prefer 回落明文后为 false）。 */
+  tls: boolean
   /** 连接（以及 URL 分支的切库）完成的 promise。 */
   ready: Promise<void>
 }

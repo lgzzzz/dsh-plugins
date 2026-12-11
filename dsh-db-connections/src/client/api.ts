@@ -27,6 +27,32 @@ import type {
 /** API 前缀。 */
 const API = '/db-connections-api'
 
+/** 请求层文案：不依赖 React 上下文，按浏览器语言选择。 */
+export interface ApiMessages {
+  /** 响应体不是 JSON。 */
+  badResponse: string
+  /** 非 2xx 且服务端没有给出错误信封时的兜底文案。 */
+  requestFailed: (status: number) => string
+}
+
+/** 中英文案。 */
+export const API_MESSAGES: { zh: ApiMessages; en: ApiMessages } = {
+  zh: {
+    badResponse: '服务端返回的不是 JSON',
+    requestFailed: status => `请求失败（${status}）`,
+  },
+  en: {
+    badResponse: 'The server response is not JSON',
+    requestFailed: status => `Request failed (${status})`,
+  },
+}
+
+/** 按运行环境语言选默认文案；非浏览器环境按英文处理。 */
+export function defaultApiMessages(): ApiMessages {
+  const language = typeof navigator === 'undefined' ? '' : navigator.language
+  return language.toLowerCase().startsWith('zh') ? API_MESSAGES.zh : API_MESSAGES.en
+}
+
 /** 服务端错误。 */
 export class ApiError extends Error {
   readonly code: string
@@ -68,6 +94,8 @@ export interface TablePageResponse {
   total?: number
   durationMs: number
   truncated: boolean
+  /** 分页附带的操作警告（例如统计总数失败，但当前页数据仍有效）。 */
+  warnings?: string[]
 }
 
 /** 导入响应。 */
@@ -103,7 +131,13 @@ export interface RequestOptions {
 /** HTTP 客户端。 */
 export interface DataApi {
   state(options?: RequestOptions): Promise<ApiState>
-  action(body: Record<string, unknown>, options?: RequestOptions): Promise<{ connections?: ConnectionView[]; connection?: ConnectionView; deleted?: { id: string; name: string } }>
+  action(body: Record<string, unknown>, options?: RequestOptions): Promise<{
+    connections?: ConnectionView[]
+    connection?: ConnectionView
+    deleted?: { id: string; name: string }
+    /** 更新改动了 host / url / type 且未显式提供密码时，服务端会清除旧密码。 */
+    passwordCleared?: boolean
+  }>
   test(input: { id?: string; profile?: Record<string, unknown> }, options?: RequestOptions): Promise<{ result: TestResult }>
   databases(connectionId: string, options?: RequestOptions): Promise<{ databases: DatabaseInfo[] }>
   schemas(connectionId: string, database?: string, options?: RequestOptions): Promise<{ schemas: SchemaInfo[] }>
@@ -132,6 +166,7 @@ async function request<T>(
   fetchImpl: typeof fetch,
   path: string,
   init: { method?: string; body?: unknown; signal?: AbortSignal },
+  messages: ApiMessages,
 ): Promise<T> {
   let response: Response
   try {
@@ -150,7 +185,7 @@ async function request<T>(
   try {
     body = await response.json()
   } catch {
-    throw new ApiError('BAD_RESPONSE', response.status, '服务端返回的不是 JSON')
+    throw new ApiError('BAD_RESPONSE', response.status, messages.badResponse)
   }
   const payload = (typeof body === 'object' && body !== null ? body : {}) as {
     ok?: boolean
@@ -161,7 +196,7 @@ async function request<T>(
     throw new ApiError(
       error.code ?? 'HTTP_ERROR',
       response.status,
-      error.message ?? `请求失败（${response.status}）`,
+      error.message ?? messages.requestFailed(response.status),
       error.field,
       error.hint,
     )
@@ -181,51 +216,54 @@ function queryString(params: Record<string, string | number | undefined>): strin
 }
 
 /** 创建 HTTP 客户端（测试可注入 fetch）。 */
-export function createDataApi(fetchImpl: typeof fetch = fetch): DataApi {
+export function createDataApi(fetchImpl: typeof fetch = fetch, messages: ApiMessages = defaultApiMessages()): DataApi {
   return {
-    state: options => request<ApiState>(fetchImpl, '/state', { ...options }),
+    state: options => request<ApiState>(fetchImpl, '/state', { ...options }, messages),
 
-    action: (body, options) => request(fetchImpl, '/action', { body, ...options }),
+    action: (body, options) => request(fetchImpl, '/action', { body, ...options }, messages),
 
-    test: (input, options) => request(fetchImpl, '/test', { body: input, ...options }),
+    test: (input, options) => request(fetchImpl, '/test', { body: input, ...options }, messages),
 
     databases: (connectionId, options) => request(
       fetchImpl,
       `/databases${queryString({ connectionId })}`,
       { ...options },
+      messages,
     ),
 
     schemas: (connectionId, database, options) => request(
       fetchImpl,
       `/schemas${queryString({ connectionId, database })}`,
       { ...options },
+      messages,
     ),
 
     tables: (connectionId, database, schema, like, options) => request(
       fetchImpl,
       `/tables${queryString({ connectionId, database, schema, like })}`,
       { ...options },
+      messages,
     ),
 
-    describe: (input, options) => request(fetchImpl, '/describe', { body: input, ...options }),
+    describe: (input, options) => request(fetchImpl, '/describe', { body: input, ...options }, messages),
 
-    query: (input, options) => request(fetchImpl, '/query', { body: input, ...options }),
+    query: (input, options) => request(fetchImpl, '/query', { body: input, ...options }, messages),
 
-    rows: (input, options) => request(fetchImpl, '/rows', { body: input, ...options }),
+    rows: (input, options) => request(fetchImpl, '/rows', { body: input, ...options }, messages),
 
-    insertRow: (input, options) => request(fetchImpl, '/rows/insert', { body: input, ...options }),
+    insertRow: (input, options) => request(fetchImpl, '/rows/insert', { body: input, ...options }, messages),
 
-    updateRow: (input, options) => request(fetchImpl, '/rows/update', { body: input, ...options }),
+    updateRow: (input, options) => request(fetchImpl, '/rows/update', { body: input, ...options }, messages),
 
-    deleteRow: (input, options) => request(fetchImpl, '/rows/delete', { body: input, ...options }),
+    deleteRow: (input, options) => request(fetchImpl, '/rows/delete', { body: input, ...options }, messages),
 
-    importRows: (input, options) => request(fetchImpl, '/import', { body: input, ...options }),
+    importRows: (input, options) => request(fetchImpl, '/import', { body: input, ...options }, messages),
 
-    script: (input, options) => request(fetchImpl, '/script', { body: input, ...options }),
+    script: (input, options) => request(fetchImpl, '/script', { body: input, ...options }, messages),
 
-    mongoQuery: (input, options) => request(fetchImpl, '/mongo/query', { body: input, ...options }),
+    mongoQuery: (input, options) => request(fetchImpl, '/mongo/query', { body: input, ...options }, messages),
 
-    mongoWrite: (input, options) => request(fetchImpl, '/mongo/write', { body: input, ...options }),
+    mongoWrite: (input, options) => request(fetchImpl, '/mongo/write', { body: input, ...options }, messages),
 
     redisKeys: (input, options) => request(
       fetchImpl,
@@ -237,25 +275,27 @@ export function createDataApi(fetchImpl: typeof fetch = fetch): DataApi {
         count: input.count,
       })}`,
       { ...options },
+      messages,
     ),
 
-    redisValue: (input, options) => request(fetchImpl, '/redis/value', { body: input, ...options }),
+    redisValue: (input, options) => request(fetchImpl, '/redis/value', { body: input, ...options }, messages),
 
-    redisCommand: (input, options) => request(fetchImpl, '/redis/command', { body: input, ...options }),
+    redisCommand: (input, options) => request(fetchImpl, '/redis/command', { body: input, ...options }, messages),
 
-    redisWrite: (input, options) => request(fetchImpl, '/redis/write', { body: input, ...options }),
+    redisWrite: (input, options) => request(fetchImpl, '/redis/write', { body: input, ...options }, messages),
 
     history: (input = {}, options) => request(
       fetchImpl,
       `/history${queryString({ connectionId: input.connectionId, limit: input.limit })}`,
       { ...options },
+      messages,
     ),
 
     clearHistory: (connectionId, options) => request(fetchImpl, '/history/clear', {
       body: connectionId === undefined ? {} : { connectionId },
       ...options,
-    }),
+    }, messages),
 
-    sqliteCreate: (path, options) => request(fetchImpl, '/sqlite/create', { body: { path, confirm: true }, ...options }),
+    sqliteCreate: (path, options) => request(fetchImpl, '/sqlite/create', { body: { path, confirm: true }, ...options }, messages),
   }
 }
