@@ -47,6 +47,12 @@ const MAX_LISTED_DANGEROUS = 20
  * MySQL 的 DDL 与 `COMMIT` 都会隐式提交当前事务；PostgreSQL 的 DDL 虽然在显式事务里
  * 可回滚，但脚本事务的边界由驱动决定、插件不保证，因此审批文案统一提示「不可回滚」。
  * 用户看到这句话才不会把一次 DDL 当成可撤销的事务操作。
+ *
+ * A-1：`BEGIN` / `START` / 事务类 `SET` 同样会改变事务边界（`SET autocommit=1`、
+ * `SET SESSION TRANSACTION …`、`START TRANSACTION` 都会先提交在途事务），`USE` / `CALL` / `DO`
+ * 则可能带着过程体里的会话状态或提交跑出脚本事务，审批文案必须一并提示，避免「可回滚」的错觉。
+ * 注意 `SET` 不能整体入列：`SET @x = 1` / `SET sql_mode = …` 并不提交在途事务，一律提示
+ * 「不可回滚」会让提示失去意义；只有涉及 `AUTOCOMMIT` / `TRANSACTION` 的 `SET` 才算边界语句。
  */
 const NO_ROLLBACK_KEYWORDS = new Set([
   'CREATE',
@@ -57,7 +63,22 @@ const NO_ROLLBACK_KEYWORDS = new Set([
   'INDEX',
   'VIEW',
   'COMMIT',
+  'BEGIN',
+  'START',
+  'USE',
+  'CALL',
+  'DO',
 ])
+
+/** 会改变事务边界的 `SET`：`SET autocommit=…` / `SET [SESSION|GLOBAL] TRANSACTION …`。 */
+const SET_TRANSACTION_BOUNDARY = /\b(?:AUTOCOMMIT|TRANSACTION)\b/iu
+
+/** 一条危险语句是否属于「隐式提交 / 脱离事务」类（决定审批文案是否追加不可回滚提示）。 */
+function isNoRollbackStatement(item: ClassifiedStatement): boolean {
+  const keyword = item.keyword.toUpperCase()
+  if (keyword === 'SET') return SET_TRANSACTION_BOUNDARY.test(item.text)
+  return NO_ROLLBACK_KEYWORDS.has(keyword)
+}
 
 /** 会弹审批的 Mongo 写操作：批量写与单文档写都会改动数据，全部要用户确认。 */
 const MONGO_APPROVAL_OPS = new Set([
@@ -172,7 +193,7 @@ function noRollbackKeywords(classified: readonly ClassifiedStatement[]): string[
   const found: string[] = []
   for (const item of classified) {
     if (item.class !== 'dangerous') continue
-    if (!NO_ROLLBACK_KEYWORDS.has(item.keyword)) continue
+    if (!isNoRollbackStatement(item)) continue
     if (!found.includes(item.keyword)) found.push(item.keyword)
   }
   return found
@@ -304,7 +325,7 @@ export function decidePreExecute(exec: PreToolExec, connections: ConnectionsServ
       const irreversible = noRollbackKeywords(classified)
       const rollbackHint = irreversible.length === 0
         ? ''
-        : `不可回滚提示：脚本含 DDL / 事务控制语句（${irreversible.join(' / ')}），`
+        : `不可回滚提示：脚本含 DDL / 事务控制 / 会话语句（${irreversible.join(' / ')}），`
           + '这类语句会隐式提交或脱离脚本事务，失败或中断后也无法用事务回滚（不可撤销）；'
       // 完整原文交给 displayDetail 统一脱敏 / 转义 / 限制长度。
       const detail = `${summary}；${rollbackHint}${listDangerousStatements(classified)}；完整 SQL：${args.sql}`

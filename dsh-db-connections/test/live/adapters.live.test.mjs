@@ -44,7 +44,8 @@ test('MySQL 真实连接', { skip: process.env.DSH_DB_MYSQL_URL === undefined },
       timeoutMs: 10000,
     })
     assert.equal(result[0].ok, true)
-    assert.equal(result[0].rows[0][0], 1)
+    // MySQL 驱动有意开启 bigNumberStrings（保精度），SELECT 1 返回字符串 '1'；按数值语义比较。
+    assert.equal(Number(result[0].rows[0][0]), 1)
   } finally {
     await adapter.close()
   }

@@ -26,6 +26,7 @@ import { CONNECT_TIMEOUT_MS } from '../limits.ts'
 import { buildResult } from '../serialize.ts'
 import { DbError } from '../errors.ts'
 import { quoteIdentifier } from '../sql/identifiers.ts'
+import { firstKeyword, scanTokens } from '../sql/tokenize.ts'
 import { wrapDriverError } from './errors.ts'
 import { createLikeMatcher } from './like.ts'
 import type {
@@ -208,6 +209,161 @@ function statementResultOf(index: number, raw: unknown, durationMs: number, maxR
     affectedRows: readWritePayload(raw)?.affectedRows ?? 0,
     durationMs: Math.max(0, Math.round(durationMs)),
   }
+}
+
+/** 会按行影响数据的写语句首关键字。 */
+const SQLITE_ROW_WRITE_KEYWORDS = new Set(['INSERT', 'UPDATE', 'DELETE', 'REPLACE', 'MERGE'])
+
+/** 语句是否可能按行改写数据（只有这类语句才需要「执行前拦截」判断）。 */
+function appearsToAffectRows(sql: string): boolean {
+  if (firstKeyword(sql, 'sqlite') === 'WITH') {
+    // `WITH … UPDATE / DELETE / INSERT`：主语句关键字可能在 CTE 括号之外。
+    return scanTokens(sql, 'sqlite').some(
+      token => token.depth === 0 && SQLITE_ROW_WRITE_KEYWORDS.has(token.word),
+    )
+  }
+  return SQLITE_ROW_WRITE_KEYWORDS.has(firstKeyword(sql, 'sqlite'))
+}
+
+/** 跳过一个带括号的片段，返回右括号之后的偏移；结构不完整时返回 undefined。 */
+function skipParenthesized(sql: string, start: number): number | undefined {
+  let depth = 0
+  let index = start
+  while (index < sql.length) {
+    const char = sql[index]
+    if (char === '\'' || char === '"' || char === '`') {
+      const quote = char
+      index += 1
+      while (index < sql.length) {
+        if (sql[index] === quote) {
+          // SQLite 的字符串 / 标识符用双写引号转义。
+          if (sql[index + 1] === quote) {
+            index += 2
+            continue
+          }
+          index += 1
+          break
+        }
+        index += 1
+      }
+      continue
+    }
+    if (char === '[') {
+      const end = sql.indexOf(']', index + 1)
+      if (end === -1) return undefined
+      index = end + 1
+      continue
+    }
+    if (char === '-' && sql[index + 1] === '-') {
+      const end = sql.indexOf('\n', index)
+      index = end === -1 ? sql.length : end + 1
+      continue
+    }
+    if (char === '/' && sql[index + 1] === '*') {
+      const end = sql.indexOf('*/', index + 2)
+      if (end === -1) return undefined
+      index = end + 2
+      continue
+    }
+    if (char === '(') {
+      depth += 1
+      index += 1
+      continue
+    }
+    if (char === ')') {
+      depth -= 1
+      index += 1
+      if (depth === 0) return index
+      if (depth < 0) return undefined
+      continue
+    }
+    index += 1
+  }
+  return undefined
+}
+
+/**
+ * 静态估算 `INSERT / REPLACE … VALUES (…), (…)` 的字面量元组数；形状无法静态确认
+ * （`INSERT … SELECT`、`INSERT … DEFAULT VALUES` 等）时返回 undefined。
+ *
+ * SQLite 没有可靠的执行前行数估算手段，字面量元组数是唯一能确定影响行数的写语句形状：
+ * 事务外（`useTransaction:false`）无法回滚，只能让这类语句通过，其余写语句 fail-closed。
+ */
+function literalInsertRowCount(sql: string): number | undefined {
+  const tokens = scanTokens(sql, 'sqlite')
+  const head = tokens[0]
+  if (head === undefined) return undefined
+  if (head.word !== 'INSERT' && head.word !== 'REPLACE') return undefined
+  let valuesAt: { end: number } | undefined
+  let setAttached = false
+  for (const token of tokens) {
+    if (token.depth !== 0) continue
+    if (token.word === 'VALUES' || token.word === 'VALUE') {
+      valuesAt = token
+      break
+    }
+    if (token.word === 'SET') {
+      setAttached = true
+      break
+    }
+    if (token.word === 'SELECT' || token.word === 'TABLE' || token.word === 'WITH') return undefined
+  }
+  if (valuesAt === undefined) return setAttached ? 1 : undefined
+  let index = valuesAt.end
+  let tuples = 0
+  let expectTuple = true
+  while (index < sql.length) {
+    const char = sql[index]
+    if (char === undefined) break
+    if (/\s/u.test(char)) {
+      index += 1
+      continue
+    }
+    if (char === '-' && sql[index + 1] === '-') {
+      const end = sql.indexOf('\n', index)
+      index = end === -1 ? sql.length : end + 1
+      continue
+    }
+    if (char === '/' && sql[index + 1] === '*') {
+      const end = sql.indexOf('*/', index + 2)
+      if (end === -1) return undefined
+      index = end + 2
+      continue
+    }
+    if (expectTuple) {
+      if (char !== '(') return undefined
+      const end = skipParenthesized(sql, index)
+      if (end === undefined) return undefined
+      tuples += 1
+      index = end
+      expectTuple = false
+      continue
+    }
+    if (char === ',') {
+      index += 1
+      expectTuple = true
+      continue
+    }
+    // 元组之后是 ON CONFLICT / RETURNING 等其它子句或语句结束：行数已确定。
+    break
+  }
+  return tuples > 0 && !expectTuple ? tuples : undefined
+}
+
+/** `MULTI_ROW_AFFECTED` 的两种语义用 hint 分开（详见 mysql.ts 同名常量）。 */
+const MULTI_ROW_HINT = '该错误码有两种语义，按本条消息处置：影响行数超过单次上限'
+  + '（缩小 WHERE 范围、拆分执行，或改用事务以便超限回滚）；主键定位不唯一命中多行'
+  + '（修正 key / WHERE 条件，不要当成行数超限）。'
+
+/** 构造影响行数超限错误。 */
+function multiRowAffectedError(
+  message: string,
+  options: { hint?: string; detail?: string } = {},
+): DbError {
+  return new DbError('MULTI_ROW_AFFECTED', message, {
+    hint: options.hint ?? MULTI_ROW_HINT,
+    ...(options.detail === undefined ? {} : { detail: options.detail }),
+  })
 }
 
 /**
@@ -514,6 +670,14 @@ export function createSqliteAdapter(record: ConnectionRecord, deps: DriverDeps =
     let inTransaction = false
     /** 是否已把可写连接切到 `PRAGMA query_only`（只读兜底）。 */
     let queryOnlySet = false
+    /**
+     * 影响行数上限：事务内按 worker 回报的 `changes` 累计，超限立即 ROLLBACK 并抛
+     * `MULTI_ROW_AFFECTED`；事务外无法回滚，且 SQLite 没有可靠的「执行前估算」手段
+     * （`EXPLAIN` 只给虚拟机指令、不给行数），因此只放行字面量行数可静态确定的
+     * `INSERT / REPLACE … VALUES`，其余写语句 fail-closed 拒绝。
+     */
+    const affectedLimit = options.maxAffectedRows
+    let affectedTotal = 0
     // 事务期间独占适配器：别的请求（读或写）不会插进 BEGIN…COMMIT 之间。
     const release = await acquireLock(options.signal)
     try {
@@ -535,6 +699,38 @@ export function createSqliteAdapter(record: ConnectionRecord, deps: DriverDeps =
           await sendRequest(active, { op: 'begin', readOnly: requestReadOnly }, options.timeoutMs)
           inTransaction = true
         }
+        if (affectedLimit !== undefined && !transactional) {
+          // 事务外无法回滚：只有字面量行数可静态确定的 INSERT / REPLACE … VALUES 能安全执行，
+          // 形状无法估算的写语句一律 fail-closed（执行前拒绝，库内不留变更）。
+          let estimatedTotal = 0
+          for (const statement of options.statements) {
+            if (!appearsToAffectRows(statement.sql)) continue
+            const estimate = literalInsertRowCount(statement.sql)
+            if (estimate === undefined) {
+              throw multiRowAffectedError(
+                'SQLite 无法在执行前估算写语句的影响行数，事务外又无法回滚：已拒绝执行，未修改数据。',
+                {
+                  hint: 'SQLite 没有可靠的执行前行数估算手段（EXPLAIN 只给虚拟机指令）：'
+                    + '事务外只放行「INSERT / REPLACE … VALUES」这类字面量行数可数的写语句。'
+                    + '需要影响行数上限时请改用事务执行（useTransaction:true，默认值），'
+                    + '超限会在事务内回滚；或把改写拆小后分批执行。',
+                  detail: `maxAffectedRows=${affectedLimit}`,
+                },
+              )
+            }
+            estimatedTotal += estimate
+            if (estimatedTotal > affectedLimit) {
+              throw multiRowAffectedError(
+                `预估将影响约 ${estimatedTotal} 行，超过单次上限 ${affectedLimit} 行：已在执行前拒绝，库内没有留下本次变更。`,
+                {
+                  hint: '该错误码有两种语义：影响行数超过单次上限（缩小 WHERE 范围、拆分执行，'
+                    + '或改用事务以便超限时回滚）；主键定位不唯一命中多行（修正 key）。这里属于前者。',
+                  detail: `estimatedAffectedRows=${estimatedTotal}, maxAffectedRows=${affectedLimit}`,
+                },
+              )
+            }
+          }
+        }
         for (let index = 0; index < options.statements.length; index += 1) {
           if (isAborted(options.signal)) {
             failed = true
@@ -549,7 +745,9 @@ export function createSqliteAdapter(record: ConnectionRecord, deps: DriverDeps =
               { op: 'statement', sql: statement.sql, params: statement.params ?? [], maxRows },
               options.timeoutMs,
             )
-            results.push(statementResultOf(index, raw, now() - started, maxRows))
+            const result = statementResultOf(index, raw, now() - started, maxRows)
+            results.push(result)
+            affectedTotal += result.affectedRows ?? 0
           } catch (error) {
             const wrapped = toDbError(error)
             results.push({
@@ -563,6 +761,39 @@ export function createSqliteAdapter(record: ConnectionRecord, deps: DriverDeps =
             // worker 已不可用（超时 / 崩溃 / 取消）：事务随连接一起消失，不再补发回滚。
             if (wrapped.code === 'TIMEOUT' || wrapped.code === 'CANCELLED' || lostWorkers.has(wrapped)) broken = true
             if (options.stopOnError || broken) break
+          }
+          if (transactional && affectedLimit !== undefined && affectedTotal > affectedLimit) {
+            // 事务内已执行、尚未提交：回滚后抛错，库内不留下本次变更。
+            failed = true
+            let rolledBack = true
+            try {
+              await sendRequest(active, { op: 'rollback' }, options.timeoutMs)
+              inTransaction = false
+            } catch {
+              rolledBack = false
+              broken = true
+              await dropWorker(active)
+            }
+            throw multiRowAffectedError(
+              rolledBack
+                ? `本次操作累计影响 ${affectedTotal} 行，超过单次上限 ${affectedLimit} 行：已在事务内回滚，库内没有留下本次变更。`
+                : `本次操作累计影响 ${affectedTotal} 行，超过单次上限 ${affectedLimit} 行；回滚失败、连接已丢弃，请复核库内数据。`,
+              {
+                hint: '该错误码有两种语义：影响行数超过单次上限（缩小 WHERE 范围、拆分执行，或分批提交）；'
+                  + '主键定位不唯一命中多行（修正 key）。这里属于前者。',
+                ...(rolledBack ? {} : { detail: `affectedRows=${affectedTotal}, maxAffectedRows=${affectedLimit}` }),
+              },
+            )
+          }
+          if (!transactional && affectedLimit !== undefined && affectedTotal > affectedLimit) {
+            throw multiRowAffectedError(
+              `本次操作累计影响 ${affectedTotal} 行，超过单次上限 ${affectedLimit} 行：语句已在事务外执行并提交，无法回滚，请复核库内数据。`,
+              {
+                hint: '该错误码有两种语义：影响行数超过单次上限（下次改用事务执行，超限即可回滚）；'
+                  + '主键定位不唯一命中多行（修正 key）。这里属于前者，且本次变更已经落库。',
+                detail: `affectedRows=${affectedTotal}, maxAffectedRows=${affectedLimit}, irreversible=true`,
+              },
+            )
           }
         }
         if (inTransaction && !broken) {

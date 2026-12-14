@@ -11,6 +11,7 @@ import {
   firstKeyword,
   hasMysqlExecutableComment,
   hasPhrase,
+  hasQuotedIdentifier,
   hasUnterminatedQuotedRegion,
   keywordsOutsideQuotes,
   scanTokens,
@@ -293,6 +294,66 @@ function whereConditionText(context: StatementContext, whereIndex: number): stri
   return stripComments(text.slice(tokens[whereIndex].end, end), context.dialect).trim()
 }
 
+/**
+ * 条件里不可能是列引用的词：字面量、谓词 / 逻辑连接词、类型修饰词与子查询关键字。
+ *
+ * 判定只用来回答「这个条件有没有可能引用列」：名单越短越保守（宁可把函数名当列引用，
+ * 少判几条 dangerous），因此这里只列谓词与保留字，不收录函数名与类型名 ——
+ * `NOW()` / `CAST(… AS INT)` 之类仍按「可能引用列」处理，保持既有的不误伤行为。
+ */
+const NON_COLUMN_WORDS = new Set([
+  // 字面量与空值。
+  'TRUE',
+  'FALSE',
+  'NULL',
+  'UNKNOWN',
+  'DUAL',
+  // 逻辑连接词 / 谓词。
+  'AND',
+  'OR',
+  'XOR',
+  'NOT',
+  'IS',
+  'IN',
+  'BETWEEN',
+  'LIKE',
+  'ILIKE',
+  'RLIKE',
+  'REGEXP',
+  'SIMILAR',
+  'ESCAPE',
+  'DIV',
+  'MOD',
+  'ALL',
+  'ANY',
+  'SOME',
+  'EXISTS',
+  'BINARY',
+  'COLLATE',
+  // 子查询结构。
+  'SELECT',
+  'FROM',
+  'WHERE',
+  'DISTINCT',
+  'CASE',
+  'WHEN',
+  'THEN',
+  'ELSE',
+  'END',
+  'AS',
+  'OVER',
+  'PARTITION',
+  'BY',
+  'ORDER',
+  'GROUP',
+  'HAVING',
+  'LIMIT',
+  'OFFSET',
+  'UNION',
+  'INTERSECT',
+  'EXCEPT',
+])
+
 /** 按相对深度 0 的 `AND` / `OR` 切分条件；没有该连接词时返回 undefined。 */
 function splitCondition(text: string, keyword: 'AND' | 'OR', dialect: SqlDialect): string[] | undefined {
   const cuts = scanTokens(text, dialect).filter(token => token.depth === 0 && token.word === keyword)
@@ -356,6 +417,76 @@ function evaluateAtom(text: string, dialect: SqlDialect): Truth {
 }
 
 /**
+ * WHERE 条件里是否可能引用列（含引用标识符里的列名）。
+ *
+ * 字符串字面量不会出现在词序列里（词法器整体跳过），所以它们不干扰判定；
+ * 反引号 / 方括号 / 双引号（非 MySQL）标识符由 `hasQuotedIdentifier` 单独补上 ——
+ * 否则 ``WHERE `id` = 1`` 会因为没有「可见的词」被误判成没有列引用。
+ *
+ * 两类词不是列引用，必须排除，否则「纯常量条件」会被误判成有约束：
+ * - 紧邻 `(` 的词是函数名（`UNIX_TIMESTAMP()` / `COUNT(*)` / `LOWER('A')`），SQL 里
+ *   列后面不会直接跟括号；
+ * - `FROM` / `JOIN` 之后的词是表名（`EXISTS (SELECT 1 FROM t2)` 里没有任何列引用）。
+ * 子查询里的别名（`FROM t2 o` 的 `o`）仍按可能引用列处理：宁可多判「有约束」，
+ * 也不把带相关子查询的正常约束误伤成无范围。
+ */
+function hasPossibleColumnReference(condition: string, dialect: SqlDialect): boolean {
+  if (hasQuotedIdentifier(condition, dialect)) return true
+  const tokens = scanTokens(condition, dialect)
+  let previous = ''
+  for (const token of tokens) {
+    const literal = NUMBER_LITERAL.test(token.word)
+    // `COLLATE utf8mb4_bin` 后面那个词是排序规则名，不是列。
+    // `FROM t2` 的 `t2` 是表名；`COUNT(*)` 的 `COUNT` 是函数名。
+    if (
+      !literal
+      && !NON_COLUMN_WORDS.has(token.word)
+      && previous !== 'COLLATE'
+      && previous !== 'FROM'
+      && previous !== 'JOIN'
+      && !isFunctionName(condition, token.end)
+    ) return true
+    previous = token.word
+  }
+  return false
+}
+
+/** `end` 之后（跳过空白）是否紧跟 `(`：是则当前词是函数调用而不是列。 */
+function isFunctionName(text: string, end: number): boolean {
+  let cursor = end
+  while (cursor < text.length && /\s/.test(text[cursor])) cursor += 1
+  return text[cursor] === '('
+}
+
+/**
+ * 条件里是否存在「真的能限制行范围」的分支。
+ *
+ * 兜底判据不能只看「整段条件里有没有列引用」：恒真表达式后面随手接一个自比较就能
+ * 把判定拉回「有约束」——`WHERE NOT (1=0) AND id = id`、`WHERE NOT (1=0) OR id = 0`
+ * 都会整表改写却只算 write（A-2 的组合形态）。因此按顶层连接词递归：
+ * - 顶层 `OR`：只要有「无法求值为假、又不含列引用」的分支，整体就可能恒真 → 无约束；
+ * - 顶层 `AND`：不含列引用的合取项（`1=1`、`NOT (1=0)`）与能求值为真的恒真项
+ *   （`id = id`）都不构成约束，剔除后看剩余项；
+ * - 其它（原子条件）：含列引用即构成约束。
+ */
+function hasConstrainingReference(condition: string, dialect: SqlDialect): boolean {
+  const orParts = splitCondition(condition, 'OR', dialect)
+  if (orParts !== undefined) {
+    const tautologicalBranch = orParts.some(part =>
+      evaluateCondition(part, dialect) !== 'false' && !hasPossibleColumnReference(part, dialect))
+    if (tautologicalBranch) return false
+    return orParts.some(part => hasConstrainingReference(part, dialect))
+  }
+  const andParts = splitCondition(condition, 'AND', dialect)
+  if (andParts !== undefined) {
+    const remaining = andParts.filter(part =>
+      evaluateCondition(part, dialect) !== 'true' && hasPossibleColumnReference(part, dialect))
+    return remaining.some(part => hasConstrainingReference(part, dialect))
+  }
+  return hasPossibleColumnReference(condition, dialect)
+}
+
+/**
  * 条件表达式的真值。
  *
  * `OR` 只要有恒真分支即恒真；`AND` 只要有一个恒假分支即恒假、全部恒真才恒真；
@@ -381,15 +512,27 @@ function evaluateCondition(text: string, dialect: SqlDialect): Truth {
 }
 
 /**
- * 同层 WHERE 是否「恒真」而没有实际约束：
- * `WHERE 1=1`、`WHERE TRUE`、`WHERE a=a`、`WHERE 1=1 AND 1=1`。
+ * 同层 WHERE 是否「没有实际约束」。
  *
- * `WHERE 1=0`（恒假）与 `WHERE 1=1 AND status='paid'`（带有效条件）都不算。
+ * - 条件恒真（`1=1` / `TRUE` / `a=a` / `1=1 AND 1=1`）→ 等价于没有约束；
+ * - 条件恒假（`1=0` / `2 < 1`）→ 不会命中任何行，按「有约束」保持 write；
+ * - 求值不了、但条件里**不含任何可能的列引用**（`NOT (1=0)`、`EXISTS (SELECT 1)`、
+ *   `(SELECT 1)=1`、`1 IN (1)`、`1 BETWEEN 0 AND 2`、`1 XOR 0`、`'a' LIKE 'a'`、
+ *   `BINARY 1=1`、`1 COLLATE … = 1`）→ fail-closed 视为没有范围（A-2）；
+ * - 含列引用的条件（`id = 1`、`a = b AND c IS NOT NULL`、`created_at > NOW() - INTERVAL 1 DAY`、
+ *   `id IN (SELECT …)`、`EXISTS (SELECT 1 FROM o WHERE o.tid = t.id)`）→ 视为有约束。
+ *
+ * 「含列引用」不等于「有约束」：`id = id` 这类恒真自比较、以及 `OR` 里的恒真分支
+ * 都不限制范围，必须按无约束处理（`hasConstrainingReference`）。
  */
-function isConstantTrueCondition(context: StatementContext, whereIndex: number): boolean {
+function isUnscopedWhereCondition(context: StatementContext, whereIndex: number): boolean {
   const condition = whereConditionText(context, whereIndex)
-  if (condition === '') return false
-  return evaluateCondition(condition, context.dialect) === 'true'
+  // `WHERE` 后为空（或只有注释）无法确认范围，fail-closed。
+  if (condition === '') return true
+  const truth = evaluateCondition(condition, context.dialect)
+  if (truth === 'true') return true
+  if (truth === 'false') return false
+  return !hasConstrainingReference(condition, context.dialect)
 }
 
 /**
@@ -399,7 +542,7 @@ function isConstantTrueCondition(context: StatementContext, whereIndex: number):
  * - 只认**同层**（与修改点相同括号深度）的 `WHERE`：`UPDATE t SET n = (SELECT … WHERE …)`
  *   的 `WHERE` 在子查询里，不能给顶层全表改写作约束（P1-1）；
  * - 有 `RETURNING` 时 `WHERE` 必须出现在它之前，因为修改范围在 `RETURNING` 前已确定；
- * - 同层 `WHERE` 的条件恒真（`WHERE 1=1` / `WHERE TRUE` / `WHERE a=a`）等价于没有约束（P2-9）。
+ * - 同层 `WHERE` 的条件恒真或「不含任何列引用」等价于没有约束（P2-9 / A-2）。
  */
 function hasUnscopedDataChange(context: StatementContext): boolean {
   const { tokens } = context
@@ -415,7 +558,7 @@ function hasUnscopedDataChange(context: StatementContext): boolean {
     if (whereIndex === -1) return true
     const returningIndex = findTokenAtDepth(tokens, index + 1, depth, 'RETURNING')
     if (returningIndex !== -1 && returningIndex < whereIndex) return true
-    return isConstantTrueCondition(context, whereIndex)
+    return isUnscopedWhereCondition(context, whereIndex)
   })
 }
 
@@ -707,12 +850,16 @@ export function classifyStatement(text: string, dialect: SqlDialect): StatementC
 
 /**
  * 切分并分类一段 SQL 脚本。
+ *
+ * 复合块结构无法确认时 `splitStatements` 返回覆盖全文的 fail-closed 切片，
+ * 这里必须把这类切片判 dangerous —— 否则「整段文本」的首关键字若是 SELECT 之类，
+ * 会被误判成只读而放行（A-2 / B-2 的 fail-closed 通道）。
  */
 export function classifyScript(sql: string, dialect: SqlDialect): ClassifiedStatement[] {
   return splitStatements(sql, dialect).map(statement => ({
     text: statement.text,
     keyword: statement.keyword,
-    class: classifyStatement(statement.text, dialect),
+    class: statement.failClosed === true ? 'dangerous' : classifyStatement(statement.text, dialect),
   }))
 }
 

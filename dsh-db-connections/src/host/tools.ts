@@ -432,7 +432,7 @@ function queryTool(data: DataService): ToolDefinition {
 function executeTool(data: DataService): ToolDefinition {
   return {
     name: 'db_execute',
-    description: '执行一条写 SQL（INSERT / UPDATE / DELETE 或 DDL）；只允许单条语句，多条会被拒绝。需要连接开启「允许写操作」；危险语句（DDL、权限、事务控制等）会要求用户批准。默认包在一个事务里。语句执行失败时返回 ok:false（不是 ok:true），并带 failedCount / rolledBack / irreversible 与逐条 results；MySQL 上 DDL 会隐式提交，此时 irreversible 为 true，表示回滚不可靠。写操作。',
+    description: '执行一条写 SQL（INSERT / UPDATE / DELETE 或 DDL）；只允许单条语句，多条会被拒绝。需要连接开启「允许写操作」；危险语句（DDL、权限、事务控制等）会要求用户批准。默认包在一个事务里。语句执行失败时返回 ok:false（不是 ok:true），并带 failedCount / rolledBack / irreversible 与逐条 results；MySQL 上 DDL、SET autocommit、BEGIN / START TRANSACTION、CALL 会隐式提交或改变事务边界，此时 irreversible 为 true，表示回滚不可靠。单次执行累计影响行数上限为 500（MySQL / PostgreSQL / SQLite 同一口径，含本次调用里的全部语句）：超限返回 MULTI_ROW_AFFECTED(409)，事务内已回滚，库内不留下本次变更；useTransaction:false 无法事后回滚，写语句改为执行前按 500 行估算，估算不出（CALL、多表 UPDATE、INSERT … SELECT 等）或 SQLite 上不开事务执行写语句时直接拒绝，不会先执行再报错。该错误码有两种语义，按 hint 处置：影响行数超过上限（缩小 WHERE 或拆分执行）与主键定位不唯一命中多行（修正 key），不要一律当成主键问题。写操作。',
     parameters: {
       type: 'object',
       additionalProperties: false,

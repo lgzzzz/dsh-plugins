@@ -7,6 +7,13 @@
  * - 写路径在单连接事务里执行，`execute` 走预处理语句；
  * - `database` 参数用 `USE` 切换，结束后切回连接默认库（无默认库则销毁连接），切换失败直接报错；
  * - 列类型把 mysql2 的数字类型码映射成可读的 MySQL 类型名（`BIGINT` / `DECIMAL(10,2)` / `JSON` …）。
+ *
+ * S7（依赖 mysql2 私有成员，升级必须复验）：下面的 `hardAbortConnection()` 直接用到了
+ * `mysql2@3.26.6` 的内部结构 —— `PoolConnection#connection.stream`（底层 socket）、
+ * `PoolConnection#_removeFromPool()`（把连接摘出池）以及 `Connection#_closing` 的时序假设
+ * （先销毁 socket 再摘连接）。这些都不是 mysql2 的公开 API：换 mysql2 版本后必须重新验证
+ * 「超时 / 取消能真正中断服务端查询」「被放弃的连接不会回到池里」两条，否则会退化成
+ * 「客户端返回了但服务端语句仍在跑」或「半死连接被复用」。
  */
 
 import type {
@@ -22,7 +29,13 @@ import type {
 import { CONNECT_TIMEOUT_MS } from '../limits.ts'
 import { buildResult } from '../serialize.ts'
 import { DbError } from '../errors.ts'
-import { hasPhrase, keywordsOutsideQuotes } from '../sql/tokenize.ts'
+import {
+  firstKeyword,
+  hasMysqlExecutableComment,
+  hasPhrase,
+  keywordsOutsideQuotes,
+  scanTokens,
+} from '../sql/tokenize.ts'
 import type { ConnectionRecord } from '../../protocol.ts'
 import { resolveNetworkEndpoint } from './endpoint.ts'
 import { wrapDriverError } from './errors.ts'
@@ -276,6 +289,67 @@ const MYSQL_LOCK_FUNCTIONS = new Set([
   'GET_LOCK', 'RELEASE_LOCK', 'RELEASE_ALL_LOCKS', 'IS_USED_LOCK', 'IS_FREE_LOCK',
 ])
 
+/** 读语句首关键字：只有这些语句会检查是否调用了未知存储函数。 */
+const MYSQL_READ_KEYWORDS = new Set(['SELECT', 'WITH', 'SHOW', 'EXPLAIN', 'VALUES', 'TABLE'])
+
+/** 会按行影响数据的写语句首关键字（事务外需要执行前估算的行数）。 */
+const MYSQL_ROW_WRITE_KEYWORDS = new Set(['INSERT', 'REPLACE', 'UPDATE', 'DELETE', 'LOAD', 'MERGE'])
+
+/**
+ * `SELECT` 里允许出现在 `name(` 位置的词：SQL 关键字与 MySQL 内置函数。
+ *
+ * 不在表里的 `name(` 一律按「可能是存储函数」处理（执行后销毁连接）。白名单只影响
+ * 连接复用率，不影响正确性；漏列某个内置函数只是多销毁一条连接。
+ */
+const MYSQL_SAFE_PAREN_WORDS = new Set([
+  // SQL 关键字 / 语法结构
+  'SELECT', 'FROM', 'WHERE', 'AND', 'OR', 'NOT', 'XOR', 'IN', 'EXISTS', 'ANY', 'ALL', 'SOME',
+  'BETWEEN', 'LIKE', 'RLIKE', 'REGEXP', 'ESCAPE', 'IS', 'NULL', 'TRUE', 'FALSE', 'CASE', 'WHEN',
+  'THEN', 'ELSE', 'END', 'AS', 'ON', 'USING', 'JOIN', 'INNER', 'LEFT', 'RIGHT', 'FULL', 'OUTER',
+  'CROSS', 'STRAIGHT_JOIN', 'UNION', 'INTERSECT', 'EXCEPT', 'DISTINCT', 'ORDER', 'BY', 'GROUP',
+  'HAVING', 'LIMIT', 'OFFSET', 'INTO', 'VALUES', 'SET', 'INSERT', 'UPDATE', 'DELETE', 'CREATE',
+  'TABLE', 'INDEX', 'VIEW', 'WITH', 'OVER', 'PARTITION', 'WINDOW', 'ROWS', 'RANGE', 'PRECEDING',
+  'FOLLOWING', 'CURRENT', 'ROW', 'ASC', 'DESC', 'COLLATE', 'BINARY', 'INTERVAL', 'DIV', 'MOD',
+  'GLOBAL', 'SESSION', 'LOCAL', 'FOR', 'LOCK', 'SHARE', 'MODE', 'NOWAIT', 'SKIP', 'LOCKED',
+  'DUPLICATE', 'KEY', 'IGNORE', 'REPLACE', 'MATCH', 'AGAINST', 'BOOLEAN', 'NATURAL', 'USE',
+  'FORCE', 'STRAIGHT_JOIN', 'JSON_TABLE', 'LATERAL', 'RECURSIVE',
+  // 内置函数
+  'ABS', 'ACOS', 'ADDDATE', 'ADDTIME', 'AES_DECRYPT', 'AES_ENCRYPT', 'ANY_VALUE', 'ASCII', 'ASIN',
+  'ATAN', 'ATAN2', 'AVG', 'BENCHMARK', 'BIN', 'BIN_TO_UUID', 'BIT_AND', 'BIT_COUNT', 'BIT_LENGTH',
+  'BIT_OR', 'BIT_XOR', 'CAST', 'CEIL', 'CEILING', 'CHAR', 'CHAR_LENGTH', 'CHARACTER_LENGTH',
+  'CHARSET', 'COALESCE', 'COERCIBILITY', 'COLLATION', 'COMPRESS', 'CONCAT', 'CONCAT_WS',
+  'CONNECTION_ID', 'CONV', 'CONVERT', 'CONVERT_TZ', 'COS', 'COT', 'COUNT', 'CRC32', 'CURDATE',
+  'CURRENT_DATE', 'CURRENT_ROLE', 'CURRENT_TIME', 'CURRENT_TIMESTAMP', 'CURRENT_USER', 'CURTIME',
+  'DATABASE', 'DATE', 'DATE_ADD', 'DATE_FORMAT', 'DATE_SUB', 'DATEDIFF', 'DAY', 'DAYNAME',
+  'DAYOFMONTH', 'DAYOFWEEK', 'DAYOFYEAR', 'DECODE', 'DEFAULT', 'DEGREES', 'ELT', 'ENCODE', 'EXP',
+  'EXPORT_SET', 'EXTRACT', 'FIELD', 'FIND_IN_SET', 'FLOOR', 'FORMAT', 'FORMAT_BYTES',
+  'FORMAT_PICO_TIME', 'FOUND_ROWS', 'FROM_BASE64', 'FROM_DAYS', 'FROM_UNIXTIME', 'GET_FORMAT',
+  'GET_LOCK', 'GREATEST', 'GROUP_CONCAT', 'HEX', 'HOUR', 'IF', 'IFNULL', 'INET_ATON', 'INET_NTOA',
+  'INET6_ATON', 'INET6_NTOA', 'INSTR', 'ISNULL', 'IS_FREE_LOCK', 'IS_IPV4', 'IS_IPV6',
+  'IS_USED_LOCK', 'JSON_ARRAY', 'JSON_ARRAYAGG', 'JSON_CONTAINS', 'JSON_CONTAINS_PATH', 'JSON_DEPTH',
+  'JSON_EXTRACT', 'JSON_INSERT', 'JSON_KEYS', 'JSON_LENGTH', 'JSON_MERGE', 'JSON_MERGE_PATCH',
+  'JSON_MERGE_PRESERVE', 'JSON_OBJECT', 'JSON_OBJECTAGG', 'JSON_OVERLAPS', 'JSON_PRETTY',
+  'JSON_QUOTE', 'JSON_REMOVE', 'JSON_REPLACE', 'JSON_SEARCH', 'JSON_SET', 'JSON_TYPE',
+  'JSON_UNQUOTE', 'JSON_VALID', 'LAST_DAY', 'LAST_INSERT_ID', 'LCASE', 'LEAST', 'LENGTH', 'LN',
+  'LOAD_FILE', 'LOCALTIME', 'LOCALTIMESTAMP', 'LOCATE', 'LOG', 'LOG10', 'LOG2', 'LOWER', 'LPAD',
+  'LTRIM', 'MAKEDATE', 'MAKETIME', 'MAKE_SET', 'MD5', 'MICROSECOND', 'MID', 'MIN', 'MINUTE',
+  'MONTH', 'MONTHNAME', 'NOW', 'NULLIF', 'OCT', 'OCTET_LENGTH', 'ORD', 'PERIOD_ADD', 'PERIOD_DIFF',
+  'PI', 'POSITION', 'POW', 'POWER', 'QUARTER', 'QUOTE', 'RADIANS', 'RAND', 'RANDOM_BYTES',
+  'REGEXP_INSTR', 'REGEXP_LIKE', 'REGEXP_REPLACE', 'REGEXP_SUBSTR', 'RELEASE_ALL_LOCKS',
+  'RELEASE_LOCK', 'REPEAT', 'REVERSE', 'ROUND', 'ROW_COUNT', 'RPAD', 'RTRIM', 'SCHEMA',
+  'SEC_TO_TIME', 'SECOND', 'SESSION_USER', 'SHA', 'SHA1', 'SHA2', 'SIGN', 'SIN', 'SLEEP',
+  'SOUNDEX', 'SPACE', 'SQRT', 'STD', 'STDDEV', 'STDDEV_POP', 'STDDEV_SAMP', 'STR_TO_DATE',
+  'STRCMP', 'SUBDATE', 'SUBSTR', 'SUBSTRING', 'SUBSTRING_INDEX', 'SUBTIME', 'SUM', 'SYSDATE',
+  'SYSTEM_USER', 'TAN', 'TIME', 'TIME_FORMAT', 'TIME_TO_SEC', 'TIMEDIFF', 'TIMESTAMP',
+  'TIMESTAMPADD', 'TIMESTAMPDIFF', 'TO_BASE64', 'TO_DAYS', 'TO_SECONDS', 'TRIM', 'TRUNCATE',
+  'UCASE', 'UNCOMPRESS', 'UNCOMPRESSED_LENGTH', 'UNHEX', 'UNIX_TIMESTAMP', 'UPPER', 'UUID',
+  'UUID_SHORT', 'UUID_TO_BIN', 'VAR_POP', 'VAR_SAMP', 'VARIANCE', 'VERSION', 'WEEK', 'WEEKDAY',
+  'WEEKOFYEAR', 'WEIGHT_STRING', 'YEAR', 'YEARWEEK',
+  // 窗口函数
+  'CUME_DIST', 'DENSE_RANK', 'FIRST_VALUE', 'LAG', 'LAST_VALUE', 'LEAD', 'NTH_VALUE', 'NTILE',
+  'PERCENT_RANK', 'RANK', 'ROW_NUMBER',
+])
+
 /**
  * 引号 / 注释之外是否出现用户变量 `@x`。
  *
@@ -368,6 +442,365 @@ function touchesSessionState(sql: string): boolean {
   if (MYSQL_SESSION_KEYWORDS.has(words[0])) return true
   if (words.some(word => MYSQL_LOCK_FUNCTIONS.has(word))) return true
   return hasPhrase(words, ['CREATE', 'TEMPORARY', 'TABLE']) || hasPhrase(words, ['CREATE', 'TEMP', 'TABLE'])
+}
+
+/**
+ * 语句里是否含 MySQL 会**真正执行**的可执行注释（`/*! … *\/` / `/*M! … *\/`）。
+ *
+ * 词法扫描（{@link touchesSessionState}）会跳过注释内容，但服务端会执行它：
+ * `/*!50000 USE db2 *\/` 能切库、`/*!50000 SET @x := 1 *\/` 能写会话变量。
+ * 因此只要出现可执行注释，无论扫描结果如何，执行后一律销毁连接（A-4 第一层）。
+ */
+function hasExecutableComment(sql: string): boolean {
+  return hasMysqlExecutableComment(sql, 'mysql')
+}
+
+/** 是否是 `CALL` 存储过程 / 函数：过程体可以任意改写会话状态与数据。 */
+function isCallStatement(sql: string): boolean {
+  return firstKeyword(sql, 'mysql') === 'CALL'
+}
+
+/** 只在顶层（括号外）匹配关键字用的词表判断。 */
+function hasTopLevelWord(tokens: readonly { word: string; depth: number }[], word: string): boolean {
+  return tokens.some(token => token.depth === 0 && token.word === word)
+}
+
+/** 只在顶层查找关键字。 */
+function findTopLevelWord(
+  tokens: readonly { word: string; depth: number; start: number; end: number }[],
+  word: string,
+): { word: string; depth: number; start: number; end: number } | undefined {
+  return tokens.find(token => token.depth === 0 && token.word === word)
+}
+
+/** 标识符字符（MySQL 允许字母、数字、`_`、`$` 与非 ASCII）。 */
+function isMysqlWordChar(char: string | undefined): boolean {
+  return char !== undefined && /[\p{L}\p{N}_$]/u.test(char)
+}
+
+/**
+ * 读语句里是否出现「白名单之外的 `name(`」——可能是用户自定义存储函数。
+ *
+ * MySQL 无法从 SQL 文本区分内置函数与存储函数，而存储函数体可以 `SET @x := …`、
+ * 改 `sql_mode`、甚至写表；执行完这条连接就不能再还回池。白名单只影响「是否多销毁
+ * 一条连接」：误判只会损失一次连接复用，漏判会把被污染的会话交给下一个请求，
+ * 所以这里宁可多销毁。
+ */
+function readStatementCallsUnknownRoutine(sql: string): boolean {
+  if (!MYSQL_READ_KEYWORDS.has(firstKeyword(sql, 'mysql'))) return false
+  let index = 0
+  while (index < sql.length) {
+    const char = sql[index]
+    if (char === "'" || char === '"') {
+      const quote = char
+      index += 1
+      while (index < sql.length) {
+        if (sql[index] === '\\' && quote === "'") {
+          index += 2
+          continue
+        }
+        if (sql[index] === quote) {
+          if (sql[index + 1] === quote) {
+            index += 2
+            continue
+          }
+          index += 1
+          break
+        }
+        index += 1
+      }
+      continue
+    }
+    if (char === '`') {
+      index += 1
+      while (index < sql.length) {
+        if (sql[index] === '`') {
+          if (sql[index + 1] === '`') {
+            index += 2
+            continue
+          }
+          index += 1
+          break
+        }
+        index += 1
+      }
+      continue
+    }
+    if (char === '#') {
+      const end = sql.indexOf('\n', index)
+      index = end === -1 ? sql.length : end + 1
+      continue
+    }
+    if (char === '-' && sql[index + 1] === '-') {
+      const next = sql[index + 2]
+      if (next === undefined || /[\s\u0000-\u001f]/.test(next)) {
+        const end = sql.indexOf('\n', index)
+        index = end === -1 ? sql.length : end + 1
+        continue
+      }
+    }
+    if (char === '/' && sql[index + 1] === '*') {
+      const end = sql.indexOf('*/', index + 2)
+      index = end === -1 ? sql.length : end + 2
+      continue
+    }
+    if (isMysqlWordChar(char)) {
+      let end = index + 1
+      while (end < sql.length && isMysqlWordChar(sql[end])) end += 1
+      const word = sql.slice(index, end).toUpperCase()
+      let next = end
+      while (next < sql.length && /\s/.test(sql[next])) next += 1
+      if (sql[next] === '(' && !MYSQL_SAFE_PAREN_WORDS.has(word)) return true
+      index = end
+      continue
+    }
+    index += 1
+  }
+  return false
+}
+
+/**
+ * 是否需要把这条语句视为「执行后连接不可信」。
+ *
+ * 这里只做**词法层**的判定；真正的兜底是执行前后比对会话基线（见
+ * {@link readSessionBaseline}），能覆盖词法漏判的会话变化。
+ */
+function statementLeavesSessionDirty(sql: string): boolean {
+  return touchesSessionState(sql)
+    || hasExecutableComment(sql)
+    || isCallStatement(sql)
+    || readStatementCallsUnknownRoutine(sql)
+}
+
+/** 会话基线：连接首次使用时的库名与会话变量。 */
+interface MysqlSessionBaseline {
+  database: string | null
+  sqlMode: string | null
+  autocommit: string | null
+  timeZone: string | null
+}
+
+/**
+ * 会话基线查询。
+ *
+ * `DATABASE()` 能发现词法漏判的 `USE`；`sql_mode` / `autocommit` / `time_zone` 是最常被
+ * `SET SESSION` / 存储例程改写的三项，直接影响后续请求的执行语义。
+ */
+const MYSQL_SESSION_BASELINE_SQL = 'SELECT DATABASE() AS dsh_db, @@SESSION.sql_mode AS dsh_sql_mode, '
+  + '@@SESSION.autocommit AS dsh_autocommit, @@SESSION.time_zone AS dsh_time_zone'
+
+/** 物理连接 → 首次使用时的会话基线（WeakMap：连接被回收后条目自然消失）。 */
+const sessionBaselines = new WeakMap<object, MysqlSessionBaseline>()
+
+/** 读基线结果的一列：兼容数组行（`rowsAsArray`）与对象行。 */
+function baselineCell(row: unknown, index: number, key: string): string | null {
+  const value = Array.isArray(row)
+    ? row[index]
+    : (typeof row === 'object' && row !== null ? (row as Record<string, unknown>)[key] : undefined)
+  return value === undefined || value === null ? null : String(value)
+}
+
+/** 读取当前会话基线；查询失败或驱动未返回行时返回 undefined（无法比对，不据此销毁连接）。 */
+async function readSessionBaseline(connection: any): Promise<MysqlSessionBaseline | undefined> {
+  try {
+    const [rows] = await connection.query(MYSQL_SESSION_BASELINE_SQL)
+    if (!Array.isArray(rows) || rows.length === 0) return undefined
+    return {
+      database: baselineCell(rows[0], 0, 'dsh_db'),
+      sqlMode: baselineCell(rows[0], 1, 'dsh_sql_mode'),
+      autocommit: baselineCell(rows[0], 2, 'dsh_autocommit'),
+      timeZone: baselineCell(rows[0], 3, 'dsh_time_zone'),
+    }
+  } catch {
+    return undefined
+  }
+}
+
+/** 两份会话基线是否一致。 */
+function sameSessionBaseline(a: MysqlSessionBaseline, b: MysqlSessionBaseline): boolean {
+  return a.database === b.database
+    && a.sqlMode === b.sqlMode
+    && a.autocommit === b.autocommit
+    && a.timeZone === b.timeZone
+}
+
+/**
+ * 取连接首次使用时的会话基线（缓存）；没有缓存时读一次并记下。
+ *
+ * 不采用 `COM_RESET_CONNECTION`（mysql2 没有稳定的公开入口，且它会把连接上的
+ * 临时对象 / 会话变量整体清空、额外多一次往返）——这里改为「基线比对 + 不一致即销毁」，
+ * 语义更窄、代价只在异常路径上。
+ */
+async function establishSessionBaseline(connection: any): Promise<MysqlSessionBaseline | undefined> {
+  const known = sessionBaselines.get(connection)
+  if (known !== undefined) return known
+  const observed = await readSessionBaseline(connection)
+  if (observed !== undefined) sessionBaselines.set(connection, observed)
+  return observed
+}
+
+/** 语句是否可能按行改写数据（只有这类语句才需要「执行前影响行数估算」）。 */
+function appearsToAffectRows(tokens: readonly { word: string; depth: number }[]): boolean {
+  if (tokens.length === 0) return false
+  const first = tokens[0].word
+  if (MYSQL_ROW_WRITE_KEYWORDS.has(first)) return true
+  // `WITH … UPDATE / DELETE / INSERT`：主语句关键字在顶层，CTE 体在括号里（depth > 0）。
+  return first === 'WITH' && tokens.some(token => token.depth === 0 && MYSQL_ROW_WRITE_KEYWORDS.has(token.word))
+}
+
+/** 单表引用是否足够简单（不带别名空格 / 多表逗号 / 子查询），可以安全复用到 COUNT 查询。 */
+function isSimpleTableRef(text: string): boolean {
+  return text !== '' && !/[\s,()]/u.test(text)
+}
+
+/**
+ * 数 `VALUES` 后面的顶层元组数：`VALUES (1,2),(3,4)` → 2。
+ * 顶层出现元组之外的内容（如 `ON DUPLICATE KEY`）时返回 undefined（不能按元组数估算）。
+ */
+function countValueTuples(text: string): number | undefined {
+  let depth = 0
+  let tuples = 0
+  let index = 0
+  let strayContent = false
+  while (index < text.length) {
+    const char = text[index]
+    if (char === "'" || char === '"' || char === '`') {
+      const quote = char
+      index += 1
+      while (index < text.length) {
+        if (sqlEscapeAt(text, index, quote)) {
+          index += 2
+          continue
+        }
+        if (text[index] === quote) {
+          if (text[index + 1] === quote) {
+            index += 2
+            continue
+          }
+          index += 1
+          break
+        }
+        index += 1
+      }
+      continue
+    }
+    if (char === '(') {
+      if (depth === 0) tuples += 1
+      depth += 1
+      index += 1
+      continue
+    }
+    if (char === ')') {
+      depth = Math.max(0, depth - 1)
+      index += 1
+      continue
+    }
+    if (depth === 0 && char !== ',' && !/\s/.test(char)) strayContent = true
+    index += 1
+  }
+  return tuples > 0 && !strayContent ? tuples : undefined
+}
+
+/** 引号内是否处于反斜杠转义（MySQL 字符串认 `\`，反引号标识符与双引号字符串按方言处理）。 */
+function sqlEscapeAt(text: string, index: number, quote: string): boolean {
+  return quote !== '`' && text[index] === '\\'
+}
+
+/** 执行一条 `SELECT COUNT(*)` 估算查询并取回数字。 */
+async function countRowsOf(connection: any, sql: string, timeoutMs: number): Promise<number | undefined> {
+  try {
+    const [rows] = await connection.query({ sql, timeout: timeoutMs })
+    if (!Array.isArray(rows) || rows.length === 0) return undefined
+    const row = rows[0]
+    const value = Array.isArray(row) ? row[0] : (row as Record<string, unknown> | null)?.dsh_affected
+    const numeric = typeof value === 'number' ? value : Number(value)
+    return Number.isFinite(numeric) ? numeric : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * 执行前估算一条写语句的影响行数；无法可靠估算时返回 undefined。
+ *
+ * 只处理「单表 UPDATE / DELETE」「INSERT … VALUES」「INSERT … SELECT」这几类可以
+ * 原样复用到 `SELECT COUNT(*)` 的形态；`CALL`、多表 UPDATE、复合 CTE 改写等一律返回
+ * undefined，由调用方 fail-closed 拒绝（事务外无法回滚，事后报错是假安全）。
+ * 并发写入仍可能让实际行数超过估算值，所以只在事务外作为**前置闸门**使用；
+ * 事务内以驱动回报的真实 `affectedRows` 为准。
+ */
+async function estimateAffectedRows(
+  connection: any,
+  sql: string,
+  timeoutMs: number,
+): Promise<number | undefined> {
+  const tokens = scanTokens(sql, 'mysql')
+  if (tokens.length === 0) return undefined
+  const first = tokens[0].word
+  if (first === 'INSERT' || first === 'REPLACE') {
+    const values = findTopLevelWord(tokens, 'VALUES')
+    if (values !== undefined) return countValueTuples(sql.slice(values.end))
+    const select = findTopLevelWord(tokens, 'SELECT')
+    if (select === undefined) return undefined
+    // `ON DUPLICATE KEY UPDATE` / MariaDB 的 `RETURNING` 会让影响行数口径变化。
+    if (hasTopLevelWord(tokens, 'ON') || hasTopLevelWord(tokens, 'DUPLICATE') || hasTopLevelWord(tokens, 'RETURNING')) {
+      return undefined
+    }
+    const body = sql.slice(select.start).trim()
+    if (body === '') return undefined
+    return await countRowsOf(
+      connection,
+      `SELECT COUNT(*) AS dsh_affected FROM (${body}) AS dsh_estimate`,
+      timeoutMs,
+    )
+  }
+  if (first === 'UPDATE') {
+    if (hasTopLevelWord(tokens, 'JOIN') || hasTopLevelWord(tokens, 'LIMIT') || hasTopLevelWord(tokens, 'RETURNING')) {
+      return undefined
+    }
+    const set = findTopLevelWord(tokens, 'SET')
+    if (set === undefined) return undefined
+    const table = sql.slice(tokens[0].end, set.start).trim()
+    if (!isSimpleTableRef(table)) return undefined
+    const where = findTopLevelWord(tokens, 'WHERE')
+    if (where !== undefined && hasTopLevelWord(tokens, 'ORDER')) return undefined
+    const condition = where === undefined ? '' : ` ${sql.slice(where.start).trim()}`
+    return await countRowsOf(connection, `SELECT COUNT(*) AS dsh_affected FROM ${table}${condition}`, timeoutMs)
+  }
+  if (first === 'DELETE') {
+    if (hasTopLevelWord(tokens, 'JOIN') || hasTopLevelWord(tokens, 'USING') || hasTopLevelWord(tokens, 'LIMIT')) {
+      return undefined
+    }
+    const where = findTopLevelWord(tokens, 'WHERE')
+    if (where !== undefined && hasTopLevelWord(tokens, 'ORDER')) return undefined
+    const anchor = findTopLevelWord(tokens, 'FROM') ?? tokens[0]
+    const table = sql.slice(anchor.end, where?.start ?? sql.length).trim()
+    if (!isSimpleTableRef(table)) return undefined
+    const condition = where === undefined ? '' : ` ${sql.slice(where.start).trim()}`
+    return await countRowsOf(connection, `SELECT COUNT(*) AS dsh_affected FROM ${table}${condition}`, timeoutMs)
+  }
+  return undefined
+}
+
+/**
+ * `MULTI_ROW_AFFECTED` 的两种语义要用 hint 分开。
+ *
+ * 同一个错误码还表示「写操作命中的主键不唯一」（宿主行写路径），如果 hint 只说
+ * 「缩小 WHERE」，调用方会往错误方向修；反之亦然。
+ */
+const MULTI_ROW_HINT = '该错误码有两种语义，按本条消息处置：影响行数超过单次上限'
+  + '（缩小 WHERE 范围、拆分执行，或改用事务以便超限回滚）；主键定位不唯一命中多行'
+  + '（修正 key / WHERE 条件，不要当成行数超限）。'
+
+/** 构造影响行数超限错误。 */
+function multiRowAffectedError(
+  message: string,
+  options: { hint?: string; detail?: string } = {},
+): DbError {
+  return new DbError('MULTI_ROW_AFFECTED', message, {
+    hint: options.hint ?? MULTI_ROW_HINT,
+    ...(options.detail === undefined ? {} : { detail: options.detail }),
+  })
 }
 
 /**
@@ -871,6 +1304,15 @@ export function createMysqlAdapter(record: ConnectionRecord, deps: DriverDeps = 
     let destroyed = false
     /** 是否执行过会话级语句（USE/SET/LOCK/临时表/用户变量/命名锁）：连接不能还回池。 */
     let sessionDirty = false
+    /**
+     * 连接首次使用时的会话基线。执行前后各比对一次：任何词法扫描漏判的会话变化
+     * （可执行注释里的 `USE` / `SET`、存储例程里的 `SET SESSION` 等）都会在这里暴露，
+     * 不一致就销毁而不是还回池（A-4 第二层）。
+     *
+     * 在「请求显式切库」的 `USE` 之后才采基线，归还时也在切回默认库之前比对：
+     * 这样基线里记录的是本次请求的目标库，不会把宿主自己发起的切库当成会话污染。
+     */
+    let sessionBaseline: MysqlSessionBaseline | undefined
     /** readOnly 单独使用时也要开事务，保证语句跑在只读事务里。 */
     const transactional = options.useTransaction || options.readOnly === true
     /** 请求里显式指定的库与连接默认库不同：执行前 USE，结束后切回默认库。 */
@@ -882,10 +1324,14 @@ export function createMysqlAdapter(record: ConnectionRecord, deps: DriverDeps = 
      */
     const streamTruncation = options.statements.length === 1
     /**
-     * 影响行数上限只有在事务里才有意义：事务外已经提交，无法回滚，事后报错是「假安全」。
-     * 事务外不做检查（调用方要防大范围改写必须用 useTransaction:true）。
+     * 影响行数上限的两条路径：
+     * - 事务内：执行后按驱动回报的真实 `affectedRows` 累计，超限立即回滚并抛
+     *   `MULTI_ROW_AFFECTED`；
+     * - 事务外（`useTransaction:false`）：已经提交、无法回滚，必须在执行**前**用
+     *   `SELECT COUNT(*)` 估算，估算不出来就 fail-closed 拒绝（事后报错是假安全）。
      */
-    const enforceAffectedLimit = options.maxAffectedRows !== undefined && options.useTransaction === true
+    const affectedLimit = options.maxAffectedRows
+    const enforceAffectedLimit = affectedLimit !== undefined && transactional
     let affectedTotal = 0
     const destroy = (): void => {
       if (destroyed) return
@@ -910,9 +1356,42 @@ export function createMysqlAdapter(record: ConnectionRecord, deps: DriverDeps = 
           )
         }
       }
+      sessionBaseline = await establishSessionBaseline(connection)
       if (transactional) {
         if (options.readOnly === true) await connection.query('START TRANSACTION READ ONLY')
         else await connection.beginTransaction()
+      }
+      if (affectedLimit !== undefined && !transactional) {
+        // 事务外无法回滚：先把要执行的写语句按 SELECT COUNT(*) 估算一遍，超限或无法估算
+        // 都在执行前拒绝（一条都不会落到库里）。
+        let estimatedTotal = 0
+        for (const statement of options.statements) {
+          if (!appearsToAffectRows(scanTokens(statement.sql, 'mysql'))) continue
+          const estimate = await estimateAffectedRows(connection, statement.sql, options.timeoutMs)
+          if (estimate === undefined) {
+            throw multiRowAffectedError(
+              '当前语句可能在执行期按行改写数据，且无法在执行前可靠估算影响行数：已拒绝执行，未修改数据。',
+              {
+                hint: '该错误码有两种语义：影响行数超过单次上限（改用事务执行，让超限时可在事务内回滚；'
+                  + '或缩小 WHERE 范围 / 拆分为可估算的单表 UPDATE、DELETE、INSERT … VALUES / SELECT）；'
+                  + '主键定位不唯一命中多行（修正 key，不要当成行数超限）。CALL、多表 UPDATE、'
+                  + 'INSERT … ON DUPLICATE KEY 等无法在执行前计数，会一律跳过执行。',
+                detail: `maxAffectedRows=${affectedLimit}`,
+              },
+            )
+          }
+          estimatedTotal += estimate
+          if (estimate > affectedLimit || estimatedTotal > affectedLimit) {
+            throw multiRowAffectedError(
+              `预估将影响约 ${estimatedTotal} 行，超过单次上限 ${affectedLimit} 行：已在执行前拒绝，库内没有留下本次变更。`,
+              {
+                hint: '该错误码有两种语义：影响行数超过单次上限（缩小 WHERE 范围、拆分执行，'
+                  + '或改用事务以便超限时回滚）；主键定位不唯一命中多行（修正 key）。这里属于前者。',
+                detail: `estimatedAffectedRows=${estimatedTotal}, maxAffectedRows=${affectedLimit}`,
+              },
+            )
+          }
+        }
       }
       for (let index = 0; index < options.statements.length; index += 1) {
         if (options.signal?.aborted === true) {
@@ -921,7 +1400,9 @@ export function createMysqlAdapter(record: ConnectionRecord, deps: DriverDeps = 
         }
         const statement = options.statements[index]
         // 会话级命令即使报错也可能已经生效一半，先标记，收尾时直接销毁连接。
-        if (touchesSessionState(statement.sql)) sessionDirty = true
+        // 可执行注释（/*! … */）、CALL、未知函数调用同样按会话脏处理：词法扫描看不见
+        // 注释 / 例程体里的 USE、SET、@x := …，不能依赖它。
+        if (statementLeavesSessionDirty(statement.sql)) sessionDirty = true
         const started = now()
         try {
           const streamed = streamTruncation
@@ -971,8 +1452,8 @@ export function createMysqlAdapter(record: ConnectionRecord, deps: DriverDeps = 
         }
         if (
           enforceAffectedLimit
-          && options.maxAffectedRows !== undefined
-          && affectedTotal > options.maxAffectedRows
+          && affectedLimit !== undefined
+          && affectedTotal > affectedLimit
         ) {
           // 事务内已执行完、尚未提交：回滚后抛错，库内不留下本次变更。
           failed = true
@@ -983,14 +1464,25 @@ export function createMysqlAdapter(record: ConnectionRecord, deps: DriverDeps = 
             rolledBack = false
             destroy()
           }
-          throw new DbError(
-            'MULTI_ROW_AFFECTED',
+          throw multiRowAffectedError(
             rolledBack
-              ? `本次操作累计影响 ${affectedTotal} 行，超过单次上限 ${options.maxAffectedRows} 行：已在事务内回滚，库内没有留下本次变更。`
-              : `本次操作累计影响 ${affectedTotal} 行，超过单次上限 ${options.maxAffectedRows} 行；回滚失败、连接已断开，请复核库内数据。`,
+              ? `本次操作累计影响 ${affectedTotal} 行，超过单次上限 ${affectedLimit} 行：已在事务内回滚，库内没有留下本次变更。`
+              : `本次操作累计影响 ${affectedTotal} 行，超过单次上限 ${affectedLimit} 行；回滚失败、连接已断开，请复核库内数据。`,
             {
-              hint: '缩小 WHERE 范围，或拆分多次执行；确需批量改写请显式确认。',
-              ...(rolledBack ? {} : { detail: `affectedRows=${affectedTotal}, maxAffectedRows=${options.maxAffectedRows}` }),
+              hint: '该错误码有两种语义：影响行数超过单次上限（缩小 WHERE 范围、拆分执行，或分批提交）；'
+                + '主键定位不唯一命中多行（修正 key）。这里属于前者。',
+              ...(rolledBack ? {} : { detail: `affectedRows=${affectedTotal}, maxAffectedRows=${affectedLimit}` }),
+            },
+          )
+        }
+        if (!transactional && affectedLimit !== undefined && affectedTotal > affectedLimit) {
+          // 事务外已经提交：估算被并发写入突破时只能如实上报「已执行、无法回滚」。
+          throw multiRowAffectedError(
+            `本次操作累计影响 ${affectedTotal} 行，超过单次上限 ${affectedLimit} 行：语句已在事务外执行并提交，无法回滚，请复核库内数据。`,
+            {
+              hint: '该错误码有两种语义：影响行数超过单次上限（下次改用事务执行，超限即可回滚）；'
+                + '主键定位不唯一命中多行（修正 key）。这里属于前者，且本次变更已经落库。',
+              detail: `affectedRows=${affectedTotal}, maxAffectedRows=${affectedLimit}, irreversible=true`,
             },
           )
         }
@@ -1014,6 +1506,13 @@ export function createMysqlAdapter(record: ConnectionRecord, deps: DriverDeps = 
           // 回滚失败说明连接状态已不可信，只能销毁。
           destroy()
         }
+      }
+      // 会话基线比对（A-4 第二层）：词法扫描漏判也要兜住。前后不一致、或归还前读不到基线，
+      // 都说明连接状态不可信 —— 销毁而不是还回池。放在切回默认库之前比对：此时连接的库
+      // 应当仍是本次请求的目标库（或未切库时的默认库）。
+      if (!destroyed && sessionBaseline !== undefined) {
+        const finalBaseline = await readSessionBaseline(connection)
+        if (finalBaseline === undefined || !sameSessionBaseline(sessionBaseline, finalBaseline)) destroy()
       }
       // 切过库的连接要切回默认库才能回池；连接没有默认库时无法复位，只能销毁。
       if (!destroyed && switchedDatabase) {

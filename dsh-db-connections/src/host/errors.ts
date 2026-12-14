@@ -109,6 +109,20 @@ export const STATUS_OF_CODE: Record<ErrorCode, number> = {
   UNSAFE_VALUE: 400,
 }
 
+/** 全部稳定错误码的集合（用于校验驱动透传上来的 code，不信任任意字符串）。 */
+const ERROR_CODES: ReadonlySet<string> = new Set(Object.keys(STATUS_OF_CODE))
+
+/**
+ * 把驱动结果里携带的 `code` 收窄成 {@link ErrorCode}。
+ *
+ * 驱动的 `StatementResult.error.code` 是可选的 `string`；`readSql` 等路径要把它透传给调用方
+ * （否则 `db_query` 会把驱动的 TIMEOUT / CONFLICT / FORBIDDEN 全部塌缩成 QUERY_FAILED，B-7）。
+ * 透传前必须校验：只接受本插件定义的稳定错误码，其它值（驱动原名 `ER_*`、第三方错误名）一律视为未知。
+ */
+export function asErrorCode(value: unknown): ErrorCode | undefined {
+  return typeof value === 'string' && ERROR_CODES.has(value) ? value as ErrorCode : undefined
+}
+
 /** 把任意异常收口成失败信封；未知异常一律 IO_ERROR，不泄漏内部细节。 */
 export function failureOf(error: unknown): { ok: false; error: FailureError } {
   if (error instanceof DbError) {
@@ -173,7 +187,18 @@ const MYSQL_ERRNO_MAP: Record<number, ErrorMapping> = {
   // 1205 的原文含 "timeout"，必须在消息关键词之前按 errno 判断，否则会被误判成网络超时。
   1205: { code: 'CONFLICT', hint: '锁等待超时：有其它事务长时间持有锁，稍后重试或缩短事务。' },
   1213: { code: 'CONFLICT', hint: '检测到死锁，事务已被回滚：重试整个事务。' },
+  // 重复键 / 外键 / CHECK：都是「约束冲突」而不是「查询写错了」，模型应改数据或改定位条件，而不是重试同一条语句。
+  // detail 只保留 errno / SQLSTATE，不回显带键值与表名的英文原文（RT-07 / N-8）。
+  1062: { code: 'CONFLICT', hint: '违反唯一约束（重复键）：目标记录已存在，检查主键 / 唯一键取值后重试。' },
+  // 1451：仍被其它表引用的父行不能删 / 改；1452：要写入的子行找不到父行。
+  1451: { code: 'CONFLICT', hint: '违反外键约束：该行仍被其它表引用，先处理引用行或改用级联删除。' },
+  1452: { code: 'CONFLICT', hint: '违反外键约束：被引用的父行不存在，先写入父行或修正外键取值。' },
+  // 3819：CHECK 约束不满足（MySQL 8.0.16+）。
+  3819: { code: 'CONFLICT', hint: '违反 CHECK 约束：写入值不满足表上定义的检查条件，请修正数据。' },
 }
+
+/** SQLSTATE 的形态：五个大写字母或数字，恰好不含下划线（`ER_*` 这类错误名会被排除）。 */
+const SQLSTATE_SHAPE = /^[0-9A-Z]{5}$/u
 
 /** 通用 SQLSTATE（PostgreSQL / 标准）→ 映射，用于没有数字 errno 的驱动。 */
 const SQLSTATE_MAP: Record<string, ErrorMapping> = {
@@ -202,6 +227,20 @@ function diagnosticDetail(errno: number | undefined, sqlState: string | undefine
   return sqlState === undefined ? '数据库返回了未分类的错误' : `SQLSTATE ${sqlState}`
 }
 
+/**
+ * 读出错对象上的 SQLSTATE。
+ *
+ * PostgreSQL 与标准驱动的 `code` 本身就是五字符 SQLSTATE（`23505` / `40P01`），
+ * 而 mysql2 的 `code` 是 `ER_*` 形态的字符串错误名 —— 后者不能当 SQLSTATE 用，
+ * 否则详情里会拼出 `SQLSTATE ER_NO_SUCH_TABLE` 这种无意义内容。
+ */
+function readSqlState(shape: DriverErrorShape): string | undefined {
+  const explicit = readString(shape.sqlState)
+  if (explicit !== undefined) return explicit
+  const code = readString(shape.code)
+  return code !== undefined && SQLSTATE_SHAPE.test(code) ? code : undefined
+}
+
 /** 把驱动异常映射成错误码、中文提示与驱动原文。 */
 export function hintForDriverError(
   message: string,
@@ -210,7 +249,7 @@ export function hintForDriverError(
   const shape = (typeof error === 'object' && error !== null ? error : {}) as DriverErrorShape
   const code = readString(shape.code) ?? ''
   const errno = readNumber(shape.errno)
-  const sqlState = readString(shape.sqlState) ?? readString(shape.code) ?? ''
+  const sqlState = readSqlState(shape)
   const lower = message.toLowerCase()
   const detail = message
 
@@ -228,7 +267,7 @@ export function hintForDriverError(
     const byErrno = MYSQL_ERRNO_MAP[errno]
     if (byErrno !== undefined) return { ...byErrno, detail: diagnosticDetail(errno, sqlState) }
   }
-  if (sqlState !== '') {
+  if (sqlState !== undefined) {
     const byState = SQLSTATE_MAP[sqlState.toUpperCase()]
     if (byState !== undefined) return { ...byState, detail: diagnosticDetail(errno, sqlState) }
   }

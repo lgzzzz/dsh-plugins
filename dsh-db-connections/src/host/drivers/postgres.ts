@@ -23,7 +23,7 @@ import type {
 import { DbError } from '../errors.ts'
 import { CONNECT_TIMEOUT_MS } from '../limits.ts'
 import { buildResult } from '../serialize.ts'
-import { firstKeyword } from '../sql/tokenize.ts'
+import { firstKeyword, scanTokens } from '../sql/tokenize.ts'
 import { resolveNetworkEndpoint } from './endpoint.ts'
 import { wrapDriverError } from './errors.ts'
 import { isTlsUnsupportedError } from './ssl.ts'
@@ -314,6 +314,164 @@ function errorDetail(error: unknown): string {
 /** 是否为返回行的读语句（SQL 可带前导注释与空白，按首关键字判断）。 */
 function isReadStatement(sql: string): boolean {
   return READ_KEYWORDS.has(firstKeyword(sql))
+}
+
+/** 会按行影响数据的写语句首关键字（事务外需要执行前估算的行数）。 */
+const PG_ROW_WRITE_KEYWORDS = new Set(['INSERT', 'UPDATE', 'DELETE', 'MERGE'])
+
+/** 只在顶层（括号外）匹配关键字。 */
+function hasTopLevelWord(tokens: readonly { word: string; depth: number }[], word: string): boolean {
+  return tokens.some(token => token.depth === 0 && token.word === word)
+}
+
+/** 只在顶层查找关键字。 */
+function findTopLevelWord(
+  tokens: readonly { word: string; depth: number; start: number; end: number }[],
+  word: string,
+): { word: string; depth: number; start: number; end: number } | undefined {
+  return tokens.find(token => token.depth === 0 && token.word === word)
+}
+
+/** 语句是否可能按行改写数据（只有这类语句才需要「执行前影响行数估算」）。 */
+function appearsToAffectRows(tokens: readonly { word: string; depth: number }[]): boolean {
+  if (tokens.length === 0) return false
+  const first = tokens[0].word
+  if (PG_ROW_WRITE_KEYWORDS.has(first)) return true
+  // `WITH … UPDATE / DELETE / INSERT`：主语句关键字在顶层，CTE 体在括号里（depth > 0）。
+  return first === 'WITH' && tokens.some(token => token.depth === 0 && PG_ROW_WRITE_KEYWORDS.has(token.word))
+}
+
+/** 单表引用是否足够简单（不带别名 / 多表 / 子查询），可以安全复用到 COUNT 查询。 */
+function isSimpleTableRef(text: string): boolean {
+  return text !== '' && !/[\s,()]/u.test(text)
+}
+
+/**
+ * 数 `VALUES` 后面的顶层元组数：`VALUES (1,2),(3,4)` → 2。
+ * 顶层出现元组之外的内容（如 `ON CONFLICT`）时返回 undefined。
+ */
+function countValueTuples(text: string): number | undefined {
+  let depth = 0
+  let tuples = 0
+  let index = 0
+  let strayContent = false
+  while (index < text.length) {
+    const char = text[index]
+    if (char === "'" || char === '"') {
+      const quote = char
+      index += 1
+      while (index < text.length) {
+        if (text[index] === '\\') {
+          index += 2
+          continue
+        }
+        if (text[index] === quote) {
+          if (text[index + 1] === quote) {
+            index += 2
+            continue
+          }
+          index += 1
+          break
+        }
+        index += 1
+      }
+      continue
+    }
+    if (char === '(') {
+      if (depth === 0) tuples += 1
+      depth += 1
+      index += 1
+      continue
+    }
+    if (char === ')') {
+      depth = Math.max(0, depth - 1)
+      index += 1
+      continue
+    }
+    if (depth === 0 && char !== ',' && !/\s/.test(char)) strayContent = true
+    index += 1
+  }
+  return tuples > 0 && !strayContent ? tuples : undefined
+}
+
+/** 执行一条 `SELECT COUNT(*)` 估算查询并取回数字。 */
+async function countRowsOf(client: any, sql: string): Promise<number | undefined> {
+  try {
+    const result = await client.query(sql)
+    const row = Array.isArray(result?.rows) ? result.rows[0] : undefined
+    const value = Array.isArray(row) ? row[0] : (row as Record<string, unknown> | undefined)?.dsh_affected
+    const numeric = typeof value === 'number' ? value : Number(value)
+    return Number.isFinite(numeric) ? numeric : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * 执行前估算一条写语句的影响行数；无法可靠估算时返回 undefined。
+ *
+ * 只处理「单表 UPDATE / DELETE」「INSERT … VALUES」「INSERT … SELECT」这几类可以原样
+ * 复用到 `SELECT COUNT(*)` 的形态；`CALL`、`UPDATE … FROM`、`MERGE`、`ON CONFLICT`、
+ * `RETURNING` 等一律返回 undefined，由调用方在事务外 fail-closed 拒绝。
+ * 并发写入仍可能让实际行数超过估算值，因此事务外只作为前置闸门；事务内以真实的
+ * `rowCount` 为准（可回滚）。
+ */
+async function estimateAffectedRows(client: any, sql: string): Promise<number | undefined> {
+  const tokens = scanTokens(sql, 'postgres')
+  if (tokens.length === 0) return undefined
+  const first = tokens[0].word
+  if (first === 'INSERT') {
+    const values = findTopLevelWord(tokens, 'VALUES')
+    if (values !== undefined && !hasTopLevelWord(tokens, 'ON')) return countValueTuples(sql.slice(values.end))
+    const select = findTopLevelWord(tokens, 'SELECT')
+    if (select === undefined) return undefined
+    if (hasTopLevelWord(tokens, 'ON') || hasTopLevelWord(tokens, 'RETURNING')) return undefined
+    const body = sql.slice(select.start).trim()
+    if (body === '') return undefined
+    return await countRowsOf(client, `SELECT COUNT(*) AS dsh_affected FROM (${body}) AS dsh_estimate`)
+  }
+  if (first === 'UPDATE') {
+    if (
+      hasTopLevelWord(tokens, 'FROM')
+      || hasTopLevelWord(tokens, 'RETURNING')
+      || hasTopLevelWord(tokens, 'JOIN')
+    ) {
+      return undefined
+    }
+    const set = findTopLevelWord(tokens, 'SET')
+    if (set === undefined) return undefined
+    const table = sql.slice(tokens[0].end, set.start).trim()
+    if (!isSimpleTableRef(table)) return undefined
+    const where = findTopLevelWord(tokens, 'WHERE')
+    const condition = where === undefined ? '' : ` ${sql.slice(where.start).trim()}`
+    return await countRowsOf(client, `SELECT COUNT(*) AS dsh_affected FROM ${table}${condition}`)
+  }
+  if (first === 'DELETE') {
+    if (hasTopLevelWord(tokens, 'USING') || hasTopLevelWord(tokens, 'RETURNING')) return undefined
+    const where = findTopLevelWord(tokens, 'WHERE')
+    const anchor = findTopLevelWord(tokens, 'FROM') ?? tokens[0]
+    const table = sql.slice(anchor.end, where?.start ?? sql.length).trim()
+    if (!isSimpleTableRef(table)) return undefined
+    const condition = where === undefined ? '' : ` ${sql.slice(where.start).trim()}`
+    return await countRowsOf(client, `SELECT COUNT(*) AS dsh_affected FROM ${table}${condition}`)
+  }
+  return undefined
+}
+
+/** `MULTI_ROW_AFFECTED` 的两种语义用 hint 分开（详见 mysql.ts 同名常量）。 */
+const MULTI_ROW_HINT = '该错误码有两种语义，按本条消息处置：影响行数超过单次上限'
+  + '（缩小 WHERE 范围、拆分执行，或改用事务以便超限回滚）；主键定位不唯一命中多行'
+  + '（修正 key / WHERE 条件，不要当成行数超限）。'
+
+/** 构造影响行数超限错误。 */
+function multiRowAffectedError(
+  message: string,
+  options: { hint?: string; detail?: string } = {},
+): DbError {
+  return new DbError('MULTI_ROW_AFFECTED', message, {
+    hint: options.hint ?? MULTI_ROW_HINT,
+    ...(options.detail === undefined ? {} : { detail: options.detail }),
+  })
 }
 
 /**
@@ -850,6 +1008,14 @@ export function createPostgresAdapter(record: ConnectionRecord, deps: DriverDeps
     let transactionOpen = false
     /** 连接是否已被销毁（中止 / 复位失败）：销毁后不再尝试归还或复位。 */
     let destroyed = false
+    /**
+     * 影响行数上限：事务内累计真实 `rowCount`，超限立即 ROLLBACK 并抛
+     * `MULTI_ROW_AFFECTED`；事务外无法回滚，只能执行前用 `SELECT COUNT(*)` 估算，
+     * 估算不出来就 fail-closed 拒绝。
+     */
+    const affectedLimit = options.maxAffectedRows
+    const transactional = options.useTransaction || options.readOnly === true
+    let affectedTotal = 0
     const destroy = (): void => {
       if (destroyed) return
       destroyed = true
@@ -867,6 +1033,36 @@ export function createPostgresAdapter(record: ConnectionRecord, deps: DriverDeps
         await client.query(options.readOnly === true ? 'BEGIN READ ONLY' : 'BEGIN')
         transactionOpen = true
       }
+      if (affectedLimit !== undefined && !transactional) {
+        let estimatedTotal = 0
+        for (const statement of options.statements) {
+          if (!appearsToAffectRows(scanTokens(statement.sql, 'postgres'))) continue
+          const estimate = await estimateAffectedRows(client, statement.sql)
+          if (estimate === undefined) {
+            throw multiRowAffectedError(
+              '当前语句可能在执行期按行改写数据，且无法在执行前可靠估算影响行数：已拒绝执行，未修改数据。',
+              {
+                hint: '该错误码有两种语义：影响行数超过单次上限（改用事务执行，让超限时可在事务内回滚；'
+                  + '或缩小 WHERE 范围 / 拆分为可估算的单表 UPDATE、DELETE、INSERT … VALUES / SELECT）；'
+                  + '主键定位不唯一命中多行（修正 key，不要当成行数超限）。CALL、UPDATE … FROM、'
+                  + 'ON CONFLICT、RETURNING 等无法在执行前计数，会一律跳过执行。',
+                detail: `maxAffectedRows=${affectedLimit}`,
+              },
+            )
+          }
+          estimatedTotal += estimate
+          if (estimate > affectedLimit || estimatedTotal > affectedLimit) {
+            throw multiRowAffectedError(
+              `预估将影响约 ${estimatedTotal} 行，超过单次上限 ${affectedLimit} 行：已在执行前拒绝，库内没有留下本次变更。`,
+              {
+                hint: '该错误码有两种语义：影响行数超过单次上限（缩小 WHERE 范围、拆分执行，'
+                  + '或改用事务以便超限时回滚）；主键定位不唯一命中多行（修正 key）。这里属于前者。',
+                detail: `estimatedAffectedRows=${estimatedTotal}, maxAffectedRows=${affectedLimit}`,
+              },
+            )
+          }
+        }
+      }
       for (let index = 0; index < options.statements.length; index += 1) {
         if (isAborted(options.signal)) {
           failed = true
@@ -878,11 +1074,14 @@ export function createPostgresAdapter(record: ConnectionRecord, deps: DriverDeps
           // statement_timeout 只接受整数毫秒：这里直接拼数字，避免参数化后类型不确定。
           const timeoutMs = Math.max(0, Math.trunc(options.timeoutMs))
           await client.query(`SET statement_timeout = ${timeoutMs}`)
+          let result: StatementResult
           if (isReadStatement(statement.sql)) {
-            results.push(await runReadStatement(client, statement, index, options.maxRows, started))
+            result = await runReadStatement(client, statement, index, options.maxRows, started)
           } else {
-            results.push(await runWriteStatement(client, statement, index, started))
+            result = await runWriteStatement(client, statement, index, started)
           }
+          results.push(result)
+          affectedTotal += result.affectedRows ?? 0
         } catch (error) {
           if (isAborted(options.signal)) {
             failed = true
@@ -905,6 +1104,39 @@ export function createPostgresAdapter(record: ConnectionRecord, deps: DriverDeps
           if (options.stopOnError) {
             break
           }
+        }
+        if (transactional && affectedLimit !== undefined && affectedTotal > affectedLimit) {
+          // 事务内已执行、尚未提交：回滚后抛错，库内不留下本次变更。
+          failed = true
+          let rolledBack = true
+          try {
+            await client.query('ROLLBACK')
+            transactionOpen = false
+          } catch {
+            rolledBack = false
+            destroy()
+          }
+          throw multiRowAffectedError(
+            rolledBack
+              ? `本次操作累计影响 ${affectedTotal} 行，超过单次上限 ${affectedLimit} 行：已在事务内回滚，库内没有留下本次变更。`
+              : `本次操作累计影响 ${affectedTotal} 行，超过单次上限 ${affectedLimit} 行；回滚失败、连接已断开，请复核库内数据。`,
+            {
+              hint: '该错误码有两种语义：影响行数超过单次上限（缩小 WHERE 范围、拆分执行，或分批提交）；'
+                + '主键定位不唯一命中多行（修正 key）。这里属于前者。',
+              ...(rolledBack ? {} : { detail: `affectedRows=${affectedTotal}, maxAffectedRows=${affectedLimit}` }),
+            },
+          )
+        }
+        if (!transactional && affectedLimit !== undefined && affectedTotal > affectedLimit) {
+          // 事务外已经提交：估算被并发写入突破时只能如实上报「已执行、无法回滚」。
+          throw multiRowAffectedError(
+            `本次操作累计影响 ${affectedTotal} 行，超过单次上限 ${affectedLimit} 行：语句已在事务外执行并提交，无法回滚，请复核库内数据。`,
+            {
+              hint: '该错误码有两种语义：影响行数超过单次上限（下次改用事务执行，超限即可回滚）；'
+                + '主键定位不唯一命中多行（修正 key）。这里属于前者，且本次变更已经落库。',
+              detail: `affectedRows=${affectedTotal}, maxAffectedRows=${affectedLimit}, irreversible=true`,
+            },
+          )
         }
       }
       if (transactionOpen) {

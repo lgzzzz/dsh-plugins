@@ -2,8 +2,9 @@
  * MySQL 驱动真实缺陷修复回归（P3-1 / P2-1 / P2-2 / P2-3 / P2-4 / P3-2 / P2-9）。
  *
  * 本机测试不连真实 MySQL：用假驱动注入，断言「真正传给 mysql2 的东西」与「从流 / 回复到结果的
- * 处理」。真实服务端行为（SLEEP 中断耗时、200k 行 RSS、DATABASE()、库内 COUNT 不变）在
- * `/private/tmp/fix-driver/live-check.mjs` 里用 127.0.0.1:33306 验证，结论写进 task 回报。
+ * 处理」。真实服务端行为（SLEEP 中断耗时、20 万行 RSS、DATABASE()、库内 COUNT 不变）用未入仓的
+ * 一次性验证脚本对真实实例跑过（36 项断言全通过），逐项结论见 `FIXLOG.md` 第 10 节；脚本不随仓库
+ * 分发，这里只留结论索引，避免注释引用环境专属路径。
  */
 
 import test from 'node:test'
@@ -542,17 +543,36 @@ test('MySQL：事务内累计影响行数超 maxAffectedRows → 回滚并抛 MU
   }
 })
 
-test('MySQL：useTransaction=false 时不做「报错但已改库」的假安全检查', async () => {
+test('MySQL：useTransaction=false 无法估算影响行数时执行前拦截，驱动收不到写语句', async () => {
+  // 假驱动先在「库里」放一行：若 UPDATE 真的下发，这里会被改掉。
+  const db = { n: 1 }
   const connection = streamingConnection({
-    plan: ({ sql }) => (sql.startsWith('UPDATE')
-      ? { header: { affectedRows: 600 } }
-      : undefined),
+    plan: ({ sql }) => {
+      if (sql.startsWith('UPDATE')) {
+        db.n = 600
+        return { header: { affectedRows: 600 } }
+      }
+      return undefined
+    },
   })
   const adapter = adapterFor(connection)
   try {
-    const results = await adapter.runStatements(options('UPDATE t SET n = 1', { maxAffectedRows: 500 }))
-    assert.equal(results[0].ok, true)
-    assert.equal(results[0].affectedRows, 600)
+    await assert.rejects(
+      adapter.runStatements(options('UPDATE t SET n = 1', { maxAffectedRows: 500 })),
+      error => error instanceof DbError && error.code === 'MULTI_ROW_AFFECTED',
+    )
+    // 执行前拒绝：任何写语句都没到驱动，库内数据不变，也没有回滚可做。
+    const statements = [
+      ...connection.calls.rawQuery,
+      ...connection.calls.rawExecute,
+      ...connection.calls.execute,
+    ].map(command => (typeof command === 'string' ? command : command.sql))
+    assert.equal(
+      statements.some(sql => /^\s*(?:UPDATE|INSERT|DELETE|REPLACE)\b/i.test(sql)),
+      false,
+      '执行前拦截时不应把写语句下发给驱动',
+    )
+    assert.equal(db.n, 1)
     assert.equal(connection.calls.rollback, 0)
   } finally {
     await adapter.close()

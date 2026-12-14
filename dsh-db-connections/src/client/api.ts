@@ -9,6 +9,7 @@ import type {
   ConnectionView,
   DatabaseInfo,
   HistoryEntry,
+  ImportResult,
   MongoQueryOperation,
   MongoWriteOperation,
   RedisCommandResult,
@@ -49,7 +50,10 @@ export const API_MESSAGES: { zh: ApiMessages; en: ApiMessages } = {
 
 /** 按运行环境语言选默认文案；非浏览器环境按英文处理。 */
 export function defaultApiMessages(): ApiMessages {
-  const language = typeof navigator === 'undefined' ? '' : navigator.language
+  // `navigator.language` 在部分宿主（测试环境、隐私模式下的浏览器壳）缺失或不是字符串。
+  const language = typeof navigator === 'undefined' || typeof navigator.language !== 'string'
+    ? ''
+    : navigator.language
   return language.toLowerCase().startsWith('zh') ? API_MESSAGES.zh : API_MESSAGES.en
 }
 
@@ -174,14 +178,13 @@ export interface TablePageResponse {
   warnings?: string[]
 }
 
-/** 导入响应。 */
-export interface ImportResponse {
-  columns: string[]
-  total: number
-  inserted?: number
-  preview?: unknown[][]
-  errors?: { row: number; message: string }[]
-}
+/**
+ * 导入响应。
+ *
+ * 直接复用 `protocol.ts` 的 {@link ImportResult}（契约 B5）：宿主与界面共用一份
+ * 字段定义，避免手写镜像漂移。保留 `ImportResponse` 这个导出名给既有调用方。
+ */
+export type ImportResponse = ImportResult
 
 /** 脚本响应。 */
 export interface ScriptResponse {

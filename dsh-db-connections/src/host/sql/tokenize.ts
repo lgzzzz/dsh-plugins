@@ -22,6 +22,11 @@ export type SqlDialect = 'mysql' | 'postgres' | 'sqlite'
 export interface StatementSlice {
   text: string
   keyword: string
+  /**
+   * 结构无法确认时的 fail-closed 标记：该切片是「整段脚本」而不是按 `;` 切开的一条语句，
+   * 分类器必须按 dangerous 处理。只有 `splitStatements` 在遇到无法确认的复合块结构时设置。
+   */
+  failClosed?: boolean
 }
 
 /** 词法单元：引号 / 注释之外的一个词，带括号深度与原文位置。 */
@@ -54,7 +59,9 @@ function isIdentifierCharBefore(text: string, index: number): boolean {
   if (point === undefined) return false
   // 前一个码位是代理对的后半段时，向前合并成完整码点。
   if (point >= 0xdc00 && point <= 0xdfff && index >= 2) {
-    const high = text.codePointAt(index - 2)
+    // 必须按 UTF-16 码元读：`codePointAt(index - 2)` 会把整对代理合并后返回，
+    // 得到的值永远不落在高位代理区间，另一半的判断就永远不成立。
+    const high = text.charCodeAt(index - 2)
     if (high !== undefined && high >= 0xd800 && high <= 0xdbff) {
       point = (high - 0xd800) * 0x400 + (point - 0xdc00) + 0x10000
     }
@@ -204,6 +211,8 @@ interface WalkHooks {
   onSemicolon?: (index: number) => void
   onExecutableComment?: () => void
   onUnterminatedQuote?: () => void
+  /** 引号 / 反引号 / 方括号 / dollar-quote 区间：分隔符与原文起止偏移。 */
+  onQuoted?: (delimiter: string, start: number, end: number) => void
 }
 
 /** 词法遍历：跳过注释与字符串，把引号外单词（带括号深度）与顶层分号交给回调。 */
@@ -240,6 +249,7 @@ function walkSql(text: string, dialect: SqlDialect, hooks: WalkHooks): void {
       flush()
       const scan = scanQuoted(text, index, dialect)
       if (!scan.terminated) hooks.onUnterminatedQuote?.()
+      hooks.onQuoted?.(char, index, scan.end)
       index = scan.end
       continue
     }
@@ -247,6 +257,7 @@ function walkSql(text: string, dialect: SqlDialect, hooks: WalkHooks): void {
       flush()
       const scan = scanBracket(text, index)
       if (!scan.terminated) hooks.onUnterminatedQuote?.()
+      hooks.onQuoted?.(char, index, scan.end)
       index = scan.end
       continue
     }
@@ -256,6 +267,7 @@ function walkSql(text: string, dialect: SqlDialect, hooks: WalkHooks): void {
         flush()
         const scan = scanDollarQuote(text, index, tag)
         if (!scan.terminated) hooks.onUnterminatedQuote?.()
+        hooks.onQuoted?.(char, index, scan.end)
         index = scan.end
         continue
       }
@@ -447,6 +459,25 @@ export function hasUnterminatedQuotedRegion(text: string, dialect: SqlDialect): 
 }
 
 /**
+ * 是否含「引用标识符」（反引号 / SQLite 方括号 / 非 MySQL 方言的双引号）。
+ *
+ * `scanTokens` / `keywordsOutsideQuotes` 会把引号区间整体跳过，因此 `WHERE `id` = 1`
+ * 在词序列里看不到 `id`。判断「WHERE 条件里是否可能引用列」时必须把这类标识符算进去，
+ * 否则会给反引号写法的正常约束误加审批（fail-closed 方向正确，但没必要误伤）。
+ */
+export function hasQuotedIdentifier(text: string, dialect: SqlDialect): boolean {
+  let found = false
+  walkSql(text, dialect, {
+    onQuoted: (delimiter) => {
+      if (delimiter === '`' || delimiter === '[') found = true
+      // MySQL 的双引号是字符串（ANSI_QUOTES 未开时），PostgreSQL / SQLite 才是标识符。
+      else if (delimiter === '"' && dialect !== 'mysql') found = true
+    },
+  })
+  return found
+}
+
+/**
  * 引号与注释之外的关键字序列（大写）。用于判断 WITH / SELECT 内部是否出现写关键字。
  */
 export function keywordsOutsideQuotes(text: string, dialect: SqlDialect): string[] {
@@ -494,11 +525,29 @@ export function hasPhrase(words: readonly string[], phrase: readonly string[]): 
 /** `CREATE` 之后跟着这些词时，语句是存储程序定义（体内可以有 `BEGIN … END` 等复合块）。 */
 const ROUTINE_TARGETS = new Set(['PROCEDURE', 'FUNCTION', 'TRIGGER', 'EVENT'])
 
-/** 存储程序体里的复合块开头：块内部的 `;` 不能切分语句。 */
-const COMPOUND_BLOCK_OPENERS = new Set(['BEGIN', 'CASE', 'IF', 'LOOP', 'REPEAT', 'WHILE'])
+/**
+ * 存储在栈里的复合块类型。
+ *
+ * `BEGIN` / `CASE` / `WHILE` / `LOOP` 在存储程序体里只可能是块开头（`CASE` 作表达式时
+ * 同样以 `END` 收尾），因此无条件计层；`IF` 与 `REPEAT` 可能与同名函数调用混淆，
+ * 需要按语句位置 / 是否紧跟 `(` 区分。
+ */
+type CompoundBlockKind = 'BEGIN' | 'CASE' | 'IF' | 'LOOP' | 'REPEAT' | 'WHILE'
 
-/** 出现在这些词之后的 `IF` 一定是语句块开头（不是 `IF(…)` 函数调用）。 */
-const IF_STATEMENT_PREFIX = new Set(['BEGIN', 'THEN', 'ELSE', 'LOOP', 'DO', 'REPEAT', 'WHILE'])
+/** `END` 之后可以紧跟的块结束词（`END IF` / `END LOOP` / `END CASE` …）。 */
+const COMPOUND_BLOCK_CLOSERS = new Set<string>(['IF', 'LOOP', 'CASE', 'WHILE', 'REPEAT'])
+
+/** 出现在这些词之后的位置属于「语句位置」：新语句（块开头）可以从此开始。 */
+const STATEMENT_POSITION_PREFIX = new Set<string>([
+  'BEGIN',
+  'THEN',
+  'ELSE',
+  'ELSEIF',
+  'LOOP',
+  'DO',
+  'REPEAT',
+  'WHILE',
+])
 
 /**
  * `index` 之后（跳过空白）是否紧跟 `(`。
@@ -511,6 +560,16 @@ function nextNonSpaceIsParen(text: string, index: number): boolean {
 }
 
 /**
+ * 前一个词结束到当前词开始之间是否只有一个标签冒号 `:`。
+ *
+ * `lbl: IF (1) THEN …` 的标签会让 `IF` 既不在语句起始、前一词也不在语句位置前缀里，
+ * 只靠这两条判定会把它当成 `IF(…)` 函数调用而漏计一层。`:=` / `::` 这类间隔不算标签。
+ */
+function isLabelColon(text: string, from: number, to: number): boolean {
+  return /^\s*:\s*$/.test(text.slice(from, to))
+}
+
+/**
  * 按顶层分号切分 SQL；忽略注释与字符串里的分号。
  *
  * MySQL 的存储程序（`CREATE PROCEDURE / FUNCTION / TRIGGER / EVENT`）体内用 `BEGIN … END`
@@ -520,8 +579,10 @@ function nextNonSpaceIsParen(text: string, index: number): boolean {
  * 让 `DROP` 成为独立语句被执行（P2-6）。这里只对存储程序定义做复合块保护：
  * 普通脚本里的 `BEGIN; …; COMMIT;` 仍按 `;` 切分。
  *
- * 复合块未闭合时整段不切分；该片段以 `CREATE` 开头，分类器必然判 dangerous 并要求审批，
- * 因此「把语句藏进程序体」不会变成静默绕过。
+ * 复合块结构无法确认时（块未闭合、`END` 没有对应的块开头、`END IF` 关掉的不是 `IF` 等）
+ * **整段脚本拒绝切分**：返回一个覆盖全文的切片并标 `failClosed: true`，分类器据此判
+ * dangerous 并要求审批。这样即使预置了「层数少算一层」的写法，隐藏语句也不会被拆成
+ * 独立片段在 `stopOnError:false` 下执行。
  *
  * 返回的 `text` 已 trim；空语句与「只有普通注释」的片段被丢弃，
  * 只含 MySQL 可执行注释的片段会保留，交给分类器判 dangerous。
@@ -533,14 +594,21 @@ export function splitStatements(sql: string, dialect: SqlDialect): StatementSlic
   let headWords: string[] = []
   // 当前片段是否是存储程序定义（只有它是，才启用复合块保护）。
   let routine = false
-  // 复合块嵌套深度（>0 时块内的 `;` 不切分）。
-  let compoundDepth = 0
-  // 上一词是 `END` 时，紧跟的 IF / LOOP / CASE 是块结束语法，不是新块开头。
+  // 复合块栈（空表示当前不在块内；非空时块内的 `;` 不切分）。
+  let stack: CompoundBlockKind[] = []
+  // 上一词是 `END` 时，紧跟的 IF / LOOP / CASE 是块结束词，不是新块开头。
   let afterEnd = false
-  // 是否处于语句起始位置（块内 `;` 之后、块开头）。
+  // 上面那个 `END` 关掉的块类型，用来校验 `END IF` 确实关的是 `IF`。
+  let afterEndPopped: CompoundBlockKind | undefined
+  // 是否处于语句起始位置（片段开头、块内 `;` 之后）：`IF` 在这里一定是块开头。
   let statementStart = false
-  // 上一个词。
+  // 上一词可能是标签名：下一词与它之间只有 `:` 时，下一词处于语句位置。
+  let pendingLabel = false
+  // 上一个词与它的结束偏移（标签冒号判定要看两词之间的原文）。
   let previousWord = ''
+  let previousEnd = 0
+  // 整个脚本里出现过无法确认的复合块结构：必须整段 fail-closed。
+  let structureUncertain = false
   const push = (end: number): void => {
     const text = sql.slice(start, end).trim()
     if (text !== '') {
@@ -551,47 +619,85 @@ export function splitStatements(sql: string, dialect: SqlDialect): StatementSlic
     start = end + 1
     headWords = []
     routine = false
-    compoundDepth = 0
+    stack = []
     afterEnd = false
+    afterEndPopped = undefined
     statementStart = false
+    pendingLabel = false
     previousWord = ''
+    previousEnd = 0
+  }
+  /** 结构无法确认：整段脚本作为一条 fail-closed 切片返回（分类器判 dangerous）。 */
+  const failClosed = (): StatementSlice[] => {
+    const text = sql.trim()
+    if (text === '') return []
+    if (stripLeadingComments(text, dialect).trim() === '' && !hasMysqlExecutableComment(text, dialect)) return []
+    return [{ text, keyword: firstKeyword(text, dialect), failClosed: true }]
   }
   walkSql(sql, dialect, {
-    onWord: (word, _wordStart, wordEnd) => {
+    onWord: (word, wordStart, wordEnd) => {
       if (headWords.length < 4) headWords.push(word)
       if (!routine && headWords[0] === 'CREATE' && ROUTINE_TARGETS.has(word) && headWords.length <= 4) {
         routine = true
       }
-      if (routine) {
-        if (afterEnd) {
-          // `END IF` / `END LOOP` / `END CASE` 的第二词不是新的块开头。
-          afterEnd = false
-        } else if (word === 'END') {
-          if (compoundDepth > 0) compoundDepth -= 1
-          afterEnd = true
-        } else if (word === 'IF') {
-          // `IF(…)` 是函数调用；语句块形态 `IF … THEN`（含 `IF (x) THEN`）计一层。
-          const statementPosition = statementStart || IF_STATEMENT_PREFIX.has(previousWord)
-          if (statementPosition || !nextNonSpaceIsParen(sql, wordEnd)) compoundDepth += 1
-        } else if (COMPOUND_BLOCK_OPENERS.has(word)) {
-          // `REPEAT(…)` 是字符串函数；`REPEAT` 语句后面不会紧跟括号。
-          if (!(word === 'REPEAT' && nextNonSpaceIsParen(sql, wordEnd))) compoundDepth += 1
-        }
-        statementStart = false
+      if (!routine) {
         previousWord = word
+        previousEnd = wordEnd
         return
       }
+      // 标签特例：`lbl: IF …` / `lbl: LOOP …` 的标签后面是语句位置。
+      const afterLabel = pendingLabel && isLabelColon(sql, previousEnd, wordStart)
+      pendingLabel = false
+      const statementPosition = statementStart || afterLabel || STATEMENT_POSITION_PREFIX.has(previousWord)
+      // `END IF` / `END LOOP` … 的第二个词：只校验它关掉的是同一种块，本身不是块开头。
+      let consumedAsCloser = false
+      if (afterEnd) {
+        afterEnd = false
+        const closed = afterEndPopped
+        afterEndPopped = undefined
+        if (COMPOUND_BLOCK_CLOSERS.has(word)) {
+          if (closed !== word) structureUncertain = true
+          consumedAsCloser = true
+        }
+      }
+      if (!consumedAsCloser) {
+        if (word === 'END') {
+          if (stack.length === 0) {
+            // 没有对应的块开头：层数算错或语句残缺，不能相信按 `;` 切分的结果。
+            structureUncertain = true
+          } else {
+            afterEndPopped = stack.pop()
+            afterEnd = true
+          }
+        } else if (word === 'IF' || word === 'REPEAT') {
+          // `IF(…)` / `REPEAT(…)` 是函数调用；语句位置（含 `END;` 之后、标签之后）一律按
+          // 块开头计层 —— 这正是「`END;` 后紧跟 `IF`」被当成 `END IF` 第二词而少算一层的根因。
+          if (statementPosition || !nextNonSpaceIsParen(sql, wordEnd)) stack.push(word)
+        } else if (word === 'BEGIN' || word === 'CASE' || word === 'WHILE' || word === 'LOOP') {
+          stack.push(word)
+        }
+      }
+      statementStart = false
+      pendingLabel = !consumedAsCloser
       previousWord = word
+      previousEnd = wordEnd
     },
     onSemicolon: (index) => {
-      // 存储程序复合块内部的分号不切分，但标记「下一条语句的开始」。
-      if (routine && compoundDepth > 0) {
+      // 存储程序复合块内部的分号不切分，但标记「下一条语句的开始」，并清掉 `END` 状态：
+      // `END;` 之后的 `IF` / `BEGIN` / `WHILE` / `LOOP` / `CASE` 是新语句的块开头，
+      // 不能当成 `END IF` 的第二个词吞掉。
+      if (routine && stack.length > 0) {
         statementStart = true
+        afterEnd = false
+        afterEndPopped = undefined
+        pendingLabel = false
         return
       }
       push(index)
     },
   })
+  if (routine && stack.length > 0) structureUncertain = true
+  if (structureUncertain) return failClosed()
   push(sql.length)
   return out
 }

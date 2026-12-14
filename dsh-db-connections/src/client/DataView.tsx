@@ -8,6 +8,7 @@ import type { ViewProps } from './types.ts'
 import { downloadText, formatDuration, primaryKeyColumnNames, readFileText, timestampSuffix } from './format.ts'
 import { buildDeleteRowsMessage, deleteRowsToast } from './confirm-text.ts'
 import { toCsv, toJson, toSqlInsert } from './export-formats.ts'
+import { importErrorsNotice, summarizeImportErrors } from './import-error-text.ts'
 import { DataGrid, type CellPosition } from './DataGrid.tsx'
 import {
   Badge,
@@ -99,6 +100,8 @@ export function DataView(props: ViewProps): React.ReactElement {
   const [busy, setBusy] = React.useState(false)
   const [applyError, setApplyError] = React.useState<string | null>(null)
   const [saveErrors, setSaveErrors] = React.useState<RowError[]>([])
+  /** 导入错误被截断时的「另有 N 条」提示；null 表示没有隐藏项。 */
+  const [importNotice, setImportNotice] = React.useState<string | null>(null)
   const [confirmDiscard, setConfirmDiscard] = React.useState<{ run: () => void } | null>(null)
   const [activeCell, setActiveCell] = React.useState<CellPosition | null>(null)
   const [exportOpen, setExportOpen] = React.useState(false)
@@ -286,6 +289,7 @@ export function DataView(props: ViewProps): React.ReactElement {
   const replaceList = async (items: ReturnType<typeof pendingRows>): Promise<void> => {
     setApplyError(null)
     setSaveErrors([])
+    setImportNotice(null)
     const failed: RowError[] = []
     const failedSignatures = new Set<string>()
     let succeeded = 0
@@ -327,6 +331,7 @@ export function DataView(props: ViewProps): React.ReactElement {
     setBusy(true)
     setApplyError(null)
     setSaveErrors([])
+    setImportNotice(null)
     try {
       const statements: { sql: string; params: unknown[] }[] = []
       for (const item of items) {
@@ -485,12 +490,14 @@ export function DataView(props: ViewProps): React.ReactElement {
               ...(mapping === undefined ? {} : { mapping }),
               dryRun: false,
             })
-            if (applied.errors !== undefined && applied.errors.length > 0) {
-              setSaveErrors(applied.errors.slice(0, 50).map(item => ({
-                label: t('rowNumber', { row: item.row }),
-                message: item.message,
-              })))
-            }
+            // 只渲染前 N 条；剩下的条数（含宿主侧截断）必须显式提示，不能静默丢弃。
+            const summary = summarizeImportErrors(applied)
+            const shown = (applied.errors ?? []).slice(0, summary.shown)
+            setSaveErrors(shown.map(item => ({
+              label: t('rowNumber', { row: item.row }),
+              message: item.message,
+            })))
+            setImportNotice(importErrorsNotice(t, applied))
             setDialog(null)
             onToast('ok', t('imported', { count: applied.inserted ?? applied.total }))
             await load()
@@ -699,15 +706,18 @@ export function DataView(props: ViewProps): React.ReactElement {
           {`${t('structureLoadFailed')}\n${errorText(structureError)}`}
         </ErrorBanner>
       ) : null}
-      {saveErrors.length === 0 ? null : (
+      {saveErrors.length === 0 && importNotice === null ? null : (
         <div className="dbc-banner" role="alert">
           <div className="dbc-banner-body">
-            <div>{t('saveFailedRows', { count: saveErrors.length })}</div>
+            {saveErrors.length === 0 ? null : (
+              <div>{t('saveFailedRows', { count: saveErrors.length })}</div>
+            )}
             {saveErrors.map(item => (
               <div key={`${item.label}:${item.message}`} className="dbc-mono">{item.label} · {item.message}</div>
             ))}
+            {importNotice === null ? null : <div>{importNotice}</div>}
           </div>
-          <Button size="small" onClick={() => setSaveErrors([])}>{t('close')}</Button>
+          <Button size="small" onClick={() => { setSaveErrors([]); setImportNotice(null) }}>{t('close')}</Button>
         </div>
       )}
       {error !== null ? <ErrorBanner error={error} retryLabel={t('retry')} onRetry={() => { void load() }} /> : null}

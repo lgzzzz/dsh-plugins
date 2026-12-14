@@ -54,8 +54,15 @@ export interface RunStatementsOptions {
   maxRows: number
   timeoutMs: number
   /**
-   * 单次执行累计影响行数上限：超过时在事务内回滚并抛 `MULTI_ROW_AFFECTED`。
-   * 目前仅 MySQL 适配器实现；`useTransaction:true` 时才保证可回滚。
+   * 单次执行累计影响行数上限（由宿主侧传入，MySQL / PostgreSQL / SQLite 均已实现）。
+   *
+   * 语义按事务模式分两条：
+   * - `useTransaction:true`：每执行一条就累计驱动回报的真实影响行数，超限立即回滚并抛
+   *   `MULTI_ROW_AFFECTED`（库内不留下本次变更）；
+   * - `useTransaction:false`：已经提交、无法回滚，必须在执行**前**拦截：MySQL /
+   *   PostgreSQL 用 `SELECT COUNT(*)` 估算单表 UPDATE / DELETE、`INSERT … VALUES / SELECT`，
+   *   估算不出来就 fail-closed 拒绝；SQLite 没有可靠估算手段，写语句一律拒绝。
+   * 只读请求不传该字段；未实现该字段的适配器（MongoDB / Redis）忽略它即可，不应报错。
    */
   maxAffectedRows?: number
   /** 在数据库级只读事务里执行（PG `READ ONLY` / MySQL `READ ONLY`），只读查询必须传。 */

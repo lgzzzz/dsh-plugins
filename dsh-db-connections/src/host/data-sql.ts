@@ -17,7 +17,8 @@ import type {
 } from '../protocol.ts'
 import { LIMITS } from '../protocol.ts'
 import { parseCsv } from './csv.ts'
-import { DbError, failureOf } from './errors.ts'
+import { DbError, asErrorCode, failureOf } from './errors.ts'
+import { LIMITS as HOST_LIMITS } from './limits.ts'
 import {
   type DataContext,
   type DataResult,
@@ -54,7 +55,7 @@ import {
   buildUpdate,
 } from './sql/pagination.ts'
 import { quoteIdentifier } from './sql/identifiers.ts'
-import type { SqlDialect } from './sql/tokenize.ts'
+import { firstKeyword, hasMysqlExecutableComment, keywordsOutsideQuotes, scanTokens, type SqlDialect, type SqlToken } from './sql/tokenize.ts'
 import { coerceRow, coerceValue, parseJsonText } from './values.ts'
 import type { DriverAdapter, Statement } from './drivers/types.ts'
 
@@ -85,7 +86,7 @@ export interface SqlDataService {
     inserted?: number
     preview?: unknown[][]
     errors?: { row: number; message: string }[]
-    /** `errors` 只返回前 100 条；true 表示还有未返回的错误。 */
+    /** `errors` 只返回前 `LIMITS.importErrorPreview` 条；true 表示还有未返回的错误。 */
     errorsTruncated?: true
     /** 全部错误条数（含被截断的部分）。 */
     errorCount?: number
@@ -502,7 +503,13 @@ interface RunStatementsArgs {
   stopOnError: boolean
   maxRows: number
   timeoutMs: number
-  /** 单次执行累计影响行数上限（仅 MySQL 适配器实现，且需 useTransaction:true）。 */
+  /**
+   * 单次执行累计影响行数上限。
+   *
+   * 宿主侧对**每次含写语句的调用**都传 `LIMITS.multiRowAffected`（不限 dialect、不限
+   * `script` / `execute` 入口）：驱动实现了就在执行期拦截并回滚（MySQL 已实现），
+   * 未实现的由宿主侧拿到结果后二次校验（`A-3`）。
+   */
   maxAffectedRows?: number
   /** 只读路径必须传 true，由驱动开数据库级只读事务兜底。 */
   readOnly: boolean
@@ -518,9 +525,12 @@ interface PrimaryKeyCacheEntry {
 /**
  * 会让 MySQL 隐式提交当前事务的语句首关键字。
  *
- * MySQL 的 DDL、权限语句、LOCK TABLES 以及 `BEGIN` / `START TRANSACTION`
- * 在执行前都会先提交当前事务；`COMMIT` 则直接提交。脚本里出现这些语句时，
+ * MySQL 的 DDL、权限语句、LOCK TABLES 在执行前都会先提交当前事务；脚本里出现这些语句时，
  * 事务回滚撤不回它们之前的写入（P1-2）。
+ *
+ * `BEGIN` / `START TRANSACTION` 与 `COMMIT` / `ROLLBACK` 走 `evaluateScriptOutcome` 的显式分支；
+ * `SET autocommit` / `SET … TRANSACTION` 由 {@link mysqlSessionEffect} 单独判定（A-1）——
+ * 它们不在这个集合里，因为「是否提交」取决于具体的 SET 形式与取值。
  */
 const MYSQL_IMPLICIT_COMMIT_KEYWORDS = new Set([
   'CREATE',
@@ -540,6 +550,74 @@ const MYSQL_IMPLICIT_COMMIT_KEYWORDS = new Set([
   'UNINSTALL',
 ])
 
+/**
+ * 一条会话级语句执行后对脚本事务状态的改变（A-1）。
+ *
+ * 字段缺省表示「该维度不变」；`commitPending` 的语义是「语句执行前 / 执行时已经提交了
+ * 当前事务里尚未提交的写入」，与 MySQL 隐式提交的时机一致（提交发生在语句执行时，
+ * 即使后续语句失败，之前的写入也已经落地）。
+ */
+interface SessionTransactionEffect {
+  /** 是否提交当前事务里已执行、尚未提交的写入。 */
+  commitPending: boolean
+  /** 执行后是否处在事务中；`undefined` 表示保持原状态。 */
+  inTransaction?: boolean
+  /** 执行后会话的 autocommit 状态；`undefined` 表示保持原状态。 */
+  autocommit?: boolean
+}
+
+/** `SET` 取值里的真 / 假字面量（MySQL 允许 1 / ON / TRUE 与 0 / OFF / FALSE）。 */
+const SET_TRUE_VALUES = new Set(['1', 'ON', 'TRUE'])
+const SET_FALSE_VALUES = new Set(['0', 'OFF', 'FALSE'])
+
+/**
+ * 解析 MySQL 会话语句对事务边界的影响（A-1）。
+ *
+ * 判定规则（与 `evaluateScriptOutcome` 一起构成「脚本真实后果」的模型）：
+ *
+ * | 语句 | 在途写入 | 之后的 inTransaction |
+ * | --- | --- | --- |
+ * | `BEGIN` / `START TRANSACTION` | 先提交（隐式提交） | true |
+ * | `SET autocommit = 1` / `ON` / `TRUE` | 先提交 | false |
+ * | `SET autocommit = 0` / `OFF` / `FALSE` | 不提交 | 不变（下一条语句隐式开新事务） |
+ * | `SET autocommit = <无法静态判断>` | 保守按提交处理 | false |
+ * | `SET [SESSION|GLOBAL] TRANSACTION …` | 保守按提交处理 | false |
+ * | 其它 `SET`（`@x`、`sql_mode`、`NAMES` …） | 无影响 | 不变 |
+ *
+ * 「保守按提交处理」是刻意的：把 `SET` 的值当成未知（例如 `SET autocommit = @@x`）时，
+ * 宁可多报一次 `irreversible`，也不能谎称「本次脚本没有留下变更」。
+ *
+ * 调用方只在 `dialect === 'mysql'` 时使用本函数；其它方言的会话语句不影响脚本事务判定。
+ */
+function mysqlSessionEffect(statement: ClassifiedStatement): SessionTransactionEffect | undefined {
+  const keyword = statement.keyword.toUpperCase()
+  if (keyword === 'BEGIN' || keyword === 'START') {
+    return { commitPending: true, inTransaction: true }
+  }
+  if (keyword !== 'SET') return undefined
+  const words = keywordsOutsideQuotes(statement.text, 'mysql')
+  if (words.length === 0 || words[0] !== 'SET') return undefined
+  // `SET @@SESSION.autocommit = 1` / `SET SESSION autocommit = 1`：AUTOCOMMIT 只会出现在前三个词内。
+  const autocommitAt = words.findIndex((word, index) => index > 0 && index <= 2 && word === 'AUTOCOMMIT')
+  if (autocommitAt > 0) {
+    const value = words[autocommitAt + 1]
+    if (value !== undefined && SET_FALSE_VALUES.has(value)) {
+      // 关掉 autocommit 不会提交在途事务；之后每条语句都进入同一个隐式事务。
+      return { commitPending: false, inTransaction: undefined, autocommit: false }
+    }
+    if (value !== undefined && SET_TRUE_VALUES.has(value)) {
+      return { commitPending: true, inTransaction: false, autocommit: true }
+    }
+    // 取值是表达式 / DEFAULT / 用户变量：无法静态判断，按「已提交」保守处理。
+    return { commitPending: true, inTransaction: false }
+  }
+  // `SET [SESSION|GLOBAL] TRANSACTION …`：改变下一条事务的特征，按事务边界保守处理。
+  if (words.includes('TRANSACTION')) {
+    return { commitPending: true, inTransaction: false }
+  }
+  return undefined
+}
+
 /** 会改变 schema / 权限、回滚无法撤销的语句首关键字。 */
 const SCHEMA_CHANGE_KEYWORDS = new Set([
   'CREATE',
@@ -556,6 +634,15 @@ const SCHEMA_CHANGE_KEYWORDS = new Set([
 /** 脚本执行结果的不可逆判定。 */
 interface ScriptOutcome {
   failedCount: number
+  /**
+   * 事务回滚是否真的执行过：`useTransaction:true`，或脚本里主动关掉了 autocommit
+   * （`SET autocommit=0` 之后的写入由驱动收尾时的 ROLLBACK 撤销）。
+   *
+   * 与 `irreversible` 不是互斥关系（C-3）：两者可以同时为 true，含义是
+   * 「事务回滚执行过，但失败点之前的一部分变更已经被隐式提交 / 显式提交」。
+   * 客户端按 `irreversible` 渲染风险等级，`rolledBack` 只表示回滚动作发生过，
+   * 不能单独作为「没有留下变更」的依据。
+   */
   rolledBack: boolean
   irreversible: boolean
   hint: string
@@ -601,6 +688,10 @@ function evaluateScriptOutcome(
   let schemaChanged = false
   /** 当前是否处在数据库事务里（useTransaction:false + 脚本内 BEGIN 也会进入事务）。 */
   let inTransaction = useTransaction
+  /** 会话 autocommit 状态：默认 1；脚本里的 `SET autocommit=0` 会把它关掉。 */
+  let autocommit = true
+  /** 脚本是否主动关掉过 autocommit：关掉之后的写入由驱动收尾的 ROLLBACK 撤销。 */
+  let autocommitDisabled = false
   for (let index = 0; index < classified.length; index += 1) {
     const result = resultByIndex.get(index)
     // stopOnError 之后没有执行的语句不在 results 里，不参与判定。
@@ -612,8 +703,13 @@ function evaluateScriptOutcome(
     if (statement.class === 'write') {
       // 失败的写入不产生数据（InnoDB 会回滚该语句本身）。
       if (!result.ok) continue
-      if (inTransaction) pendingWrites = true
-      else committedWrites = true
+      // autocommit=0 时，即使没有显式 BEGIN，语句也进入一个隐式事务（可被 ROLLBACK 撤销）。
+      if (inTransaction || !autocommit) {
+        pendingWrites = true
+        inTransaction = true
+      } else {
+        committedWrites = true
+      }
       continue
     }
     // 以下都是 dangerous 语句。
@@ -628,12 +724,20 @@ function evaluateScriptOutcome(
       inTransaction = false
       continue
     }
-    if (dialect === 'mysql' && (keyword === 'BEGIN' || keyword === 'START')) {
-      // BEGIN 先隐式提交当前事务；空的 BEGIN 不会提交任何数据（P3-4）。
-      if (pendingWrites) committedWrites = true
-      pendingWrites = false
-      inTransaction = true
-      continue
+    if (dialect === 'mysql') {
+      const effect = mysqlSessionEffect(statement)
+      if (effect !== undefined) {
+        // BEGIN / START TRANSACTION / SET autocommit=1 都会先隐式提交当前事务；
+        // 空的 BEGIN 不会提交任何数据（P3-4），所以只有确实有待提交写入时才标记 committed。
+        if (effect.commitPending && pendingWrites) committedWrites = true
+        if (effect.commitPending) pendingWrites = false
+        if (effect.inTransaction !== undefined) inTransaction = effect.inTransaction
+        if (effect.autocommit !== undefined) {
+          autocommit = effect.autocommit
+          if (!effect.autocommit) autocommitDisabled = true
+        }
+        continue
+      }
     }
     if (dialect === 'mysql' && MYSQL_IMPLICIT_COMMIT_KEYWORDS.has(keyword)) {
       // 隐式提交发生在语句执行之前：即使语句本身失败，之前的写入也已经提交。
@@ -650,13 +754,235 @@ function evaluateScriptOutcome(
     }
   }
   const irreversible = failedCount > 0 && (committedWrites || schemaChanged)
-  const rolledBack = failedCount > 0 && useTransaction
+  // autocommit 被脚本关掉时，驱动的收尾 ROLLBACK 会撤销隐式事务里的写入，按「回滚执行过」处理。
+  const rolledBack = failedCount > 0 && (useTransaction || autocommitDisabled)
   return {
     failedCount,
     rolledBack,
     irreversible,
     hint: scriptFailureHint(rolledBack, irreversible),
   }
+}
+
+/** 只读路径里必须拒绝的写 / DDL 关键字（`/*! … *\/` 里的内容会被 MySQL 真的执行）。 */
+const EXECUTABLE_COMMENT_WRITE_KEYWORDS = new Set([
+  ...MYSQL_IMPLICIT_COMMIT_KEYWORDS,
+  'INSERT',
+  'UPDATE',
+  'DELETE',
+  'REPLACE',
+  'MERGE',
+  'SET',
+  'RESET',
+  'BEGIN',
+  'START',
+  'COMMIT',
+  'ROLLBACK',
+  'SAVEPOINT',
+  'RELEASE',
+  'USE',
+  'CALL',
+  'DO',
+  'LOAD',
+  'KILL',
+  'SHUTDOWN',
+])
+
+/** 匹配 MySQL 可执行注释 `/*! … *\/` 与 `/*M! … *\/`（非贪婪；未闭合时匹配到文本末尾）。 */
+const EXECUTABLE_COMMENT_PATTERN = /\/\*M?!([\s\S]*?)(?:\*\/|$)/giu
+
+/**
+ * 只读路径的客户端兜底：语句里是否有「引号外的可执行注释包着的写 / DDL」（B-5 / A-4 的宿主侧一层）。
+ *
+ * 背景：MySQL 的 `START TRANSACTION READ ONLY` **不阻止 DDL**，所以「只读事务」不能作为
+ * 「分类器漏判了写语句」的可信兜底。分类器当前对任何 `/*!` / `/*M!` 都 fail-closed 判 dangerous，
+ * 只读查询在那一步就会返回 `DANGEROUS_SQL`；这里按关键字再扫一遍是纵深防御，避免只读路径
+ * 在分类规则日后放宽时失去这层保护，也不依赖服务端是否开启多语句。
+ *
+ * 适用范围：只读查询（`readSql`）与「整段脚本都是 read」的只读脚本执行；写脚本不经过这里
+ * （写脚本本来就要过写开关与审批）。
+ *
+ * 判定分两层：先用词法器确认**引号外**确实存在可执行注释（`/*!` / `/*M!`），再按原文正则取出
+ * 其中的关键字。不能只用原文正则：`SELECT '… /*! DROP TABLE t *\/ …'` 里的内容只是字符串字面量，
+ * 服务端不会执行，用原文匹配会把它误报成写语句。
+ */
+function executableCommentWrite(sql: string, dialect: SqlDialect): string | undefined {
+  if (dialect !== 'mysql') return undefined
+  if (!hasMysqlExecutableComment(sql, dialect)) return undefined
+  EXECUTABLE_COMMENT_PATTERN.lastIndex = 0
+  let match: RegExpExecArray | null
+  while ((match = EXECUTABLE_COMMENT_PATTERN.exec(sql)) !== null) {
+    // 去掉版本号前缀（`/*!50000 … */`），按分号拆成语句，只看每条的首关键字。
+    const content = match[1].replace(/^\s*\d*\s*/u, '')
+    for (const part of content.split(';')) {
+      const keyword = firstKeyword(part, 'mysql')
+      if (keyword !== '' && EXECUTABLE_COMMENT_WRITE_KEYWORDS.has(keyword)) return keyword
+    }
+  }
+  return undefined
+}
+
+/**
+ * 统计 `INSERT / REPLACE … VALUES (…), (…)` 的字面量行数；形状无法静态确认时返回 undefined。
+ *
+ * 只用于「不套事务的写语句执行前兜底」：这类语句不影响行数估算的正确性以外的语义，
+ * 所以拿到确切元组数即可，不需要解析列清单。`INSERT … SELECT`、`INSERT … SET` 返回 undefined
+ * （前者行数执行前不可知，后者等价单行，由 `plainCountQuery` / 调用方处理）。
+ */
+function insertValueRowCount(sql: string, dialect: SqlDialect): number | undefined {
+  const tokens = scanTokens(sql, dialect)
+  const head = tokens[0]
+  if (head === undefined) return undefined
+  const first = head.word
+  if (first !== 'INSERT' && first !== 'REPLACE') return undefined
+  let valuesAt: SqlToken | undefined
+  let setAttached = false
+  for (const token of tokens) {
+    if (token.depth !== 0) continue
+    if (token.word === 'VALUES' || token.word === 'VALUE') {
+      valuesAt = token
+      break
+    }
+    if (token.word === 'SET') {
+      setAttached = true
+      break
+    }
+    if (token.word === 'SELECT' || token.word === 'TABLE' || token.word === 'WITH') return undefined
+  }
+  if (valuesAt === undefined) return setAttached ? 1 : undefined
+  // 从 VALUES 之后按字符扫描：跳过引号 / 注释，统计深度归零的 `( … )` 元组数。
+  let index = valuesAt.end
+  let depth = 0
+  let tuples = 0
+  let opened = false
+  while (index < sql.length) {
+    const char = sql[index]
+    if (char === '\'' || char === '"' || char === '`') {
+      const quote = char
+      index += 1
+      while (index < sql.length) {
+        const inner = sql[index]
+        if (inner === '\\' && dialect === 'mysql') {
+          index += 2
+          continue
+        }
+        if (inner === quote) {
+          if (sql[index + 1] === quote) {
+            index += 2
+            continue
+          }
+          index += 1
+          break
+        }
+        index += 1
+      }
+      continue
+    }
+    if (char === '-' && sql[index + 1] === '-') {
+      const next = sql[index + 2]
+      if (dialect !== 'mysql' || next === undefined || /[\s\u0000-\u001f\u007f]/u.test(next)) {
+        const end = sql.indexOf('\n', index)
+        index = end === -1 ? sql.length : end + 1
+        continue
+      }
+    }
+    if (char === '#' && dialect === 'mysql') {
+      const end = sql.indexOf('\n', index)
+      index = end === -1 ? sql.length : end + 1
+      continue
+    }
+    if (char === '/' && sql[index + 1] === '*') {
+      const end = sql.indexOf('*/', index + 2)
+      index = end === -1 ? sql.length : end + 2
+      continue
+    }
+    if (char === '(') {
+      depth += 1
+      if (depth === 1) opened = true
+      index += 1
+      continue
+    }
+    if (char === ')') {
+      if (depth === 1) {
+        opened = false
+        tuples += 1
+      }
+      depth = Math.max(0, depth - 1)
+      index += 1
+      continue
+    }
+    if (depth === 0) {
+      if (char === ',') {
+        index += 1
+        continue
+      }
+      if (char === ';' || /\s/u.test(char)) {
+        index += 1
+        continue
+      }
+      // 顶层出现其它字符（`)` 之后的 `ON DUPLICATE`、`RETURNING` 等）→ 元组列表结束。
+      break
+    }
+    index += 1
+  }
+  if (depth !== 0 || opened || tuples === 0) return undefined
+  return tuples
+}
+
+/** 单表引用：`` `db`.`t` `` / `t` / `t AS x`；带 JOIN、多表逗号、子查询的一律不匹配。 */
+const SIMPLE_TABLE_REF = /^(?:`[^`]+`|"[^"]+"|[A-Za-z_][\w$]*)(?:\.(?:`[^`]+`|"[^"]+"|[A-Za-z_][\w$]*))?(?:\s+(?:AS\s+)?(?:`[^`]+`|"[^"]+"|[A-Za-z_][\w$]*))?$/iu
+
+/**
+ * 为「单表 + 顶层 WHERE」的 `UPDATE` / `DELETE` 构造只读的 `SELECT COUNT(*)` 预估语句。
+ *
+ * 形状不是「单表 + 顶层 WHERE」时返回 undefined（调用方 fail-closed 拒绝，而不是猜一个可能偏小的行数）。
+ * `ORDER BY` / `LIMIT` 会保留在 WHERE 之后：`LIMIT` 只会让预估偏大（更保守），不会放过超限语句。
+ */
+function plainCountQuery(sql: string, dialect: SqlDialect): string | undefined {
+  const tokens = scanTokens(sql, dialect)
+  const head = tokens[0]
+  if (head === undefined) return undefined
+  const depthZero = tokens.filter(token => token.depth === 0)
+  const whereAt = depthZero.find(token => token.word === 'WHERE')
+  if (whereAt === undefined) return undefined
+  const whereText = sql.slice(whereAt.start)
+  if (head.word === 'UPDATE') {
+    const setAt = depthZero.find(token => token.word === 'SET' && token.start > head.end)
+    if (setAt === undefined || setAt.start <= head.end || setAt.start > whereAt.start) return undefined
+    const tableList = sql.slice(head.end, setAt.start).trim()
+    if (!SIMPLE_TABLE_REF.test(tableList)) return undefined
+    return `SELECT COUNT(*) FROM ${tableList} ${whereText}`
+  }
+  if (head.word === 'DELETE') {
+    const fromAt = depthZero.find(token => token.word === 'FROM')
+    if (fromAt === undefined || fromAt.start <= head.end) return undefined
+    // `DELETE t FROM …` / `DELETE FROM a USING …` 这类形状不猜。
+    const tableList = sql.slice(fromAt.end, whereAt.start).trim()
+    if (!SIMPLE_TABLE_REF.test(tableList)) return undefined
+    return `SELECT COUNT(*) FROM ${tableList} ${whereText}`
+  }
+  return undefined
+}
+
+/** 行数上限错误的 hint：必须同时说明「是超限、不是主键不唯一」并带上限数值（B-4）。 */
+function multiRowLimitHint(extra: string): string {
+  return `这是「影响行数超过上限」，不是「主键定位不唯一命中多行」：单次执行累计影响行数上限为 `
+    + `${HOST_LIMITS.multiRowAffected} 行，请缩小 WHERE 范围或拆分多次执行。${extra}`
+}
+
+/** `useTransaction:false` 下无法执行前估算时的统一拒绝（fail-closed，A-3）。 */
+function unestimableAutocommitWrite(statement: string, detail?: string): DbError {
+  return new DbError(
+    'MULTI_ROW_AFFECTED',
+    '不开事务执行写语句时无法在执行前确认影响行数，已拒绝执行',
+    {
+      field: 'sql',
+      hint: `${multiRowLimitHint('')}不开事务（useTransaction:false）的语句逐条自动提交，超限后无法回滚，`
+        + `因此只允许能静态确认行数的 INSERT / REPLACE … VALUES，或在 MySQL 上用 SELECT COUNT(*) 预估的单表 UPDATE / DELETE。`
+        + '请改用事务执行（useTransaction:true，默认值），或把语句拆成可静态判定的写入。',
+      detail: detail === undefined ? statement : `${statement}（${detail}）`,
+    },
+  )
 }
 
 /**
@@ -781,6 +1107,89 @@ export function createSqlDataService(context: DataContext): SqlDataService {
       ...(options.signal === undefined ? {} : { signal: options.signal }),
     }))
 
+  /**
+   * `useTransaction:false` 的写语句执行前兜底（A-3）。
+   *
+   * 不开事务时语句逐条自动提交，「执行完再发现超限」已经来不及回滚——事后报错是假安全。
+   * 所以在真正执行前按语句形状估算：
+   *
+   * 1. `INSERT / REPLACE … VALUES (…),(…)`：按字面量元组数精确判定，无需连库；
+   * 2. MySQL 单表 `UPDATE … SET … WHERE …` / `DELETE FROM … WHERE …`：用 `SELECT COUNT(*)`
+   *    在只读事务里预估（形状不是「单表 + 顶层 WHERE」时不猜）；
+   * 3. 其余（`INSERT … SELECT`、`CALL`、多表 / JOIN 的 UPDATE / DELETE、PG / SQLite 等）：
+   *    fail-closed 拒绝，并提示改用事务执行（`useTransaction:true`）——驱动会在事务内按实际
+   *    影响行数拦截并回滚。
+   *
+   * 多语句脚本按累计估算行数比较上限（与驱动的「累计影响行数」口径一致）。
+   */
+  const guardAutocommitWrites = async (
+    record: ConnectionRecord,
+    dialect: SqlDialect,
+    database: string | undefined,
+    schema: string | undefined,
+    classified: readonly ClassifiedStatement[],
+    timeoutMs: number,
+    signal: AbortSignal | undefined,
+  ): Promise<void> => {
+    let expectedTotal = 0
+    for (const item of classified) {
+      if (item.class !== 'write') continue
+      const tupleCount = insertValueRowCount(item.text, dialect)
+      if (tupleCount !== undefined) {
+        expectedTotal += tupleCount
+        if (expectedTotal > HOST_LIMITS.multiRowAffected) {
+          throw new DbError(
+            'MULTI_ROW_AFFECTED',
+            `本次执行预计影响 ${expectedTotal} 行，超过单次上限 ${HOST_LIMITS.multiRowAffected} 行：已在执行前拒绝`,
+            {
+              field: 'sql',
+              hint: multiRowLimitHint('语句未执行，库内不会留下本次变更；确需批量改写请显式改用事务执行。'),
+            },
+          )
+        }
+        continue
+      }
+      if (dialect !== 'mysql') {
+        throw unestimableAutocommitWrite(item.text, '当前方言下无法在执行前可靠估算影响行数')
+      }
+      const countSql = plainCountQuery(item.text, dialect)
+      if (countSql === undefined) {
+        throw unestimableAutocommitWrite(item.text, '语句形状不是「单表 + 顶层 WHERE」，无法安全估算')
+      }
+      const probe = await runStatements(record, {
+        database,
+        schema,
+        statements: [{ sql: countSql }],
+        useTransaction: false,
+        stopOnError: true,
+        maxRows: 1,
+        timeoutMs,
+        readOnly: true,
+        signal,
+      })
+      const first = probe[0]
+      const value = first?.ok === true ? Number(first.rows?.[0]?.[0]) : Number.NaN
+      if (!Number.isFinite(value) || value < 0) {
+        throw unestimableAutocommitWrite(
+          item.text,
+          `预估查询没有返回可用行数${first?.error?.message === undefined ? '' : `：${first.error.message}`}`,
+        )
+      }
+      expectedTotal += value
+      if (expectedTotal > HOST_LIMITS.multiRowAffected) {
+        throw new DbError(
+          'MULTI_ROW_AFFECTED',
+          `本次执行预计影响 ${expectedTotal} 行，超过单次上限 ${HOST_LIMITS.multiRowAffected} 行：已在执行前拒绝`,
+          {
+            field: 'sql',
+            hint: multiRowLimitHint('语句未执行，库内不会留下本次变更；请缩小 WHERE 范围，或改用事务执行以便按实际行数拦截。'),
+            detail: countSql,
+          },
+        )
+      }
+    }
+  }
+
   const readSql = async (
     record: ConnectionRecord,
     database: string | undefined,
@@ -790,6 +1199,15 @@ export function createSqlDataService(context: DataContext): SqlDataService {
     timeoutMs: number,
     signal: AbortSignal | undefined,
   ): Promise<ResultSet> => {
+    // B-5：只读事务不是「写操作兜底」。MySQL 的 READ ONLY 事务不阻止 DDL，而分类器跳过注释、
+    // 服务端却会执行 `/*! … */` 的内容；只读查询在这里先做客户端侧拒绝，不把安全性交给事务属性。
+    const blocked = executableCommentWrite(sql, dialectOf(record))
+    if (blocked !== undefined) {
+      throw new DbError('WRITES_DISABLED', `只读查询里出现可执行注释中的写语句（${blocked}）：MySQL 会真的执行 /*! … */ 的内容，已拒绝执行`, {
+        field: 'sql',
+        hint: 'MySQL 的 READ ONLY 事务不阻止 DDL，只读事务不能当作写操作的兜底；写操作请走写脚本（需开启写操作并确认）。',
+      })
+    }
     const results = await runStatements(record, {
       database,
       schema,
@@ -803,7 +1221,10 @@ export function createSqlDataService(context: DataContext): SqlDataService {
     })
     const first = results[0]
     if (first === undefined) throw new DbError('QUERY_FAILED', '查询没有返回结果')
-    if (!first.ok) throw new DbError('QUERY_FAILED', first.error?.message ?? '查询失败')
+    // B-7：透传驱动给出的稳定错误码（TIMEOUT / CONFLICT / FORBIDDEN / WRITES_DISABLED …），
+    // 不能一律塌缩成 QUERY_FAILED，否则 db_query 的调用方无法按码处置。
+    // 只接受本插件定义的错误码（`asErrorCode`），驱动原名（`ER_*`）等未知值仍回落 QUERY_FAILED。
+    if (!first.ok) throw new DbError(asErrorCode(first.error?.code) ?? 'QUERY_FAILED', first.error?.message ?? '查询失败')
     return toResultSet(first)
   }
 
@@ -895,9 +1316,29 @@ export function createSqlDataService(context: DataContext): SqlDataService {
       if (readBoolean(input.dryRun, false)) return { ok: true, statements, failedCount: 0, rolledBack: false }
       const useTransaction = readBoolean(input.useTransaction, true)
       const stopOnError = readBoolean(input.stopOnError, true)
-      // P2-9：db_execute 的单条写语句最多影响 500 行，超过时由 MySQL 适配器在事务内回滚。
-      // PG / SQLite 适配器尚未实现 maxAffectedRows，按「缺失即不传」处理，避免假装有上限。
-      const maxAffectedRows = singleStatement && hasWrite && dialect === 'mysql' ? 500 : undefined
+      // `useTransaction:false` 没有事后回滚的机会：写语句必须在执行前估算 / 拒绝（A-3）。
+      if (hasWrite && !useTransaction) {
+        await guardAutocommitWrites(record, dialect, database, schema, classified, clampTimeout(input.timeoutMs), input.signal)
+      }
+      // 只读脚本才走数据库级只读事务；含危险语句（DDL / 事务控制 / CALL …）的脚本即使没有
+      // write 类语句也不能用只读事务——MySQL 的 READ ONLY 不阻止 DDL（B-5），把它当成
+      // 「分类器绕过时的兜底」是不成立的假设。这类脚本按普通事务执行，由 irreversible 如实标注风险。
+      const readOnly = !hasWrite && !hasDangerous
+      if (readOnly) {
+        for (const item of classified) {
+          const blocked = executableCommentWrite(item.text, dialect)
+          if (blocked !== undefined) {
+            throw new DbError('WRITES_DISABLED', `只读脚本里出现可执行注释中的写语句（${blocked}）：MySQL 会真的执行 /*! … */ 的内容，已拒绝执行`, {
+              field: 'sql',
+              hint: 'MySQL 的 READ ONLY 事务不阻止 DDL，只读事务不能当作写操作的兜底；写操作请走写脚本（需开启写操作并确认）。',
+            })
+          }
+        }
+      }
+      // A-3：行数上限下沉到宿主侧的每一次含写调用，不限 dialect、不限 script / execute 入口。
+      // 驱动实现了 `maxAffectedRows` 就在事务内拦截并回滚（MySQL）；未实现的驱动由下面的
+      // 结果二次校验兜住，绝不假装有上限。
+      const maxAffectedRows = hasWrite ? HOST_LIMITS.multiRowAffected : undefined
       const results = await runStatements(record, {
         database,
         schema,
@@ -907,10 +1348,27 @@ export function createSqlDataService(context: DataContext): SqlDataService {
         maxRows: LIMITS.toolMaxRows,
         timeoutMs: clampTimeout(input.timeoutMs),
         ...(maxAffectedRows === undefined ? {} : { maxAffectedRows }),
-        // 纯读脚本也走只读事务兜底；含写语句的脚本不能开只读。
-        readOnly: !hasWrite,
+        readOnly,
         signal: input.signal,
       })
+      if (hasWrite) {
+        // 二次校验：驱动尚未实现 `maxAffectedRows`（PG / SQLite 正在补齐）时，宿主侧按实际结果拦一道。
+        // MySQL 驱动会在提交前抛错，这里不会重复触发；其它驱动没有执行期拦截，变更可能已经生效，
+        // 所以文案只承诺「已拒绝继续执行」，并明确要求核对库内数据。
+        const affectedTotal = results.reduce((sum, item) => sum + (item.ok ? (item.affectedRows ?? 0) : 0), 0)
+        if (affectedTotal > HOST_LIMITS.multiRowAffected) {
+          throw new DbError(
+            'MULTI_ROW_AFFECTED',
+            `本次执行累计影响 ${affectedTotal} 行，超过单次上限 ${HOST_LIMITS.multiRowAffected} 行`,
+            {
+              field: 'sql',
+              hint: multiRowLimitHint(
+                'MySQL 驱动会在事务内回滚本次变更；其它数据库驱动尚未实现执行期拦截，变更可能已经生效，请核对库内数据后再决定是否重试。',
+              ),
+            },
+          )
+        }
+      }
       // 驱动的约定是「语句失败写进 results[i].ok=false 并正常返回」，服务层必须自己检查，
       // 否则失败会被当成成功进入自动化链路（契约 A / P1-1）。
       // 真实后果必须结合执行顺序判断：失败点之后的 DDL / COMMIT、useTransaction:false
@@ -1235,8 +1693,9 @@ export function createSqlDataService(context: DataContext): SqlDataService {
         const affectedRows = first.affectedRows ?? 0
         // 主键覆盖校验之后仍命中多行，说明主键元数据不可靠：宁可报错，不假装成功。
         if (affectedRows > 1) {
-          throw new DbError('MULTI_ROW_AFFECTED', `更新影响了 ${affectedRows} 行：定位条件没有唯一确定一行`, {
-            hint: '该表声明的主键可能与实际唯一性不一致；请刷新结构后重试，或改用 SQL 视图手写 WHERE。',
+      throw new DbError('MULTI_ROW_AFFECTED', `更新影响了 ${affectedRows} 行：定位条件没有唯一确定一行`, {
+            hint: `这是「主键定位不唯一命中多行」，不是「影响行数超过上限」：该表声明的主键可能与实际唯一性不一致；`
+              + '请刷新结构后重试，或改用 SQL 视图手写 WHERE。',
           })
         }
         if (affectedRows === 0) {
@@ -1264,8 +1723,10 @@ export function createSqlDataService(context: DataContext): SqlDataService {
         if (keys.some(item => typeof item !== 'object' || item === null || Array.isArray(item))) {
           throw new DbError('INVALID_INPUT', 'keys 的每一项都必须是对象', { field: 'keys' })
         }
-        // 语句条数上限只用来约束请求规模；真正要守的是「实际影响行数 ≤ 500」（见下方汇总校验）。
-        if (keys.length > 500) throw new DbError('LIMIT_REACHED', '一次最多删除 500 行')
+        // 语句条数上限只用来约束请求规模；真正要守的是「实际影响行数 ≤ LIMITS.multiRowAffected」（见下方汇总校验）。
+        if (keys.length > HOST_LIMITS.maxDeleteKeys) {
+          throw new DbError('LIMIT_REACHED', `一次最多删除 ${HOST_LIMITS.maxDeleteKeys} 行`)
+        }
         const description = await describeTable(record, table, database, schema)
         const primaryKey = primaryKeyColumnsOf(description)
         const statements = (keys as Record<string, unknown>[]).map((rawKey, index) => {
@@ -1301,12 +1762,13 @@ export function createSqlDataService(context: DataContext): SqlDataService {
         const over = results.find(result => (result.affectedRows ?? 0) > 1)
         if (over !== undefined) {
           throw new DbError('MULTI_ROW_AFFECTED', `一条删除语句影响了 ${over.affectedRows} 行：主键定位不唯一`, {
-            hint: '该表声明的主键可能与实际唯一性不一致；已停止并报告，请核对主键定义后重试。',
+            hint: '这是「主键定位不唯一命中多行」，不是「影响行数超过上限」：该表声明的主键可能与实际唯一性不一致；'
+              + '已停止并报告，请核对主键定义后重试。',
           })
         }
         const affectedRows = results.reduce((sum, result) => sum + (result.affectedRows ?? 0), 0)
-        if (affectedRows > 500) {
-          throw new DbError('LIMIT_REACHED', `本次删除影响 ${affectedRows} 行，超过 500 行上限`, {
+        if (affectedRows > HOST_LIMITS.multiRowAffected) {
+          throw new DbError('LIMIT_REACHED', `本次删除影响 ${affectedRows} 行，超过 ${HOST_LIMITS.multiRowAffected} 行上限`, {
             hint: '请缩小选择范围后分批删除。',
           })
         }
@@ -1416,8 +1878,10 @@ export function createSqlDataService(context: DataContext): SqlDataService {
           columns: plan.columns,
           total: plan.total,
           inserted,
-          ...(errorCount === 0 ? {} : { errors: plan.errors.slice(0, 100), errorCount }),
-          ...(errorCount > 100 ? { errorsTruncated: true as const } : {}),
+          ...(errorCount === 0
+            ? {}
+            : { errors: plan.errors.slice(0, HOST_LIMITS.importErrorPreview), errorCount }),
+          ...(errorCount > HOST_LIMITS.importErrorPreview ? { errorsTruncated: true as const } : {}),
         }
       } catch (error) {
         return failureOf(error)

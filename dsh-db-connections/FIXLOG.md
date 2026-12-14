@@ -1,6 +1,8 @@
-# 修复记录（2026-12-11）
+# 修复记录（按轮次追加）
 
 本文件记录 2026-12-11 这一轮修复的**过程、判断与证据**，供后续审核对照。审核发现全文见 [REVIEW.md](./REVIEW.md)（由 6 名审核员的只读审核报告汇总而来），本文件中的问题编号（P0-x / P1-#编号 / P2/P3）均沿用该报告。
+
+轮次与当时的门禁数字：第 1 轮 2026-12-11（本节，124/124）→ 独立复核轮（130/130）→ 第 9 节安全审计轮（235/235）→ 第 10 节真实 MySQL 验证轮（298/298）→ 第 11 节三轮审核后修复轮（见该节）。数字属于各自轮次，不代表 HEAD 当前值。
 
 - 修复前基线：`2d27e4a feat(dsh-db-connections): 改造为五种数据库的工作台`
 - 修复后版本：`package.json` 0.3.0
@@ -330,3 +332,91 @@ node ../scripts/check-css.mjs                # 29/29
 5. **SQLite 单条只读查询现在也包 `BEGIN/COMMIT`**（+3 条 worker 消息）以换取快照一致性；分页/查询密集场景有轻微开销。
 6. **`MULTI_ROW_AFFECTED` 在驱动提交后才发现**：定位条件不唯一时变更可能已提交，错误只能事后报告。
 7. **本机同用户可直接读状态文件里的明文密码**：与旧版一致，本轮未改（改为凭据服务属于产品级改造）。
+
+---
+
+## 10. 2026-12-14 真实 MySQL 验证修复轮
+
+真实 MySQL 审计（`/private/tmp/mysql-live-audit/REPORT.md`，P1×4 / P2×14 + 补充 2 条 / P3×7）在本机 MySQL **26.10.0**（`127.0.0.1:33306`）上复现后，按发现修复并逐条回真实库复验。
+
+- 修复前基线：`808a6c0`；审核对象：`ed8aaac`
+- 规模：18 个已跟踪文件改动（+2048 / −256），4 个新增测试（`approval-lexical-fixes`、`conn-fixes`、`service-envelope-io`、`mysql-live-fixes`）、4 个修改测试
+- 门禁：`tsc --noEmit` 0 错误；`node --test test/*.test.mjs` **298/298**；`node --check lib/client.js` 与 `scripts/check-bundle.mjs` 通过
+- 真实库：一次性验证脚本 **36 PASS / 0 FAIL**；与 `808a6c0` 对照的 5 个原始缺陷全部不再复现
+
+### 10.1 处理明细
+
+| 编号 | 问题 | 关键改动 |
+|---|---|---|
+| P1-1 | 子查询里的 `WHERE` 被当成顶层约束，无审批全表改写 | `safety.ts` 的 token 带括号深度，`hasUnscopedDataChange` 只认同层 `WHERE`；正文/注释/字符串不再混淆 |
+| P1-2 | `rolledBack` / hint 与真实后果矛盾（失败点之后的 DDL 也提交） | `data-sql.ts` 新增 `evaluateScriptOutcome`：按执行顺序模拟事务状态，失败点之后已执行的 DDL / COMMIT / BEGIN 参与判定；空 `BEGIN` 不误报 |
+| P1-3 | URL 脱敏在未编码 `#` / `?` / `@` 的密码上失效 | `model.ts` 先按 `scheme://` 后最后一个 `@` 定位 userinfo，`urlHasPassword` 同源 |
+| P1-4 | CSV 负数被当作公式加 `'` 前缀 | `csv.ts` 抽出共享 `escapeCsvCell(text, formulaGuard)`，只对文本做公式转义；客户端复用同一函数 |
+| P2-1 | `database` 参数被忽略 | MySQL 执行前 `USE`、结束后切回默认库，切不回去就销毁连接 |
+| P2-2 | `AbortSignal` 不真正中断在途查询 | 销毁底层 socket + 独立池连接发 `KILL QUERY`；服务端无残留 |
+| P2-3 | `maxRows` 截断不真停流 | 单语句读满即中断；20 万行表 `maxRows=5` 时 RSS 基本不增长 |
+| P2-4 | 会话状态漏检导致池串话 | `touchesSessionState` 扩到用户变量、命名锁、`PREPARE`、临时表 |
+| P2-5 | URL 的 `ssl-mode` 被忽略 | `drivers/ssl.ts` 统一识别别名与取值；未知值在建连/改连接时报 `INVALID_INPUT` |
+| P2-6…P2-16 | 行形状、TLS 主机名、池失效、Redis 库号、元数据超时、事务失败语义、IPv6、错误分类、历史脱敏、行编辑定位、整表导出、两阶段确认等 | 逐条按 `REVIEW.md` 与审计条目落地，测试见 10.2 |
+| P3-1…P3-6 | JSON 类型码、10000 截断、元数据取消、`245` 判定、`WITH … UPDATE` 误报、导入行号/截断 | 已修或部分修；部分修项见 10.3 |
+
+### 10.2 真实库证据（36 项断言）
+
+列类型可读名、`database` 参数与切库还原、`AbortSignal` 中断（`SELECT SLEEP` 约 306ms 返回且服务端无残留）、`maxRows` 流式中断与 20 万行表的 RSS、用户变量 / 命名锁不跨请求泄漏、`MULTI_ROW_AFFECTED` 超限回滚后库内计数不变、对象列表。脚本来源 `/private/tmp/fix-driver/live-check.mjs`，结论同时抄录于本节；该脚本**没有收进仓库**，因此这些项没有可复跑的回归。
+
+### 10.3 本轮残余（照实记录）
+
+1. **P3-7 未修**：`test/live/adapters.live.test.mjs` 用 `assert.equal(..., 1)` 比较 `bigNumberStrings` 下的 `"1"`，在真实 MySQL 上红；由第 11 节 B-6 修复。
+2. **多语句脚本仍缓冲读取**：只有单语句请求走「读满即中断」，`/script` 里的大 `SELECT` 仍有内存峰值。
+3. **`SET autocommit` 未纳入 `irreversible`**：由第 11 节 A-1 修复。
+4. **`maxRows` 只在单语句请求生效**（同 2）。
+5. **MySQL 驱动依赖 mysql2 私有成员**（`_removeFromPool` / `stream` / `_closing`，按 `mysql2@3.26.6` 核对）；升级 mysql2 需复验。
+6. **元数据取消只是调用方侧**：适配器契约没有 `signal`，`information_schema` 查询不会真正中断。
+7. **本机没有 PG / MongoDB / Redis 实例**：这三个驱动的结论来自假驱动、驱动源码与官方文档。
+
+---
+
+## 11. 三轮审核后的修复轮（2026-12-14）
+
+针对 `REVIEW-1-regression.md`、`REVIEW-2-redteam.md`、`REVIEW-3-quality.md` 的合并待办（`review-dsh-db-connections/ACTION-ITEMS.md` 的 A-1～A-4、B-1～B-7）逐条修复。判定口径与 `audit-dsh-db-connections/FIX-STATUS.md` 一致：**已修** = 代码改动 + 定向测试；**部分修** = 主路径已改，仍有明确残余；**未修** = 本轮不动。
+
+| 编号 | 状态 | 当前实现 | 验证与残余 |
+|---|---|---|---|
+| A-1 `SET autocommit` 隐式提交未计入 | 已修 | `data-sql.ts` 新增 `mysqlSessionEffect`：`BEGIN` / `START` / `SET autocommit=1` / `SET … TRANSACTION` 先提交在途写入并改变事务状态；`SET autocommit=0` 把后续写入留在可回滚事务里。`approval.ts` 把这四类标为「不可回滚」。hint 不再对已提交场景说「没有留下变更」 | `test/review-script-semantics.test.mjs` 的 A-1 用例（失败后 `SET autocommit=1`、`SET autocommit=0` 后 `COMMIT`、审批文案）。残余：`SET autocommit = @@x` / `DEFAULT` 这类无法静态判定的取值按「已提交」保守处理，可能多报 `irreversible`，但不会谎称无变更 |
+| A-2 恒真 `WHERE` 等价表达式绕过审批 | 已修 | `safety.ts` 的 `isUnscopedWhereCondition`：同层 `WHERE` 条件里不含任何可能的列引用（`NOT (1=0)`、`EXISTS (SELECT 1)`、`1 IN (1)`、`BETWEEN`、`XOR`、`LIKE`、`BINARY` / `COLLATE` 等）即按「无范围」fail-closed 判 dangerous；恒真自比较（`id=id`）与「恒真条件 + 自比较」也判 dangerous；`WHERE id=1`、`a=b AND c IS NOT NULL`、`name LIKE 'x%'` 仍判 write | `test/review-where-blocks.test.mjs` 的恒真矩阵与不误伤用例。残余：语义上恒真但**看起来有相关子查询约束**的写法（`id IN (SELECT id FROM t)`、`EXISTS (SELECT 1 FROM t x WHERE x.id = t.id)`）在词法层仍算有约束，需要语义求值才能识别 |
+| A-3 `maxAffectedRows` 可被 `/script` 与 `useTransaction:false` 绕过 | 已修 | 宿主对**每次含写调用**都传 `LIMITS.multiRowAffected`（不限方言、不限 `script` / `execute`），MySQL / PostgreSQL / SQLite 驱动在事务内按实际影响行数拦截并回滚；`useTransaction:false` 改为执行前拦截：`INSERT … VALUES` 按元组数、MySQL / PG 单表 `UPDATE` / `DELETE` 用 `SELECT COUNT(*)` 预估，估不出（`CALL`、多表 UPDATE、`INSERT … SELECT` 等）或 SQLite 上的写一律拒绝 | `test/review-script-semantics.test.mjs`、`test/review-driver-session.test.mjs`、`test/mysql-live-fixes.test.mjs`。残余：事务模式下 `CALL` / 例程内部的影响行数无法从 `affectedRows` 看到，上限对过程体内的行数不成立 |
+| A-4 可执行注释里的会话语句绕过检测 | 已修 | MySQL 驱动：出现 `/*! … */` / `/*M! … */`、`CALL`、读语句里的未知例程调用，执行后一律销毁连接；归还前比对 `DATABASE()` / `@@sql_mode` / `@@autocommit` / `@@time_zone` 基线，不一致也销毁；显式切库在切回默认库之后再比对 | `test/review-driver-session.test.mjs`。残余：会话基线不含用户变量；`DO 例程()`、触发器等不经 `CALL` / 读语句的路径只能靠基线兜底 |
+| B-1 `CALL` / 存储函数副作用 | 部分修 | 会话泄漏已修：`CALL` 与「读语句里的未知 `name(`」执行后销毁连接，`@x` 不会跨请求；只读查询里的例程 DML 由 MySQL 只读事务拒绝。**无审批写仍未完全消除**：含写语句的脚本（`useTransaction` 默认 true，`readOnly=false`）里 `SELECT func()` 会被分类成 read，函数体里的 DML 会照常执行 | `test/review-driver-session.test.mjs` 只覆盖「执行后销毁连接、变量不泄漏」。残余：MySQL 无法从文本区分内置函数与存储函数，`SELECT` 子句 / `UPDATE … SET n=func()` 里的例程副作用无法在分类层识别；`DO func()` 已判 dangerous，`CALL` 已判 dangerous 并要审批 |
+| B-2 复合块层数算错 | 已修 | `tokenize.ts` 在 `;` 与语句起点重置 `afterEnd`，`IF` 只在语句位置计入块层；`END;` 后紧跟块开头时正确出栈。结构无法确认时整段 fail-closed，不按 `;` 切分 | `test/review-where-blocks.test.mjs`。残余：分类仍是词法判定，随 MySQL 语法扩展可能需要补词 |
+| B-3 `errorsTruncated` / `errorCount` 未到客户端与 UI | 已修 | `protocol.ts` 新增 `ImportResult`（含可选 `errorCount` / `errorsTruncated`），宿主与 `client/api.ts` 共用；`DataView` 用 `import-error-text` 的纯函数渲染前 50 条并提示「另有 N 条错误未显示（共 M 条）」 | `test/review-client-contract.test.mjs`、`test/coverage-client-pure.test.mjs`。残余：`dryRun` 的 `errors` 仍不截断、不带 `errorCount`（C-5 未修） |
+| B-4 500 行上限与 `MULTI_ROW_AFFECTED` 双语义未文档化 | 已修 | 上限常量抽到 `limits.ts`（`multiRowAffected: 500`）；错误码沿用 `MULTI_ROW_AFFECTED`，`hint` 必须区分「影响行数超上限」与「主键定位不唯一」；`tools.ts` 的 `db_execute` 描述与 README 已写明上限、执行前拒绝与两种语义 | `test/review-script-semantics.test.mjs`、`test/http-tools.test.mjs`。残余：同一错误码仍有两种语义，调用方必须读 `hint` 才能区分 |
+| B-5 MySQL `READ ONLY` 事务挡不住 DDL | 已修 | 不再把只读事务当作「分类器绕过时的兜底」：只读查询 / 只读脚本先拒绝可执行注释里的写语句；含危险语句（DDL / 事务控制 / `CALL`）的脚本即使没有 write 类语句也按普通事务执行，并由 `irreversible` 如实标注；README 明确 READ ONLY 不阻止 DDL | `test/review-script-semantics.test.mjs`。残余：只读路径的兜底仍是词法判定 + 拒绝，数据库层没有能拦住 DDL 的只读属性 |
+| B-6 仓库 live 测试在真实 MySQL 上红 | 已修 | `test/live/adapters.live.test.mjs` 对 MySQL / PG 的 `SELECT 1` 改用 `Number(...)` 比较，并注释说明 `bigNumberStrings` 的有意取舍 | 设置 `DSH_DB_MYSQL_URL` 后 `node --test test/live/*.test.mjs` 预期全绿；无环境变量时全部 skip（本轮未在本机复跑真实库） |
+| B-7 1062 / `db_query` 错误码塌缩 | 已修 | `errors.ts` 补 `1062` / `1451` / `1452` / `3819` → `CONFLICT`，映射错误的 `detail` 只留 `errno / SQLSTATE`；`readSql` 用 `asErrorCode` 透传驱动稳定错误码，`TIMEOUT` / `CONFLICT` / `FORBIDDEN` 不再塌缩成 `QUERY_FAILED` | `test/review-script-semantics.test.mjs`、`test/coverage-sql-approval.test.mjs`。残余：未映射的 errno 仍可能带驱动英文原文 |
+
+### 11.1 契约破坏（发布说明必写）
+
+1. URL 的 `sslMode` / `ssl-mode` 无法识别的取值：新建 / 修改连接从「静默回落 `prefer`」改为 `INVALID_INPUT`(400)；历史记录加载仍宽松。
+2. MySQL 错误码：`1044` / `1142` / `1143` → `FORBIDDEN`(403)；`1205` / `1213` / `1062` / `1451` / `1452` / `3819` → `CONFLICT`(409)；`1792` / `1290` → `WRITES_DISABLED`(403)；`1146` / `1054` / `1052` / `1064` 的 `message` 改中文、`detail` 只留 `errno / SQLSTATE`。
+3. MySQL 列类型 `dataType` 从数字码改为可读名（客户端已双兼容，第三方按数字码判断会失效）。
+4. `MULTI_ROW_AFFECTED` 同时表示「影响行数超上限」与「主键定位不唯一」，按 `hint` 区分。
+5. 导入结果新增 `errorCount` / `errorsTruncated`（`protocol.ts` 的 `ImportResult`，向后兼容）。
+6. `/query` 新增 `hasMore` 字段（向后兼容），界面新增「加载更多」徽标。
+
+### 11.2 本轮残余
+
+1. 每项状态里的「残余」列即本轮已知缺口；A-2 的含列恒真式、A-3 的过程体内行数、A-4 / B-1 的非 `CALL` 例程路径是其中最需要注意的三类。
+2. 真实库回归仍只在一次性脚本里：36 项断言尚未收进 `test/live/`，无法在仓库内复跑。`test/mysql-live-fixes.test.mjs` 的注释已改为只引用本文件第 10 节的结论、不再指向 `/private/tmp` 的绝对路径（C-10 的「证据可复跑」仍未解决）。
+3. `test/live` 的 MySQL / PG 冒烟测试只验证连通与 `SELECT 1`，不覆盖本轮 A-1～B-7 的语义；那些由 `test/review-*.test.mjs` 的假驱动 / 服务层用例覆盖。
+4. 本机没有 PG / MongoDB / Redis 实例，三个驱动的执行期行数上限、会话销毁与错误映射仍只有假驱动验证。
+
+### 11.3 定向验证
+
+本轮以定向测试核对各项行为，全量 `node --test test/*.test.mjs` 由主线程在合并前统一跑（多个工作流同时在改测试文件时并行跑全量会把别人的中间态算成回归）：
+
+| 检查 | 结果 |
+|---|---|
+| `npx tsc --noEmit` | 0 错误 |
+| `node --test test/review-script-semantics.test.mjs test/review-where-blocks.test.mjs test/review-driver-session.test.mjs test/review-client-contract.test.mjs` | 72/72 pass（A-1～A-4、B-1～B-7 的定向回归） |
+| `node --test test/http-tools.test.mjs test/coverage-http-tools.test.mjs` | 21/21 pass（含工具描述与执行映射契约） |
+| `node --test test/data-write-guards.test.mjs test/mysql-live-fixes.test.mjs` | 22/22 pass（SQLite failedCount 回归与 MySQL `useTransaction:false` 新契约） |

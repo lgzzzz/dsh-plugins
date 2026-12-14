@@ -1,12 +1,13 @@
 # 修复状态对照表（2026-12-14 修复轮）
 
 - 审计报告：`REPORT.md`（76 条：P0×3 / P1×10 / P2×36 / P3×27）
-- 修复记录：`/Users/lz/dsh-plugins/dsh-db-connections/FIXLOG.md` 第 9 节
+- 修复记录：`../dsh-db-connections/FIXLOG.md` 第 9～11 节
 - 状态口径：
   - **已修**：代码 + 回归测试落地，独立复核通过。
   - **部分修**：机制已落地，但仍有明确的残余路径（写在这里）。
   - **未修**：本轮不动，原因与后续方向见备注。
-- 验证基线：`tsc --noEmit` 0 错误；`node --test test/*.test.mjs` **235/235 pass**；`check-bundle` / `check-css`(29/29) / `node --check lib/client.js` 通过。
+- 验证基线：第 9 节安全审计轮 `tsc --noEmit` 0 错误、`node --test test/*.test.mjs` **235/235 pass**；2026-12-14 真实 MySQL 验证轮重跑为 **298/298 pass**，另 `check-bundle` / `check-css`(29/29) / `node --check lib/client.js` 通过。
+- 2026-12-14 真实 MySQL 验证轮与三轮审核后修复轮新增的逐条状态见文末「真实 MySQL 验证轮」一节；两份编号（审计 P2-x / 该轮 P2-x）不是同一套，引用时以分节标题为准。
 
 ## P0（3 条）
 
@@ -104,7 +105,55 @@
 | E-19 文案与语义不符 | 部分修 | 脚本确认已显示事务语义与危险语句；「清空历史」范围说明未改 |
 | E-20 Redis 删键确认不显示类型/数量 | 部分修 | del/rename 现在要票据并在确认框显示命令；类型与元素数量仍未显示 |
 
+## 2026-12-14 真实 MySQL 验证轮
+
+编号沿用 `review-dsh-db-connections/REVIEW-1-regression.md`（与上面的审计 `P2-xx` 表**不是同一套编号**）。下表已包含三轮审核后修复轮（`FIXLOG.md` 第 11 节）的结果。
+
+### P1（4 条）
+
+| 编号 | 状态 | 说明 |
+| --- | --- | --- |
+| P1-1 子查询 `WHERE` 绕过审批 | 已修 | `safety.ts` 只认同层 `WHERE`，子查询里的条件不再当作约束 |
+| P1-2 `rolledBack` / hint 与真实后果矛盾 | 已修（补强） | `evaluateScriptOutcome` 按执行顺序模拟事务，失败点之后已执行的 DDL / COMMIT / BEGIN 也计入 |
+| P1-3 未编码特殊字符的 URL 脱敏 | 已修 | 先按 `scheme://` 后最后一个 `@` 定位 userinfo |
+| P1-4 CSV 负数被加 `'` | 已修 | `escapeCsvCell` 共享，只有文本做公式转义 |
+
+### P2（16 条）
+
+| 编号 | 状态 | 说明 |
+| --- | --- | --- |
+| P2-1 `database` 参数被忽略 | 已修 | 执行前 `USE` + 结束切回默认库 |
+| P2-2 `AbortSignal` 不中断 | 已修 | 销毁 socket + `KILL QUERY` |
+| P2-3 截断不真停流 | 已修（单语句） | 多语句脚本仍缓冲，属已知残余 |
+| P2-4 会话状态漏检 | 已修 | `touchesSessionState` 扩展；可执行注释与 `CALL` 由 A-4 补齐（执行后销毁连接） |
+| P2-5 `?ssl-mode=` 被忽略 | 已修（破坏性） | 别名与取值全映射；未知值改报 `INVALID_INPUT` |
+| P2-6 `BEGIN…END` 盲切 | 已修 | 复合块配平；B-2 补齐 `END;` 后紧跟块开头的形态 |
+| P2-7 存储函数副作用无审批 | 部分修 | B-1：会话泄漏已修；含写脚本里 `SELECT func()` 的函数体 DML 仍无法在分类层拦截 |
+| P2-8 DDL 审批文案不提不可回滚 | 已修 | `NO_ROLLBACK_KEYWORDS` + A-1 的 `SET` / `BEGIN` / `START` |
+| P2-9 恒真 `WHERE` + 无 500 行上限 | 已修 | A-2 补恒真表达式；A-3 把上限下沉到所有含写入口 |
+| P2-10 错误映射兜底偏多 | 已修（破坏性） | errno / SQLSTATE 映射 + detail 脱敏；B-7 补 1062 / 1451 / 1452 / 3819 |
+| P2-11 JSON 顶层标量导出 | 已修 | 按 JSON 文本导出 |
+| P2-12 二进制导出不可回导 | 已修 | CSV / JSON 用 `0x<hex>`，SQL 用 `X'…'` / `decode()` |
+| P2-13 DECIMAL 精度 | 已修 | 超安全范围的数字保留字符串 |
+| P2-14 只读事务挡不住 DDL | 已修（文档与调用路径） | B-5：不再把只读事务当兜底；只读路径先拒绝可执行注释里的写语句，README 写明 READ ONLY 不阻止 DDL |
+| P2-15 MySQL 注释按 `\r` 结束 | 已修 | MySQL 行注释只认 `\n`；PG / SQLite 认 `\r|\n` |
+| P2-16 `hasMore` 徽标 | 已修 | 结果区「加载更多」徽标 |
+
+### P3（7 条）
+
+| 编号 | 状态 | 说明 |
+| --- | --- | --- |
+| P3-1 列 `dataType` 数字码 | 已修 | 改为可读类型名（破坏性：第三方按数字码判断会失效） |
+| P3-2 列表静默截断 | 部分修 | 上限提到 10000；契约仍无截断标志 |
+| P3-3 元数据 `signal` | 部分修 | 服务层已取消；适配器无 `signal`，底层查询不真中断 |
+| P3-4 空 `BEGIN` 误标 | 已修 | 不再误报 `irreversible` |
+| P3-5 `WITH … UPDATE` 误报 | 已修 | CTE 体与主动词分别分类取最严 |
+| P3-6 导入行号 / 截断 | 部分修 | `errorsTruncated` / `errorCount` 已到协议与 UI（B-3）；无 `at row N` 的数据库级错误仍只能给批次区间 |
+| P3-7 仓库 live 测试红 | 已修 | B-6：`test/live` 的 MySQL / PG 断言改用 `Number(...)`；无真实库时 skip |
+
 ## 小结
+
+以下统计只针对审计编号（P0/P1/P2-1…P2-36/P3 表）；真实 MySQL 验证轮的编号见上一节。
 
 - **P0：2 条已修，1 条部分修**（P0-2 的认证边界属产品级决定，票据只解决自证 / 重放 / 批准 A 执行 B）。
 - **P1：10/10 已修**，其中 P1-3 是「标注不可逆」而不是「让 DDL 可回滚」。

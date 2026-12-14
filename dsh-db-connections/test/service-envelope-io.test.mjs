@@ -162,27 +162,27 @@ test('P1-2：脚本内 COMMIT 提交了待提交写入，之后失败仍标 irre
 // P2-9：db_execute 单条写语句的 500 行上限（交给 MySQL 适配器在事务内回滚）
 // ---------------------------------------------------------------------------
 
-test('P2-9：db_execute 的 MySQL 单条写语句传 maxAffectedRows=500，脚本/非 MySQL 不传', async () => {
+test('P2-9：含写语句的调用都传 maxAffectedRows=500（不限入口与方言），只读路径不传', async () => {
   const mysql = harness({ results: [ok(0, { affectedRows: 1 })] })
   const executed = await mysql.data.execute({ connectionId: 'c1', sql: 'DELETE FROM t WHERE id < 10' })
   assert.equal(executed.ok, true)
   assert.equal(mysql.calls.runStatements[0].maxAffectedRows, 500)
 
-  // 多条语句走脚本入口，不套用单语句上限。
+  // 多条语句走脚本入口：上限同样下沉到宿主侧（A-3，不再只限 db_execute）。
   const script = harness({ results: [ok(0), ok(1)] })
   await script.data.script({ connectionId: 'c1', sql: 'DELETE FROM t WHERE id=1; DELETE FROM t WHERE id=2;' })
-  assert.equal(script.calls.runStatements[0].maxAffectedRows, undefined)
+  assert.equal(script.calls.runStatements[0].maxAffectedRows, 500)
 
   // 只读 db_execute 不是写入，不传上限。
   const read = harness({ results: [ok(0)] })
   await read.data.execute({ connectionId: 'c1', sql: 'SELECT 1' })
   assert.equal(read.calls.runStatements[0].maxAffectedRows, undefined)
 
-  // PG / SQLite 适配器本轮没有实现该字段：不要传，避免看起来有上限。
+  // PG / SQLite 也传：宿主侧统一传参，驱动未实现时由宿主侧结果二次校验兜底。
   const postgres = harness({ type: 'postgres', results: [ok(0)] })
   const pg = await postgres.data.execute({ connectionId: 'c1', sql: 'DELETE FROM t WHERE id < 10' })
   assert.equal(pg.ok, true)
-  assert.equal(postgres.calls.runStatements[0].maxAffectedRows, undefined)
+  assert.equal(postgres.calls.runStatements[0].maxAffectedRows, 500)
 })
 
 // ---------------------------------------------------------------------------

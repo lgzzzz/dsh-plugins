@@ -149,6 +149,32 @@ export interface ResultSet {
   hasMore?: boolean
 }
 
+/** 导入时某一行失败的原因（行号是源文件行号）。 */
+export interface ImportRowError {
+  row: number
+  message: string
+}
+
+/**
+ * 导入结果（宿主 `data.importRows` 与客户端 `ImportResponse` 共用，契约 B5）。
+ *
+ * 字段形状与宿主实际返回一致：`errors` 只返回前 100 条，`errorsTruncated`
+ * 表示还有未返回的错误，`errorCount` 是包含被截断部分的全部错误条数
+ * （没有错误时宿主不下发这两个字段）。
+ * `preview` 只在 `dryRun` 时出现。
+ */
+export interface ImportResult {
+  columns: string[]
+  total: number
+  inserted?: number
+  preview?: unknown[][]
+  errors?: ImportRowError[]
+  /** `errors` 被截断（还有未返回的错误）。 */
+  errorsTruncated?: true
+  /** 全部错误条数，含未出现在 `errors` 里的部分。 */
+  errorCount?: number
+}
+
 /** 表 / 视图 / 集合。 */
 export interface TableInfo {
   name: string
