@@ -31,8 +31,20 @@ export interface JobRowView {
 export interface RosterSnapshot {
   /** 每个被观察会话可见的行；没有可见行的会话不出现这个键。 */
   readonly rows: Readonly<Record<string, readonly JobRowView[]>>
-  /** 每个被观察任务的实时输出视图；本插件原样透传。 */
-  readonly observed: Readonly<Record<string, unknown>>
+  /** 每个被观察任务的实时输出视图；本插件原样透传，只有前台输出面板读它。 */
+  readonly observed: Readonly<Record<string, JobOutputView>>
+}
+
+/** 一条被观察任务的实时输出视图（`JobsSnapshot.observed` 的子集）。 */
+export interface JobOutputView {
+  /** 已累积的输出尾部；超出渲染上限时前面的字节被丢掉。 */
+  readonly text: string
+  /** 这段输出之前有字节被丢弃（驱逐 / 续传缺口 / 渲染上限）。 */
+  readonly gapBefore: boolean
+  /** 观测流仍然开着、任务也还没 settle。 */
+  readonly streaming: boolean
+  /** 观测流异常结束时的原因。 */
+  readonly error?: string
 }
 
 /** 上游 client jobs 服务暴露给活动行的快照源（`useSyncExternalStore` 的契约面）。 */

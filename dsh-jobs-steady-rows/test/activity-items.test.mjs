@@ -1,8 +1,8 @@
 /**
  * `src/activity-items.ts` 的行为测试：一行 roster 任务长成一个会话面板活动项。
  *
- * 断言的是面板要吃的那几项：id / status / text / time / onStop。活动项多一个字段、少一个字段，
- * 面板的画法就会变（没有 time 就不显示时长，没有 onStop 就没有停止键）。
+ * 断言的是面板要吃的那几项：id / status / text / time / onStop / action。活动项多一个字段、少一个字段，
+ * 面板的画法就会变（没有 time 就不显示时长，没有 onStop 就没有停止键，没有 action 就点不开输出）。
  */
 import { activityStatusOf, foregroundItemOf } from '../src/activity-items.ts'
 import { check, checkTrue, finish } from './helpers.mjs'
@@ -27,7 +27,7 @@ const kill = async () => true
   check('行上的字是命令', item.text, 'pnpm build')
   check('时间取登记时刻', item.time, 1_700_000_000_000)
   check('运行中的行给停止入口', typeof item.onStop, 'function')
-  checkTrue('活动项没有展开动作（这一栏不挂输出）', item.action === undefined)
+  check('运行中的行可以点开输出', item.action, { kind: 'expand' })
 }
 
 // 2. 停不下来的行没有停止入口
@@ -35,6 +35,7 @@ const kill = async () => true
   const item = foregroundItemOf(row({ status: 'stopping' }), { killJob: kill })
   check('正在停止仍算运行中', item.status, 'running')
   checkTrue('正在停止不再给停止入口', item.onStop === undefined)
+  check('正在停止仍可点开输出', item.action, { kind: 'expand' })
 }
 
 // 3. 没有命令文本时退回种类，再退回 id

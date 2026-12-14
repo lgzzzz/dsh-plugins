@@ -15,6 +15,7 @@
 | 前台门槛 | 前台任务从本页第一次见到起跑满 **1 秒**才出现；几十毫秒到几百毫秒的命令完全不出现 |
 | 前台收尾 | 结束即消失：行一转成完成态（或上游把记录删掉），这一栏里就没有它；不合成「已结束」行，也不留停留时间 |
 | 后台任务 | 立即显示、没有门槛；因为前台行被挡住，它不再被瞬时命令顶动 |
+| 前台输出 | 点一行就地展开实时输出（挂载即开观测流、收起即关）；终端的复制、换行、固定高度滚动都由上游终端卡片提供 |
 | 输出锚定 | 展开着的输出块发生位移时补面板 `scrollTop`，停在屏幕原处（两个分区都适用）；读者自己滚过面板就交还镜头 |
 | 不碰的东西 | 上游产物与类名、样式表、React 状态、行的显示顺序、模型侧 job 语义（超时转后台 / `job_output` / `job_kill`）、profile |
 
@@ -115,12 +116,15 @@
 | [`src/foreground-activity.ts`](../dsh-jobs-steady-rows/src/foreground-activity.ts) | 注册 `sessionPanelActivities` 活动 `foreground-jobs`（order 290、不进会话岛） |
 | [`src/activity-items.ts`](../dsh-jobs-steady-rows/src/activity-items.ts) | 纯映射：一行任务 → 活动项（status / text / time / onStop） |
 | [`src/foreground-source.ts`](../dsh-jobs-steady-rows/src/foreground-source.ts) | 前台活动的每会话快照源：roster + 事实 + 单个定时器 + 身份稳定的活动项数组 |
+| [`src/foreground-output-slot.ts`](../dsh-jobs-steady-rows/src/foreground-output-slot.ts) | 把输出面板注册到活动内容槽 `conversation.session.panel.activity.item.content`（key = 活动 id） |
+| [`src/foreground-output.tsx`](../dsh-jobs-steady-rows/src/foreground-output.tsx) | 展开后的输出面板：找行、开观测流、交给 `TerminalBlock` 渲染 |
+| [`src/terminal-labels.ts`](../dsh-jobs-steady-rows/src/terminal-labels.ts) | 纯映射：本插件字典 → `TerminalBlock` 要的那组标签 |
 | [`src/roster.ts`](../dsh-jobs-steady-rows/src/roster.ts) | 共享 roster 的「只放行后台」过滤（含待定兜底） |
 | [`src/anchors.ts`](../dsh-jobs-steady-rows/src/anchors.ts) | 锚点与查询：面板、活动行、展开内容块 |
 | [`src/plan.ts`](../dsh-jobs-steady-rows/src/plan.ts) | 纯几何：要写入的目标 `scrollTop` |
 | [`src/pin.ts`](../dsh-jobs-steady-rows/src/pin.ts) | 输出锚定的时序与副作用 |
 | [`index.ts`](../dsh-jobs-steady-rows/index.ts) | 宿主半部空实现 |
-| [`contract.json`](../dsh-jobs-steady-rows/contract.json) | 上游契约（23 条） |
+| [`contract.json`](../dsh-jobs-steady-rows/contract.json) | 上游契约（26 条） |
 
 -----
 
@@ -133,7 +137,8 @@
 | 数据层（`dsh-api-job-controller/lib`、`dsh-client-ui-jobs/lib`） | `state` 上的 roster 模型与 `getSnapshot` / `subscribe`、整组替换帧、分区与圆点读 `ctx.jobs.state`、`running` 状态字面量 |
 | 事件层（`dsh-jobs-local/lib`、`dsh-jobs/src`、`dsh-session/src`、`dsh-tool-bash/src`） | `job/registered` / `job/settled` 的写入、事件里的 `toolCall`、`tool/call` 与 `tool/result` 事件、`tool/result` 的 `message.toolCallId`、`run_in_background` 参数、前台调用 settle 后的 `registry.remove` |
 | 活动层（`dsh-client-ui-jobs/lib`、`dsh-client-ui-session-panel/lib`） | 上游活动 `background-jobs` 的注册与 `observe` 读 `ctx.jobs.state`、活动分栏的「进行中 / 已结束」分档 `groupActivityItems` |
-| DOM 层（`dsh-client-ui-session-panel/lib`） | `data-session-panel-activities`（分栏根）/ `data-activity-row`（行身）/ `data-expanded`（展开态）/ `data-activity-content`（展开内容块）、面板根与 `overflow-y: auto` |
+| DOM 层（`dsh-client-ui-session-panel/lib`） | `data-session-panel-activities`（分栏根）/ `data-activity-row`（行身）/ `data-expanded`（展开态）/ `data-activity-content`（展开内容块）、可开合的 `action.kind === 'expand'` 判据、活动内容槽名、面板根与 `overflow-y: auto` |
+| 终端层（`dsh-client-ui-primitives/lib`） | `TerminalBlock` 导出的终端卡片（前台输出面板用它渲染） |
 
 `pnpm --filter dsh-jobs-steady-rows check:css` 在上游改名时显式失败，而不是让行为在页面上静默失效。
 
@@ -148,8 +153,8 @@
 - **「运行中」圆点**只反映后台任务，不再为前台任务亮。
 - **超时转后台**的前台命令会改判到「后台任务」（调用返回、任务还在跑）；它此后按后台任务处理。
 - 输出锚定在面板内容本来就不能滚动时无从补偿。
-- **前台一栏不能展开看输出**：前台一行只是活动项，没有挂展开内容（上游的 `JobOutputPanel` 未导出，
-  自己画要引入终端组件与上游 `job` 词典）；命令的实时输出仍在对话里的工具卡片中，任务一结束行就消失。
+- **输出只保留尾部**：展开面板显示的是客户端缓存的最后一段输出，开头被丢时面板上方会写明；命令的完整
+  输出与退出状态仍在对话里的工具卡片中，任务一结束行就消失、面板随之卸载。
 - **1 秒门槛的起算点**：活动被面板 hold 就订阅（标题栏开关也会 hold），所以门槛从「会话被观察」起算，
   而不是「面板打开」；面板中途打开时，已在跑超过 1 秒的任务会立刻出现。
 
@@ -161,7 +166,7 @@
 pnpm --filter dsh-jobs-steady-rows build
 pnpm --filter dsh-jobs-steady-rows typecheck
 pnpm --filter dsh-jobs-steady-rows test        # 事实 / 时间线 / 数据源 / 几何 / 锚定 / 产物装载
-pnpm --filter dsh-jobs-steady-rows check:css   # 上游契约（23 条）
+pnpm --filter dsh-jobs-steady-rows check:css   # 上游契约（26 条）
 ```
 
 ```powershell

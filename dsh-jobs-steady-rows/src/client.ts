@@ -1,14 +1,11 @@
 /**
  * 浏览器半部：把「后台任务」拆成两栏，并保证阅读不被打断。
  *
- * 1. **事实**（`facts-index.ts`）：从每个会话的事件窗口里读 `tool/call` / `job/registered` /
- *    `job/settled` / `tool/result`，得出每条任务是前台还是后台、以及真实终态。
- * 2. **后台任务过滤**（`roster.ts`）：共享 roster 只放行后台行——上游「后台任务」活动读的就是这份
- *    共享 roster，于是前台任务不再混在它那一栏里。
- * 3. **前台任务活动**（`foreground-source.ts` / `foreground-activity.ts`）：自己注册一个
- *    `sessionPanelActivities` 活动，跑满 1 秒才出现，任务一结束就消失。
- * 4. **输出锚定**（`pin.ts`）：展开着的输出在行搬家 / 上方行增减时停在屏幕原处，对面板里任何一个
- *    活动的展开行都成立。
+ * 事实（`facts-index.ts`）从每个会话的事件窗口得出每条任务是前台还是后台、真实终态如何；后台
+ * 过滤（`roster.ts`）让共享 roster 只放行后台行，前台任务因此不再混进上游「后台任务」一栏；
+ * 前台任务活动（`foreground-source.ts` / `foreground-activity.ts`）自己注册一个
+ * `sessionPanelActivities` 活动，跑满 1 秒才出现、任务一结束就消失；输出锚定（`pin.ts`）让展开着
+ * 的输出在行搬家 / 上方行增减时停在屏幕原处，对面板里任何一个活动的展开行都成立。
  *
  * 全部只作用于浏览器里这一份视图：不改上游产物、不改 profile、不碰模型的 job 语义。
  */
@@ -22,7 +19,8 @@ import type { AnchorQuery } from './anchors.ts'
 import { CLASSIFY_GIVE_UP_MS } from './constants.ts'
 import type { SessionBindingFace } from './facts-index.ts'
 import { createFactsHub } from './facts-index.ts'
-import { installForegroundActivity } from './foreground-activity.ts'
+import { FOREGROUND_ACTIVITY_ID, installForegroundActivity } from './foreground-activity.ts'
+import { installForegroundOutput } from './foreground-output-slot.ts'
 import { createForegroundSource } from './foreground-source.ts'
 import { NS, en, zh } from './locales.ts'
 import type { MutationObserverLike, MutationRecordLike, PinEnvironment } from './pin.ts'
@@ -32,8 +30,8 @@ import type { JobsSourceFace, RosterSnapshot } from './types.ts'
 
 export const name = 'dsh-jobs-steady-rows'
 
-/** 需要的客户端服务：job roster、会话（事件窗口）、活动登记处、字典。 */
-export const inject = ['jobs', 'sessions', 'sessionPanelActivities', 'locale']
+/** 需要的客户端服务：job roster、会话（事件窗口）、活动登记处、槽位、字典。 */
+export const inject = ['jobs', 'sessions', 'sessionPanelActivities', 'slots', 'locale']
 
 /** 上游 client jobs 服务里本插件用到的几项。 */
 interface JobsServiceFace {
@@ -89,6 +87,12 @@ export function apply(ctx: Context): void {
   installForegroundActivity(ctx, {
     source: foreground,
     title: () => t('activity.title'),
+  })
+  installForegroundOutput(ctx, {
+    activityId: FOREGROUND_ACTIVITY_ID,
+    // 前台行只存在未过滤的 roster 里：共享源已经被包成「只放行后台」。
+    state: raw,
+    observe: (sessionId, id) => jobs.observe(sessionId, id),
   })
 
   if (typeof window !== 'undefined' && typeof document !== 'undefined') {

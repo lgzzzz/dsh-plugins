@@ -24,8 +24,14 @@ function loadBundle() {
     delete globalThis.window
   }
   if (registration === null) throw new Error('bundle 没有注册到 __ModuleLoader__')
+  // 产物只允许请求宿主的共享模块：React 运行时与 primitives 的终端卡片。其余一律视为打包越界。
+  const externals = {
+    'react': { useEffect: () => {}, useMemo: value => value(), useSyncExternalStore: () => undefined },
+    'react/jsx-runtime': { jsx: () => null, jsxs: () => null, Fragment: Symbol('Fragment') },
+    '@deepseek-ai/dsh-client-ui-primitives/client': { TerminalBlock: () => null },
+  }
   const stub = (id) => {
-    // 本插件不再渲染组件：产物不该请求 React，也不该请求任何声明外的模块。
+    if (Object.hasOwn(externals, id)) return externals[id]
     throw new Error(`产物要求了未声明的外部模块：${id}`)
   }
   return { registration, api: registration.factory(stub) }
@@ -102,6 +108,23 @@ function fakeActivities() {
   }
 }
 
+/** 替身槽位登记处：记下注册项（名 / key / locale / 注入面 / 组件）。 */
+function fakeSlots() {
+  let registered = []
+  return {
+    inject(name, execute) {
+      return execute()
+    },
+    register(options, component) {
+      const entry = { options, component }
+      registered = [...registered, entry]
+      return () => { registered = registered.filter(item => item !== entry) }
+    },
+    /** 当前注册着的条目。 */
+    all: () => registered,
+  }
+}
+
 /** 假浏览器：帧队列与 MutationObserver 都记下来。 */
 function installBrowser() {
   const frames = fakeFrames()
@@ -148,6 +171,7 @@ function fakeContext(services) {
       },
       locale: services.locale,
       sessionPanelActivities: services.sessionPanelActivities,
+      slots: services.slots,
     },
   }
 }
@@ -155,14 +179,15 @@ function fakeContext(services) {
 const { registration, api } = loadBundle()
 check('模块 id 就是包名', registration.id, 'dsh-jobs-steady-rows')
 check('导出的插件名与包名一致', api.name, 'dsh-jobs-steady-rows')
-check('注册的服务依赖', api.inject, ['jobs', 'sessions', 'sessionPanelActivities', 'locale'])
+check('注册的服务依赖', api.inject, ['jobs', 'sessions', 'sessionPanelActivities', 'slots', 'locale'])
 
 const jobs = fakeJobs({ s1: [row('fg'), row('bg')] })
 const sessions = fakeSessions()
 const activities = fakeActivities()
+const slots = fakeSlots()
 const locale = { register: () => () => {}, bind: () => key => key }
 const browser = installBrowser()
-const { ctx, cleanups } = fakeContext({ jobs, sessions, sessionPanelActivities: activities, locale })
+const { ctx, cleanups } = fakeContext({ jobs, sessions, sessionPanelActivities: activities, slots, locale })
 
 // 让前台门槛可以「快进」：源码默认读 Date.now。
 const realNow = Date.now
@@ -181,6 +206,14 @@ check('活动顺序在后台任务（300）之前', activity.order, 290)
 check('活动标题走本插件字典', typeof activity.title, 'function')
 checkTrue('活动不参与会话岛计数', activity.showOnIsland === false)
 checkTrue('活动自带会话快照源', typeof activity.observe === 'function')
+
+// 展开输出：内容槽按活动 id 取件，注入未过滤的 roster 与观测流开关。
+check('注册了一个内容槽条目', slots.all().length, 1)
+const content = slots.all()[0] ?? {}
+check('内容槽的名字', content.options?.name, 'conversation.session.panel.activity.item.content')
+check('内容槽的 key 就是活动 id', content.options?.key, 'foreground-jobs')
+check('内容槽用本插件字典', content.options?.locale, 'foregroundJobs')
+check('内容槽挂的是输出面板组件', typeof content.component, 'function')
 
 // 面板挂载会订阅；这里手动订阅一次，让事实中心接上。
 const stopPanel = jobs.state.subscribe(() => {})
@@ -216,6 +249,7 @@ stopForeground()
 for (const dispose of cleanups.reverse()) dispose()
 checkTrue('卸载：共享源的 getSnapshot 复原', jobs.state.getSnapshot().rows.s1?.length === 1)
 check('卸载：活动撤销', activities.all().length, 0)
+check('卸载：内容槽撤销', slots.all().length, 0)
 checkTrue('卸载：观察器断开', browser.observers[0]?.disconnected === true)
 stopPanel()
 browser.uninstall()

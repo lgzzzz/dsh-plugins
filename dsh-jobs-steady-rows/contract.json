@@ -207,6 +207,33 @@
         "dsh-client-ui-session-panel/lib"
       ],
       "hint": "面板不再把进行中的行排在已结束的行之前：行不会因为状态变化而搬家，输出锚定失去对象（可移除）"
+    },
+    {
+      "id": "panel-activity-expand-action",
+      "plugin": "dsh-jobs-steady-rows",
+      "token": "kind===`expand`",
+      "paths": [
+        "dsh-client-ui-session-panel/lib"
+      ],
+      "hint": "面板不再把 action.kind === \"expand\" 当成可开合：前台行即使声明了展开动作也点不开，输出面板永远不挂"
+    },
+    {
+      "id": "panel-activity-content-slot",
+      "plugin": "dsh-jobs-steady-rows",
+      "token": "conversation.session.panel.activity.item.content",
+      "paths": [
+        "dsh-client-ui-session-panel/lib"
+      ],
+      "hint": "活动内容的 keyed 插槽改名或消失：前台输出面板注册不上，展开后是一片空白"
+    },
+    {
+      "id": "terminal-block-export",
+      "plugin": "dsh-jobs-steady-rows",
+      "token": "TerminalBlock",
+      "paths": [
+        "dsh-client-ui-primitives/lib"
+      ],
+      "hint": "primitives 不再导出 TerminalBlock：前台输出面板拿不到终端卡片，编译期就会失败"
     }
   ]
 }

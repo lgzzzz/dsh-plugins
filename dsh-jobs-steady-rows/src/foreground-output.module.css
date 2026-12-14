@@ -1,0 +1,34 @@
+/**
+ * 前台输出面板的样式：一块贴着行下方的内容区，终端卡片铺满宽度、输出在固定高度里滚动。
+ *
+ * 变量按终端卡片自己的声明位置就近覆盖（`TerminalBlock` 在卡片元素上声明这些变量），
+ * 从外层容器继承的值会输给卡片自己的声明，所以下面用 `:global([data-terminal])` 直接落在卡片上。
+ */
+
+.panel {
+  margin: 0 6px 6px;
+  /* 长命令与长输出整行折行，不横向滚动；输出区在固定高度里滚动，不折叠中间行。 */
+  --dsl-terminal-command-whitespace: pre-wrap;
+  --dsl-terminal-line-whitespace: pre-wrap;
+  --dsl-terminal-output-max-height: 288px;
+}
+
+.panel :global([data-terminal]) {
+  --dsl-terminal-gutter: 12px;
+  --dsl-terminal-font: var(--dsw-font-markdown-code-block-small);
+  --dsl-terminal-line-height: 18px;
+  margin: 0;
+  border: 0.5px solid var(--dsw-alias-border-l1);
+}
+
+/* 输出被丢弃 / 观测流中断时的提示行。 */
+.notice {
+  margin: 0 8px 6px;
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 11px;
+  line-height: 16px;
+}
+
+.noticeError {
+  color: var(--dsw-alias-state-error-primary);
+}
