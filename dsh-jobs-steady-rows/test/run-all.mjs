@@ -15,6 +15,7 @@ const here = dirname(fileURLToPath(import.meta.url))
 const ORDER = [
   'facts.test.mjs',
   'foreground.test.mjs',
+  'activity-items.test.mjs',
   'plan.test.mjs',
   'roster.test.mjs',
   'foreground-source.test.mjs',

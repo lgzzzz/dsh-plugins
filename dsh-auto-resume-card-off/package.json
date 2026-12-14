@@ -4,7 +4,7 @@
   "private": true,
   "description": "「会话续跑」照常续跑被中断的会话，但右上角那张恢复卡片不再渲染。",
   "engines": {
-    "dsh": ">=0.2.3-alpha.4 <0.2.4-0"
+    "dsh": ">=0.3.0-rc.1 <0.3.1-0"
   },
   "type": "module",
   "exports": {
@@ -35,10 +35,10 @@
     "test": "node test/run-all.mjs"
   },
   "devDependencies": {
-    "@deepseek-ai/cordis": "~4.2.0-alpha.3",
-    "@deepseek-ai/dsh-client-ui-layout": "^0.2.3-alpha.4",
-    "@deepseek-ai/dsh-client-ui-renderer": "^0.2.3-alpha.4",
-    "@deepseek-ai/dsh-client-ui-slots": "^0.2.3-alpha.4",
+    "@deepseek-ai/cordis": "~4.2.0",
+    "@deepseek-ai/dsh-client-ui-layout": "^0.3.0-rc.1",
+    "@deepseek-ai/dsh-client-ui-renderer": "^0.3.0-rc.1",
+    "@deepseek-ai/dsh-client-ui-slots": "^0.3.0-rc.1",
     "@types/react": "~19.3",
     "tsdown": "^0.23.5",
     "typescript": "^5.9.3"

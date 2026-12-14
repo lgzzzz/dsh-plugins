@@ -11,7 +11,7 @@
 | 右栏预览与文档 | `[data-textpreview-body]`、`[data-document-markdown]`、`[data-plan-preview]`、`[data-plan-card]`；代码块令牌与表格字号一并跟随 14px |
 | 对话卡片 | `[data-chat-flow-kind]`、`[data-tool]`、`[data-sample]`、`[data-changed-files="true"]`、`[data-step-process-content]`、`[data-slot="conversation.chat.commandview"]` |
 | 会话面板 | `[data-session-panel]` 自身与整棵子树、面板行详情 `[data-session-panel-details]` |
-| 其它零散区域 | `[data-jobs-section]`、`[role="tree"][aria-label="子智能体会话"]`、`[data-turn-trigger]`、`[data-approval-key]`、`[class*="_time"]` |
+| 其它零散区域 | `[data-session-panel-activities="background-jobs"]`、`[role="tree"][aria-label="子智能体会话"]`、`[data-turn-trigger]`、`[data-approval-key]`、`[class*="_time"]` |
 | 轨迹视图 | `[data-conversation-composer-overlay]` 自身与整棵子树：工具栏、时间轴刻度、轮次 / 分组标题、账本表头与单元格、代码片段、详情标题，以及事件列左侧的「第 N 轮」轮次标签与种类标签，统一 **13px（固定值，不跟随应用字号）**；事件列宽与单元格左内边距同步加宽（见下） |
 | forge 两页 | `[data-forge-changes]` / `[data-forge-panel]` 自身与整棵子树（`font-14.ts`） |
 

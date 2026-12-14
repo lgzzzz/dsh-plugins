@@ -7,11 +7,13 @@
  *   2. 再读该父会话已持有的 `subagentCatalog` 投影，逐条取出子会话；
  *   3. 标出哪一行是当前会话，去掉外部执行（它没有本地会话可跳转），并按 id 去重。
  *
- * **顺序与父会话面板「子智能体」一栏逐行一致**：这一栏照上游 `ui-subagent` 的
- * `SubagentsSection.sectionOrder` 复算同一套显示顺序——运行中的排在前面，其中这一回合
- * 开始得更晚的更靠前；其余按最近活跃倒序，拿不到更新时间时用目录记下的创建时间；并列的
- * 保持目录顺序。于是「从主智能体面板点进某个子智能体」之后，同级一栏里这一行仍落在它
- * 刚才所在的位置，两处看到的顺序是同一份。
+ * **顺序与父会话面板「子智能体」一栏逐行一致**：这一栏在 0.3 起是注册到
+ * `ctx.sessionPanelActivities` 的活动 `subagents`，顺序由上游 `ui-subagent` 的
+ * `subagentActivities` 给每个活动算出的 `status` / `time` 再经会话面板的
+ * `groupActivityItems` 排出——未结束的（运行中）排前面、按这一回合的开始时间倒序；
+ * 已结束的按最后一回合的结束时间倒序，拿不到时按会话最近更新时间（最后一回合正常关闭的）
+ * 或它与目录创建时间中较晚的那个；并列的保持目录顺序。于是「从主智能体面板点进某个
+ * 子智能体」之后，同级一栏里这一行仍落在它刚才所在的位置，两处看到的顺序是同一份。
  *
  * 父会话的投影可能还没被这个 Client 读过（页面重开后直接落在子会话里就是这样）：此时
  * 这里交出 `catalogLoaded: false`，由调用方决定要不要催一次投影读取。本模块不做 IO，
@@ -110,13 +112,45 @@ function titleOf(
 }
 
 /**
- * 父会话面板「子智能体」一栏的显示顺序，逐字复算上游 `ui-subagent` 的
- * `SubagentsSection.sectionOrder`：
+ * 一行在父会话面板「子智能体」活动里的排序键（时间分量），逐条复算上游 `ui-subagent`
+ * 的 `subagentActivities`（`SubagentCatalog.tsx`）给每个活动算出的 `time`：
  *
- *   - 运行中的排在前面；其中按这一回合的开始时间（`subagentTiming.active.since`）
- *     倒序，拿不到时用目录里的创建时间；
- *   - 其余按会话最近更新时间倒序，更新时间比创建时间还早时用创建时间；
- *   - 两者都相同的保持目录顺序（`Array.prototype.sort` 稳定，输入就是目录顺序）。
+ *   - 运行中：`subagentTiming.active.since`（这一回合的开始时间），拿不到时用目录创建时间；
+ *   - 已结束且最后一回合正常关闭（`subagentTiming.lastTurnCompleted === true`）：
+ *     `subagentTiming.lastTurnEndedAt`，拿不到时用会话最近更新时间；
+ *   - 其余（还没跑过、异常结束）：同样是 `lastTurnEndedAt`，拿不到时取会话最近更新时间
+ *     与目录创建时间中较晚的那个。
+ *
+ * 上游只有「最后一回合正常关闭」这一档会略过创建时间；三种情形下的取值必须与它逐字一致，
+ * 否则时间落在同两侧时同级栏与父会话面板会换位。
+ *
+ * @param row - 同级行（其中的 `running` 已按上游 `isRunning` 判过）。
+ * @param summary - 该会话的列表行，缺行时按上游同样退回创建时间。
+ * @param createdAt - 目录里记下的创建时间。
+ * @returns 该行在上游活动列表里的 `time`。
+ */
+function activityTimeOf(
+  row: SiblingRow,
+  summary: SessionListState['byId'][SessionId] | undefined,
+  createdAt: number,
+): number {
+  const timing = summary?.projectionValues?.subagentTiming
+  if (row.running) return timing?.active?.since ?? createdAt
+  const ended = timing?.lastTurnEndedAt
+  if (ended !== undefined) return ended
+  if (summary !== undefined && timing?.lastTurnCompleted === true) return summary.updatedAt
+  return Math.max(summary?.updatedAt ?? 0, createdAt)
+}
+
+/**
+ * 父会话面板「子智能体」一栏的显示顺序，复算上游 `ui-subagent` 活动 `subagents` 的排法：
+ * `subagentActivities` 给出每项的 `status` 与 `time`，会话面板的 `groupActivityItems`
+ * 再把它分进未结束 / 已结束两组——未结束的（这一栏里只有「运行中」）在前，组内按 `time`
+ * 倒序；已结束的（完成、未运行）在后，同样按 `time` 倒序。
+ *
+ * 上游活动列表里还可能有 attention / waiting 两档未结束项，子智能体活动不会产生它们，
+ * 所以这里的分组就是「运行中 / 其余」，组内只有时间一档。并列时 `Array.prototype.sort`
+ * 稳定，保持输入顺序——即目录顺序，与上游按目录前序生成的 `time` 并列时的次序相同。
  *
  * 上游那一栏把外部执行也排在同一张表里；这一栏把它们过滤掉不影响其余行的相对次序，
  * 所以过滤后再排，得到的顺序与父会话面板里同一些行的顺序逐行相同。
@@ -129,17 +163,17 @@ function orderLikeParentPanel(
   drafts: readonly { readonly row: SiblingRow; readonly createdAt: number }[],
   summaries: SiblingInput['summaries'],
 ): SiblingRow[] {
-  return drafts
-    .map(({ row, createdAt }) => {
-      const summary = summaries[row.sessionId]
-      // 运行中的按这一回合的开始时间排；其余按最近更新时间。列表缺行时两处都退回创建时间。
-      const at = row.running
-        ? summary?.projectionValues?.subagentTiming?.active?.since ?? createdAt
-        : Math.max(summary?.updatedAt ?? 0, createdAt)
-      return { row, running: row.running, at }
-    })
-    .sort((left, right) => Number(right.running) - Number(left.running) || right.at - left.at)
-    .map(entry => entry.row)
+  const ongoing: { readonly row: SiblingRow; readonly at: number }[] = []
+  const settled: { readonly row: SiblingRow; readonly at: number }[] = []
+  for (const { row, createdAt } of drafts) {
+    const item = { row, at: activityTimeOf(row, summaries[row.sessionId], createdAt) }
+    if (row.running) ongoing.push(item)
+    else settled.push(item)
+  }
+  const latestFirst = (left: { readonly at: number }, right: { readonly at: number }): number => right.at - left.at
+  ongoing.sort(latestFirst)
+  settled.sort(latestFirst)
+  return [...ongoing, ...settled].map(item => item.row)
 }
 
 /**
@@ -169,7 +203,8 @@ export function siblingRows(input: SiblingInput): SiblingResult {
       row: {
         sessionId: entry.id,
         title: titleOf(entry, summary),
-        // 与上游 `deriveCatalogs` 同一条：状态表优先，列表行兜底。
+        // 上游 `SubagentCatalog.tsx` 的 `isRunning`（未导出）就是这个判据：状态表优先，
+        // 列表行的 `running` 兜底；`deriveCatalogs` 与 `subagentActivities` 都用它。
         running: (input.statuses.get(entry.id)?.running ?? summary?.running) === true,
         mode: entry.mode,
         current: entry.id === input.sessionId,

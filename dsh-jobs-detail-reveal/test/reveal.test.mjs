@@ -87,10 +87,10 @@ function buildDom({
     computed: { paddingTop, paddingBottom },
     scroll: { scrollHeight: contentHeight, clientHeight: panelHeight },
   })
-  const list = fakeElement({ tag: 'ul', attributes: { 'data-jobs-section': '' } })
+  const list = fakeElement({ tag: 'ul' })
   const item = fakeElement({ tag: 'li', rect: { top: rowTop - 10, height: detailHeight + 40 } })
   const wrapper = fakeElement({ tag: 'span' })
-  const row = fakeElement({ tag: 'div', attributes: { 'data-job-row': '' }, rect: { top: rowTop, left: 0, width: 290, height: 28 } })
+  const row = fakeElement({ tag: 'div', attributes: { 'data-activity-row': 'job-1' }, rect: { top: rowTop, left: 0, width: 290, height: 28 } })
   const toggle = fakeElement({ tag: 'button', attributes: { 'aria-expanded': 'false' } })
   const stop = fakeElement({ tag: 'button', attributes: { 'aria-label': '停止任务 bash /tmp/pwa-build/setup.sh' } })
   const detail = fakeElement({ tag: 'div', rect: { top: detailTop, left: 0, width: 290, height: detailHeight } })
@@ -119,14 +119,14 @@ function buildDom({
    */
   dom.open = ({ detailHeight: grown = detailHeight, contentHeight: content = contentHeight } = {}) => {
     dom.toggle.setAttribute('aria-expanded', 'true')
-    item.children['[data-terminal]'] = terminal
+    item.children['[data-activity-content]'] = detail
     detail.rect.height = grown
     panel.scrollHeight = content
   }
   /** 模拟上游收起：详情卸载、状态回到 false。 */
   dom.close = () => {
     dom.toggle.setAttribute('aria-expanded', 'false')
-    delete item.children['[data-terminal]']
+    delete item.children['[data-activity-content]']
     detail.rect.height = detailHeight
     panel.scrollHeight = contentHeight
   }

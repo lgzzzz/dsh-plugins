@@ -1,6 +1,6 @@
 /**
  * `src/foreground-source.ts` 的时序测试：真实事件中心 + 替身 roster 与假时钟，走一遍
- * 「1 秒门槛 → 出现 → 结束即消失」。
+ * 「1 秒门槛 → 出现 → 结束即消失」，以及「同一会话拿到同一份快照」。
  */
 import { createFactsHub } from '../src/facts-index.ts'
 import { createForegroundSource } from '../src/foreground-source.ts'
@@ -86,28 +86,37 @@ function fakeRaw(rows) {
   return state
 }
 
-const ids = (source, sessionId = 's1') => source.getSnapshot().rows[sessionId]?.map(item => item.id)
+/** 一次投影出的一栏：会话 → 活动项 id 列表。 */
+const ids = (source, sessionId = 's1') => source.observe(sessionId).getSnapshot().map(item => item.id)
 
 const setup = (rows) => {
   const sessions = fakeSessions()
   const facts = createFactsHub({ binding: () => sessions.binding() })
   const raw = fakeRaw(rows)
   const clock = fakeClock()
-  const source = createForegroundSource({ raw, facts, now: clock.now, schedule: clock.schedule })
-  const stop = source.subscribe(() => {})
-  return { sessions, facts, raw, clock, source, stop }
+  const kills = []
+  const source = createForegroundSource({
+    raw,
+    facts,
+    killJob: async (sessionId, jobId) => { kills.push(`${sessionId}/${jobId}`); return true },
+    now: clock.now,
+    schedule: clock.schedule,
+  })
+  // 面板挂上活动时订阅一次：门槛从此刻起算。
+  const stop = source.observe('s1').subscribe(() => {})
+  return { sessions, facts, raw, clock, source, stop, kills }
 }
 
 // 1. 门槛：1 秒前不出现，满 1 秒出现
 {
   const { sessions, clock, source, stop } = setup({ s1: [row('j1')] })
-  check('未分类前不出现（订阅时已读一次）', ids(source), undefined)
+  check('未分类前不出现（订阅时已读一次）', ids(source), [])
   sessions.push(call('c1', 'bash'))
   sessions.push(registered('j1', 'c1'))
-  check('刚出现仍在门槛内', ids(source), undefined)
+  check('刚出现仍在门槛内', ids(source), [])
 
   clock.advance(SHOW - 1)
-  check('差 1 毫秒仍不出现', ids(source), undefined)
+  check('差 1 毫秒仍不出现', ids(source), [])
   clock.advance(1)
   check('满 1 秒出现', ids(source), ['j1'])
   stop()
@@ -124,11 +133,10 @@ const setup = (rows) => {
   // 前台 job 结束时上游会删掉记录：先删行，再补终态事件。
   raw.setRows({ s1: [] })
   sessions.push(settled('j1', 'c1', 5_000))
-  check('结束后立刻消失', ids(source), undefined)
-  check('不合成已结束行', source.getSnapshot().rows.s1, undefined)
+  check('结束后立刻消失', ids(source), [])
 
   clock.advance(60_000)
-  check('再等也不会冒出来', ids(source), undefined)
+  check('再等也不会冒出来', ids(source), [])
   stop()
 }
 
@@ -141,17 +149,17 @@ const setup = (rows) => {
   raw.setRows({ s1: [] })
   sessions.push(settled('j1', 'c1', 250))
   clock.advance(10_000)
-  check('短命任务从不出现', ids(source), undefined)
+  check('短命任务从不出现', ids(source), [])
   stop()
 }
 
-// 4. 后台任务不进前台任务分区
+// 4. 后台任务不进前台任务活动
 {
   const { sessions, clock, source, stop } = setup({ s1: [row('bg')] })
   sessions.push(call('c1', 'bash', { run_in_background: true }))
   sessions.push(registered('bg', 'c1'))
   clock.advance(SHOW * 2)
-  check('后台任务不出现', ids(source), undefined)
+  check('后台任务不出现', ids(source), [])
   stop()
 }
 
@@ -160,7 +168,7 @@ const setup = (rows) => {
   const { sessions, raw, clock, source, stop } = setup({ s1: [row('early')] })
   sessions.push(call('c1', 'bash'))
   sessions.push(registered('early', 'c1'))
-  check('第一个也还在门槛内', ids(source), undefined)
+  check('第一个也还在门槛内', ids(source), [])
 
   clock.advance(SHOW)
   check('第一个出现', ids(source), ['early'])
@@ -173,6 +181,32 @@ const setup = (rows) => {
 
   clock.advance(SHOW)
   check('第二个满 1 秒后一起显示', ids(source), ['early', 'late'])
+  stop()
+}
+
+// 6. 同一会话反复取到同一份快照源，没变化时快照引用也不变
+{
+  const { clock, source, stop } = setup({ s1: [row('j1')] })
+  const first = source.observe('s1')
+  check('同一会话的快照源身份稳定', source.observe('s1'), first)
+  clock.advance(SHOW)
+  const snapshot = first.getSnapshot()
+  check('没有变化时快照引用稳定', first.getSnapshot(), snapshot)
+  check('不同会话各自一份', source.observe('s2') === first, false)
+  check('没有前台任务的会话是空表', source.observe('s2').getSnapshot(), [])
+  stop()
+}
+
+// 7. 活动项带的停止入口落到对应会话的那条任务上
+{
+  const { sessions, clock, source, stop, kills } = setup({ s1: [row('j1')] })
+  sessions.push(call('c1', 'bash'))
+  sessions.push(registered('j1', 'c1'))
+  clock.advance(SHOW)
+  const item = source.observe('s1').getSnapshot()[0]
+  check('活动项带停止入口', typeof item.onStop, 'function')
+  await item.onStop()
+  check('停止落到会话与任务上', kills, ['s1/j1'])
   stop()
 }
 

@@ -1,5 +1,5 @@
 {
-  "description": "dsh-jobs-detail-reveal 依赖的 DSH 前端稳定契约：会话面板根 `data-session-panel` 是 `overflow-y: auto` 的滚动口，后台任务任务行 `data-job-row`、行内唯一带 `aria-expanded` 的展开按钮、它的「收起」语义（`row.collapseAria`），以及详情里的终端卡片 `[data-terminal]`。check-css.mjs 逐条验证这些事实仍存在于上游构建产物中：面板或行锚点改名时找不到滚动目标；面板不再是滚动口时改 `scrollTop` 没有效果、输出露不出来；`aria-expanded` 不在行内按钮上时认不出开合；终端卡片缺席时认不出详情是否挂载；「收起」不再挂在行上时这条行为失去前提。",
+  "description": "dsh-jobs-detail-reveal 依赖的 DSH 前端稳定契约：会话面板根 `data-session-panel` 是 `overflow-y: auto` 的滚动口，活动分栏里的活动行 `data-activity-row`（后台任务一行就是它）、行内唯一带 `aria-expanded` 的开合按钮，以及展开后挂载的内容容器 `data-activity-content`。check-css.mjs 逐条验证这些事实仍存在于上游构建产物中：面板或行锚点改名时找不到滚动目标；面板不再是滚动口时改 `scrollTop` 没有效果、输出露不出来；`aria-expanded` 不在行内按钮上时认不出开合；内容容器缺席时认不出详情是否挂载。",
   "checks": [
     {
       "id": "panel-root",
@@ -22,47 +22,38 @@
     {
       "id": "jobs-row-anchor",
       "plugin": "dsh-jobs-detail-reveal",
-      "token": "data-job-row",
+      "token": "data-activity-row",
       "paths": [
-        "dsh-client-ui-jobs/lib"
+        "dsh-client-ui-session-panel/lib"
       ],
-      "hint": "任务行不再打 data-job-row：找不到要顶到面板顶部的行，滚动不触发"
+      "hint": "活动行不再打 data-activity-row：认不出被点的是哪一行，滚动不触发"
     },
     {
       "id": "jobs-row-toggle",
       "plugin": "dsh-jobs-detail-reveal",
-      "pattern": "\"aria-expanded\":expanded",
+      "pattern": "\"aria-expanded\":isExpand\\?expanded:void 0",
       "paths": [
-        "dsh-client-ui-jobs/lib"
+        "dsh-client-ui-session-panel/lib"
       ],
-      "hint": "行内展开按钮不再带 aria-expanded：认不出这一下是点开还是收起，滚动不触发"
+      "hint": "行内开合按钮不再带 aria-expanded：认不出这一下是点开还是收起，滚动不触发"
     },
     {
       "id": "jobs-row-button-structure",
       "plugin": "dsh-jobs-detail-reveal",
-      "pattern": "\"data-job-row\":``,[\\s\\S]{0,200}?`button`[\\s\\S]{0,200}?\"aria-expanded\":expanded",
+      "pattern": "\"data-activity-row\":item\\.id[\\s\\S]{0,400}?children:\\[bodyElement",
       "paths": [
-        "dsh-client-ui-jobs/lib"
+        "dsh-client-ui-session-panel/lib"
       ],
-      "hint": "展开按钮不再渲染在 data-job-row 行内：认不出「点开的是哪一行」，整块输出滚进可视区的行为落空"
+      "hint": "开合按钮不再是 data-activity-row 行内渲染：认不出「点开的是哪一行」，整块输出滚进可视区的行为落空"
     },
     {
-      "id": "jobs-row-collapse-label",
+      "id": "jobs-detail-content",
       "plugin": "dsh-jobs-detail-reveal",
-      "token": "row.collapseAria",
+      "token": "data-activity-content",
       "paths": [
-        "dsh-client-ui-jobs/lib"
+        "dsh-client-ui-session-panel/lib"
       ],
-      "hint": "「收起命令输出」不再是点这一行：把行顶到面板顶部的前提（收起按钮就在行里）不成立"
-    },
-    {
-      "id": "jobs-detail-terminal",
-      "plugin": "dsh-jobs-detail-reveal",
-      "pattern": "\\[data-terminal\\]",
-      "paths": [
-        "dsh-client-ui-jobs/lib"
-      ],
-      "hint": "详情里不再用 [data-terminal] 标命令输出块：认不出详情是否已经挂载，等待循环到点就放弃"
+      "hint": "展开的内容容器不再打 data-activity-content：认不出详情是否已经挂载，等待循环到点就放弃"
     }
   ]
 }

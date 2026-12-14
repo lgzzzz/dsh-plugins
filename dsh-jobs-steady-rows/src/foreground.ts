@@ -16,7 +16,7 @@ import type { JobRowView } from './types.ts'
 export interface ForegroundClock {
   /** 本页第一次见到这一行的时刻。 */
   readonly firstSeen: number
-  /** 它第一次出现在分区里的时刻；还没露面时缺席。 */
+  /** 它第一次出现在活动里的时刻；还没露面时缺席。 */
   readonly visibleAt?: number
 }
 

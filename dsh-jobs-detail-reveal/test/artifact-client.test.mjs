@@ -70,10 +70,10 @@ function buildDom({ rowTop = 500 } = {}) {
     computed: { paddingTop: '6px', paddingBottom: '6px' },
     scroll: { scrollHeight: 1200, clientHeight: 600 },
   })
-  const list = fakeElement({ tag: 'ul', attributes: { 'data-jobs-section': '' } })
+  const list = fakeElement({ tag: 'ul' })
   const item = fakeElement({ tag: 'li', rect: { top: rowTop - 10, height: 340 } })
   const wrapper = fakeElement({ tag: 'span' })
-  const row = fakeElement({ tag: 'div', attributes: { 'data-job-row': '' }, rect: { top: rowTop, height: 28 } })
+  const row = fakeElement({ tag: 'div', attributes: { 'data-activity-row': 'job-1' }, rect: { top: rowTop, height: 28 } })
   const toggle = fakeElement({ tag: 'button', attributes: { 'aria-expanded': 'false' } })
   const detail = fakeElement({ tag: 'div', rect: { top: rowTop + 30, height: 310 } })
   const terminal = fakeElement({ tag: 'div', attributes: { 'data-terminal': '' } })
@@ -87,7 +87,7 @@ function buildDom({ rowTop = 500 } = {}) {
   // 列表里的下一条任务行：详情块下边距 6px 之后。
   const next = fakeElement({ tag: 'li', rect: { top: rowTop + 30 + 310 + 6, left: 0, width: 290, height: 28 } })
   connect(list, next)
-  return { panel, item, row, toggle, terminal, next }
+  return { panel, item, row, toggle, detail, terminal, next }
 }
 
 console.log('--- A：bundle 注册与插件声明 ---')
@@ -115,7 +115,7 @@ try {
 
   win.listener('click')({ target: dom.toggle })
   dom.toggle.setAttribute('aria-expanded', 'true')
-  dom.item.children['[data-terminal]'] = dom.terminal
+  dom.item.children['[data-activity-content]'] = dom.detail
   win.runFrames(6)
   // 可视范围 18–606（面板顶 12 + 上内边距 6 ~ 面板顶 + 高 600 − 下内边距 6）；
   // 详情 530–840，下一条任务行 846–874 → 滚到 874 − 606：详情整块 + 下一行整行可见。

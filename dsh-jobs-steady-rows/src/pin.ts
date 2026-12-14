@@ -1,25 +1,25 @@
 /**
- * 输出锚定的副作用层：任务从运行中转入已结束（行被搬到「已结束」组）时，如果读者正展开看着
- * 它的输出，就把面板的 `scrollTop` 补回来，让输出块停在屏幕原处。
+ * 输出锚定的副作用层：行搬家（任务从「进行中」组挪到「已结束」组、或上方行增减）时，如果读者正
+ * 展开看着它的输出，就把面板的 `scrollTop` 补回来，让输出块停在屏幕原处。
  *
  * ## 为什么
  *
- * 上游按「运行中 → 已结束」两组渲染任务行；一条任务 settle 后，同一个 jobId 的 `<li>` 在另一组里
- * 重新挂载，展开的详情连同输出块整体搬家。面板不会跟着调整滚动位置，于是读者眼前的输出直接跳走。
- * 顺带地，别的行在输出**上方**出现或消失（又一条 >3 秒的命令插到顶部）时也是同一个问题，这里
- * 一并按「顶边不动」处理。
+ * 会话面板按活动项状态把行排成「进行中 → 已结束」两段（`groupActivityItems`）。一条任务 settle 后
+ * 它的状态从 `running` 变成 `done`，于是整行连同展开的内容块换到列表的另一端；面板不会跟着调整
+ * 滚动位置，读者眼前的输出直接跳走。顺带地，别的行在输出**上方**出现或消失时也是同一个问题，
+ * 这里一并按「顶边不动」处理。
  *
  * ## 时序
  *
  * 1. 一个 `MutationObserver` 盯整页的结构变化（行插入 / 删除 / 搬家都在里面），合并到一帧。
- * 2. 每帧重新找「当前展开的行 → 它的输出块」，量它的顶边；和上一次比，差多少就补多少。
+ * 2. 每帧重新找「当前展开的行 → 它的展开内容块」，量它的顶边；和上一次比，差多少就补多少。
  * 3. 读者自己滚（或别的插件滚）时，`scroll` 事件把基线重置成新位置——镜头交给读者，不硬拽。
- * 4. 节点重建不影响：记的是坐标不是元素；行搬家后在新 DOM 里重新找到输出块接着比。
+ * 4. 节点重建不影响：记的是坐标不是元素；行搬家后在新 DOM 里重新找到内容块接着比。
  *
  * 只改一样东西：面板的 `scrollTop`。不碰 React 状态、不加样式、不改上游产物。
  */
 
-import { expandedOutputOf, insideTerminal } from './anchors.ts'
+import { expandedOutputOf, insideContent } from './anchors.ts'
 import type { AnchorElement, AnchorQuery } from './anchors.ts'
 import { PIN_EPSILON_PX } from './constants.ts'
 import { planPin } from './plan.ts'
@@ -58,9 +58,9 @@ export interface PinEnvironment {
 
 /** 上一次量到的位置与它属于哪一条行。 */
 interface Baseline {
-  /** 输出块顶边（视口坐标）。 */
+  /** 内容块顶边（视口坐标）。 */
   readonly top: number
-  /** 展开按钮的 `aria-label`：换了一条行的展开就重新取基线。 */
+  /** 行的事件项 id：换了一条行的展开就重新取基线。 */
   readonly identity: string
 }
 
@@ -85,11 +85,11 @@ export function installOutputPin(env: PinEnvironment): () => void {
       baseline = undefined
       return
     }
-    const rect = anchor.terminal.getBoundingClientRect()
+    const rect = anchor.content.getBoundingClientRect()
     baseline = Number.isFinite(rect.top) ? { top: rect.top, identity: anchor.identity } : undefined
   }
 
-  /** 一帧：量输出块顶边，按差值补 `scrollTop`。 */
+  /** 一帧：量内容块顶边，按差值补 `scrollTop`。 */
   function measure(): void {
     frame = 0
     scheduled = false
@@ -100,7 +100,7 @@ export function installOutputPin(env: PinEnvironment): () => void {
       baseline = undefined
       return
     }
-    const rect = anchor.terminal.getBoundingClientRect()
+    const rect = anchor.content.getBoundingClientRect()
     if (!Number.isFinite(rect.top) || rect.bottom - rect.top <= 0) {
       baseline = undefined
       return
@@ -110,7 +110,7 @@ export function installOutputPin(env: PinEnvironment): () => void {
       return
     }
     const scroller = anchor.panel
-    // 只在输出块真的落在面板可视范围里时补：读者已经滚开时再补，等于把镜头硬拽回去。
+    // 只在内容块真的落在面板可视范围里时补：读者已经滚开时再补，等于把镜头硬拽回去。
     const panelRect = scroller.getBoundingClientRect()
     const watching = rect.bottom > panelRect.top && rect.top < panelRect.bottom
     if (!watching) {
@@ -128,7 +128,7 @@ export function installOutputPin(env: PinEnvironment): () => void {
     if (target !== undefined && scroller.scrollTop !== undefined) {
       scroller.scrollTop = target
       // 写入可能被浏览器夹到边界：量一次再记基线，下一帧才不会重复补。
-      baseline = { top: anchor.terminal.getBoundingClientRect().top, identity: anchor.identity }
+      baseline = { top: anchor.content.getBoundingClientRect().top, identity: anchor.identity }
       return
     }
     baseline = { top: rect.top, identity: anchor.identity }
@@ -144,7 +144,7 @@ export function installOutputPin(env: PinEnvironment): () => void {
   const stopScroll = env.addScrollListener((target) => {
     if (disposed) return
     // 只认会话面板自己的滚动：正文、右栏、终端的滚动与这里无关。
-    // 还没有锚点（没有展开的输出）时也没有基线要重设——等下一次结构变化重新取基线即可，
+    // 还没有锚点（没有展开的行）时也没有基线要重设——等下一次结构变化重新取基线即可，
     // 那时取到的位置已经包含了这段滚动。
     if (panel === undefined || target !== panel) return
     rebaseline()
@@ -152,8 +152,8 @@ export function installOutputPin(env: PinEnvironment): () => void {
 
   const observer = env.createObserver((records) => {
     if (disposed) return
-    // 终端内部的流式文本不改变输出块的位置。
-    if (records.length > 0 && records.every(insideTerminal)) return
+    // 内容块内部的流式文本不改变内容块的位置。
+    if (records.length > 0 && records.every(insideContent)) return
     schedule()
   })
   observer?.observe(env.root, { childList: true, subtree: true })

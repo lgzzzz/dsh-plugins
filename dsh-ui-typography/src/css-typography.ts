@@ -123,15 +123,15 @@ section[data-plan-preview] :not(pre) > code {
 }
 
 /* 后台任务区自身与整棵子树 14px(默认 14px,跟随 --dsh-content-font-size)。
-   区块根是 <ul class="…_list" data-jobs-section>,渲染在会话面板的 section 槽位里,
-   宽度由面板给,不需要补丁。
-   区里的分组标题 / 停止按钮 / 命令行 / 种类 / 状态 / 时长 / 提示行各自声明了 10–12px,
-   <ul> 自己反而没有 font-size,所以根元素与后代都要显式覆盖,且要 !important 压过后代声明。
+   0.3 起后台任务改由会话面板的活动分栏渲染,区块根是带 data-session-panel-activities="background-jobs"
+   的容器(上游 job 活动 id),渲染在会话面板里,宽度由面板给,不需要补丁。
+   区里的分行 / 停止按钮 / 命令行 / 状态 / 时长 / 提示行各自声明了 10–12px,容器自己不声明
+   font-size,所以根元素与后代都要显式覆盖,且要 !important 压过后代声明。
    这条不能省:面板在右栏里,不在会话标题栏那一行,[data-slot="conversation.session.header"] *
-   那条 14px 覆盖不到它。锚点 data-jobs-section 是上游这个 section 唯一的语义标记,
+   那条 14px 覆盖不到它。锚点 data-session-panel-activities 是上游这个活动分栏唯一的语义标记,
    由 css-contract.json 的 jobs-section-attr 在构建后报失效。 */
-[data-jobs-section],
-[data-jobs-section] * {
+[data-session-panel-activities="background-jobs"],
+[data-session-panel-activities="background-jobs"] * {
   font-size: var(--dsh-content-font-size, 14px) !important;
 }
 
@@ -245,7 +245,7 @@ div[role="tree"]:is([aria-label="子智能体会话"], [aria-label="Subagent ses
    区块标题保留 --dsw-font-xxs-12 里的 18px 行高,只把字号提到 14px;面板宽度固定 300px
    (见 dsh-ui-layout-pins 的停靠面板宽度规则),字号变大后长文本按上游的 ellipsis / nowrap 截断,不会撑破面板。
    --dsh-content-font-size 由主题写在 document.body 的行内样式上(默认 14px),aside 在 body
-   下、变量可继承;取值与 [data-jobs-section]、子智能体会话树两条窄作用域规则一致,字号设置
+   下、变量可继承;取值与 [data-session-panel-activities="background-jobs"]、子智能体会话树两条窄作用域规则一致,字号设置
    变大时整个面板一起跟随(默认即 14px)。
    面板里的右键菜单 / tooltip 是 portal 到 document.body 的共享浮层,不在 [data-session-panel]
    子树里,字号不变;面板行详情的 HoverCard 是面板自己的详情视图(portal 到 body,标题本来就是

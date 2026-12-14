@@ -138,11 +138,11 @@
     },
     {
       "id": "turn-rail-container-hide",
-      "pattern": "@container \\(width<=900px\\)\\{\\.[A-Za-z0-9_-]+_frame\\{display:none\\}\\}",
+      "pattern": "@container \\(width<48px\\)\\{\\.[A-Za-z0-9_-]+_frame\\{display:none\\}\\}",
       "paths": [
         "dsh-client-ui-chat/lib"
       ],
-      "hint": "上游窄容器隐藏轨道的规则变了（阈值 / 选择器 / 声明）：「轨道常显」这条补丁可能已无作用或需要按新规则重写，确认后更新本契约",
+      "hint": "上游窄容器隐藏轨道的规则变了（阈值 / 选择器 / 声明）：窄槽位 <48px 隐藏整条轨道，主对话变体里 <74px 另隐藏一次；「轨道常显」这条补丁可能已无作用或需要按新规则重写，确认后更新本契约",
       "plugin": "dsh-ui-conversation-reading"
     },
     {

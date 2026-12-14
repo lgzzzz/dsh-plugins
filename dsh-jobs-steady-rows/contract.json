@@ -1,5 +1,5 @@
 {
-  "description": "dsh-jobs-steady-rows 依赖的 DSH 前端与事件契约。数据层：客户端 jobs 服务把 roster 模型挂在 `ctx.jobs.state` 上（`{ getSnapshot, subscribe }`，按 useSyncExternalStore 的契约读），后台任务分区与标题圆点读的就是这一份；roster 是每帧全量替换的快照；行状态用 `running` / `stopping` 区分是否还在跑。分类层：会话日志里的 `job/registered` / `job/settled` 带 `jobId` 与 `toolCall`，`tool/call` 带工具名与参数，两者 join 才能判出「前台还是后台」；`dsh-tool-bash` 的前台调用在 settle 后会 `registry.remove`，所以结束行只能靠 `job/settled` 合成。分区层：上游「后台任务」分区的注册 id 是 `background-jobs`，本插件从账本取它那一份行组件复用；组件依赖 `cleared` / `settledOpen` / `unfolded` 三个 store 键。DOM 层：面板 `[data-session-panel]` 是 `overflow-y: auto` 的滚动口，任务列表根（后台、前台各一个）打 `[data-jobs-section]`，行身 `[data-job-row]`、行内展开按钮的 `aria-expanded`、详情里的终端卡片 `[data-terminal]`。check-css.mjs 逐条验证这些事实仍存在于上游构建产物中：事件改名时分类失效（前台任务会被当成后台）；分区 id 改名时取不到行组件、整节不注册；store 键改名时复用组件读不到状态；锚点改名时找不到要钉的输出块。",
+  "description": "dsh-jobs-steady-rows 依赖的 DSH 前端与事件契约。数据层：客户端 jobs 服务把 roster 模型挂在 `ctx.jobs.state` 上（`{ getSnapshot, subscribe }`，按 useSyncExternalStore 的契约读），上游「后台任务」活动读的就是这一份；roster 是每帧全量替换的快照；行状态用 `running` / `stopping` 区分是否还在跑。分类层：会话日志里的 `job/registered` / `job/settled` 带 `jobId` 与 `toolCall`，`tool/call` 带工具名与参数，两者 join 才能判出「前台还是后台」；`dsh-tool-bash` 的前台调用在 settle 后会 `registry.remove`，所以结束行只能靠 `job/settled` 合成。活动层：0.3 起会话面板把运行中的工作统一渲染成 `sessionPanelActivities` 活动行（`[data-activity-row]` + 展开的 `[data-activity-content]`），上游「后台任务」是 id `background-jobs` 的活动、直接读 `ctx.jobs.state` 的 roster，所以本插件对它包一层过滤仍然有效；本插件自己的「前台任务」活动按同一套活动行渲染。DOM 层：面板 `[data-session-panel]` 是 `overflow-y: auto` 的滚动口，行身带 `data-expanded`、展开内容块是行身所在 `li` 下的兄弟节点；面板按 `groupActivityItems` 把进行中的行排在已结束的行之前，这就是行会搬家的原因。check-css.mjs 逐条验证这些事实仍存在于上游构建产物中：事件改名时分类失效（前台任务会被当成后台）；roster 不再被活动读取时过滤失效；锚点改名时找不到要钉住的输出块。",
   "checks": [
     {
       "id": "jobs-state-model",
@@ -8,7 +8,7 @@
       "paths": [
         "dsh-api-job-controller/lib"
       ],
-      "hint": "客户端 jobs 服务不再把 roster 模型挂在 `state` 上：后台过滤与前台源都包不住分区读的那份快照源"
+      "hint": "客户端 jobs 服务不再把 roster 模型挂在 `state` 上：后台过滤与前台活动都包不住活动读的那份快照源"
     },
     {
       "id": "jobs-state-getsnapshot",
@@ -17,7 +17,7 @@
       "paths": [
         "dsh-api-job-controller/lib"
       ],
-      "hint": "roster 模型不再对外暴露 getSnapshot：面板读快照的入口变了，包装失效"
+      "hint": "roster 模型不再对外暴露 getSnapshot：活动读快照的入口变了，包装失效"
     },
     {
       "id": "jobs-state-subscribe",
@@ -26,7 +26,7 @@
       "paths": [
         "dsh-api-job-controller/lib"
       ],
-      "hint": "roster 模型不再对外暴露 subscribe：包装后的快照变化传不到面板"
+      "hint": "roster 模型不再对外暴露 subscribe：包装后的快照变化传不到活动"
     },
     {
       "id": "jobs-roster-frame",
@@ -40,11 +40,20 @@
     {
       "id": "jobs-ui-reads-state",
       "plugin": "dsh-jobs-steady-rows",
-      "token": "jobs:ctx.jobs.state",
+      "token": "jobs.state.getSnapshot().rows[key]",
       "paths": [
         "dsh-client-ui-jobs/lib"
       ],
-      "hint": "后台任务分区与标题圆点不再读 `ctx.jobs.state`：包装了也影响不到面板"
+      "hint": "上游「后台任务」活动不再直接读 `ctx.jobs.state` 的 roster：包一层过滤也影响不到它那一栏，前台任务会同时出现在两栏里"
+    },
+    {
+      "id": "jobs-activity-observe",
+      "plugin": "dsh-jobs-steady-rows",
+      "token": "observe:sessionId=>",
+      "paths": [
+        "dsh-client-ui-jobs/lib"
+      ],
+      "hint": "上游「后台任务」不再是 `sessionPanelActivities` 活动：活动行的 id / 顺序 / 数据来源都变了，本插件的前台活动失去对照"
     },
     {
       "id": "jobs-status-running",
@@ -134,79 +143,7 @@
       "paths": [
         "dsh-tool-bash/src"
       ],
-      "hint": "前台调用不再在 settle 后删除记录：本插件「合成结束行」的前提（记录会消失）不成立"
-    },
-    {
-      "id": "jobs-section-entry",
-      "plugin": "dsh-jobs-steady-rows",
-      "pattern": "id:`background-jobs`",
-      "paths": [
-        "dsh-client-ui-jobs/lib"
-      ],
-      "hint": "上游「后台任务」分区的注册 id 变了：账本里取不到那一份行组件，前台分区不会注册"
-    },
-    {
-      "id": "jobs-store-keys",
-      "plugin": "dsh-jobs-steady-rows",
-      "token": "settledOpened",
-      "paths": [
-        "dsh-client-ui-jobs/lib"
-      ],
-      "hint": "复用组件调用的 store action 改名：本插件自备的 store 座位对不上，行的开合 / 清空会失效"
-    },
-    {
-      "id": "jobs-store-unfolded",
-      "plugin": "dsh-jobs-steady-rows",
-      "token": "unfoldedSet",
-      "paths": [
-        "dsh-client-ui-jobs/lib"
-      ],
-      "hint": "复用组件调用的折叠 action 改名：本插件自备的 store 座位对不上"
-    },
-    {
-      "id": "jobs-section-root",
-      "plugin": "dsh-jobs-steady-rows",
-      "token": "data-jobs-section",
-      "paths": [
-        "dsh-client-ui-jobs/lib"
-      ],
-      "hint": "任务列表根不再打 data-jobs-section：找不到展开行所在的列表（两个分区都靠它）"
-    },
-    {
-      "id": "jobs-row-line",
-      "plugin": "dsh-jobs-steady-rows",
-      "token": "data-job-row",
-      "paths": [
-        "dsh-client-ui-jobs/lib"
-      ],
-      "hint": "任务行不再打 data-job-row：认不出展开按钮属于哪一行"
-    },
-    {
-      "id": "jobs-row-toggle",
-      "plugin": "dsh-jobs-steady-rows",
-      "pattern": "\"aria-expanded\":expanded",
-      "paths": [
-        "dsh-client-ui-jobs/lib"
-      ],
-      "hint": "行内展开按钮不再带 aria-expanded：认不出哪一行是展开的，输出锚定无从下手"
-    },
-    {
-      "id": "jobs-row-button-structure",
-      "plugin": "dsh-jobs-steady-rows",
-      "pattern": "\"data-job-row\":``,[\\s\\S]{0,200}?`button`[\\s\\S]{0,200}?\"aria-expanded\":expanded",
-      "paths": [
-        "dsh-client-ui-jobs/lib"
-      ],
-      "hint": "展开按钮不再渲染在 data-job-row 行内：输出锚定认不出「哪一行被展开」，行搬家时无法把输出留在原处"
-    },
-    {
-      "id": "jobs-detail-terminal",
-      "plugin": "dsh-jobs-steady-rows",
-      "token": "[data-terminal]",
-      "paths": [
-        "dsh-client-ui-jobs/lib"
-      ],
-      "hint": "详情里不再用 [data-terminal] 标命令输出块：找不到要钉住位置的输出块"
+      "hint": "前台调用不再在 settle 后删除记录：本插件「结束即消失」的前提（记录会消失）不成立"
     },
     {
       "id": "panel-root",
@@ -225,6 +162,51 @@
         "dsh-client-ui-session-panel/lib"
       ],
       "hint": "会话面板不再是 overflow-y:auto 的滚动口：改 scrollTop 没有效果，输出照样跳"
+    },
+    {
+      "id": "panel-activity-section",
+      "plugin": "dsh-jobs-steady-rows",
+      "token": "\"data-session-panel-activities\":activityId",
+      "paths": [
+        "dsh-client-ui-session-panel/lib"
+      ],
+      "hint": "活动分栏根不再打 data-session-panel-activities：面板不再按活动渲染分栏，整套活动行的结构假设失效"
+    },
+    {
+      "id": "panel-activity-row",
+      "plugin": "dsh-jobs-steady-rows",
+      "token": "\"data-activity-row\":item.id",
+      "paths": [
+        "dsh-client-ui-session-panel/lib"
+      ],
+      "hint": "活动行的行身不再打 data-activity-row（或值不再是活动项 id）：认不出展开的是哪一行"
+    },
+    {
+      "id": "panel-activity-expanded",
+      "plugin": "dsh-jobs-steady-rows",
+      "pattern": "\"data-activity-row\":item\\.id[\\s\\S]{0,200}?\"data-expanded\":isExpand",
+      "paths": [
+        "dsh-client-ui-session-panel/lib"
+      ],
+      "hint": "行身不再用 data-expanded 标记展开状态：认不出哪一行是展开的，输出锚定无从下手"
+    },
+    {
+      "id": "panel-activity-content",
+      "plugin": "dsh-jobs-steady-rows",
+      "token": "\"data-activity-content\":item.id",
+      "paths": [
+        "dsh-client-ui-session-panel/lib"
+      ],
+      "hint": "展开的内容块不再打 data-activity-content（或值不再是活动项 id）：找不到要钉住位置的输出块"
+    },
+    {
+      "id": "panel-activity-grouping",
+      "plugin": "dsh-jobs-steady-rows",
+      "token": "function groupActivityItems(",
+      "paths": [
+        "dsh-client-ui-session-panel/lib"
+      ],
+      "hint": "面板不再把进行中的行排在已结束的行之前：行不会因为状态变化而搬家，输出锚定失去对象（可移除）"
     }
   ]
 }

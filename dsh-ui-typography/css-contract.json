@@ -207,11 +207,11 @@
     },
     {
       "id": "jobs-section-attr",
-      "token": "data-jobs-section",
+      "token": "data-session-panel-activities",
       "paths": [
-        "dsh-client-ui-jobs/lib"
+        "dsh-client-ui-session-panel/lib"
       ],
-      "hint": "后台任务区的 data-jobs-section 标记消失（0.2.3 起后台任务改成会话面板里的 section）：[data-jobs-section] 与其子树的 14px 规则整条落空，分组标题 / 停止按钮 / 命令行 / 时长 / 提示行回到上游 10–12px",
+      "hint": "后台任务区的活动分栏标记 data-session-panel-activities 消失或上游 job 活动 id 不再是 background-jobs：[data-session-panel-activities=\"background-jobs\"] 与其子树的 14px 规则整条落空，分行 / 停止按钮 / 命令行 / 时长 / 提示行回到上游 10–12px",
       "plugin": "dsh-ui-typography"
     },
     {

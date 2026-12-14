@@ -20,7 +20,7 @@ for (const [label, needle] of [
   ['计划预览', '[data-plan-preview]'],
   ['计划卡片', '[data-plan-card]'],
   ['对话流卡片', '[data-chat-flow-kind]'],
-  ['后台任务区', '[data-jobs-section]'],
+  ['后台任务区', '[data-session-panel-activities="background-jobs"]'],
   ['子智能体会话树', '[role="tree"]'],
   ['过程组成员区', '[data-step-process-content]'],
   ['改动文件卡片', '[data-changed-files="true"]'],

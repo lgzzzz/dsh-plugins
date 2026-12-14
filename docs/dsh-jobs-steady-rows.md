@@ -54,22 +54,24 @@
       事实索引（按窗口增量吃事件，纯数据）
              │
   roster ────┼─────────► 共享源（包装 ctx.jobs.state，只放行后台行）
-             │                                    └─► 后台任务分区（上游组件）
+             │                                    └─► 上游「后台任务」活动读它
              │
              └─────────► 前台源（门槛 1s · 结束即消失）
-                                                   └─► 前台任务分区（复用上游组件）
+                                                   └─► 本插件「前台任务」活动
 ```
 
 - **共享源**：包的还是 `ctx.jobs.state` 的那两个方法（同版本快照身份稳定、订阅扇出、卸载复原），
   只是过滤规则换成「只放行后台行」；面板标题的「运行中」圆点读的也是它，于是只反映后台任务。
 - **前台源**：读**包装之前**抓下来的原方法（否则自己被挡掉），把 roster、事实与定时器合成一份
   新快照源；定时器只有**一个**，盯最早的门槛到期。
-- **前台分区**：行组件**复用上游「后台任务」那一份**（slots 账本里 `id: background-jobs` 的
-  `component`），于是状态点、悬停卡片、时长、停止按钮、展开输出、折叠与清空全都不用重写；
-  分区自己的 store 座位与上游同形（`cleared` / `settledOpen` / `unfolded` + 三个 action），
-  两个分区的开合与清空互不牵连；注册项声明 `locale: 'job'`，复用组件才取得到它那一份文案。
-- **延后注册**：账本里出现上游那一项才注册本分区（那时槽已声明、组件与文案都在），它消失就撤销，
-  绝不让面板因为取不到组件而报错。
+- **前台活动**：0.3 起会话面板只认 `sessionPanelActivities`，运行中的工作统一由面板用同一套
+  「活动行」渲染（`li[data-activity-item]` → `div[data-activity-row]`，展开时多一个
+  `div[data-activity-content]`），上游也不再导出可复用的行组件。所以本插件自己注册一个活动
+  `foreground-jobs`（order 290，排在 `background-jobs` 的 300 之前），把每行任务映射成活动项
+  （`status` / `text` / `time` / `onStop`）交给面板；状态点、悬停卡片、时长、停止按钮、折叠
+  都由面板负责，插件不画行。
+- **不进口「会话岛」**：活动声明 `showOnIsland: false`，否则每跑一条超过 1 秒的命令，标题栏的
+  会话岛都会闪一下计数（自建分区本来就不参与）。
 
 -----
 
@@ -90,9 +92,10 @@
 
 ## 输出锚定（两个分区通用）
 
-`MutationObserver` 盯整页结构变化 → 合并到一帧 → 找「当前展开的那一行 → 它的 `[data-terminal]`」
-（**两个 `[data-jobs-section]` 列表都要扫**）→ 和上一次量到的顶边比较，差多少就把面板 `scrollTop`
-补多少。规则：
+`MutationObserver` 盯整页结构变化 → 合并到一帧 → 找「当前展开的那一行（`[data-activity-row]` 且
+`data-expanded="true"`）→ 它所在 `<li>` 里的 `[data-activity-content]`」（**面板里任何一个活动的行都算**）
+→ 和上一次量到的顶边比较，差多少就把面板 `scrollTop` 补多少。判展开看行身的 `data-expanded`，
+不看按钮的 `aria-expanded`——分区折叠、分组折叠也带它，只看按钮会撞车。规则：
 
 - 只在输出块真的落在面板可视范围里时补；读者已经滚开就跳过并丢掉基线；
 - 面板的 `scroll` 事件把基线重置成新位置——读者自己滚（或别的插件滚）就交还镜头；
@@ -109,15 +112,15 @@
 | [`src/facts.ts`](../dsh-jobs-steady-rows/src/facts.ts) | 纯数据：三条事件 join 出「前台 / 后台 / 待定」与真实终态 |
 | [`src/facts-index.ts`](../dsh-jobs-steady-rows/src/facts-index.ts) | 按会话接事件窗口、按增量吃事件、变化通知 |
 | [`src/foreground.ts`](../dsh-jobs-steady-rows/src/foreground.ts) | 纯时间线：1 秒门槛、露面后保持、结束即消失 |
-| [`src/foreground-source.ts`](../dsh-jobs-steady-rows/src/foreground-source.ts) | 前台分区的快照源：roster + 事实 + 单个定时器 + 身份稳定的快照 |
+| [`src/foreground-activity.ts`](../dsh-jobs-steady-rows/src/foreground-activity.ts) | 注册 `sessionPanelActivities` 活动 `foreground-jobs`（order 290、不进会话岛） |
+| [`src/activity-items.ts`](../dsh-jobs-steady-rows/src/activity-items.ts) | 纯映射：一行任务 → 活动项（status / text / time / onStop） |
+| [`src/foreground-source.ts`](../dsh-jobs-steady-rows/src/foreground-source.ts) | 前台活动的每会话快照源：roster + 事实 + 单个定时器 + 身份稳定的活动项数组 |
 | [`src/roster.ts`](../dsh-jobs-steady-rows/src/roster.ts) | 共享 roster 的「只放行后台」过滤（含待定兜底） |
-| [`src/store.ts`](../dsh-jobs-steady-rows/src/store.ts) | 前台分区自己的 store 座位（与上游组件同形） |
-| [`src/section.tsx`](../dsh-jobs-steady-rows/src/section.tsx) | 前台分区：从账本取上游行组件、包一层透传、延后注册 |
-| [`src/anchors.ts`](../dsh-jobs-steady-rows/src/anchors.ts) | 锚点与查询：面板、两个任务列表、展开按钮、输出块 |
+| [`src/anchors.ts`](../dsh-jobs-steady-rows/src/anchors.ts) | 锚点与查询：面板、活动行、展开内容块 |
 | [`src/plan.ts`](../dsh-jobs-steady-rows/src/plan.ts) | 纯几何：要写入的目标 `scrollTop` |
 | [`src/pin.ts`](../dsh-jobs-steady-rows/src/pin.ts) | 输出锚定的时序与副作用 |
 | [`index.ts`](../dsh-jobs-steady-rows/index.ts) | 宿主半部空实现 |
-| [`contract.json`](../dsh-jobs-steady-rows/contract.json) | 上游契约（25 条） |
+| [`contract.json`](../dsh-jobs-steady-rows/contract.json) | 上游契约（23 条） |
 
 -----
 
@@ -129,8 +132,8 @@
 |---|---|
 | 数据层（`dsh-api-job-controller/lib`、`dsh-client-ui-jobs/lib`） | `state` 上的 roster 模型与 `getSnapshot` / `subscribe`、整组替换帧、分区与圆点读 `ctx.jobs.state`、`running` 状态字面量 |
 | 事件层（`dsh-jobs-local/lib`、`dsh-jobs/src`、`dsh-session/src`、`dsh-tool-bash/src`） | `job/registered` / `job/settled` 的写入、事件里的 `toolCall`、`tool/call` 与 `tool/result` 事件、`tool/result` 的 `message.toolCallId`、`run_in_background` 参数、前台调用 settle 后的 `registry.remove` |
-| 分区层（`dsh-client-ui-jobs/lib`） | 上游注册 id `background-jobs`、复用组件调用的 store 键 `settledOpened` / `unfoldedSet` |
-| DOM 层（`dsh-client-ui-jobs/lib`、`dsh-client-ui-session-panel/lib`） | `data-jobs-section` / `data-job-row` / `aria-expanded` / `[data-terminal]`、面板根与 `overflow-y: auto` |
+| 活动层（`dsh-client-ui-jobs/lib`、`dsh-client-ui-session-panel/lib`） | 上游活动 `background-jobs` 的注册与 `observe` 读 `ctx.jobs.state`、活动分栏的「进行中 / 已结束」分档 `groupActivityItems` |
+| DOM 层（`dsh-client-ui-session-panel/lib`） | `data-session-panel-activities`（分栏根）/ `data-activity-row`（行身）/ `data-expanded`（展开态）/ `data-activity-content`（展开内容块）、面板根与 `overflow-y: auto` |
 
 `pnpm --filter dsh-jobs-steady-rows check:css` 在上游改名时显式失败，而不是让行为在页面上静默失效。
 
@@ -145,6 +148,10 @@
 - **「运行中」圆点**只反映后台任务，不再为前台任务亮。
 - **超时转后台**的前台命令会改判到「后台任务」（调用返回、任务还在跑）；它此后按后台任务处理。
 - 输出锚定在面板内容本来就不能滚动时无从补偿。
+- **前台一栏不能展开看输出**：前台一行只是活动项，没有挂展开内容（上游的 `JobOutputPanel` 未导出，
+  自己画要引入终端组件与上游 `job` 词典）；命令的实时输出仍在对话里的工具卡片中，任务一结束行就消失。
+- **1 秒门槛的起算点**：活动被面板 hold 就订阅（标题栏开关也会 hold），所以门槛从「会话被观察」起算，
+  而不是「面板打开」；面板中途打开时，已在跑超过 1 秒的任务会立刻出现。
 
 -----
 
@@ -154,7 +161,7 @@
 pnpm --filter dsh-jobs-steady-rows build
 pnpm --filter dsh-jobs-steady-rows typecheck
 pnpm --filter dsh-jobs-steady-rows test        # 事实 / 时间线 / 数据源 / 几何 / 锚定 / 产物装载
-pnpm --filter dsh-jobs-steady-rows check:css   # 上游契约（25 条）
+pnpm --filter dsh-jobs-steady-rows check:css   # 上游契约（23 条）
 ```
 
 ```powershell

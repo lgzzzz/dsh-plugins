@@ -1,8 +1,8 @@
 /**
  * 产物装配：把 `lib/client.js` 当成浏览器里的独立 bundle 加载，验证模块 id / 插件名 / 服务依赖，
- * 并在替身上跑一遍「装事实中心 → 后台过滤 → 延后注册前台分区 → 卸载复原」。
+ * 并在替身上跑一遍「装事实中心 → 后台过滤 → 注册前台活动 → 卸载复原」。
  *
- * 这一层测的是**构建产物**：TS 擦除、JSX 编译、打包边界、`window.__ModuleLoader__` 外壳是否都对。
+ * 这一层测的是**构建产物**：TS 擦除、打包边界、`window.__ModuleLoader__` 外壳是否都对。
  * 运行：`node test/artifact-client.test.mjs`（或 `npm test` 跑全部）。
  */
 import { readFileSync } from 'node:fs'
@@ -25,15 +25,7 @@ function loadBundle() {
   }
   if (registration === null) throw new Error('bundle 没有注册到 __ModuleLoader__')
   const stub = (id) => {
-    if (id === 'react') return { createElement: () => null, useSyncExternalStore: () => undefined }
-    if (id === '@deepseek-ai/dsh-client-store') {
-      return {
-        defineStore: spec => ({
-          spec,
-          create: () => ({ getSnapshot: () => spec.init(), subscribe: () => () => {}, actions: {}, store: {} }),
-        }),
-      }
-    }
+    // 本插件不再渲染组件：产物不该请求 React，也不该请求任何声明外的模块。
     throw new Error(`产物要求了未声明的外部模块：${id}`)
   }
   return { registration, api: registration.factory(stub) }
@@ -97,35 +89,17 @@ function fakeSessions() {
   }
 }
 
-/** 替身 slots：账本可注入，模拟上游分区出现 / 消失。 */
-function fakeSlots() {
-  const listeners = new Set()
-  let entries = []
-  const api = {
-    entriesOfSlot: () => entries,
-    subscribe: (key, listener) => {
-      listeners.add(listener)
-      return () => { listeners.delete(listener) }
+/** 替身活动登记处：记下注册的活动，卸载时撤销。 */
+function fakeActivities() {
+  let registered = []
+  return {
+    register(activity) {
+      registered = [...registered, activity]
+      return () => { registered = registered.filter(item => item !== activity) }
     },
-    register(options, component) {
-      const entry = { options, component }
-      entries = [...entries, entry]
-      for (const listener of [...listeners]) listener()
-      return () => {
-        entries = entries.filter(item => item !== entry)
-        for (const listener of [...listeners]) listener()
-      }
-    },
-    /** 测试驱动：放上 / 撤下上游「后台任务」那一项。 */
-    setUpstream(entry) {
-      entries = entries.filter(item => item.options?.id !== 'background-jobs')
-      if (entry !== undefined) entries = [entry, ...entries]
-      for (const listener of [...listeners]) listener()
-    },
-    /** 当前账本上本插件注册的项。 */
-    ours: () => entries.filter(item => item.options?.id === 'foreground-jobs'),
+    /** 当前注册着的活动。 */
+    all: () => registered,
   }
-  return api
 }
 
 /** 假浏览器：帧队列与 MutationObserver 都记下来。 */
@@ -160,7 +134,7 @@ function installBrowser() {
   }
 }
 
-/** 最小 Client Context：`get`、`effect`，以及 `apply` 直接读的两个服务。 */
+/** 最小 Client Context：`get`、`effect`，以及 `apply` 直接读的几个服务。 */
 function fakeContext(services) {
   const cleanups = []
   return {
@@ -172,8 +146,8 @@ function fakeContext(services) {
         cleanups.push(dispose)
         return dispose
       },
-      slots: services.slots,
       locale: services.locale,
+      sessionPanelActivities: services.sessionPanelActivities,
     },
   }
 }
@@ -181,14 +155,14 @@ function fakeContext(services) {
 const { registration, api } = loadBundle()
 check('模块 id 就是包名', registration.id, 'dsh-jobs-steady-rows')
 check('导出的插件名与包名一致', api.name, 'dsh-jobs-steady-rows')
-check('注册的服务依赖', api.inject, ['jobs', 'sessions', 'slots', 'locale'])
+check('注册的服务依赖', api.inject, ['jobs', 'sessions', 'sessionPanelActivities', 'locale'])
 
 const jobs = fakeJobs({ s1: [row('fg'), row('bg')] })
 const sessions = fakeSessions()
-const slots = fakeSlots()
+const activities = fakeActivities()
 const locale = { register: () => () => {}, bind: () => key => key }
 const browser = installBrowser()
-const { ctx, cleanups } = fakeContext({ jobs, sessions, slots, locale })
+const { ctx, cleanups } = fakeContext({ jobs, sessions, sessionPanelActivities: activities, locale })
 
 // 让前台门槛可以「快进」：源码默认读 Date.now。
 const realNow = Date.now
@@ -197,44 +171,51 @@ Date.now = () => fakeNow
 
 api.apply(ctx)
 
-// 面板挂载会订阅；这里手动订阅一次，让事实中心接上。
-const stopPanel = jobs.state.subscribe(() => {})
-check('分类之前：待定行都不出现', jobs.state.getSnapshot().rows.s1, undefined)
-check('分类之前：前台分区还没注册（账本里没有上游那一项）', slots.ours().length, 0)
 check('输出锚定装上了：建了一个 MutationObserver', browser.observers.length, 1)
 
-// 上游分区出现 → 本插件注册自己的分区
-slots.setUpstream({ options: { id: 'background-jobs' }, component: () => null })
-check('上游出现后注册了前台分区', slots.ours().length, 1)
-const registered = slots.ours()[0]?.options ?? {}
-check('分区 id', registered.id, 'foreground-jobs')
-check('分区顺序在后台任务之前', registered.order, 290)
-check('分区复用上游的文案命名空间', registered.locale, 'job')
-check('分区带自己的 store 座位', typeof registered.store, 'object')
-check('分区标题走本插件字典', typeof registered.label, 'function')
+// 活动已注册：id / 顺序 / 标题 / 不进口会话岛。
+const activity = activities.all()[0] ?? {}
+check('注册了一个活动', activities.all().length, 1)
+check('活动 id', activity.id, 'foreground-jobs')
+check('活动顺序在后台任务（300）之前', activity.order, 290)
+check('活动标题走本插件字典', typeof activity.title, 'function')
+checkTrue('活动不参与会话岛计数', activity.showOnIsland === false)
+checkTrue('活动自带会话快照源', typeof activity.observe === 'function')
 
-// 分区挂载会订阅自己的源；这里手动订阅一次，让前台门槛从此刻起算。
-const injected = slots.ours()[0].options.inject()
-const stopForeground = injected.hooks.jobs.subscribe(() => {})
+// 面板挂载会订阅；这里手动订阅一次，让事实中心接上。
+const stopPanel = jobs.state.subscribe(() => {})
+// 面板挂上前台活动时也会订阅一次：门槛从那一刻起算，定时器也是这时才排的。
+const stopForeground = activity.observe('s1').subscribe(() => {})
 
-// 事件到达：前台行从共享 roster 消失，后台行留下
+// 事件到达前：共享 roster 里的两条行都还没有分类，先都挡在新活动之外，也挡在后台那一栏之外。
+check('分类之前：待定行都不出现', jobs.state.getSnapshot().rows.s1, undefined)
+check('分类之前：前台活动是空的', activity.observe('s1').getSnapshot(), [])
+
+// 事件到达：前台行从共享 roster 消失（后台那一栏看不到它），后台行留下
 sessions.push({ type: 'tool/call', data: { callId: 'c1', name: 'bash', arguments: '{}' } })
 sessions.push({ type: 'job/registered', data: { jobId: 'fg', kind: 'bash', label: 'fg 的命令', startedAt: 0, toolCall: { callId: 'c1' } } })
 sessions.push({ type: 'tool/call', data: { callId: 'c2', name: 'bash', arguments: '{"run_in_background":true}' } })
 sessions.push({ type: 'job/registered', data: { jobId: 'bg', kind: 'bash', label: 'bg 的命令', startedAt: 0, toolCall: { callId: 'c2' } } })
 check('共享 roster 只留后台行', jobs.state.getSnapshot().rows.s1?.map(item => item.id), ['bg'])
 
-// 前台分区拿到的是**未过滤**的源：快进过门槛后，前台行在它那里出现（否则就是自己把自己挡掉了）。
+// 前台活动拿到的是**未过滤**的 roster：快进过门槛后，前台行在它那里出现（否则就是自己把自己挡掉了）。
 fakeNow += 2_000
 sessions.push({ type: 'tool/call', data: { callId: 'c3', name: 'bash', arguments: '{}' } })
-check('前台分区读到未过滤的 roster', injected.hooks.jobs.getSnapshot().rows.s1?.map(item => item.id), ['fg'])
-stopForeground()
-Date.now = realNow
+const foregroundItems = activity.observe('s1').getSnapshot()
+check('前台活动读到未过滤的 roster', foregroundItems.map(item => item.id), ['fg'])
+check('活动项是面板要的形状', foregroundItems[0] && { status: foregroundItems[0].status, text: foregroundItems[0].text }, { status: 'running', text: 'fg 的命令' })
 
-// 卸载：复原共享源、撤销分区、断开锚定
+// 前台任务结束：上游删行 + 终态事件 → 活动项立刻消失
+jobs.state.setRows({ s1: [row('bg')] })
+sessions.push({ type: 'job/settled', data: { jobId: 'fg', kind: 'bash', label: 'fg 的命令', startedAt: 0, toolCall: { callId: 'c1' }, finishedAt: 3_000, status: 'completed' } })
+check('前台任务结束后从活动里消失', activity.observe('s1').getSnapshot(), [])
+Date.now = realNow
+stopForeground()
+
+// 卸载：复原共享源、撤销活动、断开锚定
 for (const dispose of cleanups.reverse()) dispose()
-checkTrue('卸载：共享源的 getSnapshot 复原', jobs.state.getSnapshot().rows.s1?.length === 2)
-check('卸载：前台分区撤销', slots.ours().length, 0)
+checkTrue('卸载：共享源的 getSnapshot 复原', jobs.state.getSnapshot().rows.s1?.length === 1)
+check('卸载：活动撤销', activities.all().length, 0)
 checkTrue('卸载：观察器断开', browser.observers[0]?.disconnected === true)
 stopPanel()
 browser.uninstall()

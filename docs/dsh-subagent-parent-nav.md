@@ -47,11 +47,14 @@ refreshProjections(parentId)` 补读一次，读完由会话列表快照带新�
 
 ### 行序与父会话面板一致
 
-同级栏照上游 `ui-subagent` 的 `SubagentsSection.sectionOrder` **复算同一套显示顺序**：
+同级栏照上游 `ui-subagent` 的活动 `subagents` **复算同一套显示顺序**（0.3 起那一栏由
+`ctx.sessionPanelActivities` 渲染，`subagentActivities` 给每项算出 `status` / `time`，
+会话面板的 `groupActivityItems` 再把它分档排序）：
 
-1. 运行中的排在前面；其中按这一回合的开始时间（`subagentTiming.active.since`）倒序，
-   拿不到时用目录里的创建时间；
-2. 其余按会话最近更新时间倒序，更新时间比创建时间还早时用创建时间；
+1. 运行中的（`status: running`）排在前面；组内按这一回合的开始时间
+   （`subagentTiming.active.since`）倒序，拿不到时用目录里的创建时间；
+2. 已结束的排在后面；组内按最后一回合的结束时间（`subagentTiming.lastTurnEndedAt`）倒序，
+   拿不到时：最后一回合正常关闭的用会话最近更新时间，其余取它与目录创建时间中较晚的那个；
 3. 两者都相同的保持目录顺序。
 
 运行中的判定也与父会话面板同一份依据：先看会话状态表（`uiSession.sessionStatus`），
@@ -118,7 +121,7 @@ refreshProjections(parentId)` 补读一次，读完由会话列表快照带新�
 | `sessions.refreshProjections` 改名 | 补读不到父会话目录，同级要等用户先打开过父会话才可能出现 |
 | 标准 props 不再提供 `useSessionStatus` | 拿不到实时运行位，运行中分档退回列表行，顺序与父会话面板可能不一致 |
 | `subagentTiming` 投影改名 | 运行中的同级只能按创建时间排，与父会话面板的顺序不再一致 |
-| 上游 `sectionOrder` 改名 / 移除 | 两处顺序的规则需要重新核对（`check:css` 会显式失败提醒） |
+| 上游活动 id `subagents`、`subagentActivities` 或 `groupActivityItems` 改名 / 移除 | 两处顺序的规则需要重新核对（`check:css` 会显式失败提醒） |
 | `uiWorkspace.openSession` 改名 | 行还在，点了不跳转 |
 | `--dsw-*` 令牌改名 | 状态点、悬停 / 按下底色、焦点环静默失效 |
 
@@ -135,9 +138,9 @@ pnpm --filter dsh-subagent-parent-nav check:css   # 上游契约
 根会话 / 一级 / 多级 / 列表缺行 / 目录投影兜底时的元素树与点击动作，以及同级栏
 含当前会话、当前行带选中标记、顺序与父会话面板一致、目录未读时催读父会话一次。
 
-排序契约在 `test/siblings.test.mjs` 里用一份**独立复刻**的上游 `sectionOrder` 逐条对拍：
+排序契约在 `test/siblings.test.mjs` 里用一份**独立复刻**的上游活动分档（`subagentActivities` + `groupActivityItems`）逐条对拍：
 运行状态翻转、状态表比列表行新、运行中按回合开始时间排、新行落位，每种输入都要求两处
-给出同一行序。上游规则一旦改动，这条对拍与 `check:css` 的 `sectionOrder` 锚点一起提醒。
+给出同一行序。上游规则一旦改动，这条对拍与 `check:css` 的活动 / 分档锚点一起提醒。
 
 同级行的间距与原生行对齐靠的是「`body` 只有一个、且直接挂在行下」这条结构约束：原生样式表
 用 `>` 定位 `body`，`body` 自己又是 `display: flex; gap: 8px; height: 28px`。多套一层

@@ -207,7 +207,9 @@ async function launchChrome(chromePath) {
   const close = () => {
     try { ws.close() } catch { /* 已关闭 */ }
     child.kill('SIGKILL')
-    rmSync(userDataDir, { recursive: true, force: true })
+    // Chrome 收到 SIGKILL 后可能还在写这块临时 profile,删目录因此偶发 ENOTEMPTY:
+    // 交给 rmSync 自己重试,别让一次清理竞态把整轮测试判成失败。
+    rmSync(userDataDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
   }
   return { send, once, close }
 }

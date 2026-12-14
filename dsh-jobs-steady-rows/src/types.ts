@@ -35,7 +35,7 @@ export interface RosterSnapshot {
   readonly observed: Readonly<Record<string, unknown>>
 }
 
-/** 上游 client jobs 服务暴露给分区的快照源（`useSyncExternalStore` 的契约面）。 */
+/** 上游 client jobs 服务暴露给活动行的快照源（`useSyncExternalStore` 的契约面）。 */
 export interface JobsSourceFace<S extends RosterSnapshot = RosterSnapshot> {
   getSnapshot(): S
   subscribe(listener: () => void): () => void

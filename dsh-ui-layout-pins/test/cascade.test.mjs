@@ -143,7 +143,8 @@ function readToolRowRules(dshRoot) {
 
 /**
  * 从安装产物里抽出轮次导航轨道(TurnNavigator)的真实模块 CSS 与类名。
- * 这条轨道由上游 `@container (width<=900px){.…_frame{display:none}}` 在窄容器里隐藏,
+ * 这条轨道由上游 `@container (width<48px){.…_frame{display:none}}` 在窄槽位里隐藏
+ * (主对话变体另有 `<74px` 一条),
  * 插件要把它恢复成 block;frame / slot 的类名带构建哈希,运行时从模块 CSS 文本里读,
  * 不写死。结构变了(找不到 sheet 或两条规则)时返回 null,由调用方报失败。
  */
@@ -159,7 +160,7 @@ function readTurnRailRules(dshRoot) {
     const slot = railCss.match(/\.([A-Za-z0-9_-]+)_slot\{/)
     const frame = railCss.match(/\.([A-Za-z0-9_-]+)_frame\{/)
     if (!slot || !frame || slot[1] !== frame[1]) continue
-    if (!/@container \(width<=900px\)\{[^{}]*_frame\{display:none\}\}/.test(railCss)) continue
+    if (!/@container \(width<48px\)\{[^{}]*_frame\{display:none\}\}/.test(railCss)) continue
     return { hash: slot[1], railCss, railFile: join(chatDir, name) }
   }
   return null
@@ -651,17 +652,19 @@ ${panel.panelCss}
      没有该属性的帧不受影响(transition-property 保持初始的 all)。 -->
 <div id="animating-frame" class="frame" data-animating></div>
 <div id="static-frame" class="frame"></div>
-<!-- 轮次导航轨道:slot 自带 container-type:inline-size,@container 读它的内容盒
-     (600 − 32 − 32 = 536px < 900px),上游把 frame 隐藏,插件必须恢复成 block。
-     第一份在 [data-conversation-scroll] 下(主选择器),第二份不在(父子兜底),
-     第三份容器 1136px > 900px(上游本来就可见,插件不能误伤)。 -->
-<div data-conversation-scroll style="position:relative;width:600px">
+<!-- 轮次导航轨道:slot 自带 container-type:inline-size,宽度是正文两侧那条空档
+     max(0px, (100% − var(--dsh-chat-content-width)) / 2);@container 读它的内容盒,
+     空档 <48px 时上游把 frame 隐藏,插件必须恢复成 block。
+     第一份空档 (600 − 520) / 2 = 40px,在 [data-conversation-scroll] 下(主选择器);
+     第二份同样 40px 但不在滚动口里(父子兜底);第三份空档 (1200 − 800) / 2 = 200px,
+     上游本来就可见,插件不能误伤。 -->
+<div data-conversation-scroll style="position:relative;width:600px;--dsh-chat-content-width:520px">
   <div class="${rail.hash}_slot"><nav id="rail-frame" class="${rail.hash}_frame"></nav></div>
 </div>
-<div style="position:relative;width:600px">
+<div style="position:relative;width:600px;--dsh-chat-content-width:520px">
   <div class="${rail.hash}_slot"><nav id="rail-frame-bare" class="${rail.hash}_frame"></nav></div>
 </div>
-<div style="position:relative;width:1200px">
+<div style="position:relative;width:1200px;--dsh-chat-content-width:800px">
   <div class="${rail.hash}_slot"><nav id="rail-frame-wide" class="${rail.hash}_frame"></nav></div>
 </div>
 <!-- 手机端轮次按钮:轨道藏起来之后三枚按钮的外形与位置。容器靠 sticky 停在可见带中段,
@@ -803,13 +806,13 @@ ${panel.panelCss}
     check('上游单独作用:data-animating 帧的轨道过渡仍在', upstreamOnly.animatingTransition, 'grid-template-columns')
     check('插件生效:data-animating 帧不做轨道过渡', withPlugin.animatingTransition, 'none')
     check('插件生效:静止帧的过渡不被误伤', withPlugin.staticTransition, 'all')
-    // 轮次导航轨道:窄容器里上游整条隐藏,插件必须常显;宽容器两边都显示。
-    check('上游单独作用:536px 容器里的轨道隐藏', upstreamOnly.railFrame, 'none')
-    check('上游单独作用:不在滚动口里的 536px 容器轨道隐藏', upstreamOnly.railFrameBare, 'none')
-    check('上游单独作用:1136px 容器里的轨道显示', upstreamOnly.railFrameWide, 'block')
-    check('插件生效:536px 容器里的轨道显示', withPlugin.railFrame, 'block')
+    // 轮次导航轨道:窄空档里上游整条隐藏,插件必须常显;宽空档两边都显示。
+    check('上游单独作用:40px 空档里的轨道隐藏', upstreamOnly.railFrame, 'none')
+    check('上游单独作用:不在滚动口里的 40px 空档轨道隐藏', upstreamOnly.railFrameBare, 'none')
+    check('上游单独作用:200px 空档里的轨道显示', upstreamOnly.railFrameWide, 'block')
+    check('插件生效:40px 空档里的轨道显示', withPlugin.railFrame, 'block')
     check('插件生效:不在滚动口里的轨道由父子兜底显示', withPlugin.railFrameBare, 'block')
-    check('插件生效:1136px 容器里的轨道不受影响', withPlugin.railFrameWide, 'block')
+    check('插件生效:200px 空档里的轨道不受影响', withPlugin.railFrameWide, 'block')
     // 右栏滑入滑出:上游给 dockkit 的三块内容挂 transform(+ 关闭时 visibility)过渡,
     // 插件必须把过渡全部关掉,同时不改打开 / 关闭两个稳态的位移与隐藏。
     check('上游单独作用:右栏打开时 dockkit 内容有 transform 过渡', upstreamOnly.dockOpenTransition, 'transform')

@@ -9,7 +9,7 @@
  * 三种增量：`append` 只吃新增条目；`prepend`（往回翻页）与 `replace`（窗口换了内容）重建；
  * 助手直播块（transient）与 `settle-assistant` 与任务无关，直接跳过。
  *
- * 会话绑定可能比分区晚到位，也可能在会话重开时被换掉：每次 `sync()` 都重新取一次，变了就重订。
+ * 会话绑定可能比活动晚到位，也可能在会话重开时被换掉：每次 `sync()` 都重新取一次，变了就重订。
  */
 
 import { JobFacts } from './facts.ts'

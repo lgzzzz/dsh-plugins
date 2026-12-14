@@ -16,7 +16,8 @@ function rows(input) {
 }
 
 /**
- * 上游 `ui-subagent` 的 `SubagentsSection.sectionOrder` 复刻，独立于实现，
+ * 上游 `ui-subagent` 的 `subagentActivities`（算出每项的 status / time）与会话面板
+ * `groupActivityItems`（未结束在前、组内 time 倒序）的复刻，独立于实现，
  * 用来对拍「同级一栏与父会话面板同序」这条契约。
  *
  * @param {Array<object>} entries - 父会话目录行（可含外部执行）。
@@ -25,18 +26,29 @@ function rows(input) {
  * @returns {string[]} 父会话面板里的行序（去掉外部执行，便于与同级栏比较）。
  */
 function upstreamOrder(entries, summaries, statuses) {
-  return entries
+  const items = entries
     .filter(entry => entry.mode !== 'external')
     .map((entry) => {
       const summary = summaries[entry.id]
+      const timing = summary?.projectionValues?.subagentTiming
       const running = (statuses.get(entry.id)?.running ?? summary?.running) === true
-      const at = running
-        ? summary?.projectionValues?.subagentTiming?.active?.since ?? entry.createdAt
-        : Math.max(summary?.updatedAt ?? 0, entry.createdAt)
-      return { entry, running, at }
+      let status = 'inactive'
+      let time
+      if (running) {
+        status = 'running'
+        time = timing?.active?.since ?? entry.createdAt
+      } else if (summary !== undefined && timing?.lastTurnCompleted === true) {
+        status = 'done'
+        time = timing?.lastTurnEndedAt ?? summary.updatedAt
+      } else {
+        time = timing?.lastTurnEndedAt ?? Math.max(summary?.updatedAt ?? 0, entry.createdAt)
+      }
+      return { id: entry.id, status, time }
     })
-    .sort((left, right) => Number(right.running) - Number(left.running) || right.at - left.at)
-    .map(row => row.entry.id)
+  const latestFirst = (left, right) => right.time - left.time
+  const ongoing = items.filter(item => item.status === 'running').sort(latestFirst)
+  const settled = items.filter(item => item.status !== 'running').sort(latestFirst)
+  return [...ongoing, ...settled].map(item => item.id)
 }
 
 /** 造一行会话列表。 */
@@ -137,7 +149,7 @@ const ordered = rows({
 // 都是 100，并列时保持目录顺序（child 在目录里更靠前）。
 check('运行中优先，其余按最近活跃倒序', ordered.rows.map(row => row.sessionId), ['siblingB', 'siblingD', 'siblingC', 'child', 'siblingA'])
 check(
-  '与上游 sectionOrder 逐行同序',
+  '与上游活动分栏逐行同序',
   ordered.rows.map(row => row.sessionId),
   upstreamOrder(orderingEntries, orderingSummaries, new Map()),
 )
@@ -301,5 +313,66 @@ const alone = rows({
 })
 check('只有自己一行', alone.rows.length, 1)
 check('那一行是当前会话', alone.rows[0].current, true)
+
+console.log('--- S⑫ 已结束的行：最后一回合的结束时间优先于最近更新时间 ---')
+// 两行都没有在运行，`lastTurnEndedAt` 一有值就盖过列表行的最近更新时间；
+// 仅按最近更新时间比会判成并列、退回目录顺序，于是这一条能区分新旧规则。
+const endedEntries = [entry('finished', { createdAt: 10 }), entry('stopped', { createdAt: 10 })]
+const endedSummaries = {
+  finished: summary('finished', { updatedAt: 5000, projectionValues: { subagentTiming: { settledMs: 0, lastTurnCompleted: true, lastTurnEndedAt: 100 } } }),
+  stopped: summary('stopped', { updatedAt: 5000, projectionValues: { subagentTiming: { settledMs: 0, lastTurnEndedAt: 900 } } }),
+}
+const ended = rows({
+  sessionId: 'finished',
+  address,
+  summaries: endedSummaries,
+  projections: { root: catalog(endedEntries) },
+})
+check('按最后一回合结束时间倒序', ended.rows.map(row => row.sessionId), ['stopped', 'finished'])
+check(
+  '结束时间排序与上游同序',
+  ended.rows.map(row => row.sessionId),
+  upstreamOrder(endedEntries, endedSummaries, new Map()),
+)
+
+console.log('--- S⑬ 没有结束时间：正常关闭的用最近更新时间，其余取它与创建时间较晚者 ---')
+// `done` 的最后一回合正常关闭，取列表行的最近更新时间 40；`pending` 还没跑过，
+// 取 max(40, 创建时间 900) = 900。旧规则两行都取 max，会把顺序反过来。
+const mixedEntries = [entry('done', { createdAt: 1000 }), entry('pending', { createdAt: 900 })]
+const mixedSummaries = {
+  done: summary('done', { updatedAt: 40, projectionValues: { subagentTiming: { settledMs: 0, lastTurnCompleted: true } } }),
+  pending: summary('pending', { updatedAt: 40, projectionValues: { subagentTiming: { settledMs: 0 } } }),
+}
+const mixed = rows({
+  sessionId: 'done',
+  address,
+  summaries: mixedSummaries,
+  projections: { root: catalog(mixedEntries) },
+})
+check('正常关闭的让位于更晚创建的未跑行', mixed.rows.map(row => row.sessionId), ['pending', 'done'])
+check(
+  '兜底取键与上游同序',
+  mixed.rows.map(row => row.sessionId),
+  upstreamOrder(mixedEntries, mixedSummaries, new Map()),
+)
+
+console.log('--- S⑭ 运行中拿不到回合开始时间：退回目录创建时间 ---')
+const noTimingEntries = [entry('runEarly', { createdAt: 100 }), entry('runLate', { createdAt: 300 })]
+const noTimingSummaries = {
+  runEarly: summary('runEarly', { running: true }),
+  runLate: summary('runLate', { running: true }),
+}
+const noTiming = rows({
+  sessionId: 'runEarly',
+  address,
+  summaries: noTimingSummaries,
+  projections: { root: catalog(noTimingEntries) },
+})
+check('运行中按创建时间倒序', noTiming.rows.map(row => row.sessionId), ['runLate', 'runEarly'])
+check(
+  '运行中兜底与上游同序',
+  noTiming.rows.map(row => row.sessionId),
+  upstreamOrder(noTimingEntries, noTimingSummaries, new Map()),
+)
 
 finish()

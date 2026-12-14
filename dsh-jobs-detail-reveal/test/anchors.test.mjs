@@ -24,11 +24,11 @@ function connect(parent, child) {
 /** 搭一棵和上游渲染一致的树。 */
 function buildRow({ withDetail = true, expanded = 'true' } = {}) {
   const panel = fakeElement({ tag: 'aside', attributes: { 'data-session-panel': 'docked' }, rect: { top: 12, height: 600 } })
-  const list = fakeElement({ tag: 'ul', attributes: { 'data-jobs-section': '' } })
+  const list = fakeElement({ tag: 'ul' })
   const item = fakeElement({ tag: 'li', rect: { top: 490, height: 340 } })
   // 任务行的外层是 HoverCard 的锚点容器 `<span>`，行是它的子元素。
   const wrapper = fakeElement({ tag: 'span' })
-  const row = fakeElement({ tag: 'div', attributes: { 'data-job-row': '' }, rect: { top: 500, height: 28 } })
+  const row = fakeElement({ tag: 'div', attributes: { 'data-activity-row': 'job-1' }, rect: { top: 500, height: 28 } })
   const toggle = fakeElement({ tag: 'button', attributes: { 'aria-expanded': expanded } })
   const stop = fakeElement({ tag: 'button', attributes: { 'aria-label': '停止任务 bash …' } })
   const chevron = fakeElement({ tag: 'span' })
@@ -47,7 +47,7 @@ function buildRow({ withDetail = true, expanded = 'true' } = {}) {
   if (withDetail) {
     connect(detail, terminal)
     // 详情里终端卡片是后代；替身的 querySelector 按登记表直接命中。
-    item.children['[data-terminal]'] = terminal
+    item.children['[data-activity-content]'] = detail
   }
   return { panel, list, item, wrapper, row, toggle, stop, chevron, detail, terminal }
 }
@@ -102,12 +102,12 @@ function buildRow({ withDetail = true, expanded = 'true' } = {}) {
 }
 
 {
-  // 终端卡片在另一个 <li> 里：结构对不上，不认。
+  // 内容容器长在另一个 <li> 里：结构对不上，不认。
   const dom = buildRow({ withDetail: false })
-  const stray = fakeElement({ tag: 'div', attributes: { 'data-terminal': '' } })
-  dom.panel.children['[data-terminal]'] = stray
+  const stray = fakeElement({ tag: 'div', attributes: { 'data-activity-content': 'other' } })
+  dom.panel.children['[data-activity-content]'] = stray
   connect(dom.panel, stray)
-  check('终端卡片不在这个 <li> 里时不认', jobTargetsOf(dom.row, dom.panel), null)
+  check('内容容器不在这个 <li> 里时不认', jobTargetsOf(dom.row, dom.panel), null)
 }
 
 check('采集选择器是面板根属性', PANEL_SELECTOR, '[data-session-panel]')

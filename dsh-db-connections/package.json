@@ -5,7 +5,7 @@
   "type": "module",
   "description": "MySQL / PostgreSQL / SQLite / MongoDB / Redis 客户端：浏览、查询与编辑。",
   "engines": {
-    "dsh": ">=0.2.3-alpha.4 <0.2.4-0"
+    "dsh": ">=0.3.0-rc.1 <0.3.1-0"
   },
   "main": "index.ts",
   "exports": {

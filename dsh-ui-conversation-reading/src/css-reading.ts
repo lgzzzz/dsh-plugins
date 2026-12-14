@@ -96,10 +96,13 @@ export const CSS = `
 }
 
 /* 轮次导航轨道(TurnNavigator,左侧那排轮次刻度)常显:每个刻度悬停显示该轮的用户消息与
-   最终回复,点击跳到该轮的用户消息。上游在轨道自己的宽度容器上挂了一条
-   @container (width<=900px){.…_frame{display:none}} —— 容器是轨道外层 .…_slot 的内容盒
-   (滚动口去掉左右各 32px 内边距后剩下的宽度),所以右栏一占轨、中心列被压到 900px 以下,
-   整条轨道就消失;这是它唯一的隐藏入口(轮次数 < 2 时组件自己返回 null,与宽度无关)。
+   最终回复,点击跳到该轮的用户消息。上游在轨道自己的宽度容器上挂了窄槽位隐藏:
+   @container (width<48px){.…_frame{display:none}},主对话变体里另有
+   @container (width<74px){.…_frame:is([data-conversation-variant=main] *){display:none}}。
+   容器是轨道外层 .…_slot 的内容盒,而 slot 的宽度就是正文两侧的那条空档
+   max(0px, (100% − var(--dsh-chat-content-width)) / 2):正文停在上面的限宽时空档 52px,
+   主对话变体仍落在 74px 以下,整条轨道就消失;这是它唯一的隐藏入口(轮次数 < 2 时组件
+   自己返回 null,与宽度无关)。
    规则只把 frame 恢复成 display:block,宽度 / 位置 / 预览都不动:轨道仍在滚动口左缘
    (left:12px、28px 宽),正文列左缘由上面的限宽规则固定在 32px 内边距 + 20px 居中余量
    = 52px(右栏占轨时恒为 52px;左栏收起 / 窗口更宽时列居中,只会更靠右),20px 宽的
