@@ -182,9 +182,8 @@ URL query 里的 `sslmode=verify-ca` 在四档模型里没有对应档位，选�
 1. **四种非 SQLite 驱动没有真实服务器验证**：MySQL / PostgreSQL / MongoDB / Redis 本机均未运行，相关结论来自驱动源码、官方文档、假驱动注入与单测。需要真实实例复核的点：MySQL 数组行与 raw stream、TLS 不支持回落、`verifyIdentity`、只读事务；PG `BEGIN READ ONLY` 与明文服务器 SSL 回落；Redis 明文服务器握手、连接态命令丢弃后的行为；Mongo `maxTimeMS`/TLS 参数覆盖。
 2. **浏览器交互未做视觉/交互回归**：客户端修复经过 typecheck 与纯模块单测，但行编辑快照、两阶段确认、焦点陷阱、标签保活等没有组件测试栈，建议在页面里手工过一遍。
 3. **严格度开关未启用**：`noUncheckedIndexedAccess` / `exactOptionalPropertyTypes` 会引发全库改动，本轮未做，建议单独一轮（可配合 `pnpm typecheck` 全量验证）。
-4. **`pnpm-lock.yaml` 含另一插件的 importer**：工作区里并行存在未跟踪的 `dsh-prompt-single-responsibility` 插件（非本次改动），`pnpm install` 已把它写入 lockfile。提交时如需保持单一插件改动，应选择性暂存或等该插件一并提交。
-5. **`confirm` 布尔的设计性接受**（§4.2）与 **`COPY … TO` 保持 write**（§4.4）是明确的取舍，不是遗漏；后续如需更强保证可再收紧。
-6. 历史脱敏、URL 脱敏、SQL 分类都是「已知模式」策略，无法覆盖所有方言扩展；建议后续用真实库样本做回归语料。
+4. **`confirm` 布尔的设计性接受**（§4.2）与 **`COPY … TO` 保持 write**（§4.4）是明确的取舍，不是遗漏；后续如需更强保证可再收紧。
+5. 历史脱敏、URL 脱敏、SQL 分类都是「已知模式」策略，无法覆盖所有方言扩展；建议后续用真实库样本做回归语料。
 
 ### 6.1 元数据路径的只读事务缺口
 `readOnly` 已覆盖用户 SQL、表分页、COUNT 与纯读脚本；`listDatabases` / `listTables` / `describe` / `schemaContext` 走的是驱动自带的元数据查询，没有包只读事务。这些语句由驱动生成、不接受用户文本，风险面远小于用户 SQL，属纵深防御缺口而非可利用漏洞，已在 README 的「限制」中声明。
