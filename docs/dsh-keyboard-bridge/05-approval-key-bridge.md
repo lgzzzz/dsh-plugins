@@ -124,7 +124,7 @@ function handleApprovalInput(shortcuts, sessions, uiSession, input) {
 | 从 `ask_user_question` 工具调用行重新打开的**只读 review 卡片**（已定局的提问回看） | 提问桥（同一个 `dismiss()`） | 没有作答通道、没有倒计时，`dismiss()` 就是 `card.remove`；它承载的 `kind` 取决于原来的问题（`question` 或 `plan-review`） |
 | 待答交互是审批域（`kind === 'approval'`）而不是提问域 | 审批桥 | 提问桥的收窄要求 `kind` 为 `question` / `plan-review`；审批桥只认 `kind === 'approval'`。一个会话同一时刻只发布一个待答交互，两个域不会同时认领同一按 |
 
-> 有待答审批时 `Esc` 一下即拒绝，不进入停止序列的双按序列；有待答提问时 `Esc` 取消卡片，`Enter` 仍完全归卡片自己（`Enter` 只出现在卡片的选项 / 字段上，这条桥根本不碰它）。
+> 有待答审批时 `Esc` 一下即拒绝，不进入停止序列的双按序列；有待答提问时 `Esc` 取消卡片，`Enter` 仍完全归卡片自己（`Enter` 只出现在卡片的选项 / 字段上，这条桥根本不碰它）。`plan-review` 卡片是例外：它的 `Enter` 归 [第 5.12 节](05-approval-key-bridge.md) 的同意桥。
 
 ### 5.9.4 捕获路径：焦点停在过程卡片上（`approvalCaptureOutcome` + `installApprovalCapture`）
 
@@ -269,3 +269,45 @@ function fullscreenDismissOwned(sidebar, gesture, context) {
 - **它压住另外两条 `Esc` 桥。** 待答审批与提问卡片都是 composer 顶替，浮层盖住整块 composer 后**在屏幕上看不见**。两条桥因此各加一条 `fullscreenSidebarShown()` 守卫（5.9.2 ⑤′、5.10.1 第 4 步）：面板全屏时不在这一按上作答；关栏宽限内再加一条 `recentlyDismissedFullscreenSidebar()` 守卫（⑨）。审批桥的捕获监听与本桥挂在同一个节点、同一阶段，`stopPropagation()` 挡不住对方（它只挡别的节点）——这正是本桥改用 `stopImmediatePropagation()` 并排在最前面的原因。
 - **Web 与 Desktop 都安装。** 停止序列、审批键与提问卡片取消在两端都由 DOM 固定通道驱动（`installKeyboard` 的 `fixed?.()` 在 native 分支返回之前执行），这条捕获监听在两端都够得着；`Esc` 不是可配置绑定，不存在"原生桥再派发一次"的问题（与分屏桥、全屏 / 关页免聚焦回退的 Desktop 边界不同）。
 - **不注册固定行。** 裸 `Esc` 早已被上游 `response.stop` 与 `approval.reject` 两条固定行预约；本桥只在「全屏 + 展开」这一个状态下抢先用掉它，不改那份预约表，也不在快捷键设置里多出一行。
+
+-----
+
+## 5.12 计划评审的 `Enter` 同意桥（`src/plan-review-keys.ts`）
+
+plan 模式里 `exit_plan_mode` 把计划交给用户审批：提问包把这条请求识别成 `plan-review` 意图，用 `[data-plan-review-key]` 的决定卡片顶替 composer（「同意执行」/「要求修改」两个按钮）。卡片组件本身没有 `keydown`，两个按钮各自绑 `onClick`；composer 被顶替后焦点退回 `<body>`，裸 `Enter` 没有 owner，用户只能把鼠标移到「同意执行」上。
+
+本桥把裸 `Enter` 接成「同意执行」，走与按钮 `onClick` 完全相同的那条作答路径：
+
+```ts
+// src/plan-review-keys.ts（精简）
+const onKeydown = (event) => {
+  const target = pressElement(event)
+  if (!planApproveEligible(captureGesture(event), captureContext(target))) return      // ①
+  if (planCardOwnsPress(target)) return                                                 // ②
+  if (fullscreenSidebarShown()) return                                                  // ③
+  const pending = presentedPlanReview(mainViewSessionId(sessions.list.getSnapshot()),   // ④
+    uiSession.sessionStatus.getSnapshot())
+  if (pending === undefined) return
+  const approval = planApprovalOf(pending)
+  if (approval === undefined) return
+  const snapshot = pending.snapshot()
+  if (snapshot.closed || snapshot.channel === 'none') return                            // ⑤
+  event.preventDefault()
+  event.stopPropagation()                                                               // ⑥
+  suppressFocusRing(target)
+  pending.answer({ answers: [{ id: approval.questionId, selected: [approval.label] }] }) // ⑦
+    .then(() => { if (snapshot.channel !== 'rpc') return; void pending.dismiss()... })
+    .catch((error) => warn(`plan review ${pending.key} was not approved:`, error))
+}
+```
+
+- **① 准入 `planApproveEligible`：** 裸 `Enter`（无 `Ctrl` / `Alt` / `Shift` / `Meta`）、首次、未组字、`modal === null`，且 `region === 'page'`。`editable`（侧栏搜索框、重命名框）与 `terminal` 保留自己的 `Enter`，与审批桥、停止桥、提问桥同一批门槛。
+- **② 让位 `planCardOwnsPress`：** 目标落在 `[data-plan-review-key]` 卡片**内部**的可激活元素上（「同意执行」「要求修改」两个按钮、卡片头部「查看全文」按钮、将来若有文本控件）时，这一按归那个控件：按钮原生点击、文本控件输入。只让位卡片内部的控件，与审批桥 5.9.2 ⑤ 同一取舍。
+- **③ 全屏右栏浮层：** 右栏全屏呈现且展开时盖住整块 composer，卡片在屏幕上看不见，这一按归 [第 5.11 节](05-approval-key-bridge.md) 的关栏桥（`fullscreenSidebarShown()`）。`Enter` 不触发关栏，因此不读关栏宽限。
+- **④ 解析 `presentedPlanReview`：** 先按 `mainViewSessionId` 找到主视图会话，再把它的 `pendingInteraction` 收窄成计划评审——要求 `kind === 'plan-review'`、`key` 为字符串、`answer` 与 `snapshot` 都是函数、`questions` 是数组，且单题满足 `planReviewOf` 的同一条件（`intent.kind === 'plan-review'`、带 `detail`、单选、`intent.approve` 确实是自己选项之一）。不满足就不动作、不消费。
+- **⑤ 没有作答通道不抢这一按：** waterfall 还没挂上（`channel === 'none'`）或卡片已关闭时，`answer()` 只会拿到 rejected Promise；本桥让这一按照常无主，等下一次再按。`rpc`（问题被继续、答案经 Remote 送回）照常作答。
+- **⑥ 先吞再作答：** 捕获监听在一切本地控件之前，因此焦点停在过程卡片上时，卡片自己的 `keydown`（会先 `preventDefault()` 再折叠）收不到这一按；浏览器默认动作也被拦掉。作答会把键盘交回 composer，拿走按键的控件不留下焦点环（`suppressFocusRing`）。
+- **⑦ 与按钮逐字相同：** 回填 `{ id, selected: [approve] }` 正是面板 `decide(review.approve.label)` 发出的答案；被继续（`rpc`）的请求与面板一样在作答后 `dismiss()` 收掉面板。作答失败只告警（`plan review <key> was not approved:`），不冒泡成未处理的 Promise 拒绝。
+- **投递路径只有捕获这一条。** 不注册固定行——`Enter` 已被上游 `approval.allow` 固定行预约，而那是审批域的行（plan review 不是审批域，`answer()` 也不需要审批决定）；也不开固定观察者——固定通道在 window 冒泡末端，过程卡片先消费的按键到不了，且焦点在按钮上时原生点击与固定通道会各动作一次。捕获监听在 Node 侧（没有 `window`）不登记任何 effect。
+- **与审批桥不重叠。** 一个会话同一时刻只发布一个待答交互；审批桥的 `asAnswerableApproval` 只认 `kind === 'approval'`，本桥只认 `plan-review`。
+- **让位的代价。** 焦点停在页面上其它按钮（侧栏工具按钮等）上时，裸 `Enter` 仍会被本桥拿去批准计划，而不是激活那个按钮；这与审批桥一致（它同样只让位面板内部）。要激活那些按钮，先 `Tab` 把焦点移到计划卡片按钮上再按 `Enter`（此时让位给按钮），或者直接用鼠标。

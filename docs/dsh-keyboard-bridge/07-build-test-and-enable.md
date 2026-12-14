@@ -31,23 +31,24 @@ node --check lib/client.js && node --check index.ts  # 语法检查（或 pnpm c
 | `src/view-cycle.ts` | 会话视图标签的读数与步进：只认当前渲染出来的 `[data-conversation-tabs] [role="tab"]`，环状步进后 `click()` 目标页签 |
 | `src/strip-scroll.ts` | 右栏页签行的滚动补偿：`scroll-behavior: auto` + 切页前后保持观察窗口；纯视图补偿，不消费按键 |
 | `src/question-keys.ts` | 提问卡片 `Esc` 取消 / 关闭（调面板自己的 `dismiss()`） |
+| `src/plan-review-keys.ts` | 计划评审卡片的裸 `Enter` 同意执行：捕获阶段认领，按卡片「同意执行」按钮的同一个答案作答（`rpc` 请求作答后收面板）；卡片内按钮 / 文本控件、`editable`、终端、模态与全屏右栏都让位 |
 | `src/session-cycle.ts` | 会话导航 `primary+↑/↓`（全部候选）与 `primary+alt+↑/↓`（只走活跃会话）；切换成功后调 `sidebar-scroll` 把侧栏滚回顶部（两条键一样） |
 | `src/sidebar-scroll.ts` | 会话导航切换后的滚动：内层 `[data-sidebar-list-area]` 归零、外层 `[data-sidebar-scrollport]` 推到尽头（只滚，不写工作区顺序） |
 | `src/fullscreen-dismiss.ts` | 全屏右栏上的裸 `Esc` 关栏；关栏后 500ms 内的裸 `Esc` 仍归这次关栏（`DISMISS_GRACE_MS` / `recentlyDismissedFullscreenSidebar()`）；同时给审批、提问与停止桥判让位（`fullscreenSidebarShown()`） |
 | `src/binding.ts` | 多数桥共用：手势 / 绑定 / 两类快捷键目录行的匹配（纯函数） |
 | `src/capture.ts` | 捕获阶段共用：按键落点、原始手势、归属上下文、终端落点判定 |
 | `src/chat-paging.ts` | 消息滚动口的 PageUp/PageDown 可见带补偿与 Space 屏蔽；焦点在别的分栏滚动口里时整次让位；纯几何决策 + rAF 动画 + window 捕获监听 |
-| `src/focus-ring.ts` | 审批桥用：拿走按键后打上官方“无环聚焦”标记 |
+| `src/focus-ring.ts` | 审批桥与计划评审同意桥用：拿走按键后打上官方“无环聚焦”标记 |
 | `src/runtime.ts` | 插件名与诊断、固定输入 keydown 窄化、主视图会话判定 |
 | `src/client.ts` | 入口：依次安装各桥，导出 `name` / `inject` / `apply` |
 
 > 这些文件不自行重述上游类型：手势 / 绑定 / 目录行 / 待答审批 / 待答提问 / 会话与服务面都是 `import type` 自上游声明（清单见第 6 册第 8 节），打包时被擦除。
 
-`test/` 共 30 个测试文件，共享装置在 `test/focus-helpers.mjs` 与 `test/helpers.mjs`，runner 是 `test/run-all.mjs`：
+`test/` 共 31 个测试文件，共享装置在 `test/focus-helpers.mjs` 与 `test/helpers.mjs`，runner 是 `test/run-all.mjs`：
 
 - **固定键与判定**：`bridge.test.mjs`（目标表、固定行 id、平台修饰键）、`install.test.mjs`（固定行装配、固定输入、终端捕获、卸载）、`fullscreen.test.mjs`（全屏免聚焦桥）、`page-close.test.mjs`（关页免聚焦回退）、`artifact-client.test.mjs`（`lib/client.js` 的模块 id / 插件名 / `inject` 与七条固定行）、`remove-sidebar-toggle.test.mjs`（左栏官方绑定清空：只写一次、等配置就绪、`stale` 重试、失败告警与卸载）；
 - **纯决策**：`focus-decide-binding.test.mjs`（绑定匹配、`enabledBinding`、分屏归属）、`focus-decide-escape.test.mjs`、`focus-decide-ownership.test.mjs`、`focus-decide-stop-sequence.test.mjs`、`focus-decide-approval.test.mjs`、`focus-decide-question.test.mjs`、`focus-decide-focus-composer.test.mjs`、`focus-decide-focus-page.test.mjs`、`focus-decide-page-cycle.test.mjs`、`focus-decide-session-cycle.test.mjs`、`focus-decide-fullscreen-dismiss.test.mjs`；
-- **桥接**：`focus-bridge-pane-split.test.mjs`（分屏回退）、`focus-bridge-stop-sequence.test.mjs`、`focus-bridge-approval-keys.test.mjs`、`focus-bridge-question-keys.test.mjs`、`focus-bridge-focus-composer.test.mjs`、`focus-bridge-focus-page.test.mjs`、`focus-bridge-page-cycle.test.mjs`、`focus-bridge-session-cycle.test.mjs`、`focus-bridge-session-scroll.test.mjs`（会话导航切换后的滚动：两级容器、两条键都滚、无目标 / 模态 / 长按不滚、终端内同样滚）、`focus-bridge-fullscreen-dismiss.test.mjs`；
+- **桥接**：`focus-bridge-pane-split.test.mjs`（分屏回退）、`focus-bridge-stop-sequence.test.mjs`、`focus-bridge-approval-keys.test.mjs`、`focus-bridge-question-keys.test.mjs`、`focus-bridge-plan-review-keys.test.mjs`（计划评审 `Enter` 同意：无焦点批准、卡片内按钮让位、准入否决、归属歧义、作答失败、`rpc` 收面板、全屏让位与卸载复位）、`focus-bridge-focus-composer.test.mjs`、`focus-bridge-focus-page.test.mjs`、`focus-bridge-page-cycle.test.mjs`、`focus-bridge-session-cycle.test.mjs`、`focus-bridge-session-scroll.test.mjs`（会话导航切换后的滚动：两级容器、两条键都滚、无目标 / 模态 / 长按不滚、终端内同样滚）、`focus-bridge-fullscreen-dismiss.test.mjs`；
 - **端到端与补偿**：`focus-bridge-platform-keys.test.mjs`（macOS / Windows 物理键与键帽）、`focus-strip-scroll.test.mjs`（页签行滚动）、`chat-paging.test.mjs`（翻页步长、边界钳制、Space 屏蔽、rAF 平滑滚动 / 连按 / 取消 / 减少动态效果、内层滚动让位、焦点在别的滚动口时让位与捕获监听卸载）、`focus-artifact-client.test.mjs`（真产物装配：固定键、全屏 / 关页回退、停止 / 审批 / 提问、会话导航、终端捕获、全屏关栏）。
 
 > `test/run-all.mjs` 的 `ORDER` 先跑固定键层与判定，再跑各桥，最后跑产物与滚动补偿；不在 `ORDER` 里的文件按文件名补在最后。

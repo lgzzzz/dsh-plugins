@@ -32,6 +32,7 @@ const ORDER = [
   'focus-bridge-stop-sequence.test.mjs',
   'focus-bridge-approval-keys.test.mjs',
   'focus-bridge-question-keys.test.mjs',
+  'focus-bridge-plan-review-keys.test.mjs',
   'focus-bridge-focus-composer.test.mjs',
   'focus-bridge-focus-page.test.mjs',
   'focus-bridge-page-cycle.test.mjs',

@@ -9,7 +9,7 @@
 插件打开两条互补的通道：
 
 1. **固定键层**把七条快捷键注册成官方快捷键服务的只读固定行，按键命中后调用官方命令注册表。固定行不检查焦点：只要页面收到 `keydown`，目标动作就能执行。面板全屏与关闭当前页面在 Web 上另有一层免聚焦回退：焦点不在右栏时用 `sidebarRight.commandTarget()` 解析当前 Session 的活动 dock 面板，再执行与官方命令相同的 `toggleFullscreen()` / `closeTarget()`。
-2. **免聚焦桥接层**处理内置命令够不着的状态：连按两下 `Esc` 停止、审批面板 `Enter` / `Esc`、提问卡片 `Esc`、全屏右栏 `Esc` 关栏；另外新增五条固定键（`⌘⌥J`、`⌘⌥K`、`⌘⌥←/→`、`⌘↑/↓`、`⌘⌥↑/↓`）与 `⌘\` 分屏回退。左栏开关与 `⌘⌥Y` 变更请求都已移除。
+2. **免聚焦桥接层**处理内置命令够不着的状态：连按两下 `Esc` 停止、审批面板 `Enter` / `Esc`、提问卡片 `Esc`、计划评审卡片 `Enter` 同意执行、全屏右栏 `Esc` 关栏；另外新增五条固定键（`⌘⌥J`、`⌘⌥K`、`⌘⌥←/→`、`⌘↑/↓`、`⌘⌥↑/↓`）与 `⌘\` 分屏回退。左栏开关与 `⌘⌥Y` 变更请求都已移除。
 
 ### 1.1 七条固定键
 
@@ -37,8 +37,9 @@
 | 停止当前轮次 `Esc` `Esc` | 固定序列 `response.stop`（键位不可改绑） | 焦点落在会话区域内：`target.closest("[data-conversation-session]")` 与 `target.closest("[data-conversation-region]")` 双双命中且 `occurrence.contains(region)` | 资格/归属检查不通过时 `reset()` 且**不消费**，第一下 `Esc` 被丢弃。插件按主视图 Session 自行解析并连按两次停止 |
 | 审批：允许一次 `Enter` / 拒绝 `Esc` | 审批面板自己的 `onKeyDown`；`registerFixed()` 另登记 `approval.allow` / `approval.reject`，仅用于声明键位与冲突检查 | 焦点落在审批详情区（`[data-approval-key]` 子树内，且 `currentTarget.contains(document.activeElement)` 成立） | 面板收不到这一按，`Enter` 与 `Esc` 都是无反应。插件经 `PendingApproval.answer()` 作答，并把键盘交回输入区 |
 | 取消提问卡片 `Esc` | 无按键绑定；卡片唯一出口是头部关闭 / 取消按钮，调 `PendingQuestion.dismiss()` | 无（组件里只有两处 `keydown`，都只读 `Enter`，不读 `Escape`） | `Esc` 既不取消提问、也不停止回合。插件把这一按接到同一个 `dismiss()` 上 |
+| 同意计划执行 `Enter`（`exit_plan_mode` 卡片） | 无按键绑定；卡片两个按钮各自绑 `onClick`，组件没有 `keydown` | 无（composer 被顶替后焦点退回 `<body>`） | `Enter` 无反应。插件按卡片「同意执行」按钮的同一个答案作答；焦点在卡片自己的按钮上时让位 |
 
-> 术语：**composer** = 主界面底部的输入区；**dock pane** = 右侧栏里的面板；**审批详情区** = 审批卡片里那块可聚焦的说明区域。前两者的 DOM 标记见 [第 2.2 节](#22-本-gui-里的两个关键区域composer-与-dock-pane)，审批面板见 [第 5 册](05-approval-key-bridge.md)；提问卡片（`ask_user_question` 的 composer 顶替卡片）见同册第 5.9.3、5.10 节与 [第 6 册](06-boundaries-and-contracts.md) 第 7 节的边界表。
+> 术语：**composer** = 主界面底部的输入区；**dock pane** = 右侧栏里的面板；**审批详情区** = 审批卡片里那块可聚焦的说明区域。前两者的 DOM 标记见 [第 2.2 节](#22-本-gui-里的两个关键区域composer-与-dock-pane)，审批面板见 [第 5 册](05-approval-key-bridge.md)；提问卡片（`ask_user_question` 的 composer 顶替卡片）见同册第 5.9.3、5.10 节，计划评审的 `Enter` 见第 5.12 节，与 [第 6 册](06-boundaries-and-contracts.md) 第 7 节的边界表。
 
 > 键位写法：官方把主修饰键记作 `primary`，在 macOS 上映射成 `⌘`（`meta`），在 Windows/Linux 上映射成 `Ctrl`（`control`）。固定行声明的是逻辑组合，由 `registerFixed` 按设备平台规范化。本插件自己挂的固定键按平台落成：`primary+alt+J` 是 `⌘⌥J` / `Ctrl+Alt+J`，`primary+alt+K` 是 `⌘⌥K` / `Ctrl+Alt+K`，`primary+alt+←` / `primary+alt+→` 是 `⌘⌥←` / `⌘⌥→`（macOS）、`Ctrl+Alt+←` / `Ctrl+Alt+→`（Windows/Linux），`primary+↑` / `primary+↓` 是 `⌘↑` / `⌘↓`（macOS）、`Ctrl+↑` / `Ctrl+↓`（Windows/Linux），`primary+alt+↑` / `primary+alt+↓` 是 `⌘⌥↑` / `⌘⌥↓`（macOS）、`Ctrl+Alt+↑` / `Ctrl+Alt+↓`（Windows/Linux）。
 

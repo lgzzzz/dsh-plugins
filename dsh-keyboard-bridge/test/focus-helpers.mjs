@@ -737,6 +737,39 @@ export function questionPending({ key = QUESTION_KEY, kind = 'question', onDismi
   return pending
 }
 
+/**
+ * 一个可批准的计划评审(与 `PendingQuestion` 的 plan-review 面同形):带题目、选项、
+ * 作答答案与卡片状态;`channel` 决定作答后要不要收掉面板(waterfall / rpc / none)。
+ */
+export function planReviewPending({ key = PLAN_REVIEW_KEY, channel = 'waterfall', label = 'Approve', onAnswer, onDismiss } = {}) {
+  const pending = {
+    key,
+    kind: 'plan-review',
+    dismissals: 0,
+    answers: [],
+    questions: [{
+      id: 'plan-review',
+      header: 'Plan review',
+      question: 'Approve this plan and leave plan mode?',
+      detail: '# 计划\n\n先做第一步。',
+      options: [{ label }, { label: 'Keep planning' }],
+      intent: { kind: 'plan-review', approve: label, callId: 'call-plan' },
+    }],
+    snapshot() {
+      return { state: 'open', waitState: 'counting', countdown: undefined, channel, closed: false }
+    },
+    answer(answer) {
+      pending.answers.push(answer)
+      return onAnswer === undefined ? Promise.resolve() : onAnswer(answer)
+    },
+    dismiss() {
+      pending.dismissals += 1
+      return onDismiss === undefined ? Promise.resolve() : onDismiss()
+    },
+  }
+  return pending
+}
+
 /** 待答交互发布者:状态表按引用读取,测试可随时改写。 */
 export function fakeUiSession({ status = new Map() } = {}) {
   return { sessionStatus: { getSnapshot: () => status } }

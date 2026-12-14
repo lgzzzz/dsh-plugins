@@ -1,6 +1,6 @@
 # dsh-keyboard-bridge
 
-Web 快捷键插件：一层把七条快捷键注册成**官方快捷键服务**的只读固定行，命中后调用官方命令注册表；另一层为内置命令够不着的状态补上免聚焦桥接（连按两下 `Esc` 停止、审批面板 `Enter` / `Esc`、提问卡片 `Esc`、全屏右栏 `Esc` 关栏、`⌘⌥J`、`⌘⌥K`、`⌘⌥←/→`、`⌘↑/↓`、`⌘⌥↑/↓`、`⌘\` 分屏）。面板全屏与关闭当前页面在 Web 上还会在焦点不在右栏时回退到当前 Session 的活动 dock 面板；`⌘⌥←/→` 这一对按右栏状态分两档——右栏展开切右栏页面，右栏折叠切**会话视图**标签（对话／轨迹／插件注册的 View）。消息滚动口的 PageUp/PageDown 翻页补偿在 [`dsh-keyboard-scroll-paging`](dsh-keyboard-scroll-paging.md)。
+Web 快捷键插件：一层把七条快捷键注册成**官方快捷键服务**的只读固定行，命中后调用官方命令注册表；另一层为内置命令够不着的状态补上免聚焦桥接（连按两下 `Esc` 停止、审批面板 `Enter` / `Esc`、提问卡片 `Esc`、计划评审卡片 `Enter` 同意执行、全屏右栏 `Esc` 关栏、`⌘⌥J`、`⌘⌥K`、`⌘⌥←/→`、`⌘↑/↓`、`⌘⌥↑/↓`、`⌘\` 分屏）。面板全屏与关闭当前页面在 Web 上还会在焦点不在右栏时回退到当前 Session 的活动 dock 面板；`⌘⌥←/→` 这一对按右栏状态分两档——右栏展开切右栏页面，右栏折叠切**会话视图**标签（对话／轨迹／插件注册的 View）。消息滚动口的 PageUp/PageDown 翻页补偿在 [`dsh-keyboard-scroll-paging`](dsh-keyboard-scroll-paging.md)。
 
 > 左栏开关（`sidebar.left.toggle`）不再有快捷键：它的官方绑定由 [`dsh-ui-layout-pins`](dsh-ui-layout-pins.md) 清成显式未绑定，左栏只允许因窗口变窄自动收起。`⌘⌥Y` / `Ctrl+Alt+Y` 打开「变更请求」也已移除。
 
@@ -41,6 +41,7 @@ Web 快捷键插件：一层把七条快捷键注册成**官方快捷键服务**
 | 停止当前回合 | `Esc` `Esc` | 焦点不在会话区（如 `<body>`）时按主视图 Session 停止 |
 | 审批：允许一次 / 拒绝 | `Enter` / `Esc` | 焦点不在审批面板内时作答；焦点在过程卡片上时先吞掉按键再作答 |
 | 取消 / 收起提问卡片 | `Esc` | 调卡片自己的 `dismiss()`；只在当前会话有待答提问时 |
+| 同意计划执行 | `Enter` | 焦点不在计划评审卡片的按钮上时，按卡片「同意执行」按钮的同一个答案作答（`exit_plan_mode` 那张 Approve / Keep planning 卡片）；被继续的请求作答后收起面板 |
 | 关闭全屏右栏 | `Esc` | 全屏呈现的右栏上吞掉这一按并折叠；待答卡片被浮层盖住时不在这一按上作答，关栏后 500ms 内的裸 `Esc` 也不作答（仍算这次关栏的按键） |
 | 聚焦输入框 | `⌘⌥J` / `Ctrl+Alt+J` | 把键盘交回 composer，光标还原 |
 | 聚焦右边栏 | `⌘⌥K` / `Ctrl+Alt+K` | 焦点落到右边栏当前页的 pane 容器；该页自带输入面（终端）时落到 `.xterm-helper-textarea` |
@@ -73,7 +74,8 @@ Web/Linux 的官方可配置绑定校验（`isWebBindingAllowed()`）只放行�
 6. 面板全屏与关页在 Web 上先走 `sidebarRight.commandTarget()` 的免聚焦回退：焦点不在面板内时解析当前 Session 的活动 dock pane，消费按键后执行与官方命令相同的 `toggleFullscreen()` / `closeTarget()`；
 7. 模态层、区域、目标面板与失败原因由官方命令的 `resolve()` 判断；插件只把 `region / modal / target` 原样交过去；
 8. `⌘⌥←/→` 按右栏展开状态分两档：展开时切右栏页面（`sidebarRight.focus()`，下一帧再把键盘交给新页面）；折叠时切会话视图——读当前渲染出来的 `[data-conversation-tabs] [role="tab"]`，按 `aria-selected` 认出当前视图，环状步进后 `click()` 目标页签（与用户点标签是同一次上游 `selectView`）。页签不足两颗时不动作、不消费；
-9. 会话导航的两条固定行在切换后调用 `uiWorkspace.openSession()`，再按「两级容器一起动」的口径滚一次侧栏（`src/sidebar-scroll.ts`）：内层归零、外层推到尽头，**不改工作区顺序**。没有可切目标、模态层打开、长按重复时只消费，不滚。
+9. 会话导航的两条固定行在切换后调用 `uiWorkspace.openSession()`，再按「两级容器一起动」的口径滚一次侧栏（`src/sidebar-scroll.ts`）：内层归零、外层推到尽头，**不改工作区顺序**。没有可切目标、模态层打开、长按重复时只消费，不滚；
+10. 计划评审卡片没有自己的 `keydown`：插件在 window 捕获阶段认领裸 `Enter`，经 `PendingQuestion.answer()` 回填卡片的同意选项；焦点落在卡片内的按钮上时让位给按钮的原生点击（`src/plan-review-keys.ts`）。
 `registry` 是官方快捷键服务实例上的内部字段（公开的 `Shortcuts` 接口没有「按 id 调命令」的方法）。插件对它做结构检查：`invoke` 缺席时告警并完全不安装固定行，而不是退回自己调用业务服务。
 
 -----
@@ -101,7 +103,7 @@ Web/Linux 的官方可配置绑定校验（`isWebBindingAllowed()`）只放行�
 ```bash
 cd dsh-keyboard-bridge
 ../node_modules/.bin/tsdown            # 构建 lib/client.js
-node test/run-all.mjs                  # 29 个测试文件
+node test/run-all.mjs                  # 31 个测试文件
 ../node_modules/.bin/tsc --noEmit      # 类型检查
 node ../scripts/check-css.mjs          # 上游 DOM 锚点契约校验
 node --check lib/client.js && node --check index.ts
@@ -142,6 +144,7 @@ dsh plugin --profile web remove dsh-keyboard-bridge
 | 模态层打开 | 官方 `invoke()` 按命令声明的 `modals` 决定是否执行；插件不越过模态层 |
 | 会话导航候选 | 只取左侧栏此刻渲染出来的会话行；折叠工作区、被「展开更多」挡住的行、归档行、搜索过滤与窄侧栏都不算候选 |
 | 会话视图切换候选 | 只取此刻渲染在标签行里的页签：被宽度预算折进「更多会话视图」菜单的 View 不算候选；少于两颗页签时 `⌘⌥←/→` 在折叠态不动作、不消费 |
+| 计划评审期间的裸 `Enter` | 由同意桥接管；焦点停在计划卡片自己的按钮上时让位给按钮原生点击，停在页面上其它按钮 / 卡片上时仍会批准计划（与审批桥同一取舍，要激活那些控件请用鼠标或先 `Tab` 到卡片按钮上） |
 
 -----
 
@@ -153,6 +156,6 @@ dsh plugin --profile web remove dsh-keyboard-bridge
 | [2. 归属判定](dsh-keyboard-bridge/02-ownership-resolution.md) | 键盘事件的完整链路；分屏、关页、停止序列、审批面板、提问卡片与全屏右栏 `Esc` 各自的归属判定 |
 | [3. 固定输入通道与固定键桥接](dsh-keyboard-bridge/03-fixed-input-and-pane-keys.md) | 机制总览；固定键、分屏、关页回退；固定输入与「消费即让位」；`enabledBinding`；右栏页签行的滚动补偿 |
 | [4. 停止桥接（`Esc Esc`）](dsh-keyboard-bridge/04-stop-sequence-bridge.md) | `handleStopInput`；轮次身份；双按序列；归属不重叠 |
-| [5. 审批键与提问卡片桥接](dsh-keyboard-bridge/05-approval-key-bridge.md) | `handleApprovalInput`；捕获路径；提问卡片取消；全屏右栏关栏桥（5.11）；各桥的归属不重叠 |
+| [5. 审批键与提问卡片桥接](dsh-keyboard-bridge/05-approval-key-bridge.md) | `handleApprovalInput`；捕获路径；提问卡片取消；全屏右栏关栏桥（5.11）；计划评审 `Enter` 同意桥（5.12）；各桥的归属不重叠 |
 | [6. 边界与依赖契约](dsh-keyboard-bridge/06-boundaries-and-contracts.md) | 与内置命令的对照表；已知边界与失败模式；依赖的非正式契约 |
 | [7. 构建、测试与启用](dsh-keyboard-bridge/07-build-test-and-enable.md) | 构建 / 测试命令；源码与测试分组；上游 DOM 锚点契约校验；启用与撤销 |

@@ -31,6 +31,8 @@
 | 焦点在 `<body>`，连按两下 `Esc` | 第一下就被丢弃，无动作 | 主视图会话停止 |
 | 焦点在 composer，连按两下 `Esc` | 正常停止 | 让位，不动作、不消费 |
 | 有待答审批 / 提问时按 `Esc` | 不停止 | 审批：拒绝；提问：取消卡片；都不停止回合 |
+| 有待审计划（`exit_plan_mode` 卡片）时按裸 `Enter` | 无人处理 | 同意执行：回填卡片「同意执行」按钮的同一个答案；被继续（`rpc`）的请求作答后收起面板 |
+| 焦点在计划评审卡片的按钮上，按裸 `Enter` | 按钮自己 | 让位，不动作、不消费（可能只是「要求修改」或「查看全文」） |
 | 焦点在审批详情区，按 `Enter` / `Esc` | 面板自己作答 | 让位，不动作、不消费 |
 | 焦点在过程卡片上，按 `Enter` / `Esc` | 卡片自己折叠 / 选中；审批无人处理 | 捕获阶段先作答并吞掉这一按，卡片收不到、也不留焦点边框 |
 | 焦点在提问卡片自己的答案文本域，按 `Esc` | 无人处理 | 取消 / 收起卡片（`dismiss()`），不调 `answer()` |
@@ -67,6 +69,8 @@
 | 待答交互属于别的会话 | 停止 / 审批 / 提问都不认领 | 只看主视图当前会话发布的 `pendingInteraction` |
 | 会话无 `running` / 已 `removed` / 子代理不可续 | 不停止 | 与内置 `currentTurn` 同一批门槛 |
 | 某会话 scope 上没有 `conversation` | 每次按键告警、不停止 | `conversation.cancel()` 是唯一入口 |
+| 计划评审的同意选项改名 / 本地化 | 照常批准 | 桥不认字面量「Approve」，而是读题目声明的 `intent.approve` 并核对它确实在选项里；`Approve` 只是上游当前的取值 |
+| 计划评审已定局、`waterfall` 未挂上或卡片已关闭 | 不动作、不消费 | 读 `PendingQuestion.snapshot()` 的 `channel` / `closed`；`channel === 'none'` 时 `answer()` 只会拒绝 |
 | `cancel()` / `answer()` / `dismiss()` 拒绝 | 捕获并告警，不冒泡 | 避免未处理的 Promise 拒绝污染运行时；这一按已消费的归属不回退 |
 | 两按之间轮次恰好结束并立刻开启新轮次 | 500ms 窗口内仍会停到新轮次 | 插件只用 `(sessionId, generation)`，没有公开的 `turn` 身份 |
 | 焦点在 `editable` / `terminal` 区域按审批键 | 不代答、不消费 | 输入控件与 IME 保持自己的按键；正常路径上审批面板已把 composer 隐掉 |
@@ -104,8 +108,8 @@
 2. `page.close` 的 `modals` 包含 `settings` / `shortcuts` / `other`，弹窗下它的语义是关掉最上面那层；
 3. 七条固定行 id 为 `dsh-keyboard-bridge.<command.id>`，五条自挂固定行 id 为 `dsh-keyboard-bridge.focus-composer` / `.focus-page` / `.page-cycle` / `.session-cycle` / `.session-active-cycle`；它们都通过 `registerFixed()` 声明，存在即预约；
 4. `approval.allow` / `approval.reject` 这两条官方固定行与「预约的组合就是审批决定键」的语义；
-5. `pendingInteraction` 槽位可被别的域复用，因此审批桥运行时确认 `kind === 'approval'`、`key` 为字符串、`answerable === true`、`answer` 为函数；提问桥确认 `kind` 为 `question` 或 `plan-review`、带 `dismiss()`；
-6. DOM 锚点：`[data-conversation-session]` / `[data-conversation-region]`（停止归属）、`[data-approval-key]`（审批面板根与让位）、`[data-question-key]` / `[data-plan-review-key]`（提问卡片根）、`[role="dialog"][aria-modal="true"], [data-menu-popup], [role="menu"]`（模态）、`data-dsh-automatic-focus` 与主题的 `outline:none` 规则（无环聚焦）、`.xterm` / `.xterm-helper-textarea`（终端与输入面）、`[data-sidebar-right-session]` / `[data-sidebar-right-panel="fullscreen"]` / `[data-sidebar-right-open]`（右栏）、`[data-conversation-scroll]` / `[data-composer-seat]`（消息滚动口与 composer 座位）、`[data-dockkit-pane]` / `[data-dockkit-float]` / `[data-dockkit-pane-active]` / `[data-dockkit-float-active]` / `[data-dockkit-strip-tabs]` / `[data-dockkit-tab]`（dockkit）、`[data-row-key="workspace:…"]` / `[data-row-key="session:…"]` 与归档行的 `aria-description`（侧栏候选）、`[data-conversation-tabs]` 与行内 `[role="tab"]` / `aria-selected`（会话视图候选与当前视图）、`[data-sidebar-list-area]` / `[data-sidebar-scrollport]`（侧栏两级滚动容器：会话切换后把工作区区块顶到顶部）；
+5. `pendingInteraction` 槽位可被别的域复用，因此审批桥运行时确认 `kind === 'approval'`、`key` 为字符串、`answerable === true`、`answer` 为函数；提问桥确认 `kind` 为 `question` 或 `plan-review`、带 `dismiss()`；计划评审同意桥确认 `kind === 'plan-review'`、`key` 为字符串、`answer` / `snapshot` 为函数、`questions` 是数组，且单题的 `intent.kind === 'plan-review'`、带 `detail`、单选、`intent.approve` 是自己选项之一；
+6. DOM 锚点：`[data-conversation-session]` / `[data-conversation-region]`（停止归属）、`[data-approval-key]`（审批面板根与让位）、`[data-question-key]` / `[data-plan-review-key]`（提问卡片根；计划评审同意桥另读卡片内的 `button` / `a[href]` / `[role="button"]` / 文本控件作为让位边界）、`[role="dialog"][aria-modal="true"], [data-menu-popup], [role="menu"]`（模态）、`data-dsh-automatic-focus` 与主题的 `outline:none` 规则（无环聚焦）、`.xterm` / `.xterm-helper-textarea`（终端与输入面）、`[data-sidebar-right-session]` / `[data-sidebar-right-panel="fullscreen"]` / `[data-sidebar-right-open]`（右栏）、`[data-conversation-scroll]` / `[data-composer-seat]`（消息滚动口与 composer 座位）、`[data-dockkit-pane]` / `[data-dockkit-float]` / `[data-dockkit-pane-active]` / `[data-dockkit-float-active]` / `[data-dockkit-strip-tabs]` / `[data-dockkit-tab]`（dockkit）、`[data-row-key="workspace:…"]` / `[data-row-key="session:…"]` 与归档行的 `aria-description`（侧栏候选）、`[data-conversation-tabs]` 与行内 `[role="tab"]` / `aria-selected`（会话视图候选与当前视图）、`[data-sidebar-list-area]` / `[data-sidebar-scrollport]`（侧栏两级滚动容器：会话切换后把工作区区块顶到顶部）；
 7. `retainedBy.mainView` 的语义（与 `UiSession.isMain` 同源）；
 8. `conversation.input.for(scope)` 返回的 `SessionInput.focus()`（光标还原）与 `conversation.cancel()`；
 9. `sidebarRight` 的 `focusedTarget` / `commandTarget` / `isExpanded` / `isTargetCurrent` / `toggleFullscreen` / `split` / `canCloseTarget` / `closeTarget` / `toggleExpanded` / `mounted` / `tabsIn` / `active` / `focus`；
