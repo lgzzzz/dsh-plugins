@@ -1,0 +1,52 @@
+{
+  "name": "dsh-trigger-fuzzy-search",
+  "version": "1.0.0",
+  "private": true,
+  "engines": {
+    "dsh": ">=0.3.0-rc.1 <0.3.1-0"
+  },
+  "description": "`@` 与 `/` 候选清单的宽松缩写搜索：跳字母、任意位置起跳，描述文字也参与匹配。",
+  "type": "module",
+  "exports": {
+    ".": {
+      "default": "./index.ts"
+    },
+    "./client": {
+      "default": "./lib/client.js"
+    },
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "dsh": {
+    "client": {
+      "platform": "web",
+      "immediately": true
+    },
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "files": [
+    "index.ts",
+    "src",
+    "lib/client.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "docs",
+    "contract.json",
+    "icon.svg"
+  ],
+  "scripts": {
+    "build": "tsdown",
+    "typecheck": "tsc --noEmit",
+    "check:css": "node ../scripts/check-css.mjs",
+    "test": "node test/run-all.mjs",
+    "check": "node --check lib/client.js && node --check index.ts"
+  },
+  "devDependencies": {
+    "@deepseek-ai/cordis": "~4.2.0",
+    "tsdown": "^0.23.5",
+    "typescript": "^5.9.3"
+  }
+}

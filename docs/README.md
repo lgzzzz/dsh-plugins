@@ -21,6 +21,7 @@
 | `dsh-workspace-drag-off` | 左侧栏的工作区行拖不动：工作区顺序固定为宿主顺序，拖动不会开始，插入线、落点与 `insertBefore` 写入都不会发生；会话行与空白「新会话」占位行不动，点击展开、行内按钮、右键菜单与悬停卡片照常 | [说明](dsh-workspace-drag-off.md) |
 | `dsh-workspace-activity-sort` | 宿主半部：最近有会话活动、任务完成、大模型请求重试耗尽、正在等用户处理（工具审批、提问、计划确认），或新会话落位的工作区自动浮到最前；审批 / 提问两条 waterfall 上只观察、原样把请求交还应答链。浏览器半部：某个工作区被排到第一位、有会话活动，或发生一次新建会话 / fork / 选择工作区时，把左侧栏的工作区列表滚回最上面——「新建会话」复用了已有空白会话也算 | [说明](dsh-workspace-activity-sort.md) |
 | `dsh-skill-list-model-first` | `/` 技能列表按调用面分段：模型也能看到的技能排在前半段，仅限用户触发的技能排在后半段；两段内部保持宿主顺序，不改条目内容、搜索打分与模型侧目录 | [说明](dsh-skill-list-model-first.md) |
+| `dsh-trigger-fuzzy-search` | `@` 与 `/` 候选清单的宽松模糊搜索：浏览器半部给 `/` 命令、`/` 技能、`@` 插件补上「任意位置起跳的跳字母缩写」与描述子串命中（每次最多补 12 条），宿主半部把 `@` 文件与会话按更紧凑的对齐重排（文件名内匹配优先于路径散落命中，会话保留同工作区优先）；空查询、选择动作与分区不改，直接用上游本次已建好的索引，不额外遍历工作区或重新列会话 | [说明](dsh-trigger-fuzzy-search.md) |
 | `dsh-stats-ttft` | 在输入框下方的性能统计按钮上直接显示会话平均首 token 时长（只显示 `2.3秒` 这样的裸时长，不带标签）：按 id 遮蔽 `activity` 条目并只改写按钮第一段的译文 | [说明](dsh-stats-ttft.md) |
 | `dsh-agent-team-hero-toggle` | 空白新会话行的「新建工作树」右侧加「团队协作」开关：读 `agentTeam` 投影、写 `remote.agentTeams.setEnabled`，模型菜单旧入口保留（A2）；首轮后随 hero 行消失。宿主半部把每次开关写入记成新会话默认值（`volatile` 配置，写回 profile patch），之后新建与恢复后仍空白的会话自动带上，直到再次关闭 | [说明](dsh-agent-team-hero-toggle.md) |
 | `dsh-subagent-parent-nav` | 子智能体会话的会话面板里加两栏：「主智能体」按从上到下的上级链列出主智能体与各级上级（标题、运行状态），「同级智能体」按父会话面板「子智能体」一栏的同一套顺序（运行中优先、再按最近活跃）列出同一父会话下的全部子智能体（含当前会话，并标出选中态）；点一行把主视图切到该会话；三条依据认父会话，根会话整节隐藏 | [说明](dsh-subagent-parent-nav.md) |
@@ -98,6 +99,7 @@
 | `dsh-session-create-timeout` | [`contract.json`](../dsh-session-create-timeout/contract.json) | 客户端会话控制器的 `create` 入口（共 1 条） |
 | `dsh-changes-open-defaults` | [`contract.json`](../dsh-changes-open-defaults/contract.json) | 右栏四个打开入口 / `mounted` / `claim` / `commandTarget` / `isTargetCurrent` / `toggleFullscreen` / 窄窗口断点 + 改动卡片根 `data-changed-files` + 审查根 / 分栏 / 换行 / review store seed + 会话面板「本地变更」行（共 29 条） |
 | `dsh-skill-list-model-first` | [`contract.json`](../dsh-skill-list-model-first/contract.json) | `sessionSkillCatalog` 服务名与 `skills/list` 端点 / `modelInvocable` 字段 + Cordis 原始实例符号（共 4 条） |
+| `dsh-trigger-fuzzy-search` | [`contract.json`](../dsh-trigger-fuzzy-search/contract.json) | 输入触发服务与名册形状 + 四个候选源名 + 文件搜索索引 / 缓存 / 上限字段 + 会话候选索引 / 上限字段与 Remote 转发层 + Cordis 原始实例符号（共 17 条） |
 | `dsh-changes-card-presentation` | [`contract.json`](../dsh-changes-card-presentation/contract.json) | 改动卡片锚点、`singleFile` 初始化、文件行结构、折叠按钮、悬停延迟与浮层内容（共 8 条） |
 | `dsh-changes-comment-keys` | [`contract.json`](../dsh-changes-comment-keys/contract.json) | 评论框 section / props / textarea、「添加到输入框」按钮与取消按钮（共 7 条） |
 | `dsh-turn-process-pin` | [`css-contract.json`](../dsh-turn-process-pin/css-contract.json) | 轮次过程标题 / 计数锚点 + 箭头图标与 `chevron` + fiber 的 `turnProcess` / `setTurnProcessOpen` + 主会话作用域（共 15 条） |

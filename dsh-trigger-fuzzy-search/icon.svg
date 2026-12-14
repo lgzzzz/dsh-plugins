@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 36 36" fill="none">
+  <defs>
+    <linearGradient id="trigger-fuzzy" x1="7" y1="9" x2="31" y2="30" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#6FB2EE"/>
+      <stop offset="1" stop-color="#3F77D8"/>
+    </linearGradient>
+  </defs>
+  <path d="M7.5 10.5h10.5M7.5 17h8M7.5 23.5h6" stroke="url(#trigger-fuzzy)" stroke-width="3" stroke-linecap="round"/>
+  <circle cx="24" cy="21.5" r="5.4" stroke="url(#trigger-fuzzy)" stroke-width="2.6"/>
+  <path d="M27.9 25.7l4.1 4.1" stroke="url(#trigger-fuzzy)" stroke-width="2.6" stroke-linecap="round"/>
+</svg>
