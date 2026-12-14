@@ -8,7 +8,8 @@
 
 import React from 'react'
 import type { RedisCommandResult, RedisKeyInfo, RedisValue } from '../protocol.ts'
-import { ApiError } from './api.ts'
+import { ApiError, isConfirmationRequired, runConfirmed } from './api.ts'
+import { redisWriteNeedsTicket } from './confirm-text.ts'
 import type { ViewProps } from './types.ts'
 import type { Translate } from './format.ts'
 import { formatDuration, formatTtl, formatValue } from './format.ts'
@@ -330,11 +331,22 @@ export function RedisView(props: ViewProps): React.ReactElement {
     void scanKeys(next, 'reset')
   }
 
-  /** 执行一次结构化写操作，成功后提示命令。 */
+  /**
+   * 执行一次结构化写操作，成功后提示命令。
+   *
+   * 删除键 / 重命名键属于不可逆操作（契约 B）：用户在确认框点过确认后，
+   * 先按 `redis-write` 签票据，再带 ticket 执行；其余结构化写保持原路径。
+   */
   const write = async (body: Record<string, unknown>): Promise<boolean> => {
     setWriting(true)
     try {
-      const response = await api.redisWrite({ connectionId: tab.connectionId, database, ...body })
+      const requestBody = { connectionId: tab.connectionId, database, ...body }
+      const response = redisWriteNeedsTicket(body.op)
+        ? await runConfirmed(
+          () => api.issueConfirmation(requestBody, { kind: 'redis-write' }),
+          ticket => api.redisWrite({ ...requestBody, ticket }),
+        )
+        : await api.redisWrite(requestBody)
       onToast('ok', response.command)
       return true
     } catch (writeError) {
@@ -590,10 +602,11 @@ export function RedisView(props: ViewProps): React.ReactElement {
   /**
    * 执行命令台里的一条命令。
    *
-   * 两阶段确认：先发不带 `confirm` 的请求；服务端返回 `APPROVAL_REQUIRED` 时弹确认框，
-   * 用户确认后才带 `confirm: true` 重试同一条命令。
+   * 两阶段确认（契约 B）：先发不带票据的请求；服务端返回需要确认（旧口径
+   * `APPROVAL_REQUIRED` 或新口径 `CONFIRM_REQUIRED` 等）时弹确认框。用户确认后
+   * 先向 `/confirm/issue` 签票据，再带 `ticket` 执行；`CONFIRM_REQUIRED` 自动补签一次。
    */
-  const runCommand = async (options: { command?: string; confirm?: boolean } = {}): Promise<void> => {
+  const runCommand = async (options: { command?: string; confirmed?: boolean } = {}): Promise<void> => {
     const command = (options.command ?? commandText).trim()
     if (command === '') {
       onToast('error', t('required'))
@@ -602,16 +615,21 @@ export function RedisView(props: ViewProps): React.ReactElement {
     setCommandBusy(true)
     setCommandError(null)
     try {
-      const response = await api.redisCommand({
+      const body: Record<string, unknown> = {
         connectionId: tab.connectionId,
         database,
         command,
-        ...(options.confirm === true ? { confirm: true } : {}),
-      })
+      }
+      const response = options.confirmed === true
+        ? await runConfirmed(
+          () => api.issueConfirmation(body, { kind: 'redis-command' }),
+          ticket => api.redisCommand({ connectionId: tab.connectionId, database, command, ticket }),
+        )
+        : await api.redisCommand({ connectionId: tab.connectionId, database, command })
       setCommandResult({ command: response.command, result: response.result })
       onToast('ok', response.command)
     } catch (commandFailure) {
-      if (options.confirm !== true && commandFailure instanceof ApiError && commandFailure.code === 'APPROVAL_REQUIRED') {
+      if (options.confirmed !== true && isConfirmationRequired(commandFailure)) {
         setCommandResult(null)
         setCommandError(null)
         setCommandApproval({ command })
@@ -1141,7 +1159,7 @@ export function RedisView(props: ViewProps): React.ReactElement {
           onConfirm={() => {
             const command = commandApproval.command
             setCommandApproval(null)
-            void runCommand({ command, confirm: true })
+            void runCommand({ command, confirmed: true })
           }}
         />
       )}

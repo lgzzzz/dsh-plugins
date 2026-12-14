@@ -2,7 +2,7 @@
 
 import React from 'react'
 import type { ConnectionColor, ConnectionView, SslMode, TypeFields, TypeInfo } from '../protocol.ts'
-import { ApiError, type DataApi } from './api.ts'
+import { ApiError, runConfirmed, type DataApi } from './api.ts'
 import type { Translate } from './format.ts'
 import {
   Button,
@@ -306,12 +306,32 @@ export function ConnectionForm(props: ConnectionFormProps): React.ReactElement {
       let saved: ConnectionView | undefined
       let passwordCleared = false
       if (props.mode === 'create') {
-        const response = await props.api.action({ action: 'create', profile: payload })
+        const body = { action: 'create', profile: payload }
+        // 契约 B：新建时直接打开「允许写操作」也要票据（kind config）。
+        const response = payload.allowWrites === true
+          ? await runConfirmed(
+            () => props.api.issueConfirmation(body, { kind: 'config' }),
+            ticket => props.api.action({ ...body, ticket }),
+          )
+          : await props.api.action(body)
         saved = response.connection
       } else {
         const original = props.connection
         if (original === undefined) throw new Error(t('loadFailed'))
-        const response = await props.api.action({ action: 'update', id: original.id, patch: payload })
+        // 契约 B：写开关任一方向变化都要票据；从关闭改成打开还要求 confirmName 逐字相等。
+        const elevation = original.allowWrites !== true && payload.allowWrites === true
+        const body: Record<string, unknown> = {
+          action: 'update',
+          id: original.id,
+          patch: payload,
+          ...(elevation ? { confirmName: original.name } : {}),
+        }
+        const response = original.allowWrites !== payload.allowWrites
+          ? await runConfirmed(
+            () => props.api.issueConfirmation(body, { kind: 'config' }),
+            ticket => props.api.action({ ...body, ticket }),
+          )
+          : await props.api.action(body)
         saved = response.connection
         passwordCleared = response.passwordCleared === true
       }

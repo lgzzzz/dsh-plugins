@@ -3,6 +3,27 @@
 /** 词条函数。 */
 export type Translate = (key: string, params?: Record<string, string | number>) => string
 
+/**
+ * 主键标记的兼容集合：SQLite 驱动给 `PK`，MySQL 给 `PRI`，PostgreSQL 旧实现给 `P`。
+ *
+ * 服务端 describe 现在统一输出 `PK`（契约 C），但历史连接 / 缓存里的旧数据仍可能是
+ * `PRI` / `P`，客户端必须按同一口径归一化，否则行编辑入口会整体消失（P1-9）。
+ */
+const PRIMARY_KEY_MARKERS = new Set(['PK', 'PRI', 'P'])
+
+/** 列是否为主键（大小写不敏感，兼容旧口径）。 */
+export function isPrimaryKeyColumn(column: { key?: string | null } | null | undefined): boolean {
+  const key = column?.key
+  return typeof key === 'string' && PRIMARY_KEY_MARKERS.has(key.trim().toUpperCase())
+}
+
+/** 从 describe 的列定义里取主键列名（保持列的原始顺序）。 */
+export function primaryKeyColumnNames(
+  columns: readonly { name: string; key?: string | null }[] | null | undefined,
+): string[] {
+  return (columns ?? []).filter(column => isPrimaryKeyColumn(column)).map(column => column.name)
+}
+
 /** 值是否为二进制预览对象。 */
 export function isBinaryValue(value: unknown): value is { type: 'binary'; bytes: number; base64: string; truncated?: boolean } {
   return typeof value === 'object' && value !== null && (value as { type?: unknown }).type === 'binary'

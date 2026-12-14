@@ -6,11 +6,12 @@
  */
 
 import React from 'react'
-import type { ColumnMeta, ResultSet } from '../protocol.ts'
+import type { ColumnMeta, MongoWriteOperation, ResultSet } from '../protocol.ts'
 import { LIMITS } from '../protocol.ts'
-import { ApiError } from './api.ts'
+import { ApiError, runConfirmed } from './api.ts'
 import type { ViewProps } from './types.ts'
 import { cellText, copyText, formatDuration, formatValue, type Translate } from './format.ts'
+import { mongoReplaceToast } from './confirm-text.ts'
 import {
   Badge,
   Button,
@@ -301,14 +302,26 @@ export function MongoView(props: ViewProps): React.ReactElement {
   const replaceDocument = async (): Promise<void> => {
     if (pendingReplace === null) return
     const id = pendingReplace.target.document._id
+    const body: { connectionId: string; database?: string; operation: MongoWriteOperation } = {
+      connectionId: tab.connectionId,
+      database,
+      operation: {
+        op: 'replaceOne',
+        collection,
+        filter: { _id: id },
+        document: pendingReplace.document,
+      },
+    }
     setBusy(true)
     try {
-      const response = await api.mongoWrite({
-        connectionId: tab.connectionId,
-        database,
-        operation: { op: 'replaceOne', collection, filter: { _id: id }, document: pendingReplace.document },
-      })
-      onToast('ok', t('rowsAffected', { count: response.matched }))
+      // 契约 B / W5：整文档覆盖写属于不可逆操作，用户确认后先签票据再执行；
+      // 服务端核验票据后会自行注入内部 confirm，请求体不再自带授权字段。
+      const response = await runConfirmed(
+        () => api.issueConfirmation(body, { kind: 'mongo-write' }),
+        ticket => api.mongoWrite({ ...body, ticket }),
+      )
+      const toast = mongoReplaceToast(t, response.matched)
+      onToast(toast.tone, toast.text)
       setPendingReplace(null)
       setDetail(null)
       setEditing(false)
@@ -327,13 +340,17 @@ export function MongoView(props: ViewProps): React.ReactElement {
       onToast('error', `${t('required')}: _id`)
       return
     }
+    const body: { connectionId: string; database?: string; operation: MongoWriteOperation } = {
+      connectionId: tab.connectionId,
+      database,
+      operation: { op: 'deleteOne' as const, collection, filter: { _id: id } },
+    }
     setBusy(true)
     try {
-      const response = await api.mongoWrite({
-        connectionId: tab.connectionId,
-        database,
-        operation: { op: 'deleteOne', collection, filter: { _id: id } },
-      })
+      const response = await runConfirmed(
+        () => api.issueConfirmation(body, { kind: 'mongo-write' }),
+        ticket => api.mongoWrite({ ...body, ticket }),
+      )
       onToast('ok', t('rowsAffected', { count: response.deleted }))
       setPendingDelete(null)
       setDetail(null)

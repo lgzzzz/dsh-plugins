@@ -8,6 +8,7 @@ import type {
   ColumnInfo,
   ConnectionRecord,
   ResultSet,
+  ScriptRunPayload,
   StatementResult,
   TableDescription,
   TableFilter,
@@ -23,6 +24,7 @@ import {
   type ImportInput,
   type QueryInput,
   type RowWriteInput,
+  type ScriptDataResult,
   type ScriptInput,
   type TablePageInput,
   addHistory,
@@ -42,10 +44,18 @@ import {
   toResultSet,
 } from './data-shared.ts'
 import { classifyScript } from './sql/safety.ts'
-import { buildCountQuery, buildDelete, buildInsert, buildMultiInsert, buildPageQuery, buildUpdate } from './sql/pagination.ts'
+import {
+  assertKeyCoversPrimaryKey,
+  buildCountQuery,
+  buildDelete,
+  buildInsert,
+  buildMultiInsert,
+  buildPageQuery,
+  buildUpdate,
+} from './sql/pagination.ts'
 import { quoteIdentifier } from './sql/identifiers.ts'
 import type { SqlDialect } from './sql/tokenize.ts'
-import { coerceRow, coerceValue } from './values.ts'
+import { coerceRow, coerceValue, parseJsonText } from './values.ts'
 import type { DriverAdapter, Statement } from './drivers/types.ts'
 
 /** SQL 数据服务。 */
@@ -76,21 +86,14 @@ export interface SqlDataService {
     preview?: unknown[][]
     errors?: { row: number; message: string }[]
   }>>
-  script(input: ScriptInput): Promise<DataResult<ScriptRunPayload>>
-  execute(input: ScriptInput): Promise<DataResult<ScriptRunPayload>>
-}
-
-/** 脚本 / 单语句执行的返回载荷。 */
-interface ScriptRunPayload {
-  statements: { index: number; statementClass: string; sql: string }[]
-  results?: StatementResult[]
-  useTransaction?: boolean
+  script(input: ScriptInput): Promise<ScriptDataResult>
+  execute(input: ScriptInput): Promise<ScriptDataResult>
 }
 
 /** 导入计划。 */
 interface ImportPlan {
   columns: string[]
-  rows: unknown[][]
+  rows: ImportCell[][]
   errors: { row: number; message: string }[]
   total: number
 }
@@ -100,7 +103,14 @@ function importErrorDetail(errors: readonly { row: number; message: string }[]):
   return errors.slice(0, 5).map(item => `第 ${item.row} 行：${item.message}`).join('；')
 }
 
-/** 导入源行：行号用于错误提示，value 以源列名为键。 */
+/**
+ * 导入源行：行号用于错误提示，value 以源列名为键。
+ *
+ * 值的三种语义在导入路径上被严格区分（B-15）：
+ * - 对象里**没有**这个键 → 该列沿用数据库 DEFAULT（JSON 路径，按行省略列）；
+ * - 键的值是显式 `null` → 写入 NULL；
+ * - CSV 空字段（含 `""`）→ 写入 NULL（CSV 没有「缺省」这一概念）。
+ */
 interface ImportSourceRow {
   row: number
   value: Record<string, unknown>
@@ -124,17 +134,35 @@ interface ImportMapping {
   specs: (string | number)[]
 }
 
+/**
+ * 导入单元格的「省略」哨兵：与显式 `null`（NULL）和 `undefined`（历史空值）区分。
+ *
+ * JSON 里缺键时该列不进入 INSERT 的列清单，数据库会套用列 DEFAULT；
+ * CSV 路径不会产生这个哨兵（空字段已在解析阶段转成 NULL）。
+ */
+const OMIT_COLUMN: unique symbol = Symbol('import-omit')
+
+/** 转换后的导入单元格：真实值或 {@link OMIT_COLUMN}。 */
+type ImportCell = unknown | typeof OMIT_COLUMN
+
 /** mapping 里的一条：保留用户写的目标列名用于报错，spec 为源列名 / 序号。 */
 interface ImportMappingEntry {
   target: string
   spec: string | number
 }
 
-/** 解析 JSON 数组为源行。 */
+/**
+ * 解析 JSON 数组为源行。
+ *
+ * 对象里缺键的列会在 {@link convertImportRows} 里标记为「省略」，
+ * 由生成的 INSERT 不列出该列，从而走数据库 DEFAULT；显式 `null` 保持为 NULL。
+ */
 function parseJsonSource(text: string): ImportSource {
   let parsed: unknown
   try {
-    parsed = JSON.parse(text)
+    // 用 parseJsonText 而不是 JSON.parse：后者会先把超过 2^53-1 的整数字面量舍入成 double，
+    // 之后 coerceValue 再检查也救不回精度（P1-10，与 CSV 路径对齐）。
+    parsed = parseJsonText(text)
   } catch (error) {
     throw new DbError('INVALID_INPUT', 'JSON 解析失败', { detail: error instanceof Error ? error.message : String(error) })
   }
@@ -151,7 +179,13 @@ function parseJsonSource(text: string): ImportSource {
   return { rows, errors, total: parsed.length, header: false, names: [] }
 }
 
-/** 解析 CSV 为源行（表头校验、列数校验都在这里完成）。 */
+/**
+ * 解析 CSV 为源行（表头校验、列数校验都在这里完成）。
+ *
+ * 空字段统一转成 `null`（即写入 NULL），不会让目标列使用 DEFAULT：
+ * CSV 的空单元格无法区分「用户想要 NULL」「用户想要空串」「用户想要默认值」，
+ * 这里取最保守的 NULL；需要 DEFAULT 请用 JSON 并省略该键。
+ */
 function parseCsvSource(input: ImportInput, text: string): ImportSource {
   const rows = parseCsv(text)
   const header = readBoolean(input.header, true)
@@ -196,7 +230,8 @@ function parseCsvSource(input: ImportInput, text: string): ImportSource {
     }
     const record: Record<string, unknown> = {}
     names.forEach((name, columnIndex) => {
-      record[name] = row[columnIndex] ?? null
+      const cell = row[columnIndex]
+      record[name] = cell === undefined || cell === '' ? null : cell
     })
     sourceRows.push({ row: baseRow + index, value: record })
   })
@@ -329,37 +364,50 @@ function resolveImportMapping(
   return { columns: targets, specs }
 }
 
-/** 按映射取一行里某列的原始值（源列名大小写不敏感）。 */
+/** 按映射取一行里某列：`present:false` 表示源里根本没有这个键（→ DEFAULT）。 */
 function importCellOf(
   row: ImportSourceRow,
   positions: readonly string[],
   lowerValues: ReadonlyMap<string, unknown>,
   spec: string | number,
-): unknown {
+): { present: boolean; value: unknown } {
   if (typeof spec === 'number') {
     const key = positions[spec]
-    return key === undefined ? undefined : row.value[key]
+    if (key === undefined) return { present: false, value: undefined }
+    return { present: true, value: row.value[key] }
   }
-  return lowerValues.get(spec.toLowerCase())
+  const lower = spec.toLowerCase()
+  if (!lowerValues.has(lower)) return { present: false, value: undefined }
+  return { present: true, value: lowerValues.get(lower) }
 }
 
-/** 把源行按映射转换成待插入的行；单行失败只记入 errors。 */
+/**
+ * 把源行按映射转换成待插入的行；单行失败只记入 errors。
+ *
+ * 返回的单元格可能是 {@link OMIT_COLUMN}：只有「源里缺这个键」才会省略，
+ * 显式 null 会原样保留并由驱动绑定成 NULL（`coerceValue(null)`）。
+ */
 function convertImportRows(
   source: ImportSource,
   mapping: ImportMapping,
   dialect: SqlDialect,
-): { rows: unknown[][]; errors: { row: number; message: string }[] } {
-  const rows: unknown[][] = []
+): { rows: ImportCell[][]; errors: { row: number; message: string }[] } {
+  const rows: ImportCell[][] = []
   const errors = [...source.errors]
   for (const sourceRow of source.rows) {
     const positions = Object.keys(sourceRow.value)
     const lowerValues = new Map<string, unknown>()
     for (const [key, value] of Object.entries(sourceRow.value)) lowerValues.set(key.toLowerCase(), value)
     try {
-      rows.push(mapping.columns.map((column, index) => {
-        const raw = importCellOf(sourceRow, positions, lowerValues, mapping.specs[index])
-        return coerceValue(raw, column.dataType, dialect)
-      }))
+      const cells = mapping.columns.map((column, index) => {
+        const cell = importCellOf(sourceRow, positions, lowerValues, mapping.specs[index])
+        return cell.present ? coerceValue(cell.value, column.dataType, dialect) : OMIT_COLUMN
+      })
+      if (cells.every(cell => cell === OMIT_COLUMN)) {
+        errors.push({ row: sourceRow.row, message: '这一行没有任何可用的列值' })
+        continue
+      }
+      rows.push(cells)
     } catch (error) {
       errors.push({ row: sourceRow.row, message: error instanceof Error ? error.message : String(error) })
     }
@@ -367,11 +415,51 @@ function convertImportRows(
   return { rows, errors }
 }
 
+/** 一组列相同的导入行：同组可以复用一条多行 INSERT。 */
+interface ImportGroup {
+  columns: string[]
+  rows: unknown[][]
+}
+
+/**
+ * 按「实际出现的列集合」把导入行分组。
+ *
+ * JSON 每行缺的键可以不同，而多行 INSERT 要求所有行使用同一份列清单；
+ * 因此按缺列签名分组，同组生成一条（或按批次拆成多条）INSERT，
+ * 缺列的那一组不会在 SQL 里列出该列，从而使用数据库 DEFAULT。
+ * 分组只改变跨组行之间的插入顺序，组内顺序保持不变。
+ */
+function groupImportRows(columns: readonly string[], rows: readonly ImportCell[][]): ImportGroup[] {
+  const groups = new Map<string, ImportGroup>()
+  for (const row of rows) {
+    const present: number[] = []
+    const values: unknown[] = []
+    row.forEach((cell, index) => {
+      if (cell === OMIT_COLUMN) return
+      present.push(index)
+      values.push(cell)
+    })
+    const signature = present.join(',')
+    let group = groups.get(signature)
+    if (group === undefined) {
+      group = { columns: present.map(index => columns[index]), rows: [] }
+      groups.set(signature, group)
+    }
+    group.rows.push(values)
+  }
+  return [...groups.values()]
+}
+
 /**
  * 构建导入计划（编排）：解析源、解析列映射、按列类型转换。
  *
  * 列名匹配一律大小写不敏感；`header:false` 且没有 mapping 时按目标列顺序位置映射；
  * 单行失败只记入 `errors`，由调用方按 `stopOnError` 决定整批失败还是跳过该行。
+ *
+ * 空值语义（B-15）：
+ * - JSON 显式 `null` → NULL；
+ * - JSON 缺键 → 该列不参与 INSERT（数据库 DEFAULT）；
+ * - CSV 空字段 → NULL。
  */
 function buildImportPlan(
   input: ImportInput,
@@ -450,6 +538,25 @@ function stabilizePageQuery(
   if (at < 0) return query
   const order = sort === undefined ? ` ORDER BY ${extra.join(', ')}` : `, ${extra.join(', ')}`
   return { sql: `${query.sql.slice(0, at)}${order}${query.sql.slice(at)}`, params: query.params }
+}
+
+/**
+ * 把调用方声明的 key 列名对齐到表结构里的真实大小写。
+ *
+ * 客户端一般发送真实列名，但手工调用 / 同源脚本可能发 `ID`；直接拼进 SQL 会让
+ * PostgreSQL 的带引号标识符变成另一列。校验主键覆盖之前先做这一步，
+ * 未匹配上的列名原样保留（随后会被主键校验或数据库拒绝）。
+ */
+function canonicalizeKey(
+  key: Record<string, unknown>,
+  columns: readonly ColumnInfo[],
+): Record<string, unknown> {
+  const names = new Map(columns.map(column => [column.name.toLowerCase(), column.name]))
+  const out: Record<string, unknown> = {}
+  for (const [name, value] of Object.entries(key)) {
+    out[names.get(name.toLowerCase()) ?? name] = value
+  }
+  return out
 }
 
 /** 创建 SQL 数据服务。 */
@@ -554,7 +661,7 @@ export function createSqlDataService(context: DataContext): SqlDataService {
    * 脚本执行内核：`script` 允许一条或多条语句，`execute`（db_execute）只允许一条。
    * 参数校验全部放在 try 内，坏连接 / 坏参数都返回失败信封而不是 reject。
    */
-  const runScript = async (input: ScriptInput, singleStatement: boolean): Promise<DataResult<ScriptRunPayload>> => {
+  const runScript = async (input: ScriptInput, singleStatement: boolean): Promise<ScriptDataResult> => {
     const startedAt = timestamp()
     const started = Date.now()
     let record: ConnectionRecord | undefined
@@ -566,7 +673,8 @@ export function createSqlDataService(context: DataContext): SqlDataService {
       schema = optionalText(input.schema, 'schema', 256)
       assertCapability(record, 'script')
       const sql = requireText(input.sql, 'sql', 1000000)
-      const classified = classifyScript(sql, dialectOf(record))
+      const dialect = dialectOf(record)
+      const classified = classifyScript(sql, dialect)
       if (classified.length === 0) throw new DbError('INVALID_INPUT', 'SQL 不能为空', { field: 'sql' })
       if (singleStatement && classified.length > 1) {
         throw new DbError('MULTIPLE_STATEMENTS', 'db_execute 一次只能执行一条语句', {
@@ -585,7 +693,7 @@ export function createSqlDataService(context: DataContext): SqlDataService {
         )
       }
       const statements = classified.map((item, index) => ({ index, statementClass: item.class, sql: item.text }))
-      if (readBoolean(input.dryRun, false)) return { ok: true, statements }
+      if (readBoolean(input.dryRun, false)) return { ok: true, statements, failedCount: 0, rolledBack: false }
       const useTransaction = readBoolean(input.useTransaction, true)
       const stopOnError = readBoolean(input.stopOnError, true)
       const results = await runStatements(record, {
@@ -600,13 +708,44 @@ export function createSqlDataService(context: DataContext): SqlDataService {
         readOnly: !hasWrite,
         signal: input.signal,
       })
+      // 驱动的约定是「语句失败写进 results[i].ok=false 并正常返回」，服务层必须自己检查，
+      // 否则失败会被当成成功进入自动化链路（契约 A / P1-1）。
+      const failedIndexes = results.flatMap((item, index) => (item.ok ? [] : [index]))
+      const failedCount = failedIndexes.length
+      const rolledBack = failedCount > 0 && useTransaction
+      // MySQL 的 DDL 会隐式提交：失败前出现过 dangerous 语句时，回滚无法撤销那些已提交的变更。
+      const mysqlImplicitCommit = dialect === 'mysql'
+        && failedIndexes.some(index => classified.slice(0, index).some(item => item.class === 'dangerous'))
+      const irreversible = failedCount > 0 && (mysqlImplicitCommit || !useTransaction)
       await addHistory(history, record, {
         kind: 'sql', text: sql, database, schema, startedAt,
         durationMs: Date.now() - started,
         rowCount: results.reduce((sum, item) => sum + (item.rowCount ?? 0), 0),
-        ok: true,
+        ok: failedCount === 0,
+        ...(failedCount === 0 ? {} : { errorCode: 'SCRIPT_PARTIAL_FAILURE' }),
       })
-      return { ok: true, statements, results, useTransaction }
+      const payload = {
+        statements,
+        results,
+        useTransaction,
+        failedCount,
+        rolledBack,
+        ...(irreversible ? { irreversible: true } : {}),
+      }
+      if (failedCount > 0) {
+        return {
+          ok: false,
+          error: {
+            code: 'SCRIPT_PARTIAL_FAILURE',
+            message: `脚本执行未完全成功：共 ${failedCount} 条语句失败`,
+            hint: rolledBack
+              ? '事务已回滚，本次脚本没有留下变更；请修正失败语句后重试。'
+              : '未开启事务或回滚不可靠：失败之前的语句可能已经提交，请核对数据库当前状态。',
+          },
+          ...payload,
+        }
+      }
+      return { ok: true, ...payload }
     } catch (error) {
       const failure = failureOf(error)
       if (record !== undefined && typeof input.sql === 'string') {
@@ -699,9 +838,12 @@ export function createSqlDataService(context: DataContext): SqlDataService {
         if (classified[0].class !== 'read') {
           throw new DbError('DANGEROUS_SQL', '只读查询只允许 SELECT / SHOW / DESCRIBE / EXPLAIN / WITH 等只读语句', { field: 'sql' })
         }
-        const result = await readSql(record, database, schema, sql, maxRows, timeoutMs, input.signal)
+        // 分类的文本 == 执行的文本：分类器切分时做了 trim / 去掉尾部语句分隔符，
+        // 这里必须执行同一份切片，否则「分类看的是 A、实际执行的是原文」会留下绕过空间（A-3）。
+        const executed = classified[0].text
+        const result = await readSql(record, database, schema, executed, maxRows, timeoutMs, input.signal)
         await addHistory(history, record, {
-          kind: 'sql', text: sql, database, schema, startedAt,
+          kind: 'sql', text: executed, database, schema, startedAt,
           durationMs: Date.now() - started, rowCount: result.rowCount, ok: true,
         })
         return { ok: true, result }
@@ -861,7 +1003,9 @@ export function createSqlDataService(context: DataContext): SqlDataService {
           throw new DbError('INVALID_INPUT', 'changes 必须是对象', { field: 'changes' })
         }
         const description = await describeTable(record, table, database, schema)
-        const key = coerceRow(input.key as Record<string, unknown>, description.columns, dialect)
+        // 服务端不信任调用方对「主键」的声明：key 必须覆盖表结构的全部主键列（P1-5）。
+        const key = coerceRow(canonicalizeKey(input.key as Record<string, unknown>, description.columns), description.columns, dialect)
+        assertKeyCoversPrimaryKey(key, primaryKeyColumnsOf(description), 'update')
         const changes = coerceRow(input.changes as Record<string, unknown>, description.columns, dialect)
         const statement = buildUpdate(dialect, tableRefOf(table, database, schema), changes, key)
         if (readBoolean(input.dryRun, false)) return { ok: true, statements: [statement] }
@@ -878,10 +1022,17 @@ export function createSqlDataService(context: DataContext): SqlDataService {
         })
         const first = results[0]
         if (first === undefined || !first.ok) throw new DbError('QUERY_FAILED', first?.error?.message ?? '更新失败')
-        if ((first.affectedRows ?? 0) === 0) {
+        const affectedRows = first.affectedRows ?? 0
+        // 主键覆盖校验之后仍命中多行，说明主键元数据不可靠：宁可报错，不假装成功。
+        if (affectedRows > 1) {
+          throw new DbError('MULTI_ROW_AFFECTED', `更新影响了 ${affectedRows} 行：定位条件没有唯一确定一行`, {
+            hint: '该表声明的主键可能与实际唯一性不一致；请刷新结构后重试，或改用 SQL 视图手写 WHERE。',
+          })
+        }
+        if (affectedRows === 0) {
           throw new DbError('CONFLICT', '没有行被更新：记录可能已被修改或删除', { hint: '刷新当前页后重试。' })
         }
-        return { ok: true, affectedRows: first.affectedRows ?? 0 }
+        return { ok: true, affectedRows }
       } catch (error) {
         return failureOf(error)
       }
@@ -903,13 +1054,26 @@ export function createSqlDataService(context: DataContext): SqlDataService {
         if (keys.some(item => typeof item !== 'object' || item === null || Array.isArray(item))) {
           throw new DbError('INVALID_INPUT', 'keys 的每一项都必须是对象', { field: 'keys' })
         }
+        // 语句条数上限只用来约束请求规模；真正要守的是「实际影响行数 ≤ 500」（见下方汇总校验）。
         if (keys.length > 500) throw new DbError('LIMIT_REACHED', '一次最多删除 500 行')
         const description = await describeTable(record, table, database, schema)
-        const statements = (keys as Record<string, unknown>[]).map(key => buildDelete(
-          dialect,
-          tableRefOf(table, database, schema),
-          coerceRow(key, description.columns, dialect),
-        ))
+        const primaryKey = primaryKeyColumnsOf(description)
+        const statements = (keys as Record<string, unknown>[]).map((rawKey, index) => {
+          const key = coerceRow(canonicalizeKey(rawKey, description.columns), description.columns, dialect)
+          try {
+            assertKeyCoversPrimaryKey(key, primaryKey, 'delete')
+          } catch (error) {
+            // 批量删除时指出是第几个 key 不合格，用户才能定位到具体行。
+            if (error instanceof DbError) {
+              throw new DbError(error.code, `keys[${index}]：${error.message}`, {
+                field: 'keys',
+                ...(error.hint === undefined ? {} : { hint: error.hint }),
+              })
+            }
+            throw error
+          }
+          return buildDelete(dialect, tableRefOf(table, database, schema), key)
+        })
         if (readBoolean(input.dryRun, false)) return { ok: true, statements }
         const results = await runStatements(record, {
           database,
@@ -924,7 +1088,18 @@ export function createSqlDataService(context: DataContext): SqlDataService {
         })
         const failed = results.find(result => !result.ok)
         if (failed !== undefined) throw new DbError('QUERY_FAILED', failed.error?.message ?? '删除失败')
+        const over = results.find(result => (result.affectedRows ?? 0) > 1)
+        if (over !== undefined) {
+          throw new DbError('MULTI_ROW_AFFECTED', `一条删除语句影响了 ${over.affectedRows} 行：主键定位不唯一`, {
+            hint: '该表声明的主键可能与实际唯一性不一致；已停止并报告，请核对主键定义后重试。',
+          })
+        }
         const affectedRows = results.reduce((sum, result) => sum + (result.affectedRows ?? 0), 0)
+        if (affectedRows > 500) {
+          throw new DbError('LIMIT_REACHED', `本次删除影响 ${affectedRows} 行，超过 500 行上限`, {
+            hint: '请缩小选择范围后分批删除。',
+          })
+        }
         return { ok: true, affectedRows }
       } catch (error) {
         return failureOf(error)
@@ -954,7 +1129,9 @@ export function createSqlDataService(context: DataContext): SqlDataService {
         }
         const stopOnError = readBoolean(input.stopOnError, true)
         if (readBoolean(input.dryRun, false)) {
-          return { ok: true, columns: plan.columns, total: plan.total, preview: plan.rows.slice(0, 20), errors: plan.errors }
+          // 预览里把「省略列」显示成 null（JSON 里不存在对应值），不影响实际执行的 DEFAULT 语义。
+          const preview = plan.rows.slice(0, 20).map(row => row.map(cell => (cell === OMIT_COLUMN ? null : cell)))
+          return { ok: true, columns: plan.columns, total: plan.total, preview, errors: plan.errors }
         }
         if (plan.errors.length > 0 && stopOnError) {
           throw new DbError('IMPORT_FAILED', '存在无法转换的行', {
@@ -968,13 +1145,16 @@ export function createSqlDataService(context: DataContext): SqlDataService {
           })
         }
         const statements: Statement[] = []
-        for (let start = 0; start < plan.rows.length; start += LIMITS.importBatchSize) {
-          statements.push(buildMultiInsert(
-            dialect,
-            tableRefOf(table, database, schema),
-            plan.columns,
-            plan.rows.slice(start, start + LIMITS.importBatchSize),
-          ))
+        // 按每行实际出现的列分组：JSON 缺键的列不出现在 INSERT 里，交给数据库 DEFAULT（B-15）。
+        for (const group of groupImportRows(plan.columns, plan.rows)) {
+          for (let start = 0; start < group.rows.length; start += LIMITS.importBatchSize) {
+            statements.push(buildMultiInsert(
+              dialect,
+              tableRefOf(table, database, schema),
+              group.columns,
+              group.rows.slice(start, start + LIMITS.importBatchSize),
+            ))
+          }
         }
         const results = await runStatements(record, {
           database,

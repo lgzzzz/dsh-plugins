@@ -97,6 +97,8 @@ export interface ConnectionView {
   endpoint: string
   createdAt: string
   updatedAt: string
+  /** SQLite 连接指向一个已经存在的数据库文件（不是本插件新建的）。 */
+  externalFile?: boolean
 }
 
 /** 落盘记录（含明文密码；只在 host 内部流转）。 */
@@ -218,6 +220,24 @@ export interface StatementResult {
   durationMs: number
 }
 
+/**
+ * 脚本 / 单语句执行的返回载荷（契约 A）。
+ *
+ * `failedCount > 0` 时信封为 `ok:false` + `code: SCRIPT_PARTIAL_FAILURE`，
+ * 但仍保留 `statements` / `results`，客户端可逐条渲染真实结果。
+ */
+export interface ScriptRunPayload {
+  statements: { index: number; statementClass: string; sql: string }[]
+  results?: StatementResult[]
+  useTransaction?: boolean
+  /** 失败语句条数：0 表示全部成功。 */
+  failedCount: number
+  /** 是否真的发生过事务回滚（有事务且至少一条失败）。 */
+  rolledBack: boolean
+  /** 回滚不可靠时为 true：MySQL 下 DDL 会隐式提交，或本来就没开事务。 */
+  irreversible?: boolean
+}
+
 /** Redis 键概要。 */
 export interface RedisKeyInfo {
   key: string
@@ -296,6 +316,8 @@ export interface HistoryEntry {
   rowCount: number
   ok: boolean
   errorCode?: string
+  /** 文本超过历史长度上限被截断：`text` 末尾已加截断标记。 */
+  truncated?: boolean
 }
 
 /** 表格筛选条件。 */

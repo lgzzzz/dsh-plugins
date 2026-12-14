@@ -8,8 +8,37 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { describe, it } from 'node:test'
-import { API_MESSAGES, ApiError, createDataApi } from '../src/client/api.ts'
-import { cellText, formatDuration, formatTtl, formatValue, timestampSuffix } from '../src/client/format.ts'
+import {
+  API_MESSAGES,
+  ApiError,
+  createDataApi,
+  isConfirmationRequired,
+  isScriptFailureEnvelope,
+  runConfirmed,
+} from '../src/client/api.ts'
+import {
+  cellText,
+  formatDuration,
+  formatTtl,
+  formatValue,
+  isPrimaryKeyColumn,
+  primaryKeyColumnNames,
+  timestampSuffix,
+} from '../src/client/format.ts'
+import {
+  buildDeleteRowsMessage,
+  dangerousStatements,
+  deleteRowsToast,
+  isHistoryTruncated,
+  mongoReplaceToast,
+  primaryKeySamples,
+  qualifiedTableName,
+  redisWriteNeedsTicket,
+  scriptBannerText,
+  scriptConfirmSummaryLines,
+  scriptFailedCount,
+  scriptRunOutcome,
+} from '../src/client/confirm-text.ts'
 import { base64ToHex, rowsToObjects, toCsv, toJson, toSqlInsert } from '../src/client/export-formats.ts'
 import { EN, ZH } from '../src/client/locale.ts'
 
@@ -143,6 +172,254 @@ describe('api.ts 请求与错误映射', () => {
     assert.equal(Object.hasOwn(JSON.parse(calls[0].init.body), 'confirm'), false)
     await api.redisCommand({ connectionId: 'c1', command: 'FLUSHDB', confirm: true })
     assert.equal(JSON.parse(calls[1].init.body).confirm, true)
+  })
+})
+
+describe('api.ts 二次确认票据与脚本失败信封（契约 B / A）', () => {
+  it('issueConfirmation POST /confirm/issue，请求体与将要执行的体一致并带 kind', async () => {
+    const { calls, impl } = recordingFetch({ ok: true, ticket: 't-1', expiresAt: 123 })
+    const api = createDataApi(impl, API_MESSAGES.zh)
+    const body = { connectionId: 'c1', command: 'FLUSHDB' }
+    const result = await api.issueConfirmation(body, { kind: 'redis-command' })
+    assert.equal(result.ticket, 't-1')
+    assert.equal(result.expiresAt, 123)
+    assert.equal(calls[0].url, '/db-connections-api/confirm/issue')
+    assert.equal(calls[0].init.method, 'POST')
+    assert.deepEqual(JSON.parse(calls[0].init.body), { ...body, kind: 'redis-command' })
+  })
+
+  it('runConfirmed 先签票据，再把 ticket 传给执行体', async () => {
+    const issued = []
+    const tickets = []
+    await runConfirmed(
+      async () => {
+        issued.push(1)
+        return { ticket: 't-1', expiresAt: 1 }
+      },
+      async ticket => {
+        tickets.push(ticket)
+        return 'done'
+      },
+    )
+    assert.equal(issued.length, 1)
+    assert.deepEqual(tickets, ['t-1'])
+  })
+
+  it('runConfirmed 只在票据缺失 / 过期时自动补签并重试一次', async () => {
+    let issueCount = 0
+    let runCount = 0
+    const tickets = []
+    await runConfirmed(
+      async () => ({ ticket: `t-${++issueCount}`, expiresAt: 1 }),
+      async ticket => {
+        tickets.push(ticket)
+        runCount += 1
+        if (runCount === 1) throw new ApiError('CONFIRM_REQUIRED', 403, '需要确认')
+        return 'retried'
+      },
+    )
+    assert.equal(issueCount, 2)
+    assert.deepEqual(tickets, ['t-1', 't-2'])
+
+    let expiredIssueCount = 0
+    let expiredRunCount = 0
+    await runConfirmed(
+      async () => ({ ticket: `t-e${++expiredIssueCount}`, expiresAt: 1 }),
+      async () => {
+        expiredRunCount += 1
+        if (expiredRunCount === 1) throw new ApiError('CONFIRM_EXPIRED', 403, '票据已过期')
+        return 'retried'
+      },
+    )
+    assert.equal(expiredIssueCount, 2)
+
+    let invalidIssueCount = 0
+    await assert.rejects(
+      runConfirmed(
+        async () => {
+          invalidIssueCount += 1
+          return { ticket: 't-x', expiresAt: 1 }
+        },
+        async () => { throw new ApiError('CONFIRM_INVALID', 403, '票据无效') },
+      ),
+      error => error instanceof ApiError && error.code === 'CONFIRM_INVALID',
+    )
+    assert.equal(invalidIssueCount, 1)
+  })
+
+  it('isConfirmationRequired 覆盖新旧确认错误码', () => {
+    for (const code of ['APPROVAL_REQUIRED', 'CONFIRM_REQUIRED', 'CONFIRM_EXPIRED', 'CONFIRM_INVALID']) {
+      assert.equal(isConfirmationRequired(new ApiError(code, 403, 'x')), true, code)
+    }
+    assert.equal(isConfirmationRequired(new ApiError('HTTP_ERROR', 500, 'x')), false)
+    assert.equal(isConfirmationRequired(new Error('x')), false)
+  })
+
+  it('脚本 ok:false + SCRIPT_PARTIAL_FAILURE 仍返回逐条结果，不抛异常', async () => {
+    const payload = {
+      ok: false,
+      error: { code: 'SCRIPT_PARTIAL_FAILURE', message: '脚本执行失败，共 1 条语句失败' },
+      statements: [
+        { index: 0, statementClass: 'write', sql: 'INSERT INTO t VALUES (1)' },
+        { index: 1, statementClass: 'write', sql: 'INSERT INTO t VALUES (2)' },
+      ],
+      results: [
+        { index: 0, ok: true, affectedRows: 1, durationMs: 1 },
+        { index: 1, ok: false, error: { message: 'boom' }, durationMs: 1 },
+      ],
+      useTransaction: true,
+      failedCount: 1,
+      rolledBack: true,
+    }
+    const { impl } = recordingFetch(payload)
+    const api = createDataApi(impl, API_MESSAGES.en)
+    const response = await api.script({ connectionId: 'c1', sql: 'INSERT …' })
+    assert.equal(response.ok, false)
+    assert.equal(response.failedCount, 1)
+    assert.equal(response.rolledBack, true)
+    assert.equal(response.results?.length, 2)
+    assert.equal(isScriptFailureEnvelope(payload), true)
+  })
+
+  it('其他脚本错误仍抛 ApiError（部分失败信封只认 SCRIPT_PARTIAL_FAILURE）', async () => {
+    const payload = { ok: false, error: { code: 'SCRIPT_FAILED', message: '连接断开' }, statements: [] }
+    const { impl } = recordingFetch(payload)
+    const api = createDataApi(impl, API_MESSAGES.zh)
+    await assert.rejects(api.script({ connectionId: 'c1', sql: 'SELECT 1' }), error => {
+      assert.ok(error instanceof ApiError)
+      assert.equal(error.code, 'SCRIPT_FAILED')
+      return true
+    })
+    assert.equal(isScriptFailureEnvelope(payload), false)
+  })
+})
+
+describe('主键归一化（P1-9）', () => {
+  it('PK / PRI / P 大小写不敏感，其他标记不算主键', () => {
+    for (const key of ['PK', 'PRI', 'P', 'pk', 'pri', 'p', 'Pk', ' PRI ']) {
+      assert.equal(isPrimaryKeyColumn({ key }), true, key)
+    }
+    for (const key of [null, undefined, '', 'UNI', 'MUL']) {
+      assert.equal(isPrimaryKeyColumn({ key }), false, String(key))
+    }
+  })
+
+  it('MySQL PRI / PostgreSQL P 与 SQLite PK 都得到同一组主键列（回归夹具）', () => {
+    assert.deepEqual(primaryKeyColumnNames([
+      { name: 'id', key: 'PRI' },
+      { name: 'email', key: 'UNI' },
+    ]), ['id'])
+    assert.deepEqual(primaryKeyColumnNames([
+      { name: 'tenant', key: 'PRI' },
+      { name: 'id', key: 'P' },
+    ]), ['tenant', 'id'])
+    assert.deepEqual(primaryKeyColumnNames([{ name: 'id', key: 'PK' }]), ['id'])
+    assert.deepEqual(primaryKeyColumnNames(null), [])
+  })
+})
+
+describe('confirm-text.ts 脚本结果与确认文案', () => {
+  const t = translator(ZH)
+
+  it('脚本结果判定：全成功 / 已整体回滚 / 不可回滚', () => {
+    assert.equal(scriptRunOutcome({ failedCount: 0 }), 'ok')
+    assert.equal(scriptRunOutcome({ results: [{ ok: true }, { ok: true }] }), 'ok')
+    assert.equal(scriptRunOutcome({ failedCount: 2, rolledBack: true }), 'rolled-back')
+    assert.equal(scriptRunOutcome({ results: [{ ok: true }, { ok: false }], rolledBack: true }), 'rolled-back')
+    assert.equal(scriptRunOutcome({ failedCount: 1, rolledBack: true, irreversible: true }), 'irreversible')
+    // rolledBack 缺失或为 false 时不能宣称「没有提交」。
+    assert.equal(scriptRunOutcome({ failedCount: 1 }), 'irreversible')
+    assert.equal(scriptRunOutcome({ failedCount: 1, rolledBack: false }), 'irreversible')
+    assert.equal(scriptFailedCount({ results: [{ ok: false }, { ok: false }] }), 2)
+    assert.equal(scriptFailedCount({ failedCount: 3, results: [] }), 3)
+  })
+
+  it('结果横幅文案三种状态可区分', () => {
+    assert.match(scriptBannerText(t, { failedCount: 0, statements: [{ sql: 'a' }, { sql: 'b' }] }), /全部提交/)
+    assert.match(scriptBannerText(t, { failedCount: 2, rolledBack: true }), /整体回滚/)
+    assert.match(scriptBannerText(t, { failedCount: 2, irreversible: true }), /无法整体回滚/)
+  })
+
+  it('确认框展示事务 / 遇错停止的实际取值与关闭事务的警告', () => {
+    const lines = scriptConfirmSummaryLines(t, { useTransaction: false, stopOnError: true })
+    assert.equal(lines.length, 3)
+    assert.equal(lines[0], '事务包裹：关')
+    assert.equal(lines[1], '遇错停止：开')
+    assert.match(lines[2], /未使用事务/)
+    assert.equal(scriptConfirmSummaryLines(t, { useTransaction: true, stopOnError: false }).length, 2)
+  })
+
+  it('危险语句只列 dangerous 且保留完整原文', () => {
+    const sql = 'DROP TABLE t;\n-- 第二行也是原文'
+    const picked = dangerousStatements([
+      { sql: 'SELECT 1', statementClass: 'read' },
+      { sql, statementClass: 'dangerous' },
+      { sql: 'INSERT INTO t VALUES (1)', statementClass: 'write' },
+    ])
+    assert.deepEqual(picked, [{ sql, statementClass: 'dangerous' }])
+  })
+})
+
+describe('confirm-text.ts 删除确认与结果提示（P2-9 / P2-30）', () => {
+  const t = translator(ZH)
+
+  it('表名限定名与主键样本（最多 3 个，超出加省略）', () => {
+    assert.equal(qualifiedTableName({ database: 'app', schema: 'public', table: 'users' }), 'app.public.users')
+    assert.equal(qualifiedTableName({ table: 'users' }), 'users')
+    assert.equal(primaryKeySamples([{ id: 1 }, { id: 2 }]), '{"id":1}, {"id":2}')
+    assert.equal(
+      primaryKeySamples([{ id: 1 }, { id: 2 }, { id: 3 }, { id: 4 }]),
+      '{"id":1}, {"id":2}, {"id":3}, …',
+    )
+    assert.equal(primaryKeySamples([]), '—')
+  })
+
+  it('批量删除确认含表名、主键样本、当前页范围与不可恢复', () => {
+    const message = buildDeleteRowsMessage(t, {
+      database: 'app',
+      schema: 'public',
+      table: 'users',
+      count: 4,
+      keys: [{ id: 1 }, { id: 2 }, { id: 3 }, { id: 4 }],
+    })
+    assert.match(message, /表 app\.public\.users：将按主键删除 4 行/)
+    assert.match(message, /只覆盖当前页选中的行/)
+    assert.match(message, /主键样本：\{"id":1\}, \{"id":2\}, \{"id":3\}, …/)
+    assert.match(message, /不可恢复/)
+  })
+
+  it('删除结果以服务端 affectedRows 为准，数量不符时说明差额', () => {
+    assert.deepEqual(deleteRowsToast(t, 3, 3), { tone: 'ok', text: '影响 3 行' })
+    assert.deepEqual(deleteRowsToast(t, 3, undefined), { tone: 'ok', text: '影响 3 行' })
+    const mismatch = deleteRowsToast(t, 3, 1)
+    assert.equal(mismatch.tone, 'info')
+    assert.match(mismatch.text, /请求删除 3 行，实际影响 1 行/)
+    assert.equal(mongoReplaceToast(t, 1).tone, 'ok')
+    assert.equal(mongoReplaceToast(t, 0).tone, 'info')
+    assert.match(mongoReplaceToast(t, 0).text, /没有匹配的文档/)
+  })
+
+  it('Redis 结构化写只有删除键 / 重命名键需要票据', () => {
+    assert.equal(redisWriteNeedsTicket('del'), true)
+    assert.equal(redisWriteNeedsTicket('rename'), true)
+    for (const op of ['set', 'hset', 'lpush', 'sadd', 'zadd', 'expire', 'persist', undefined]) {
+      assert.equal(redisWriteNeedsTicket(op), false, String(op))
+    }
+  })
+})
+
+describe('历史截断标记（P2-33）', () => {
+  it('兼容 truncated / textTruncated / textLength 三种字段形状', () => {
+    assert.equal(isHistoryTruncated({ truncated: true }), true)
+    assert.equal(isHistoryTruncated({ textTruncated: true }), true)
+    assert.equal(isHistoryTruncated({ text: '完整', textLength: 10 }), true)
+    assert.equal(isHistoryTruncated({ text: '完整', textLength: 2 }), false)
+  })
+
+  it('字段缺失或非法输入时不显示标记', () => {
+    assert.equal(isHistoryTruncated({}), false)
+    assert.equal(isHistoryTruncated(null), false)
+    assert.equal(isHistoryTruncated('x'), false)
   })
 })
 

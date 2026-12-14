@@ -10,6 +10,7 @@ import type {
   ConnectionRecord,
   HistoryEntry,
   ResultSet,
+  ScriptRunPayload,
   StatementResult,
   TableFilter,
   TableSort,
@@ -28,6 +29,19 @@ import type { SqlDialect } from './sql/tokenize.ts'
 export type DataResult<T extends object = Record<string, never>> =
   | ({ ok: true } & T)
   | { ok: false; error: FailureError }
+
+/**
+ * 脚本执行的返回信封（契约 A）。
+ *
+ * 与普通 {@link DataResult} 的区别：失败时仍要保留逐条结果，
+ * 让客户端能渲染「第几条失败 / 哪些已执行」，因此失败分支允许带上载荷字段。
+ */
+export type ScriptDataResult =
+  | ({ ok: true } & ScriptRunPayload)
+  | ({
+    ok: false
+    error: FailureError
+  } & Partial<Pick<ScriptRunPayload, 'statements' | 'results' | 'useTransaction' | 'failedCount' | 'rolledBack' | 'irreversible'>>)
 
 /** 读操作通用输入。 */
 export interface QueryInput {
@@ -142,6 +156,10 @@ export interface RedisWriteInput {
   newKey?: unknown
   dryRun?: unknown
   timeoutMs?: unknown
+  /** 工具通道：审批已由 `tools/pre-execute` 完成。 */
+  approved?: unknown
+  /** HTTP 通道：票据校验通过后由服务端置 true（不信客户端布尔）。 */
+  confirm?: unknown
 }
 
 /** 数据服务共享上下文。 */

@@ -35,7 +35,8 @@ import {
   requireWrites,
 } from './data-shared.ts'
 import { buildRedisWriteCommand, classifyRedisCommand, parseCommandLine } from './redis/commands.ts'
-import type { RedisWriteOp } from './drivers/types.ts'
+import { resolveNetworkEndpoint } from './drivers/endpoint.ts'
+import type { RedisWriteOp, RedisWriteOptions } from './drivers/types.ts'
 
 /** MongoDB 数据服务。 */
 export interface MongoDataService {
@@ -50,6 +51,14 @@ export interface RedisDataService {
   command(input: RedisCommandInput): Promise<DataResult<{ result: RedisCommandResult; command: string }>>
   write(input: RedisWriteInput): Promise<DataResult<{ affected: number; command: string }>>
 }
+
+/**
+ * 结构化写入的输入：在共享类型上追加可选的取消信号。
+ *
+ * 共享的 `RedisWriteInput` 在 `data-shared.ts` 里（由别的工作流维护），这里不改它，
+ * 只在本服务内部声明扩展类型，保证写路径能把 signal 透传到适配器。
+ */
+type RedisWriteInputWithSignal = RedisWriteInput & { signal?: AbortSignal }
 
 /**
  * 只读聚合阶段白名单。
@@ -97,6 +106,33 @@ const MONGO_FORBIDDEN_OPERATORS: ReadonlyMap<string, string> = new Map([
   ['$accumulator', '它会在服务端执行 JavaScript'],
   ['$where', '它会在服务端执行 JavaScript'],
   ['$documents', '它会绕过集合读取凭空注入文档'],
+])
+
+/**
+ * 写操作的 filter / update / document 里不允许出现的操作符（服务端 JavaScript）。
+ *
+ * 读路径用 {@link MONGO_FORBIDDEN_OPERATORS} 拒绝 `$where` / `$function` 等；
+ * 写路径以前完全不扫描，`deleteOne({ $where: '…' })` 会被原样下发（审计 D-12）。
+ * 这里按写路径的语义单独报 `INVALID_INPUT`（这是参数不允许，而不是不支持该操作）。
+ */
+const MONGO_WRITE_FORBIDDEN_OPERATORS: ReadonlyMap<string, string> = new Map([
+  ['$where', '它会在服务端执行 JavaScript'],
+  ['$function', '它会在服务端执行 JavaScript'],
+  ['$accumulator', '它会在服务端执行 JavaScript'],
+])
+
+/**
+ * 受保护的 MongoDB 写操作：必须给非空 filter，并且需要危险操作确认。
+ *
+ * - filter 缺省 / `{}` 等于「匹配集合内任意 / 全部文档」，与「按条件改一条」差得远（审计 D-4）；
+ * - 单文档写同样会不可逆地删 / 改一整篇文档，不能只靠客户端确认（审计 D-4）。
+ */
+const MONGO_GUARDED_WRITE_OPS: ReadonlySet<string> = new Set([
+  'updateOne',
+  'updateMany',
+  'replaceOne',
+  'deleteOne',
+  'deleteMany',
 ])
 
 /** 是否为普通对象（排除 null 与数组）。 */
@@ -156,6 +192,33 @@ function validateMongoPipeline(pipeline: readonly unknown[], path: string): void
       validateMongoPipeline(body.pipeline, `${path}[${index}].${name}.pipeline`)
     }
   })
+}
+
+/**
+ * 递归扫描写操作参数里的禁用操作符（服务端 JavaScript）。
+ *
+ * 写路径的 filter / update / document / documents 都是调用方自由提供的文档，
+ * 任意嵌套层都可能藏 `$where`（例如 `{ $and: [{ $where: '…' }] }`），因此与读路径一样递归检查。
+ */
+function rejectMongoWriteOperators(value: unknown, path: string, depth = 0): void {
+  if (depth > 64) {
+    throw new DbError('INVALID_INPUT', 'MongoDB 写操作嵌套过深，无法确认参数安全', { field: 'operation' })
+  }
+  if (Array.isArray(value)) {
+    value.forEach((item, index) => rejectMongoWriteOperators(item, `${path}[${index}]`, depth + 1))
+    return
+  }
+  if (!isPlainRecord(value)) return
+  for (const [key, item] of Object.entries(value)) {
+    const reason = MONGO_WRITE_FORBIDDEN_OPERATORS.get(key)
+    if (reason !== undefined) {
+      throw new DbError('INVALID_INPUT', `MongoDB 写操作不允许使用 ${key}：${reason}`, {
+        field: 'operation',
+        hint: '请用普通字段条件表达筛选，不要依赖服务端 JavaScript。',
+      })
+    }
+    rejectMongoWriteOperators(item, `${path}.${key}`, depth + 1)
+  }
 }
 
 /** 校验 MongoDB 读操作。 */
@@ -229,7 +292,69 @@ export function readMongoWriteOperation(value: unknown): MongoWriteOperation {
     operation.documents = raw.documents as Record<string, unknown>[]
   }
   if (raw.upsert !== undefined) operation.upsert = readBoolean(raw.upsert)
+  // updateOne / updateMany / replaceOne / deleteOne / deleteMany 必须给出非空 filter：
+  // 省略 filter 或传 {} 都会匹配集合内任意 / 全部文档，与「按条件改一条」的语义完全不同（审计 D-4）。
+  if (MONGO_GUARDED_WRITE_OPS.has(operation.op)) {
+    const filter = operation.filter
+    if (filter === undefined || Object.keys(filter).length === 0) {
+      throw new DbError(
+        'INVALID_INPUT',
+        `${operation.op} 必须提供非空 filter：空 filter 等于匹配集合内任意 / 全部文档`,
+        {
+          field: 'operation.filter',
+          hint: '如需处理整批文档，请写出明确条件（例如 { status: "inactive" }），不要省略 filter。',
+        },
+      )
+    }
+  }
+  // 写路径同样拒绝服务端 JavaScript 操作符（与读路径保持一致，审计 D-12）。
+  rejectMongoWriteOperators(operation, 'operation')
   return operation
+}
+
+/**
+ * 解析 MongoDB 目标库：请求值 > 连接配置 / 连接串里的默认库 > 报错。
+ *
+ * 以前回落 `'admin'` 并把它当「显式库」传给适配器，覆盖了适配器自己的默认值：
+ * 连接串写的是 `mongodb://host/app` 时，省略 database 的写操作实际打到 `admin`（审计 D-3）。
+ */
+function mongoDatabaseOf(record: ConnectionRecord, value: unknown): string {
+  const explicit = optionalText(value, 'database', 256)
+  if (explicit !== undefined) return explicit
+  const endpoint = resolveNetworkEndpoint(record)
+  if (endpoint.database !== undefined && endpoint.database !== '') return endpoint.database
+  throw new DbError(
+    'INVALID_INPUT',
+    `连接「${record.name}」没有默认数据库：请显式指定 database，或在连接配置 / 连接串里写库名`,
+    {
+      field: 'database',
+      hint: '省略 database 不再默认落到 admin 库；库选择必须明确，避免删改到错误的库。',
+    },
+  )
+}
+
+/** 截断过长的参数预览，避免审批 / 错误文案里塞进整份文档。 */
+function previewOf(value: unknown, max = 200): string {
+  let text: string
+  try {
+    text = JSON.stringify(value) ?? 'undefined'
+  } catch {
+    text = String(value)
+  }
+  return text.length > max ? `${text.slice(0, max)}…` : text
+}
+
+/**
+ * 不做 trim 的可选字符串（专供 Redis 值）。
+ *
+ * `optionalText` 会把 `"  padded  "` 改成 `"padded"`、把空串当成缺参，
+ * 于是结构化写入会静默改写数据且无法把值清空（审计 D-13）。
+ */
+function rawOptionalText(value: unknown, field: string, max = 100000): string | undefined {
+  if (value === undefined || value === null) return undefined
+  if (typeof value !== 'string') throw new DbError('INVALID_INPUT', `${field} 必须是字符串`, { field })
+  if (value.length > max) throw new DbError('INVALID_INPUT', `${field} 不能超过 ${max} 个字符`, { field })
+  return value
 }
 
 /** 创建 MongoDB 数据服务。 */
@@ -245,7 +370,7 @@ export function createMongoDataService(context: DataContext): MongoDataService {
         const record = recordOf(connections, input.connectionId)
         assertCapability(record, 'mongo')
         const operation = readMongoOperation(input.operation)
-        const database = optionalText(input.database, 'database', 256) ?? record.database ?? 'admin'
+        const database = mongoDatabaseOf(record, input.database)
         const maxRows = clampRows(input.maxRows, LIMITS.toolDefaultRows)
         const timeoutMs = clampTimeout(input.timeoutMs)
         const result = await pool.run(record, async adapter => {
@@ -297,14 +422,16 @@ export function createMongoDataService(context: DataContext): MongoDataService {
         assertCapability(record, 'mongo')
         requireWrites(record)
         const operation = readMongoWriteOperation(input.operation)
-        if (operation.op === 'deleteMany' || operation.op === 'updateMany') {
+        const database = mongoDatabaseOf(record, input.database)
+        // 单文档写同样要确认：deleteOne / updateOne / replaceOne 都能不可逆地改 / 删掉一整篇文档，
+        // 以前只有批量写才弹审批（审计 D-4）。客户端确认不能替代服务端这道检查。
+        if (MONGO_GUARDED_WRITE_OPS.has(operation.op)) {
           requireDangerousApproval(
             readBoolean(input.approved, false),
             readBoolean(input.confirm, false),
-            '批量修改 / 删除需要确认',
+            `MongoDB 写操作需要确认：${operation.op} ${database}.${operation.collection}，filter=${previewOf(operation.filter)}`,
           )
         }
-        const database = optionalText(input.database, 'database', 256) ?? record.database ?? 'admin'
         const result = await pool.run(record, async adapter => {
           if (adapter.mongo === undefined) throw new DbError('UNSUPPORTED_OPERATION', 'MongoDB 适配器不可用')
           return await adapter.mongo.write({
@@ -424,7 +551,7 @@ export function createRedisDataService(context: DataContext): RedisDataService {
       }
     },
 
-    async write(input) {
+    async write(input: RedisWriteInputWithSignal) {
       try {
         const record = recordOf(connections, input.connectionId)
         assertCapability(record, 'keyspace')
@@ -437,9 +564,19 @@ export function createRedisDataService(context: DataContext): RedisDataService {
         if (typeof op !== 'string' || !(allowed as readonly string[]).includes(op)) {
           throw new DbError('INVALID_INPUT', '不支持的 Redis 写操作', { field: 'op' })
         }
+        // 删除 / 重命名键是不可逆的（RENAME 还会覆盖目标键）：与命令台的 DEL / RENAME 同等对待，
+        // 需要审批或服务端票据（审计 D-5 / P2-21）。其它结构化写只受「允许写操作」约束。
+        if (op === 'del' || op === 'rename') {
+          requireDangerousApproval(
+            readBoolean(input.approved, false),
+            readBoolean(input.confirm, false),
+            op === 'del' ? '删除 Redis 键需要确认' : '重命名 Redis 键会覆盖目标键，需要确认',
+          )
+        }
         const key = requireText(input.key, 'key', 1024)
         const field = optionalText(input.field, 'field', 1024)
-        const value = optionalText(input.value, 'value', 1024 * 1024)
+        // 值不做 trim：空串与首尾空白都要原样写入（审计 D-13）。
+        const value = rawOptionalText(input.value, 'value', 1024 * 1024)
         const newKey = optionalText(input.newKey, 'newKey', 1024)
         const side: 'left' | 'right' | undefined = input.side === 'left' || input.side === 'right' ? input.side : undefined
         const options = {
@@ -457,13 +594,16 @@ export function createRedisDataService(context: DataContext): RedisDataService {
         const tokens = buildRedisWriteCommand(options)
         if (readBoolean(input.dryRun, false)) return { ok: true, affected: 0, command: tokens.join(' ') }
         const database = optionalText(input.database, 'database', 32)
+        // 写路径以前不接 signal：调用方断开后命令照样执行并返回「成功」（审计 D-6 / P2-22）。
+        const writeOptions: RedisWriteOptions & { signal?: AbortSignal } = {
+          ...(database === undefined ? {} : { database }),
+          ...options,
+          timeoutMs: clampTimeout(input.timeoutMs),
+          ...(input.signal === undefined ? {} : { signal: input.signal }),
+        }
         const result = await pool.run(record, async adapter => {
           if (adapter.keyspace === undefined) throw new DbError('UNSUPPORTED_OPERATION', 'Redis 键空间不可用')
-          return await adapter.keyspace.write({
-            ...(database === undefined ? {} : { database }),
-            ...options,
-            timeoutMs: clampTimeout(input.timeoutMs),
-          })
+          return await adapter.keyspace.write(writeOptions)
         })
         return { ok: true, affected: result.affected, command: tokens.join(' ') }
       } catch (error) {

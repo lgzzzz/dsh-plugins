@@ -176,7 +176,7 @@ SELECT
   pg_catalog.format_type(a.atttypid, a.atttypmod) AS "dataType",
   NOT a.attnotnull AS "nullable",
   pg_catalog.pg_get_expr(d.adbin, d.adrelid) AS "defaultValue",
-  CASE WHEN pki.indexrelid IS NULL THEN NULL ELSE 'PRI' END AS "key",
+  CASE WHEN pki.indexrelid IS NULL THEN NULL ELSE 'PK' END AS "key",
   pg_catalog.col_description(a.attrelid, a.attnum) AS "comment",
   a.attnum AS "position"
 FROM pg_catalog.pg_attribute a
@@ -326,6 +326,143 @@ function isReadStatement(sql: string): boolean {
  */
 function isAborted(signal: AbortSignal | undefined): boolean {
   return signal?.aborted === true
+}
+
+/** PostgreSQL dollar-quote 起始标签（`$$` 或 `$tag$`）；`$1` 这类参数占位符不匹配。 */
+const PG_DOLLAR_TAG = /\$([A-Za-z_][A-Za-z0-9_$]*)?\$/y
+
+/** 跳过一个单引号字符串（`''` 转义；`E''` 还支持反斜杠转义），返回右引号之后的位置。 */
+function skipSingleQuoted(text: string, start: number): number {
+  const prefix = start > 0 ? text[start - 1] : ''
+  const escapes = (prefix === 'E' || prefix === 'e')
+    && (start < 2 || !/[A-Za-z0-9_$]/.test(text[start - 2]))
+  let index = start + 1
+  while (index < text.length) {
+    const char = text[index]
+    if (char === '\\' && escapes) {
+      index += 2
+      continue
+    }
+    if (char === "'") {
+      if (text[index + 1] === "'") {
+        index += 2
+        continue
+      }
+      return index + 1
+    }
+    index += 1
+  }
+  return text.length
+}
+
+/** 跳过一个双引号标识符（`""` 转义），返回右引号之后的位置。 */
+function skipDoubleQuoted(text: string, start: number): number {
+  let index = start + 1
+  while (index < text.length) {
+    if (text[index] !== '"') {
+      index += 1
+      continue
+    }
+    if (text[index + 1] === '"') {
+      index += 2
+      continue
+    }
+    return index + 1
+  }
+  return text.length
+}
+
+/** 跳过 dollar-quote 内容；`start` 不是合法标签时返回 undefined。 */
+function skipDollarQuoted(text: string, start: number): number | undefined {
+  if (text[start] !== '$') return undefined
+  PG_DOLLAR_TAG.lastIndex = start
+  const matched = PG_DOLLAR_TAG.exec(text)
+  if (matched === null) return undefined
+  const tag = matched[0]
+  const close = text.indexOf(tag, start + tag.length)
+  return close === -1 ? text.length : close + tag.length
+}
+
+/** 跳过一个块注释（PostgreSQL 支持嵌套），返回块注释结束标记之后的位置。 */
+function skipBlockComment(text: string, start: number): number {
+  let depth = 1
+  let index = start + 2
+  while (index < text.length && depth > 0) {
+    if (text[index] === '/' && text[index + 1] === '*') {
+      depth += 1
+      index += 2
+      continue
+    }
+    if (text[index] === '*' && text[index + 1] === '/') {
+      depth -= 1
+      index += 2
+      continue
+    }
+    index += 1
+  }
+  return index
+}
+
+/**
+ * 一段 SQL 在 PostgreSQL **简单查询协议**下是否会被拆成多条语句执行。
+ *
+ * 按 PostgreSQL 的词法扫描：`--` 行注释在 `\n` **或** `\r` 处结束（插件的分类词法器只认 `\n`），
+ * 字符串 / 双引号标识符 / dollar-quote / 嵌套块注释里的分号不算分隔符。
+ * 用于在「强制扩展协议」之外再做一层前置拒绝，防止驱动忽略 `queryMode` 后退回简单协议。
+ */
+function hasMultipleCommands(sql: string): boolean {
+  let commands = 0
+  let hasContent = false
+  let index = 0
+  const finish = (): void => {
+    if (!hasContent) return
+    commands += 1
+    hasContent = false
+  }
+  while (index < sql.length) {
+    const char = sql[index]
+    if (char === "'") {
+      index = skipSingleQuoted(sql, index)
+      hasContent = true
+      continue
+    }
+    if (char === '"') {
+      index = skipDoubleQuoted(sql, index)
+      hasContent = true
+      continue
+    }
+    if (char === '$') {
+      const end = skipDollarQuoted(sql, index)
+      if (end !== undefined) {
+        index = end
+        hasContent = true
+        continue
+      }
+      index += 1
+      hasContent = true
+      continue
+    }
+    if (char === '-' && sql[index + 1] === '-') {
+      // PostgreSQL 的行注释在这里同时把 \r 当行尾：与 PG 服务端的词法保持一致。
+      let end = index + 2
+      while (end < sql.length && sql[end] !== '\n' && sql[end] !== '\r') end += 1
+      index = end
+      continue
+    }
+    if (char === '/' && sql[index + 1] === '*') {
+      index = skipBlockComment(sql, index)
+      continue
+    }
+    if (char === ';') {
+      finish()
+      index += 1
+      continue
+    }
+    if (!/\s/.test(char)) hasContent = true
+    index += 1
+  }
+  finish()
+  return commands > 1
 }
 
 /** 把列查询结果（别名与 {@link ColumnInfo} 字段一致）转成列定义列表，按 `position`（即 attnum）顺序。 */
@@ -681,7 +818,19 @@ export function createPostgresAdapter(record: ConnectionRecord, deps: DriverDeps
     index: number,
     started: number,
   ): Promise<StatementResult> => {
-    const result = await client.query({ text: statement.sql, values: statement.params ?? [] })
+    // P0-1 纵深防御：无参数时 pg 会退回简单查询协议，一条 Query 里的多条语句会被全部执行。
+    // 1) 先按 PostgreSQL 词法预检切片：含 `\r` 行注释走私等「一条切片多条命令」直接拒绝；
+    // 2) 再显式要求扩展协议（pg ≥ 8.11 的 queryMode），由服务端强制「一条 Parse 只能一条语句」。
+    if (hasMultipleCommands(statement.sql)) {
+      throw new DbError('MULTIPLE_STATEMENTS', '单条语句里检测到多条 SQL 命令，已拒绝执行', {
+        hint: '请把语句拆成多条分别执行；PostgreSQL 的简单查询协议会一次执行全部语句。',
+      })
+    }
+    const result = await client.query({
+      text: statement.sql,
+      values: statement.params ?? [],
+      queryMode: 'extended',
+    })
     const affectedRows = typeof result?.rowCount === 'number' ? result.rowCount : 0
     return {
       index,
@@ -699,10 +848,17 @@ export function createPostgresAdapter(record: ConnectionRecord, deps: DriverDeps
     const results: StatementResult[] = []
     let failed = false
     let transactionOpen = false
-    let timeoutSet = false
+    /** 连接是否已被销毁（中止 / 复位失败）：销毁后不再尝试归还或复位。 */
+    let destroyed = false
+    const destroy = (): void => {
+      if (destroyed) return
+      destroyed = true
+      // release(true) 让 pg 直接关闭这条物理连接，避免状态未知的连接回到池里。
+      lease.release(true)
+    }
     const onAbort = (): void => {
       // 直接销毁连接，让正在等待的查询立即失败。
-      lease.release(true)
+      destroy()
     }
     options.signal?.addEventListener('abort', onAbort, { once: true })
     try {
@@ -722,7 +878,6 @@ export function createPostgresAdapter(record: ConnectionRecord, deps: DriverDeps
           // statement_timeout 只接受整数毫秒：这里直接拼数字，避免参数化后类型不确定。
           const timeoutMs = Math.max(0, Math.trunc(options.timeoutMs))
           await client.query(`SET statement_timeout = ${timeoutMs}`)
-          timeoutSet = true
           if (isReadStatement(statement.sql)) {
             results.push(await runReadStatement(client, statement, index, options.maxRows, started))
           } else {
@@ -770,12 +925,15 @@ export function createPostgresAdapter(record: ConnectionRecord, deps: DriverDeps
       if (isAborted(options.signal)) throw new DbError('CANCELLED', '操作已取消')
       throw wrapDriverError(error)
     } finally {
-      if (timeoutSet) {
+      if (!destroyed) {
         try {
-          // 连接回到池里之前恢复默认：0 表示不限时。
-          await client.query('SET statement_timeout = 0')
+          // 归还前清掉全部会话状态（statement_timeout / search_path / SET ROLE / 临时表 /
+          // PREPARE / LISTEN 等）。DISCARD ALL 只能在事务之外执行：事务已在上面提交或回滚。
+          // 正常路径由它一并复位 statement_timeout（DISCARD ALL 含 RESET ALL）。
+          await client.query('DISCARD ALL')
         } catch {
-          // 连接已销毁或事务已结束时复位失败，忽略。
+          // 无法复位就销毁连接：绝不把会话状态未知的连接放回池。
+          destroy()
         }
       }
       options.signal?.removeEventListener('abort', onAbort)

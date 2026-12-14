@@ -7,6 +7,7 @@
  */
 
 import { randomBytes } from 'node:crypto'
+import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { isAbsolute, resolve } from 'node:path'
 import type {
@@ -543,6 +544,25 @@ export function resolveEndpoint(record: Pick<ConnectionRecord, 'type' | 'host' |
   return host === '' ? '' : port === undefined ? host : `${host}:${port}`
 }
 
+/**
+ * SQLite 连接是否指向一个**已经存在**的文件（E-13）。
+ *
+ * 只做存在性判断，不做限制、不读内容：存量库是常见用法（工具本来就该能打开已有库），
+ * 但「连到了其他应用的数据文件」必须可见——视图里标记 `externalFile`，
+ * 保存时由 connections 业务层记一条日志。相对路径按宿主 cwd 解析（`resolveSqlitePath`），
+ * 这里拿到的是规范化后的绝对路径。
+ */
+export function isExternalSqliteFile(record: Pick<ConnectionRecord, 'type' | 'host'>): boolean {
+  if (record.type !== 'sqlite') return false
+  if (typeof record.host !== 'string' || record.host === '') return false
+  try {
+    return existsSync(record.host)
+  } catch {
+    // 无权限 / 路径非法时不标记，避免因为一次 stat 失败影响整个列表渲染。
+    return false
+  }
+}
+
 /** 对外视图（脱敏）：删除 password，补 hasPassword / typeLabel / kind / endpoint。 */
 export function toView(record: ConnectionRecord): ConnectionView {
   const entry = findConnectionType(record.type)
@@ -550,6 +570,7 @@ export function toView(record: ConnectionRecord): ConnectionView {
   const maskedUrl = maskUrl(record.url)
   const hasPassword = (typeof record.password === 'string' && record.password !== '')
     || urlHasPassword(record.url)
+  const externalFile = isExternalSqliteFile(record)
   return {
     id: record.id,
     name: record.name,
@@ -569,6 +590,7 @@ export function toView(record: ConnectionRecord): ConnectionView {
     allowWrites: record.allowWrites === true,
     color: record.color,
     endpoint: resolveEndpoint(record),
+    ...(externalFile ? { externalFile: true } : {}),
     createdAt: record.createdAt,
     updatedAt: record.updatedAt,
   }

@@ -260,3 +260,73 @@ URL query 里的 `sslmode=verify-ca` 在四档模型里没有对应档位，选�
 2. Mongo 选中时标签栏 `+` 整体隐藏而非置灰；满足「不出现会打开 SQL 的入口」，但从可发现性角度可改为禁用态 + 说明。
 3. 键盘树导航与 splitter 可聚焦成本较高，本轮未做；标签、排序表头、Modal 焦点陷阱、Toast 键盘关闭已完成。
 4. 关键交互（行编辑快照、两阶段确认、标签保活等）由真实浏览器人工走查覆盖，仓库仍没有 React 组件测试栈。
+
+---
+
+## 9. 2026-12-14 安全审计修复轮
+
+- 审计报告：`/Users/lz/dsh-plugins/audit-dsh-db-connections/REPORT.md`（5 路并行审计，76 条发现：P0×3 / P1×10 / P2×36 / P3×27）
+- 本轮范围：**全部 P0 + 全部 P1**，外加与它们同文件的 P2/P3（逐条状态见审计目录的 `FIX-STATUS.md`）
+- 修复前基线：`tsc --noEmit` 0 错误；`node --test test/*.test.mjs` 135/135
+- 修复后：`tsc --noEmit` 0 错误；`node --test test/*.test.mjs` **235/235**；`check-bundle`、`check-css`（29/29）、`node --check lib/client.js` 全部通过；客户端产物 293.22 kB（+18.26 kB）
+- 规模：43 个已跟踪文件改动（+3022 / −320），8 个新增文件（1 个客户端纯函数模块、1 个宿主票据模块、6 个测试文件）
+- 协作方式：7 个并行工作流（写范围互斥）+ Lead 定契约、接线、复核、重建产物；契约见 `/private/tmp/fix-contract.md` 的归档说明
+
+### 9.1 P0 处理明细
+
+| 编号 | 问题 | 关键改动 | 验证 |
+|---|---|---|---|
+| P0-1 | PostgreSQL 的 `--` 注释在 `\r` 处结束，词法器只认 `\n`：`DELETE … -- x\r; DROP TABLE victim;` 被判成一条 write，DDL 不经审批执行 | `tokenize.ts` 行注释按 `\r`/`\n` 先出现者结束（`\r\n` 算一个）；`postgres.ts` 写语句强制 `queryMode: 'extended'` + 按 PG 词法预检「一条切片多条命令」直接拒绝（字符串 / dollar-quote / 嵌套块注释内的分号不误杀） | `test/sql-cr-and-approval-fixes.test.mjs`（三形态分类 + 审批 ask）；`driver-hardening`（`\r`/`\n` 走私拒绝、CRLF 与字符串内 `\r` 不误杀）；Lead 独立探针：`\r` 版本现在切成 `[DELETE, DROP]` 且 `decidePreExecute` 返回 `ask` |
+| P0-2 | HTTP 写通道不经审批，且 `/action` 可无审批打开 `allowWrites` | 新增 `src/host/http-confirmation.ts`（服务端签发、绑定请求体、一次性、90s）；`/confirm/issue` 端点；`/action` 的写开关任一方向变化都要票据，false→true 还要求 `confirmName` 逐字相等；`/script`、`/rows/delete`（多 key）、`/mongo/write`（5 种写）、`/redis/command`（dangerous）、`/redis/write`（del/rename）、`/history/clear`、SQLite `ATTACH` 全部收口 | `test/http-confirmation.test.mjs` 13 条；更新 `http-approval-fixes` 里「`confirm:true` → 200」的旧断言 |
+| P0-3 | 危险操作「确认」是请求体布尔，服务端无法验证 | 票据通过后由 HTTP 层向数据服务传 `confirm: true`（服务端内部结论，不再相信 body.confirm）；`confirm` 字段保留但无授权语义 | 同上：无票 403 `CONFIRM_REQUIRED`、重放 `CONFIRM_INVALID`、换 SQL 失效、过期 `CONFIRM_EXPIRED` |
+
+### 9.2 P1 处理明细
+
+| 编号 | 问题 | 关键改动 |
+|---|---|---|
+| P1-1 | 语句失败仍返回 `ok:true`、历史记成功 | 契约 A：`failedCount` / `rolledBack` / `irreversible`；失败时 `ok:false` + `SCRIPT_PARTIAL_FAILURE`，保留 `statements` / `results`；历史按真实结果记账；客户端横幅区分「全部成功 / 已整体回滚 / 不可回滚」 |
+| P1-2 | 审批文案把 `\r` 折叠成空格，`--` 后的真实语句看起来像注释 | 文案按原始内容展示：`\r`→`␍`、`\n`→`⏎`、`\t`→`⇥`、零宽/BOM→`U+XXXX`；逐条列出全部危险语句（≤20 条）并按头尾保留截断 |
+| P1-3 | MySQL DDL 隐式提交让「回滚」成假象 | 结果信封标 `irreversible: true`（失败前出现过 dangerous 语句或未开事务），历史与界面均可见 |
+| P1-4 | SQLite COMMIT 失败后事务残留在 worker | COMMIT / ROLLBACK 失败即丢弃 worker 并返回 `TRANSACTION_STATE_UNKNOWN`；回归测试证明后续事务可正常开始、无残留数据与写锁 |
+| P1-5 | 行写 key 由调用方声明，不校验主键 | `assertKeyCoversPrimaryKey`（key 必须覆盖全部主键列，大小写先对齐）；`affectedRows > 1` → `MULTI_ROW_AFFECTED`；批量删除按实际影响行数 ≤ 500；无主键表拒绝行级写 |
+| P1-6 | Mongo 批量写审批文案不含 filter | 文案带 `op + 集合 + filter 全文`；空/缺省 filter 明确写「无条件：将删除/修改集合内全部文档」；单文档写也触发审批 |
+| P1-7 | Redis `SELECT` 污染共享客户端 | `SELECT` 加入连接态命令（执行后丢弃客户端）+ 适配器侧库号校正 |
+| P1-8 | 两个宿主实例并发写连接文件，后写者整份覆盖且无留档 | 文件加 `revision` + 写前 reload + rename 前后双检 + 内容指纹；冲突返回 `CONFLICT`（409）并 adopt 磁盘版本；退出兜底冲突写 `*.conflict-*` |
+| P1-9 | MySQL/PG 主键标 `PRI`，客户端只认 `PK`，行编辑入口整体失效 | 驱动侧 describe 统一输出 `'PK'`；客户端归一化为 `PK/PRI/P` 大小写不敏感纯函数 |
+| P1-10 | SQLite int64 读取失败 / JSON 导入大整数静默改值 | worker 开 `readBigInts`（安全范围内转 number，超出保留字符串）；`parseJsonText` 在 `JSON.parse` 前把超 2^53-1 的整数字面量转字符串 |
+
+### 9.3 顺带修掉的 P2/P3（与 P0/P1 同文件，成本低）
+
+- **A 系列**：`LOAD DATA` 判 dangerous、只读语句里的副作用函数黑名单（`dblink*` / `pg_read_file` / `pg_terminate_backend` / `pg_advisory*` / `LOAD_FILE` / `load_extension` 等）、EXPLAIN 裸表名判 read、无 WHERE 的 UPDATE/DELETE 判 dangerous、SQLite `[标识符]`、PRAGMA 带参只读白名单、`/query` 执行分类切片。
+- **B 系列**：PG 归还前 `DISCARD ALL`（失败销毁）、MySQL 归还前兜底 `ROLLBACK` 与会话级命令销毁、SQLite per-request `readOnly`（`query_only`）、导入 NULL / DEFAULT 三态。
+- **C 系列**：`/history/clear` 要票据、SQLite `ATTACH` 默认拒绝。
+- **D 系列**：Redis 危险名单扩展、Mongo 单文档写审批与空 filter / `$where` 拒绝、Mongo 默认库不再回落 admin、结构化 SET 覆盖非 string 键报 CONFLICT、值不 trim、`autoResendUnfulfilledCommands: false`、写超时文案「可能已执行」。
+- **E 系列**：历史脱敏补 Mongo JSON 与连接串 userinfo、历史截断标记、原子写 fsync、留档信息经 `/state` 回显并在面板顶部提示、退出时同步落盘、SQLite 外部文件标记 `externalFile`、确认文案（批量删除带表名/主键样本/范围、删除连接说明密码与历史永久丢失）。
+
+### 9.4 复验
+
+```
+cd dsh-db-connections
+../node_modules/.bin/tsc --noEmit            # 0 错误
+node --test test/*.test.mjs                  # 235 pass / 0 fail
+cd .. && node_modules/.bin/tsdown --config dsh-db-connections/tsdown.config.mjs
+cd dsh-db-connections && node --check lib/client.js && node scripts/check-bundle.mjs
+node ../scripts/check-css.mjs                # 29/29
+```
+
+独立复核（Lead，不依赖工作流自测）：
+
+- P0-1：直接 import `classifyScript` + `decidePreExecute`，`DELETE FROM t -- x\r; DROP TABLE victim;` → 2 条语句（`DELETE` / `DROP`，均 dangerous）、审批返回 `ask`、文案含 `␍`。
+- P0-2/P0-3：真实 `createApiHandler` + 自建 SQLite，`/script DROP` 无票 403、`/action` 提权无票 403、`confirm:true` 不再放行（由 `http-confirmation` 用例覆盖）。
+- P1-8：两个 store 实例并发写同一临时目录：修复前磁盘只剩后写者，修复后后写者 `CONFLICT`、磁盘保留先写者、重试后两条都在。
+- 更新既有测试里的旧断言 9 处以上（分布在 `unit` / `sql-safety-fixes` / `data-fixes` / `drivers-fixes` / `http-approval-fixes` / `nosql-fixes`），全部是「编码了本轮被修复的错误行为」的旧断言，逐条在对应测试注释与审计目录 `FIX-STATUS.md` 里说明。
+
+### 9.5 残余风险（未修，记录在案）
+
+1. **票据不证明人类在场**：同系统用户的进程（含 bash 模型）仍可先 `/confirm/issue` 再执行；认证边界仍是本机会话 cookie。要根治需要宿主提供非 HTTP 的用户在场通道或 OS 级隔离。
+2. **CAS 有极短 TOCTOU 窗口**：两个进程恰好同时进入「读 → rename」时仍可能互相覆盖；强互斥需跨进程锁。留档信息也只能在「解析失败/丢弃记录」时出现，手工删除的备份文件不会被自动清理。
+3. **MySQL / PostgreSQL / MongoDB / Redis 的真实服务端行为未实测**（本机无实例）：`queryMode: 'extended'`、`DISCARD ALL`、`SELECT` 后丢弃客户端、`readBigInts`、`TYPE` 预检等结论来自驱动源码与官方语义；需要时用 `test:live` 自备实例复核。
+4. **MySQL DDL 隐式提交本身无法修复**：只能标注 `irreversible` 并让用户知道，不能回滚。
+5. **SQLite 单条只读查询现在也包 `BEGIN/COMMIT`**（+3 条 worker 消息）以换取快照一致性；分页/查询密集场景有轻微开销。
+6. **`MULTI_ROW_AFFECTED` 在驱动提交后才发现**：定位条件不唯一时变更可能已提交，错误只能事后报告。
+7. **本机同用户可直接读状态文件里的明文密码**：与旧版一致，本轮未改（改为凭据服务属于产品级改造）。

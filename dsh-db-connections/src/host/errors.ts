@@ -33,6 +33,13 @@ export type ErrorCode =
   | 'SQLITE_NOT_FOUND'
   | 'APPROVAL_REQUIRED'
   | 'UNSUPPORTED_OPERATION'
+  | 'SCRIPT_PARTIAL_FAILURE'
+  | 'MULTI_ROW_AFFECTED'
+  | 'TRANSACTION_STATE_UNKNOWN'
+  | 'CONFIRM_REQUIRED'
+  | 'CONFIRM_INVALID'
+  | 'CONFIRM_EXPIRED'
+  | 'UNSAFE_VALUE'
 
 /** 对外失败信封里的错误对象。 */
 export interface FailureError {
@@ -88,6 +95,18 @@ export const STATUS_OF_CODE: Record<ErrorCode, number> = {
   SQLITE_NOT_FOUND: 404,
   APPROVAL_REQUIRED: 403,
   UNSUPPORTED_OPERATION: 400,
+  // 脚本有语句失败：不是「什么都没发生」，也不是干净的成功。
+  SCRIPT_PARTIAL_FAILURE: 400,
+  // 一次行写命中了多行：多半是调用方给的 key 不唯一。
+  MULTI_ROW_AFFECTED: 409,
+  // 事务已无法确认状态（COMMIT / ROLLBACK 自身失败）：连接会被丢弃。
+  TRANSACTION_STATE_UNKNOWN: 500,
+  // HTTP 危险操作缺少/带错一次性确认票据。
+  CONFIRM_REQUIRED: 403,
+  CONFIRM_INVALID: 403,
+  CONFIRM_EXPIRED: 403,
+  // 值超出可安全表示的范围（如 JSON 里超过 2^53 的整数）。
+  UNSAFE_VALUE: 400,
 }
 
 /** 把任意异常收口成失败信封；未知异常一律 IO_ERROR，不泄漏内部细节。 */

@@ -189,7 +189,8 @@ test('Mongo：只读 pipeline 白名单拒绝写入 / 服务端 JS 阶段', () =
 
 test('Mongo：危险读操作在调用适配器前被拒', async () => {
   const adapter = mongoAdapter()
-  const { data, adapters } = harness([record('m1', 'mongodb')])
+  // 记录上带默认库：省略 database 时不再回落到 admin，没有默认库会直接报 INVALID_INPUT。
+  const { data, adapters } = harness([record('m1', 'mongodb', { database: 'app' })])
   adapters.set('m1', adapter)
 
   const good = await data.query({ connectionId: 'm1', operation: { op: 'aggregate', collection: 'users', pipeline: [{ $match: {} }] } })
@@ -245,7 +246,8 @@ test('SQL：读路径传 readOnly，纯读脚本也走只读事务', async () =>
   assert.equal(script.results.length, 2)
   assert.equal(adapter.calls.runStatements.at(-1).readOnly, true)
 
-  const write = await data.script({ connectionId: 's1', sql: 'DELETE FROM users' })
+  // 带 WHERE 的 DELETE 仍是普通写；无 WHERE 的整表删除现在需要危险操作确认。
+  const write = await data.script({ connectionId: 's1', sql: 'DELETE FROM users WHERE id = 1' })
   assert.equal(write.ok, true)
   assert.equal(adapter.calls.runStatements.at(-1).readOnly, false, '含写语句的脚本不能开只读事务')
 })
@@ -260,7 +262,8 @@ test('SQL：execute 只允许单条语句，script 允许多条', async () => {
   assert.equal(multi.error.code, 'MULTIPLE_STATEMENTS')
   assert.equal(adapter.calls.runStatements.length, 0)
 
-  const single = await data.execute({ connectionId: 's1', sql: 'DELETE FROM users' })
+  // 无 WHERE 的 DELETE 判 dangerous（A-8），这里用带 WHERE 的写语句验证单语句执行。
+  const single = await data.execute({ connectionId: 's1', sql: 'DELETE FROM users WHERE id = 1' })
   assert.equal(single.ok, true)
   assert.equal(single.statements.length, 1)
   assert.equal(adapter.calls.runStatements.at(-1).statements.length, 1)

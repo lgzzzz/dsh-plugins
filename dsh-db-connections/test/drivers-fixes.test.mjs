@@ -342,7 +342,8 @@ test('MySQL：stopOnError=false 时事务里任一条失败仍整体回滚', asy
     })
     assert.equal(results.length, 3)
     assert.deepEqual(results.map(item => item.ok), [true, false, true])
-    assert.equal(connection.calls.rollback, 1)
+    // 1 次是事务内语句失败后的整体回滚，另 1 次是归还连接前的兜底 ROLLBACK（P2-10）。
+    assert.equal(connection.calls.rollback, 2)
     assert.equal(connection.calls.commit, 0)
   } finally {
     await adapter.close()

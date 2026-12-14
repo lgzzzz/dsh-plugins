@@ -7,6 +7,80 @@
 import type { ColumnInfo } from '../protocol.ts'
 import type { SqlDialect } from './sql/tokenize.ts'
 
+/** 安全整数上界（用 BigInt 比较，避免定点整数字面量先被舍入）。 */
+const MAX_SAFE_INTEGER_BIGINT = BigInt(Number.MAX_SAFE_INTEGER)
+/** 安全整数下界。 */
+const MIN_SAFE_INTEGER_BIGINT = BigInt(Number.MIN_SAFE_INTEGER)
+
+/** 跳过一个 JSON 字符串字面量（从引号开始），返回右引号之后的位置。 */
+function skipJsonString(text: string, start: number): number {
+  let index = start + 1
+  while (index < text.length) {
+    const char = text[index]
+    if (char === '\\') {
+      index += 2
+      continue
+    }
+    if (char === '"') return index + 1
+    index += 1
+  }
+  return text.length
+}
+
+/** 整数字面量是否超出 JS 安全整数范围。 */
+function isUnsafeJsonInteger(literal: string): boolean {
+  const value = BigInt(literal)
+  return value < MIN_SAFE_INTEGER_BIGINT || value > MAX_SAFE_INTEGER_BIGINT
+}
+
+/**
+ * 把 JSON 文本里超出安全整数范围的整数字面量提前转成字符串。
+ *
+ * `JSON.parse` 会把 `9007199254740993` 直接舍入成 `9007199254740992`，
+ * 解析之后任何转换都无法还原原始数字，所以必须在解析之前按字面量改写成字符串。
+ * 只处理「整数字面量」：小数、指数、字符串内容与对象键都原样保留。
+ */
+function quoteUnsafeIntegers(text: string): string {
+  let out = ''
+  let index = 0
+  while (index < text.length) {
+    const char = text[index]
+    if (char === '"') {
+      const end = skipJsonString(text, index)
+      out += text.slice(index, end)
+      index = end
+      continue
+    }
+    if (char === '-' || (char >= '0' && char <= '9')) {
+      const match = /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?/.exec(text.slice(index))
+      if (match !== null) {
+        const literal = match[0]
+        if (/^-?\d+$/.test(literal) && isUnsafeJsonInteger(literal)) out += `"${literal}"`
+        else out += literal
+        index += literal.length
+        continue
+      }
+    }
+    out += char
+    index += 1
+  }
+  return out
+}
+
+/**
+ * 解析导入用的 JSON 文本：超出 `Number.MAX_SAFE_INTEGER` 的整数保留为字符串。
+ *
+ * **接线需求**：`src/host/data-sql.ts` 的 `parseJsonSource` 目前直接 `JSON.parse(text)`，
+ * 大整数在那一步就被舍入；该方法应改用它（`parseJsonText(text)`）才能真正保住精度。
+ * 与 CSV 路径对齐：`coerceValue` 对安全范围外的整数文本会原样交给驱动。
+ *
+ * @param text JSON 文本。
+ * @returns 解析结果；语法错误时抛 {@link SyntaxError}（由调用方转成 `INVALID_INPUT`）。
+ */
+export function parseJsonText(text: string): unknown {
+  return JSON.parse(quoteUnsafeIntegers(text))
+}
+
 /** 是否数值类型。 */
 function isNumericType(dataType: string): boolean {
   return /(int|serial|decimal|numeric|float|double|real|money|number)/i.test(dataType)

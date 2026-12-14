@@ -2,11 +2,13 @@
  * SQL 词法切分：只做「安全分类」需要的最小工作。
  *
  * - 跳过单 / 双引号字符串、反引号标识符、`--` / `#` 行注释、`/* *\/` 块注释、
- *   PostgreSQL 的 `$tag$…$tag$`；
+ *   PostgreSQL 的 `$tag$…$tag$`、SQLite 的 `[标识符]`；
  * - 按方言处理字符串转义：MySQL 的 `\`；PostgreSQL 中 `E'…'` / `U&'…'` 的 `\`
  *   （普通 `'…'` 在 standard_conforming_strings 默认开启时不认反斜杠转义）；
  *   MySQL 反引号标识符只认双写 `` `` ``，反斜杠按字面处理；
- * - 引号 / 反引号 / dollar-quote 未闭合时交给分类器 fail-closed 判 dangerous；
+ * - 行注释在 `\r` / `\n` 中先出现者处结束（PostgreSQL 的 `--` 注释在 `\r` 处结束，
+ *   只认 `\n` 会把后面的语句吞进注释，造成「分类只看到 write、服务端却执行了 DDL」）；
+ * - 引号 / 反引号 / dollar-quote / SQLite 方括号标识符未闭合时交给分类器 fail-closed 判 dangerous；
  * - 只在顶层分号切分语句；
  * - 额外提供「引号外关键字序列」，用于识别写关键字与锁读短语。
  */
@@ -59,10 +61,19 @@ function isDashCommentStart(text: string, index: number, dialect: SqlDialect | u
   return next === undefined || CONTROL_OR_SPACE.test(next)
 }
 
-/** 行注释结束位置（换行之后；没有换行则为文本末尾）。 */
+/**
+ * 行注释结束位置（`\r` 或 `\n` 中先出现者为行尾，`\r\n` 算一个行尾）。
+ *
+ * PostgreSQL 的词法器把行注释定义为 `--` 到 `\r` 或 `\n`（`scan.l` 的 `non_newline [^\n\r]`），
+ * 只认 `\n` 会让 `DELETE FROM t -- x\r; DROP TABLE victim;` 整段被当成一条语句。
+ * MySQL / SQLite 的行尾通常只有 `\n`，把 `\r` 也当行尾是更保守的切分（多切出语句只会多判危险）。
+ */
 function lineCommentEnd(text: string, index: number): number {
-  const end = text.indexOf('\n', index + 1)
-  return end === -1 ? text.length : end + 1
+  let cursor = index + 1
+  while (cursor < text.length && text[cursor] !== '\n' && text[cursor] !== '\r') cursor += 1
+  if (cursor >= text.length) return text.length
+  // `\r\n` 是同一个行尾，整段跳过。
+  return text[cursor] === '\r' && text[cursor + 1] === '\n' ? cursor + 2 : cursor + 1
 }
 
 /** 块注释结束位置（`*\/` 之后；未闭合则为文本末尾）。 */
@@ -134,6 +145,17 @@ function scanQuoted(text: string, start: number, dialect: SqlDialect): QuotedSca
 }
 
 /**
+ * 跳过 SQLite 的 `[标识符]`（从 `[` 开始）。
+ * SQLite 的方括号标识符在第一个 `]` 结束，内部没有转义；未闭合时标记未终止。
+ */
+function scanBracket(text: string, start: number): QuotedScan {
+  const end = text.indexOf(']', start + 1)
+  return end === -1
+    ? { end: text.length, terminated: false }
+    : { end: end + 1, terminated: true }
+}
+
+/**
  * PostgreSQL dollar-quote 的开头（返回结束标记与长度）；不是 dollar-quote 时返回 undefined。
  * `$` 左边必须是标识符边界，否则 `a$b$` 这类标识符会被误判成 dollar-quote。
  */
@@ -191,6 +213,13 @@ function walkSql(text: string, dialect: SqlDialect, hooks: WalkHooks): void {
     if (char === '\'' || char === '"' || char === '`') {
       flush()
       const scan = scanQuoted(text, index, dialect)
+      if (!scan.terminated) hooks.onUnterminatedQuote?.()
+      index = scan.end
+      continue
+    }
+    if (char === '[' && dialect === 'sqlite') {
+      flush()
+      const scan = scanBracket(text, index)
       if (!scan.terminated) hooks.onUnterminatedQuote?.()
       index = scan.end
       continue
@@ -284,6 +313,10 @@ export function skipParentheses(text: string, start: number, dialect: SqlDialect
     }
     if (char === '\'' || char === '"' || char === '`') {
       index = scanQuoted(text, index, dialect).end
+      continue
+    }
+    if (char === '[' && dialect === 'sqlite') {
+      index = scanBracket(text, index).end
       continue
     }
     if (char === '$' && dialect === 'postgres') {

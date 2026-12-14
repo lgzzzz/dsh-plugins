@@ -4,7 +4,7 @@
  * 工具与 HTTP 只依赖这个门面；子服务共享同一套参数校验、写开关与危险操作确认。
  */
 
-import type { RedisScanResult, RedisValue, ResultSet } from '../protocol.ts'
+import type { RedisScanResult, RedisValue, ResultSet, ScriptRunPayload } from '../protocol.ts'
 import { DbError, failureOf } from './errors.ts'
 import {
   type DataContext,
@@ -53,16 +53,8 @@ export interface DataService {
     preview?: unknown[][]
     errors?: { row: number; message: string }[]
   }>>
-  script(input: ScriptInput): Promise<DataResult<{
-    statements: { index: number; statementClass: string; sql: string }[]
-    results?: unknown[]
-    useTransaction?: boolean
-  }>>
-  execute(input: ScriptInput): Promise<DataResult<{
-    statements: { index: number; statementClass: string; sql: string }[]
-    results?: unknown[]
-    useTransaction?: boolean
-  }>>
+  script(input: ScriptInput): Promise<DataResult<ScriptRunPayload>>
+  execute(input: ScriptInput): Promise<DataResult<ScriptRunPayload>>
   mongoQuery(input: MongoQueryInput): Promise<DataResult<{ result: ResultSet }>>
   mongoWrite(input: MongoWriteInput): Promise<DataResult<{ matched: number; modified: number; inserted: number; deleted: number }>>
   redisScan(input: RedisScanInput): Promise<DataResult<RedisScanResult>>

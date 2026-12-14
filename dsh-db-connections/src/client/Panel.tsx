@@ -3,7 +3,7 @@
 import React from 'react'
 import type { ConnectionView, DatabaseInfo, SchemaInfo, TableInfo, TypeCapabilities, TypeInfo } from '../protocol.ts'
 import type { DataApi } from './api.ts'
-import { createDataApi } from './api.ts'
+import { createDataApi, runConfirmed } from './api.ts'
 import type { Translate } from './format.ts'
 import type { Tab, ToastState } from './types.ts'
 import { ConnectionForm } from './ConnectionForm.tsx'
@@ -69,6 +69,8 @@ export function WorkspacePanel(props: WorkspacePanelProps): React.ReactElement {
   const [toast, setToast] = React.useState<ToastState | null>(null)
   const [sidebarWidth, setSidebarWidth] = React.useState(300)
   const [refreshing, setRefreshing] = React.useState(false)
+  /** 存储健康度提示（E-4 / E-12）：只在本会话显示一次，可关闭。 */
+  const [storageNotice, setStorageNotice] = React.useState<{ backup?: string; dropped?: number } | null>(null)
   const stateSeq = React.useRef(0)
   const treeSeq = React.useRef<Record<string, number>>({})
   const resizeCleanup = React.useRef<(() => void) | null>(null)
@@ -92,6 +94,11 @@ export function WorkspacePanel(props: WorkspacePanelProps): React.ReactElement {
       if (stateSeq.current !== seq) return
       setConnections(state.connections)
       setTypes(state.types)
+      setStorageNotice(
+        state.lastBackup === undefined && (state.droppedRecords === undefined || state.droppedRecords === 0)
+          ? null
+          : { ...(state.lastBackup === undefined ? {} : { backup: state.lastBackup.file }), ...(state.droppedRecords === undefined ? {} : { dropped: state.droppedRecords }) },
+      )
       setPhase('ready')
       setError(null)
       if (state.connections.length > 0) {
@@ -432,6 +439,19 @@ export function WorkspacePanel(props: WorkspacePanelProps): React.ReactElement {
       </header>
 
       {phase === 'failed' ? <ErrorBanner error={error} retryLabel={t('retry')} onRetry={() => { void loadState() }} /> : null}
+      {storageNotice === null ? null : (
+        <div className="dbc-banner dbc-banner--warn" role="status">
+          <div className="dbc-banner-body">
+            <strong>{t('storageBackupTitle')}</strong>
+            {' '}
+            {storageNotice.backup === undefined ? null : t('storageBackupHint', { file: storageNotice.backup })}
+            {storageNotice.dropped === undefined || storageNotice.dropped === 0 ? null : ` ${t('storageDroppedHint', { count: storageNotice.dropped })}`}
+          </div>
+          <Button variant="ghost" size="small" ariaLabel={t('close')} onClick={() => setStorageNotice(null)}>
+            <Icon name="close" />
+          </Button>
+        </div>
+      )}
       {phase === 'loading' && connections.length === 0 ? <Loading label={t('loading')} /> : null}
 
       <div className="dbc-body">
@@ -563,7 +583,7 @@ export function WorkspacePanel(props: WorkspacePanelProps): React.ReactElement {
       {dialog?.kind === 'delete' ? (
         <ConfirmDialog
           title={t('deleteTitle')}
-          message={`${t('deleteHint')}\n\n${dialog.connection.name}`}
+          message={`${t('deleteHint')}\n\n${dialog.connection.name}\n${dialog.connection.endpoint}`}
           confirmLabel={t('delete')}
           cancelLabel={t('cancel')}
           closeLabel={t('close')}
@@ -573,7 +593,12 @@ export function WorkspacePanel(props: WorkspacePanelProps): React.ReactElement {
           onConfirm={() => {
             const target = dialog.connection
             setDialog(null)
-            void api.action({ action: 'delete', id: target.id, confirmName: target.name })
+            const body = { action: 'delete', id: target.id, confirmName: target.name }
+            // 契约 B：删除连接属于危险操作，先签票据再执行。
+            void runConfirmed(
+              () => api.issueConfirmation(body, { kind: 'config' }),
+              ticket => api.action({ ...body, ticket }),
+            )
               .then(() => {
                 closeTabsForConnection(target.id)
                 setSelectedId(previous => (previous === target.id ? null : previous))

@@ -577,6 +577,12 @@
   border-color: color-mix(in srgb, var(--dsw-alias-state-warn-label, #946200) 45%, var(--dsw-alias-border-l2, rgba(0, 0, 0, 0.16)));
 }
 
+.dbc-banner--ok {
+  background: color-mix(in srgb, var(--dsw-alias-state-success-primary, #16a34a) 12%, var(--dsw-alias-bg-base, #ffffff));
+  color: var(--dsw-alias-label-primary, #1f2329);
+  border-color: color-mix(in srgb, var(--dsw-alias-state-success-primary, #16a34a) 45%, var(--dsw-alias-border-l2, rgba(0, 0, 0, 0.16)));
+}
+
 .dbc-banner-body {
   flex: 1;
   min-width: 0;

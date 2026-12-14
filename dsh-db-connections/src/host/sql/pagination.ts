@@ -25,6 +25,35 @@ export interface PageQueryOptions {
   offset: number
 }
 
+/**
+ * 行级删除 / 更新的主键守卫。
+ *
+ * `key` 由调用方声明，服务端不能假设它就是主键：必须覆盖表结构里的全部主键列，
+ * 否则 `WHERE` 会命中多行（复合主键缺列、用普通列当 key）。列名比较大小写不敏感。
+ * 没有主键的表直接拒绝行级写——无法唯一确定一行时只能走 SQL 视图手写完整条件。
+ */
+export function assertKeyCoversPrimaryKey(
+  key: Record<string, unknown>,
+  primaryKey: readonly string[],
+  action: 'delete' | 'update',
+): void {
+  const label = action === 'delete' ? '删除' : '更新'
+  if (primaryKey.length === 0) {
+    throw new DbError('INVALID_INPUT', `该表没有主键，无法按行${label}`, {
+      field: 'key',
+      hint: `没有主键就无法唯一确定一行；请改用 SQL 视图手写带完整 WHERE 的语句。`,
+    })
+  }
+  const provided = new Set(Object.keys(key).map(column => column.toLowerCase()))
+  const missing = primaryKey.filter(column => !provided.has(column.toLowerCase()))
+  if (missing.length > 0) {
+    throw new DbError('INVALID_INPUT', `key 缺少主键列「${missing.join('、')}」，已拒绝${label}`, {
+      field: 'key',
+      hint: `该表主键为 (${primaryKey.join(', ')})，key 必须包含全部主键列；否则 WHERE 会命中多行。`,
+    })
+  }
+}
+
 /** 位置占位符：MySQL / SQLite 用 `?`，PostgreSQL 用 `$n`。 */
 function placeholder(dialect: SqlDialect, index: number): string {
   return dialect === 'postgres' ? `$${index}` : '?'

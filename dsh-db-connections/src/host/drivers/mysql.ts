@@ -19,6 +19,7 @@ import type {
 import { CONNECT_TIMEOUT_MS } from '../limits.ts'
 import { buildResult } from '../serialize.ts'
 import { DbError } from '../errors.ts'
+import { hasPhrase, keywordsOutsideQuotes } from '../sql/tokenize.ts'
 import type { ConnectionRecord } from '../../protocol.ts'
 import { resolveNetworkEndpoint } from './endpoint.ts'
 import { wrapDriverError } from './errors.ts'
@@ -48,6 +49,33 @@ export function columnsFromMysqlFields(fields: unknown): ColumnMeta[] {
     dataType: field.typeName ?? (field.columnType ?? field.type)?.toString() ?? '',
     nullable: typeof field.flags === 'number' ? (field.flags & 1) === 0 : true,
   }))
+}
+
+/**
+ * MySQL 的 `COLUMN_KEY` 归一成契约 C 的主键标记：`PRI` → `'PK'`，其余一律 `null`。
+ *
+ * MySQL 还会给出 `UNI`（唯一索引）与 `MUL`（普通索引首列）这类非主键标记；
+ * `ColumnInfo.key` 的语义只有「主键」，索引信息由 `indexes` 单独给出，所以这里不保留它们。
+ */
+export function columnKeyOfMysql(value: unknown): string | null {
+  if (typeof value !== 'string') return null
+  return value.trim().toUpperCase() === 'PRI' ? 'PK' : null
+}
+
+/** 会改变物理连接会话状态的首关键字：这类语句执行后连接不能还回池。 */
+const MYSQL_SESSION_KEYWORDS = new Set(['USE', 'SET', 'LOCK', 'UNLOCK'])
+
+/**
+ * 语句是否改变了会话状态（`USE` / `SET` / `LOCK` / 临时表）。
+ *
+ * 事务级回滚清不掉这些状态：`USE` 换库、`SET autocommit=0`、`LOCK TABLES` 都绑定在物理连接上，
+ * 随 `release()` 泄漏给下一个请求。检测到就销毁连接而不是归还。
+ */
+function touchesSessionState(sql: string): boolean {
+  const words = keywordsOutsideQuotes(sql, 'mysql')
+  if (words.length === 0) return false
+  if (MYSQL_SESSION_KEYWORDS.has(words[0])) return true
+  return hasPhrase(words, ['CREATE', 'TEMPORARY', 'TABLE']) || hasPhrase(words, ['CREATE', 'TEMP', 'TABLE'])
 }
 
 /** 把 mysql2 的查询结果转成 StatementResult。 */
@@ -300,9 +328,12 @@ export function createMysqlAdapter(record: ConnectionRecord, deps: DriverDeps = 
     const results: StatementResult[] = []
     let failed = false
     let destroyed = false
+    /** 是否执行过会话级语句（USE/SET/LOCK/临时表）：连接不能还回池。 */
+    let sessionDirty = false
     /** readOnly 单独使用时也要开事务，保证语句跑在只读事务里。 */
     const transactional = options.useTransaction || options.readOnly === true
     const destroy = (): void => {
+      if (destroyed) return
       destroyed = true
       try {
         connection.destroy()
@@ -325,6 +356,8 @@ export function createMysqlAdapter(record: ConnectionRecord, deps: DriverDeps = 
           break
         }
         const statement = options.statements[index]
+        // 会话级命令即使报错也可能已经生效一半，先标记，收尾时直接销毁连接。
+        if (touchesSessionState(statement.sql)) sessionDirty = true
         const started = now()
         try {
           if (statement.params !== undefined && statement.params.length > 0) {
@@ -368,6 +401,17 @@ export function createMysqlAdapter(record: ConnectionRecord, deps: DriverDeps = 
       throw wrapDriverError(error)
     } finally {
       options.signal?.removeEventListener('abort', onAbort)
+      // 归还前先清掉可能残留的事务：脚本里的显式 BEGIN、autocommit=0 或失败的提交都可能留下它。
+      if (!destroyed) {
+        try {
+          await connection.query('ROLLBACK')
+        } catch {
+          // 回滚失败说明连接状态已不可信，只能销毁。
+          destroy()
+        }
+      }
+      // 会话级语句（USE/SET/LOCK/临时表）无法用 ROLLBACK 复位，必须销毁连接而不是还回池。
+      if (sessionDirty) destroy()
       if (destroyed) {
         destroy()
       } else {
@@ -494,7 +538,7 @@ export function createMysqlAdapter(record: ConnectionRecord, deps: DriverDeps = 
           dataType: String(row[1] ?? ''),
           nullable: String(row[2] ?? 'YES').toUpperCase() === 'YES',
           defaultValue: row[3] ?? null,
-          key: row[4] === undefined || row[4] === null || row[4] === '' ? null : String(row[4]),
+          key: columnKeyOfMysql(row[4]),
           extra: row[5] === undefined || row[5] === null ? undefined : String(row[5]),
           comment: row[6] === undefined || row[6] === null || row[6] === '' ? undefined : String(row[6]),
           position: Number(row[7] ?? 0),

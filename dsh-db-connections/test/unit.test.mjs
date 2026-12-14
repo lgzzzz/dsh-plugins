@@ -104,7 +104,10 @@ test('模型：补丁合并、名称与 id', () => {
 test('SQL 安全：单语句分类', () => {
   assert.equal(classifyStatement('SELECT 1', 'mysql'), 'read')
   assert.equal(classifyStatement('  /* c */ select * from t -- x', 'postgres'), 'read')
-  assert.equal(classifyStatement('UPDATE t SET a = 1', 'mysql'), 'write')
+  assert.equal(classifyStatement('UPDATE t SET a = 1 WHERE id = 1', 'mysql'), 'write')
+  // 无 WHERE 的 UPDATE / DELETE 影响整张表：判 dangerous 以强制审批。
+  assert.equal(classifyStatement('UPDATE t SET a = 1', 'mysql'), 'dangerous')
+  assert.equal(classifyStatement('DELETE FROM t', 'mysql'), 'dangerous')
   assert.equal(classifyStatement('INSERT INTO t VALUES (1)', 'sqlite'), 'write')
   assert.equal(classifyStatement('DROP TABLE t', 'mysql'), 'dangerous')
   assert.equal(classifyStatement('CREATE TABLE t (id int)', 'postgres'), 'dangerous')

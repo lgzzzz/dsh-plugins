@@ -18,6 +18,7 @@ import type { HistoryStore } from './history.ts'
 import {
   assertNameAvailable,
   createConnectionId,
+  isExternalSqliteFile,
   isPlainObject,
   mergePatch,
   nameKey,
@@ -30,7 +31,13 @@ import {
   type NormalizedProfile,
 } from './model.ts'
 import type { PoolManager } from './pool.ts'
-import { STATE_VERSION, type JsonStore, type StoreReporter } from './store.ts'
+import {
+  STATE_VERSION,
+  readRevision,
+  type DroppedReporter,
+  type JsonStore,
+  type StoreReporter,
+} from './store.ts'
 import {
   CONNECTION_TYPES,
   connectionTypeInfos,
@@ -42,6 +49,8 @@ import {
 export interface ConnectionsState {
   version: number
   updatedAt: string
+  /** 单调递增的写入版本（旧文件没有该字段，按 0 处理）。 */
+  revision?: number
   connections: ConnectionRecord[]
 }
 
@@ -67,6 +76,12 @@ export interface ConnectionsService {
     connections: ConnectionView[]
     types: TypeInfo[]
     stats: { count: number; byType: Record<string, number> }
+    /** 磁盘文件当前 revision（供「被其他实例修改过」提示）。 */
+    revision: number
+    /** 最近一次整份留档（解析失败时）：界面可显示留档路径作为恢复入口（E-4 / E-12）。 */
+    lastBackup?: { file: string; at: string }
+    /** 最近一次读盘时被跳过的连接记录条数（E-12）。 */
+    droppedRecords?: number
   }
 }
 
@@ -81,25 +96,42 @@ export function emptyConnections(now: Date): ConnectionsState {
  * 超过 {@link LIMITS.maxConnections} 条不再按「文件损坏」处理：保留原文件，内存里截断到
  * 上限并通过 `report` 说明原因；其它不可修复的形状问题仍然抛错，交给存储留档。
  */
-export function sanitizeConnections(value: unknown, report?: StoreReporter): ConnectionsState {
+export function sanitizeConnections(
+  value: unknown,
+  report?: StoreReporter,
+  onDropped?: DroppedReporter,
+): ConnectionsState {
   const source = value as Partial<ConnectionsState>
   if (!Array.isArray(source.connections)) throw new Error('状态文件缺少 connections 数组')
   const limit = LIMITS.maxConnections
+  let dropped = 0
   if (source.connections.length > limit) {
+    dropped += source.connections.length - limit
     report?.(
       `连接配置有 ${source.connections.length} 条，超过上限 ${limit}；`
-      + `已截断到 ${limit} 条继续启动，原文件保留未改动`,
+      + `已截断到 ${limit} 条继续启动，原文件保留未改动，下一次写盘前会另存 .dropped-* 留档`,
     )
   }
   const connections: ConnectionRecord[] = []
-  for (const raw of source.connections.slice(0, limit)) {
-    if (!isPlainObject(raw)) continue
-    if (typeof raw.id !== 'string' || raw.id === '') continue
+  for (const [index, raw] of source.connections.slice(0, limit).entries()) {
+    // E-12：单条脏记录以前被静默丢弃；现在逐条 report，并计入 droppedRecords 供界面提示。
+    if (!isPlainObject(raw)) {
+      dropped += 1
+      report?.(`连接配置第 ${index + 1} 条记录不是对象，已跳过（原文件未改动）`)
+      continue
+    }
+    if (typeof raw.id !== 'string' || raw.id === '') {
+      dropped += 1
+      report?.(`连接配置第 ${index + 1} 条记录缺少有效 id，已跳过（原文件未改动）`)
+      continue
+    }
     connections.push(normalizeStored(raw))
   }
+  if (dropped > 0) onDropped?.(dropped, '超出条数上限或被跳过的连接记录')
   return {
     version: STATE_VERSION,
     updatedAt: typeof source.updatedAt === 'string' ? source.updatedAt : new Date(0).toISOString(),
+    ...(typeof source.revision === 'number' ? { revision: readRevision(source.revision) } : {}),
     connections,
   }
 }
@@ -169,24 +201,43 @@ export function createConnectionsService(options: {
   pool: PoolManager
   /** 删除连接时同步清掉该连接的历史；缺省时只删配置。 */
   history?: HistoryStore
+  /** 可选的告警出口：保存指向已存在 SQLite 文件的连接时记一条日志（E-13）。 */
+  onWarn?: (message: string) => void
   now?: () => Date
 }): ConnectionsService {
   const { store, pool } = options
   const history = options.history
+  const onWarn = options.onWarn ?? (() => {})
   const now = options.now ?? (() => new Date())
   const timestamp = (): string => now().toISOString()
 
   const records = (): ConnectionRecord[] => store.snapshot().connections
 
+  /**
+   * E-13：SQLite 指向已存在的数据库文件时不做限制（存量库本来就是常见用法），
+   * 但保存时记一条日志并在视图里标记 `externalFile`，让「连到了别人的库」可见。
+   */
+  const warnExternalFile = (record: ConnectionRecord): void => {
+    if (!isExternalSqliteFile(record)) return
+    onWarn(
+      `连接「${record.name}」指向已存在的 SQLite 文件 ${record.host ?? ''}`
+      + `（allowWrites=${record.allowWrites ? 'true' : 'false'}）：该文件可能属于其他应用，写操作前请确认目标。`,
+    )
+  }
+
   const stateView = (): ReturnType<ConnectionsService['stateView']> => {
     const connections = sortByUpdated(records()).map(toView)
     const byType: Record<string, number> = {}
     for (const record of records()) byType[record.type] = (byType[record.type] ?? 0) + 1
+    const status = store.status()
     return {
       ok: true,
       connections,
       types: connectionTypeInfos(),
       stats: { count: connections.length, byType },
+      revision: status.revision,
+      ...(status.lastBackup === undefined ? {} : { lastBackup: status.lastBackup }),
+      ...(status.droppedRecords === undefined ? {} : { droppedRecords: status.droppedRecords }),
     }
   }
 
@@ -262,6 +313,7 @@ export function createConnectionsService(options: {
           return { ...current, connections: [...current.connections, created] }
         })
         const record = created ?? state.connections[state.connections.length - 1]
+        warnExternalFile(record)
         return { ok: true, connection: toView(record) }
       } catch (error) {
         return failureOf(error)
@@ -301,6 +353,7 @@ export function createConnectionsService(options: {
         // 配置可能影响连接语义：关闭旧适配器，下次使用时按新配置重建。
         await pool.invalidate(connectionId)
         const record = updated ?? findOrThrow(records(), connectionId)
+        warnExternalFile(record)
         return {
           ok: true,
           connection: toView(record),
@@ -341,6 +394,7 @@ export function createConnectionsService(options: {
           return { ...current, connections: [...current.connections, created] }
         })
         if (created === undefined) throw new DbError('IO_ERROR', '复制失败')
+        warnExternalFile(created)
         return { ok: true, connection: toView(created) }
       } catch (error) {
         return failureOf(error)

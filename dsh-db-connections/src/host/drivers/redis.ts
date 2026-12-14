@@ -5,6 +5,7 @@
  * - 按库编号各建一条连接（最多 4 条，LRU 淘汰），首次使用时才真正 `connect`；
  * - 键空间用 SCAN / HSCAN / SSCAN 分页，单值最多展示 `LIMITS` 里的数量；
  * - 命令台与结构化写操作共用「token 数组 → 原始回复」通道，超时 / 取消时断开连接。
+ * - 超时 / 取消后命令可能已经在服务端执行：写路径会明确告知「结果未知」，不假装没发生。
  */
 
 import type {
@@ -243,6 +244,11 @@ export function createRedisAdapter(record: ConnectionRecord, deps: DriverDeps = 
       enableReadyCheck: true,
       lazyConnect: true,
       retryStrategy: (times: number): number | null => (times > 2 ? null : Math.min(times * 200, 1000)),
+      // 不重发「已发出但没收到回复」的命令：ioredis 默认 true，重连后会把它们再发一次，
+      // 对 LPUSH / INCR / XADD / EVAL 这类非幂等写就是执行两次（审计 D-14）。
+      // 取舍：网络抖动时这些写会直接暴露成失败（结果未知），由调用方核对后决定是否重试；
+      // 相比「静默重复写」，我们选择让失败可见。DEL / SET 这类幂等命令重试由用户手动发起。
+      autoResendUnfulfilledCommands: false,
       // 显式传 tls：URL 里的 rediss:// / ?tls= 不能盖过记录上的 sslMode。
       tls: useTls ? tlsOption() : false,
     }
@@ -376,25 +382,53 @@ export function createRedisAdapter(record: ConnectionRecord, deps: DriverDeps = 
     }
   }
 
+  /**
+   * 校正缓存客户端当前所在的库。
+   *
+   * 客户端按库编号缓存，但共享连接的库号可能被别的命令改掉（历史上 SELECT 就是这样：
+   * 执行后不丢弃客户端，后续 scan / get / del / FLUSHDB 全部打到切换后的库，审计 D-2）。
+   * 除了把 SELECT 加入「执行后丢弃客户端」的命令集合，这里再兜一层：缓存客户端的
+   * `condition.select` 与请求库不一致时，先切回请求的库再执行。
+   */
+  const alignDatabase = async (client: any, database: number): Promise<void> => {
+    const condition = client?.condition
+    const current = typeof condition?.select === 'number' ? condition.select : undefined
+    if (current === undefined || current === database) return
+    if (typeof client.select !== 'function') {
+      throw new DbError('CONNECTION_FAILED', 'Redis 共享连接停在别的库上，且无法切回请求的库', {
+        field: 'database',
+        hint: '请重试；持续出现时检查命令台是否执行过切换库的命令。',
+      })
+    }
+    await client.select(database)
+  }
+
   /** 取一个已连接的目标库客户端。 */
   const getClient = async (database: number): Promise<any> => {
     if (closed) throw new DbError('CONNECTION_FAILED', '连接已关闭')
     const entry = await entryFor(database)
     try {
       await entry.ready
+      await alignDatabase(entry.client, database)
     } catch (error) {
       throw wrapDriverError(rootError(entry.client, error))
     }
     return entry.client
   }
 
-  /** 给一条已在执行的命令加超时 / 取消竞速；超时或取消时断开客户端并抛 DbError。 */
+  /**
+   * 给一条已在执行的命令加超时 / 取消竞速；超时或取消时断开客户端并抛 DbError。
+   *
+   * `mayHaveExecuted` 表示这条命令是写 / 高危命令：超时或取消时它可能已经在服务端生效，
+   * 错误文案必须说「结果未知，可能已执行」，不能让调用方以为「没执行」（审计 D-6 / P2-22）。
+   */
   const raceCommand = async <T>(
     database: number,
     client: any,
     execution: Promise<T>,
     timeoutMs: number,
     signal: AbortSignal | undefined,
+    mayHaveExecuted = false,
   ): Promise<T> => {
     // 竞速结束后命令可能才 reject，先兜住避免未处理拒绝。
     execution.catch(noop)
@@ -404,7 +438,15 @@ export function createRedisAdapter(record: ConnectionRecord, deps: DriverDeps = 
     const timedOut = new Promise<never>((_, reject) => {
       timer = setTimeout(() => {
         dropClient(database, client)
-        reject(new DbError('TIMEOUT', `Redis 命令执行超时（${timeoutMs} 毫秒）`))
+        reject(new DbError(
+          'TIMEOUT',
+          mayHaveExecuted
+            ? `Redis 命令执行超时（${timeoutMs} 毫秒）：结果未知，命令可能已在服务端执行`
+            : `Redis 命令执行超时（${timeoutMs} 毫秒）`,
+          mayHaveExecuted
+            ? { hint: '超时后连接已断开，无法确认执行结果：先用只读命令（EXISTS / TYPE / GET / XLEN）核对，再决定是否重试。' }
+            : {},
+        ))
       }, timeoutMs)
     })
 
@@ -413,7 +455,13 @@ export function createRedisAdapter(record: ConnectionRecord, deps: DriverDeps = 
       racers.push(new Promise<never>((_, reject) => {
         onAbort = (): void => {
           dropClient(database, client)
-          reject(new DbError('CANCELLED', '操作已取消'))
+          reject(new DbError(
+            'CANCELLED',
+            mayHaveExecuted ? '操作已取消：写命令可能已在服务端执行' : '操作已取消',
+            mayHaveExecuted
+              ? { hint: '取消时命令已经发出：先用只读命令核对结果，再决定是否重试。' }
+              : {},
+          ))
         }
         if (signal.aborted) {
           onAbort()
@@ -438,9 +486,10 @@ export function createRedisAdapter(record: ConnectionRecord, deps: DriverDeps = 
     tokens: string[],
     timeoutMs: number,
     signal: AbortSignal | undefined,
+    mayHaveExecuted = false,
   ): Promise<unknown> => {
     if (isAborted(signal)) throw new DbError('CANCELLED', '操作已取消')
-    return await raceCommand(database, client, runRedisTokens(client, tokens), timeoutMs, signal)
+    return await raceCommand(database, client, runRedisTokens(client, tokens), timeoutMs, signal, mayHaveExecuted)
   }
 
   /** 不支持的 SQL 类操作统一报错。 */
@@ -620,7 +669,15 @@ export function createRedisAdapter(record: ConnectionRecord, deps: DriverDeps = 
       const timeoutMs = timeoutOf(options.timeoutMs)
       const started = now()
       try {
-        const reply = await executeTokens(database, client, options.tokens, timeoutMs, options.signal)
+        // 非 read 命令（write / dangerous）超时后可能已经执行，文案必须带上「结果未知」。
+        const reply = await executeTokens(
+          database,
+          client,
+          options.tokens,
+          timeoutMs,
+          options.signal,
+          commandClass !== 'read',
+        )
         if (isAborted(options.signal)) throw new DbError('CANCELLED', '操作已取消')
         return {
           reply: normalizeRedisReply(reply),
@@ -641,11 +698,40 @@ export function createRedisAdapter(record: ConnectionRecord, deps: DriverDeps = 
       const database = databaseOf(options.database)
       const client = await getClient(database)
       const timeoutMs = timeoutOf(options.timeoutMs)
+      // 写路径同样接取消信号：调用方（HTTP / 工具）断开后，命令可能已经发出，不能静默返回成功。
+      const signal = (options as RedisWriteOptions & { signal?: AbortSignal }).signal
+      if (isAborted(signal)) throw new DbError('CANCELLED', '操作已取消')
       try {
-        const reply = await executeTokens(database, client, tokens, timeoutMs, undefined)
+        const execution = (async (): Promise<unknown> => {
+          if (options.op === 'set') {
+            // SET 会整体覆盖键：先看现有类型，只允许覆盖 string / 不存在的键，
+            // 否则一次写入就会把 hash / list / zset 静默替换掉（审计 D-10 / P2-26）。
+            const type = String(await client.type(options.key))
+            if (type !== 'none' && type !== 'string') {
+              throw new DbError(
+                'CONFLICT',
+                `键「${options.key}」当前类型是 ${type}，SET 会整体覆盖它`,
+                {
+                  field: 'key',
+                  hint: '确认要覆盖时请先删除该键再写入，或在命令台执行 SET（高危命令需要审批）。',
+                },
+              )
+            }
+          }
+          return await runRedisTokens(client, tokens)
+        })()
+        const reply = await raceCommand(database, client, execution, timeoutMs, signal, true)
+        if (isAborted(signal)) throw new DbError('CANCELLED', '操作已取消：写命令可能已在服务端执行', {
+          hint: '取消时命令已经发出：先用只读命令核对结果，再决定是否重试。',
+        })
         // SET 之类返回 OK 的写操作没有计数，按 0 处理。
         return { affected: typeof reply === 'number' ? reply : 0 }
       } catch (error) {
+        if (isAborted(signal)) {
+          throw new DbError('CANCELLED', '操作已取消：写命令可能已在服务端执行', {
+            hint: '取消时命令已经发出：先用只读命令核对结果，再决定是否重试。',
+          })
+        }
         throw wrapDriverError(rootError(client, error))
       }
     },

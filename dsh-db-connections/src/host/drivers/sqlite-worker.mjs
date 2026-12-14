@@ -9,7 +9,9 @@
  * - `open`：`{ file, readOnly }`，关闭旧库后按 `returnArrays` 方式打开；
  * - `statement`：`{ sql, params, maxRows }`，有结果列时最多读 `maxRows + 1` 行；
  * - `exec`：`{ sql }`，执行多条语句（不返回结果）；
- * - `begin` / `commit` / `rollback`：包裹事务；
+ * - `begin`：`{ readOnly }`，开启事务（只读请求用延迟事务，不抢写锁）；
+ * - `queryOnly`：`{ value }`，开关 `PRAGMA query_only`（可写连接上的数据库级只读兜底）；
+ * - `commit` / `rollback`：结束事务；
  * - `close`：关闭数据库并退出线程。
  */
 
@@ -68,6 +70,17 @@ function normalizeMaxRows(value) {
   return Number.isFinite(rows) && rows > 0 ? rows : 0
 }
 
+/**
+ * 归一化 readBigInts 读出的 BigInt：
+ * - 安全整数范围内转回 number，保持与未开启 readBigInts 时一致的展示 / 编辑体验；
+ * - 超出 ±(2^53-1) 的保留为十进制字符串，绝不让 Number 舍入改值。
+ */
+function normalizeReadValue(value) {
+  if (typeof value !== 'bigint') return value
+  const number = Number(value)
+  return Number.isSafeInteger(number) ? number : value.toString()
+}
+
 /** 取已打开的数据库。 */
 function requireDb() {
   if (db === null) {
@@ -121,6 +134,10 @@ function open(message) {
     readOnly: message.readOnly !== false,
     timeout: BUSY_TIMEOUT_MS,
     returnArrays: true,
+    // 整数一律按 BigInt 读出：否则超过 2^53-1 的列会直接抛
+    // 「Value is too large to be represented as a JavaScript number」。
+    // 读出后再按 normalizeReadValue 归一：安全范围转 number，超出保留字符串。
+    readBigInts: true,
   })
   return {}
 }
@@ -150,7 +167,7 @@ function statement(message) {
       truncated = true
       break
     }
-    rows.push(row)
+    rows.push(Array.isArray(row) ? row.map(normalizeReadValue) : row)
   }
   return {
     kind: 'rows',
@@ -166,9 +183,15 @@ function exec(message) {
   return {}
 }
 
-/** 开启事务：`IMMEDIATE` 先拿写锁，避免读到一半才发现锁冲突。 */
-function begin() {
-  requireDb().exec('BEGIN IMMEDIATE')
+/** 开启事务：写请求用 `IMMEDIATE` 先拿写锁；只读请求用延迟事务，不阻塞外部写入。 */
+function begin(message) {
+  requireDb().exec(message.readOnly === true ? 'BEGIN' : 'BEGIN IMMEDIATE')
+  return {}
+}
+
+/** 开关 `PRAGMA query_only`：读请求即使跑在可写连接上，也由 SQLite 自己拒绝写入。 */
+function queryOnly(message) {
+  requireDb().exec(message.value === true ? 'PRAGMA query_only = ON' : 'PRAGMA query_only = OFF')
   return {}
 }
 
@@ -200,7 +223,9 @@ function dispatch(message) {
     case 'exec':
       return exec(message)
     case 'begin':
-      return begin()
+      return begin(message)
+    case 'queryOnly':
+      return queryOnly(message)
     case 'commit':
       return commit()
     case 'rollback':

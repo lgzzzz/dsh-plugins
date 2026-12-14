@@ -179,7 +179,7 @@ test('P0-3 EXPLAIN：递归分类被解释语句，ANALYZE 一律 dangerous', ()
   assert.equal(classifyStatement('EXPLAIN ANALYZE SELECT 1', 'mysql'), 'dangerous')
 
   // 递归分类：写仍按写，DDL 按危险；锁读短语同样递归。
-  assert.equal(classifyStatement('EXPLAIN UPDATE t SET a = 1', 'postgres'), 'write')
+  assert.equal(classifyStatement('EXPLAIN UPDATE t SET a = 1 WHERE id = 1', 'postgres'), 'write')
   assert.equal(classifyStatement('EXPLAIN CREATE TABLE t AS SELECT 1', 'postgres'), 'dangerous')
   assert.equal(classifyStatement('EXPLAIN SELECT * FROM t FOR UPDATE', 'postgres'), 'write')
   assert.equal(classifyStatement('EXPLAIN SELECT * INTO new_t FROM t', 'postgres'), 'dangerous')

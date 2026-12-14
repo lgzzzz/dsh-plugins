@@ -2,18 +2,46 @@
  * `/db-connections-api` 同源路由：Web 工作台的全部取数与动作。
  *
  * - 注册为 `prefix` 且不写 `auth`：默认 required，请求必须来自活着的 Peer（浏览器带会话 cookie）。
- * - 只接受 GET / POST；请求体上限普通接口 256 KiB、导入 / 脚本 8 MiB，读取超过 10 秒按 408 处理。
+ * - 只接受 GET / POST；请求体上限普通接口 256 KiB、导入 / 脚本 / 签票 8 MiB，读取超过 10 秒按 408 处理。
  * - `Sec-Fetch-Site` 存在且不是 `same-origin` / `none` 时拒绝（纵深防御；异源 Origin 已由宿主拒绝）。
  * - 客户端在请求体未读完或响应未结束时断开，会让透传给数据层的 `AbortSignal` 中止。
  * - 业务错误用 `{ ok:false, error:{ code, message, field?, hint? } }`，HTTP 状态按错误码映射。
+ * - 危险操作要求「服务端签发的一次性确认票据」（见 `./http-confirmation.ts`）：调用方先
+ *   `POST /confirm/issue` 把将要执行的那份 body 原样交上来换票据，执行时带 `ticket`，
+ *   服务端重新算摘要、核对用途并作废票据。请求体里的 `confirm: true` 只是兼容字段，
+ *   **不再参与授权判定**；数据层看到的 `confirm` 只由本层在票据核验通过后注入。
+ *   数据层仍保留自己的 `approved` / `confirm` 门槛：本层注入的是「HTTP 已核验票据」这一
+ *   内部结论，两层语义一致但互不替代；不是把客户端的布尔再传一遍。
+ *
+ * 残余风险（README 的「限制」需要写同样的内容，README 不归本文件改）：
+ * - 票据只解决「请求体自证确认 / 重放 / 批准 A 却执行 B」，**不证明人类在场**。本机同一
+ *   OS 用户的任何进程（包括具备 bash 能力的模型）都可以先合法调 `/confirm/issue` 再执行。
+ * - 认证边界仍是「本机会话 cookie」；`~/.dsh/.credentials.yaml` 的签名密钥同用户可读
+ *   （审计 C-1），票据不提供 OS 级隔离。真正的「用户在场」只能走 Agent 工具的
+ *   `tools/pre-execute` 审批通道。
+ * - SQLite 的 `ATTACH` 采取严格口径：默认拒绝；只有「连接已开启写操作 + 本次票据有效」
+ *   才放行，且票据本身仍是同用户可自行签发的（见上一条）。
  */
 
 import type { IncomingMessage, ServerResponse } from 'node:http'
+import type { ConnectionRecord } from '../protocol.ts'
 import { STATUS_OF_CODE, failureOf } from './errors.ts'
 import type { ConnectionsService } from './connections.ts'
 import type { DataService } from './data.ts'
+import { dialectOf } from './data-shared.ts'
 import type { HistoryStore } from './history.ts'
+import {
+  CONFIRMATION_KINDS,
+  createConfirmationStore,
+  payloadDigest,
+  type ConfirmationFailCode,
+  type ConfirmationKind,
+  type ConfirmationStore,
+} from './http-confirmation.ts'
 import { MAX_BODY_BYTES, MAX_IMPORT_BODY_BYTES } from './limits.ts'
+import { classifyRedisCommand, parseCommandLine } from './redis/commands.ts'
+import { classifyScript, type ClassifiedStatement } from './sql/safety.ts'
+import type { SqlDialect } from './sql/tokenize.ts'
 import { createSqliteFile } from './sqlite-create.ts'
 
 /** 路由前缀。 */
@@ -33,6 +61,11 @@ export interface ApiDependencies {
   connections: ConnectionsService
   data: DataService
   history: HistoryStore
+  /**
+   * 确认票据存储。生产由 `index.ts` 注入（随插件生命周期 `clear()`）；
+   * 单测不传时自建一个，避免调用方为了测试再造一个依赖。
+   */
+  confirmations?: ConfirmationStore
   onError?: (message: string, error?: unknown) => void
 }
 
@@ -175,6 +208,118 @@ function withSignal<T extends object>(input: T, signal: AbortSignal): T & { sign
   return { ...input, signal }
 }
 
+/** 票据失败时的统一提示。 */
+const CONFIRM_HINT = '先 POST /confirm/issue：body 与本次执行完全相同（可另加 kind），拿到 ticket 后原样带上重试。票据 90 秒内有效且只能使用一次。'
+
+/** 发送票据失败信封；状态码统一走 `errors.ts` 的 `STATUS_OF_CODE`（三个码都是 403）。 */
+function sendConfirmationFailure(res: ServerResponse, code: ConfirmationFailCode, message: string): void {
+  sendJson(res, STATUS_OF_CODE[code], { ok: false, error: { code, message, hint: CONFIRM_HINT } })
+}
+
+/** 取连接记录；不存在或参数不合法时返回 undefined（随后数据层会返回 NOT_FOUND / INVALID_INPUT）。 */
+function recordOrUndefined(connections: ConnectionsService, id: unknown): ConnectionRecord | undefined {
+  if (typeof id !== 'string' || id === '') return undefined
+  if (typeof connections.requireRecord !== 'function') return undefined
+  try {
+    return connections.requireRecord(id)
+  } catch {
+    return undefined
+  }
+}
+
+/** 连接对应的 SQL 方言；非 SQL 连接或连接不存在时返回 undefined。 */
+function sqlDialectOf(connections: ConnectionsService, connectionId: unknown): SqlDialect | undefined {
+  const record = recordOrUndefined(connections, connectionId)
+  if (record === undefined) return undefined
+  try {
+    return dialectOf(record)
+  } catch {
+    return undefined
+  }
+}
+
+/** 按连接方言分类脚本；方言未知（连接不存在 / 非 SQL）或 SQL 不是字符串时返回 undefined。 */
+function classifyForConnection(
+  connections: ConnectionsService,
+  connectionId: unknown,
+  sql: unknown,
+): ClassifiedStatement[] | undefined {
+  if (typeof sql !== 'string' || sql.trim() === '') return undefined
+  const dialect = sqlDialectOf(connections, connectionId)
+  if (dialect === undefined) return undefined
+  return classifyScript(sql, dialect)
+}
+
+/**
+ * SQLite 脚本是否 ATTACH 了连接之外的数据库文件（审计 C-4）。
+ * 按「语句首关键字」判定：字符串字面量与注释里的 ATTACH 不算，避免误杀。
+ */
+function hasSqliteAttach(
+  record: ConnectionRecord | undefined,
+  classified: ClassifiedStatement[] | undefined,
+): boolean {
+  if (record === undefined || record.type !== 'sqlite' || classified === undefined) return false
+  return classified.some(item => item.keyword === 'ATTACH')
+}
+
+/** Redis 命令是否高危；解析 / 分类失败交给数据层报同样的参数错误，这里不拦。 */
+function isDangerousRedisCommand(command: unknown): boolean {
+  if (typeof command !== 'string') return false
+  try {
+    const tokens = parseCommandLine(command)
+    if (tokens.length === 0) return false
+    return classifyRedisCommand(tokens) === 'dangerous'
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Mongo 写里数据层要求确认的操作：单文档写（deleteOne / updateOne / replaceOne）与批量写
+ * 一样不可逆，数据层对它们统一 `requireDangerousApproval`（审计 D-4 / C-9）。
+ * 这里必须与 `data-nosql.ts` 的 `MONGO_GUARDED_WRITE_OPS` 保持一致。
+ */
+const MONGO_CONFIRMED_WRITE_OPS: ReadonlySet<string> = new Set([
+  'updateOne',
+  'updateMany',
+  'replaceOne',
+  'deleteOne',
+  'deleteMany',
+])
+
+/** Mongo 写操作是否需要票据（与数据层的确认名单一致）。 */
+function isConfirmedMongoWrite(operation: unknown): boolean {
+  if (!isPlainObject(operation)) return false
+  return typeof operation.op === 'string' && MONGO_CONFIRMED_WRITE_OPS.has(operation.op)
+}
+
+/** 一次删除多个 key（批量删除）按危险操作处理。 */
+function isBatchRowDelete(keys: unknown): boolean {
+  return Array.isArray(keys) && keys.length > 1
+}
+
+/**
+ * 核验并消费一张票据。
+ * @returns 通过返回 true；失败时已写好 4xx 响应并返回 false。
+ */
+function consumeTicket(
+  res: ServerResponse,
+  confirmations: ConfirmationStore,
+  kind: ConfirmationKind,
+  body: Record<string, unknown>,
+  what: string,
+): boolean {
+  const outcome = confirmations.consume({ kind, digest: payloadDigest(body), ticket: body.ticket })
+  if (outcome.ok === true) return true
+  const reason = outcome.code === 'CONFIRM_REQUIRED'
+    ? '缺少确认票据（请求体里的 confirm:true 不再被当作授权）'
+    : outcome.code === 'CONFIRM_EXPIRED'
+      ? '确认票据已过期'
+      : '确认票据无效：不存在、已被使用，或与本次请求体 / 操作类型不匹配'
+  sendConfirmationFailure(res, outcome.code, `${what}需要二次确认：${reason}`)
+  return false
+}
+
 /** 只接受 GET 的路由；POST 访问时回 405 + `Allow: GET`。 */
 const GET_ONLY_ROUTES = new Set([
   '/state',
@@ -187,6 +332,7 @@ const GET_ONLY_ROUTES = new Set([
 
 /** 只接受 POST 的路由；GET 访问时回 405 而不是 404。 */
 const POST_ONLY_ROUTES = new Set([
+  '/confirm/issue',
   '/action',
   '/test',
   '/describe',
@@ -210,6 +356,8 @@ const POST_ONLY_ROUTES = new Set([
 export function createApiHandler(deps: ApiDependencies): (req: IncomingMessage, res: ServerResponse, peer?: unknown) => Promise<void> {
   const report = typeof deps.onError === 'function' ? deps.onError : () => {}
   const { connections, data, history } = deps
+  // 票据存储：生产由 index.ts 注入并随插件生命周期清理；单测不传时自建。
+  const confirmations = deps.confirmations ?? createConfirmationStore()
 
   return async (req, res) => {
     let url: URL
@@ -262,6 +410,10 @@ export function createApiHandler(deps: ApiDependencies): (req: IncomingMessage, 
             types: view.types,
             stats: view.stats,
             history: history.list({ limit: 50 }),
+            // 存储健康度（E-4 / E-12）：让界面能告诉用户「配置曾被整份留档 / 有记录被跳过」。
+            revision: view.revision,
+            ...(view.lastBackup === undefined ? {} : { lastBackup: view.lastBackup }),
+            ...(view.droppedRecords === undefined ? {} : { droppedRecords: view.droppedRecords }),
           })
           return
         }
@@ -329,15 +481,76 @@ export function createApiHandler(deps: ApiDependencies): (req: IncomingMessage, 
         return
       }
 
-      const maxBytes = route === '/import' || route === '/script' ? MAX_IMPORT_BODY_BYTES : MAX_BODY_BYTES
+      // `/confirm/issue` 交上来的就是 `/script` / `/import` 那份 body，按大上限读。
+      const maxBytes = route === '/import' || route === '/script' || route === '/confirm/issue'
+        ? MAX_IMPORT_BODY_BYTES
+        : MAX_BODY_BYTES
       const body = await readJsonBody(req, maxBytes, BODY_READ_TIMEOUT_MS, signal)
       if (!isPlainObject(body)) {
         sendJson(res, 400, { ok: false, error: { code: 'INVALID_INPUT', message: '请求体必须是 JSON 对象' } })
         return
       }
 
+      // 票据签发：对收到的那份 body 原样算摘要（客户端随后把同一份 body + ticket 发给执行端点）。
+      // `kind` 是票据元数据，不参与摘要，因此 issue 时加上它不会改变执行端的 digest。
+      if (route === '/confirm/issue') {
+        const kind = body.kind
+        if (typeof kind !== 'string' || !(CONFIRMATION_KINDS as readonly string[]).includes(kind)) {
+          sendJson(res, 400, {
+            ok: false,
+            error: {
+              code: 'INVALID_INPUT',
+              message: `kind 必须是 ${CONFIRMATION_KINDS.join(' / ')} 之一`,
+              field: 'kind',
+              hint: CONFIRM_HINT,
+            },
+          })
+          return
+        }
+        const issued = confirmations.issue({ kind: kind as ConfirmationKind, digest: payloadDigest(body) })
+        sendJson(res, 200, { ok: true, ticket: issued.ticket, expiresAt: issued.expiresAt, kind })
+        return
+      }
+
       if (route === '/action') {
         const action = body.action
+        if (action !== 'create' && action !== 'update' && action !== 'delete' && action !== 'duplicate') {
+          sendJson(res, 400, { ok: false, error: { code: 'INVALID_INPUT', message: 'action 只能是 create / update / delete / duplicate', field: 'action' } })
+          return
+        }
+        // 配置类提权点：自带写开关的 create、改 allowWrites、删除配置都要票据。
+        if (action === 'create') {
+          if (isPlainObject(body.profile) && body.profile.allowWrites === true
+            && !consumeTicket(res, confirmations, 'config', body, '创建「允许写操作」的连接')) return
+        } else if (action === 'update') {
+          const patch = isPlainObject(body.patch) ? body.patch : undefined
+          if (patch !== undefined && Object.hasOwn(patch, 'allowWrites')) {
+            const record = recordOrUndefined(connections, body.id)
+            const current = record?.allowWrites === true
+            const next = patch.allowWrites === true
+            if (next !== current) {
+              // 关闭 → 打开是提权：还必须在 confirmName 里逐字写出连接名（不接受请求体布尔）。
+              if (next && !current && record !== undefined
+                && (typeof body.confirmName !== 'string' || body.confirmName !== record.name)) {
+                sendJson(res, 400, {
+                  ok: false,
+                  error: {
+                    code: 'CONFIRM_MISMATCH',
+                    message: `把连接「${record.name}」的「允许写操作」从关闭改为开启，需要在 confirmName 里逐字填写连接名`,
+                    field: 'confirmName',
+                    hint: '提权操作不接受请求体里的 confirm 布尔；请先 POST /confirm/issue 拿票据。',
+                  },
+                })
+                return
+              }
+              const what = next && !current ? '打开「允许写操作」（提权）' : '修改「允许写操作」'
+              if (!consumeTicket(res, confirmations, 'config', body, what)) return
+            }
+          }
+        } else if (action === 'delete') {
+          // 删除配置仍由 connections.remove 校验 confirmName 逐字相等；这里再加一次性票据。
+          if (!consumeTicket(res, confirmations, 'config', body, '删除连接配置')) return
+        }
         let result
         if (action === 'create') {
           result = await connections.create(body.profile)
@@ -345,11 +558,8 @@ export function createApiHandler(deps: ApiDependencies): (req: IncomingMessage, 
           result = await connections.update(body.id, body.patch)
         } else if (action === 'delete') {
           result = await connections.remove(body.id, body.confirmName)
-        } else if (action === 'duplicate') {
-          result = await connections.duplicate(body.id, body.newName)
         } else {
-          sendJson(res, 400, { ok: false, error: { code: 'INVALID_INPUT', message: 'action 只能是 create / update / delete / duplicate', field: 'action' } })
-          return
+          result = await connections.duplicate(body.id, body.newName)
         }
         if (result.ok !== true) {
           sendFailure(res, result)
@@ -409,6 +619,13 @@ export function createApiHandler(deps: ApiDependencies): (req: IncomingMessage, 
       }
 
       if (route === '/rows/insert' || route === '/rows/update' || route === '/rows/delete') {
+        // 一次删除多个 key 属于批量删除：要求票据。单 key 删除仍只受 allowWrites 约束。
+        // 票据通过后由本层向数据层传 confirm:true（服务端内部结论，不复信 body.confirm）。
+        let batchConfirmed = false
+        if (route === '/rows/delete' && isBatchRowDelete(body.keys)) {
+          if (!consumeTicket(res, confirmations, 'rows-write', body, '批量删除多行')) return
+          batchConfirmed = true
+        }
         const input = withSignal({
           connectionId: body.connectionId,
           database: body.database,
@@ -419,7 +636,7 @@ export function createApiHandler(deps: ApiDependencies): (req: IncomingMessage, 
           keys: body.keys,
           changes: body.changes,
           dryRun: body.dryRun,
-          confirm: body.confirm,
+          confirm: batchConfirmed,
           timeoutMs: body.timeoutMs,
         }, signal)
         const result = route === '/rows/insert'
@@ -449,6 +666,37 @@ export function createApiHandler(deps: ApiDependencies): (req: IncomingMessage, 
       }
 
       if (route === '/script') {
+        // dryRun 只做分类预览、不执行任何语句，因此不要求票据；为了让数据层把分类结果返回给
+        // 确认框（数据层的“需要确认”检查在 dryRun 之前），dryRun 时向数据层传 confirm:true。
+        // `confirmed` 只有票据核验通过（或 ATTACH 被放行）后才为 true，再作为 `confirm: true`
+        // 传给数据层：这是 HTTP 层核验后的内部结论，**不是复信请求体里的 confirm**。
+        // 数据层继续保留自己的 approved / confirm 门槛，两层语义一致但互不替代。
+        let confirmed = body.dryRun === true
+        if (body.dryRun !== true) {
+          const record = recordOrUndefined(connections, body.connectionId)
+          const classified = classifyForConnection(connections, body.connectionId, body.sql)
+          if (hasSqliteAttach(record, classified)) {
+            // C-4 严格口径：SQLite 的 ATTACH 会写「连接配置之外」的本机文件，默认拒绝；
+            // 只有「连接已开启写操作 + 本次票据有效」才放行（两条都满足才算显式许可）。
+            if (record === undefined || record.allowWrites !== true) {
+              sendJson(res, 400, {
+                ok: false,
+                error: {
+                  code: 'INVALID_INPUT',
+                  message: 'SQLite 连接不允许通过脚本 ATTACH 其它数据库文件：它会写入连接配置之外的本机路径',
+                  field: 'sql',
+                  hint: '请把目标文件作为独立连接添加；确实需要 ATTACH 时，先打开该连接的「允许写操作」并携带确认票据。',
+                },
+              })
+              return
+            }
+            if (!consumeTicket(res, confirmations, 'script', body, 'SQLite ATTACH 外部数据库文件')) return
+            confirmed = true
+          } else if (classified?.some(item => item.class === 'dangerous') === true) {
+            if (!consumeTicket(res, confirmations, 'script', body, '包含危险语句（DDL / 权限 / 事务控制等）的脚本')) return
+            confirmed = true
+          }
+        }
         const result = await data.script(withSignal({
           connectionId: body.connectionId,
           database: body.database,
@@ -457,7 +705,7 @@ export function createApiHandler(deps: ApiDependencies): (req: IncomingMessage, 
           useTransaction: body.useTransaction,
           stopOnError: body.stopOnError,
           dryRun: body.dryRun,
-          confirm: body.confirm,
+          confirm: confirmed,
         }, signal))
         sendResult(res, result)
         return
@@ -476,11 +724,18 @@ export function createApiHandler(deps: ApiDependencies): (req: IncomingMessage, 
       }
 
       if (route === '/mongo/write') {
+        // 数据层要求确认的 5 种写都要票据：批量写与单文档写一样不可逆。
+        // 票据通过 → 向数据层传 confirm:true（HTTP 层的核验结论）。
+        let confirmed = false
+        if (isConfirmedMongoWrite(body.operation)) {
+          if (!consumeTicket(res, confirmations, 'mongo-write', body, 'MongoDB 文档写（update / replace / delete）')) return
+          confirmed = true
+        }
         const result = await data.mongoWrite(withSignal({
           connectionId: body.connectionId,
           database: body.database,
           operation: body.operation,
-          confirm: body.confirm,
+          confirm: confirmed,
           timeoutMs: body.timeoutMs,
         }, signal))
         sendResult(res, result)
@@ -500,11 +755,18 @@ export function createApiHandler(deps: ApiDependencies): (req: IncomingMessage, 
       }
 
       if (route === '/redis/command') {
+        // 高危 Redis 命令（FLUSHALL / CONFIG / EVAL 等）要求票据。
+        // 票据通过 → 向数据层传 confirm:true（HTTP 层的核验结论）。
+        let confirmed = false
+        if (isDangerousRedisCommand(body.command)) {
+          if (!consumeTicket(res, confirmations, 'redis-command', body, '高危 Redis 命令')) return
+          confirmed = true
+        }
         const result = await data.redisCommand(withSignal({
           connectionId: body.connectionId,
           database: body.database,
           command: body.command,
-          confirm: body.confirm,
+          confirm: confirmed,
           timeoutMs: body.timeoutMs,
         }, signal))
         sendResult(res, result)
@@ -512,6 +774,12 @@ export function createApiHandler(deps: ApiDependencies): (req: IncomingMessage, 
       }
 
       if (route === '/redis/write') {
+        // 结构化删除 / 重命名键是不可逆的（rename 还会覆盖目标键）：与命令台的 DEL / RENAME 一致，
+        // 要求一次性票据；通过后由本层向数据服务传 confirm:true（不是相信客户端布尔）。
+        const redisWriteOp = body.op
+        if (redisWriteOp === 'del' || redisWriteOp === 'rename') {
+          if (!consumeTicket(res, confirmations, 'redis-write', body, '删除 / 重命名 Redis 键')) return
+        }
         const result = await data.redisWrite(withSignal({
           connectionId: body.connectionId,
           database: body.database,
@@ -527,12 +795,15 @@ export function createApiHandler(deps: ApiDependencies): (req: IncomingMessage, 
           newKey: body.newKey,
           dryRun: body.dryRun,
           timeoutMs: body.timeoutMs,
+          ...(redisWriteOp === 'del' || redisWriteOp === 'rename' ? { confirm: true } : {}),
         }, signal))
         sendResult(res, result)
         return
       }
 
       if (route === '/history/clear') {
+        // 清空审计历史本身不可追溯（C-7）：同样要求一次性票据。
+        if (!consumeTicket(res, confirmations, 'history-clear', body, '清空查询历史')) return
         await history.clear(typeof body.connectionId === 'string' ? body.connectionId : undefined)
         sendJson(res, 200, { ok: true, entries: history.list({ limit: 50 }) })
         return

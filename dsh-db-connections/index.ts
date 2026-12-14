@@ -14,6 +14,7 @@ import { createHistoryStore } from './src/host/history.ts'
 import { createPoolManager } from './src/host/pool.ts'
 import { decidePreExecute, type PreToolExec } from './src/host/approval.ts'
 import { registerApi } from './src/host/http.ts'
+import { createConfirmationStore } from './src/host/http-confirmation.ts'
 import { connectionsFile, historyFile } from './src/host/paths.ts'
 import { STATE_VERSION, createJsonStore } from './src/host/store.ts'
 import { registerTools } from './src/host/tools.ts'
@@ -74,8 +75,10 @@ export async function apply(ctx: HostContext, config: unknown): Promise<void> {
   await history.load()
 
   const pool = createPoolManager()
-  const connections = createConnectionsService({ store, pool, history })
+  const connections = createConnectionsService({ store, pool, history, onWarn: warn })
   const data = createDataService({ connections, pool, history, now: () => new Date() })
+  // HTTP 二次确认票据只存在内存里；插件禁用 / 卸载时整表清空，避免旧票据跨生命周期复用。
+  const confirmations = createConfirmationStore()
 
   ctx.effect(() => registerTools(ctx, { connections, data, history }), `${name}: tools`)
 
@@ -86,10 +89,14 @@ export async function apply(ctx: HostContext, config: unknown): Promise<void> {
     }
   }, `${name}: pool`)
 
-  // 历史写盘是去抖批量；禁用 / 卸载时把还没写出的条目落盘，避免丢最后一批。
+  // 历史写盘是去抖批量；禁用 / 卸载时用同步落盘把还没写出的条目写完（清理函数不 await）。
   ctx.effect(() => () => {
-    void history.flush()
+    history.flushSync()
   }, `${name}: history`)
+
+  ctx.effect(() => () => {
+    confirmations.clear()
+  }, `${name}: confirmations`)
 
   ctx.effect(() => ctx.on('tools/pre-execute', async (exec, next) => {
     const decision = decidePreExecute(exec as PreToolExec, connections)
@@ -105,7 +112,7 @@ export async function apply(ctx: HostContext, config: unknown): Promise<void> {
       return
     }
     webCtx.effect(
-      () => registerApi(webServer, { connections, data, history, onError: warn }),
+      () => registerApi(webServer, { connections, data, history, confirmations, onError: warn }),
       `${name}: /db-connections-api`,
     )
   })

@@ -394,7 +394,7 @@ function schemaContextTool(data: DataService): ToolDefinition {
 function queryTool(data: DataService): ToolDefinition {
   return {
     name: 'db_query',
-    description: '执行只读查询：SQL 连接只允许单条 SELECT / SHOW / DESCRIBE / EXPLAIN / WITH；MongoDB 传 operation（find / aggregate / count / distinct）。默认返回 100 行，最多 1000 行。只读。',
+    description: '执行只读查询：SQL 连接只允许单条 SELECT / SHOW / DESCRIBE / EXPLAIN / WITH；实际执行的是分类器确认过的那一条语句文本（会去掉首尾空白与结尾分号）；语句失败时返回 ok:false。MongoDB 传 operation（find / aggregate / count / distinct）。默认返回 100 行，最多 1000 行。只读。',
     parameters: {
       type: 'object',
       additionalProperties: false,
@@ -432,7 +432,7 @@ function queryTool(data: DataService): ToolDefinition {
 function executeTool(data: DataService): ToolDefinition {
   return {
     name: 'db_execute',
-    description: '执行一条写 SQL（INSERT / UPDATE / DELETE 或 DDL）；只允许单条语句，多条会被拒绝。需要连接开启「允许写操作」；危险语句（DDL、权限、事务控制等）会要求用户批准。默认包在一个事务里。写操作。',
+    description: '执行一条写 SQL（INSERT / UPDATE / DELETE 或 DDL）；只允许单条语句，多条会被拒绝。需要连接开启「允许写操作」；危险语句（DDL、权限、事务控制等）会要求用户批准。默认包在一个事务里。语句执行失败时返回 ok:false（不是 ok:true），并带 failedCount / rolledBack / irreversible 与逐条 results；MySQL 上 DDL 会隐式提交，此时 irreversible 为 true，表示回滚不可靠。写操作。',
     parameters: {
       type: 'object',
       additionalProperties: false,

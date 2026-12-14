@@ -3,9 +3,15 @@
 import React from 'react'
 import type { ResultSet } from '../protocol.ts'
 import { LIMITS } from '../protocol.ts'
-import type { ScriptResponse } from './api.ts'
+import { ApiError, runConfirmed, type ScriptResponse } from './api.ts'
 import type { ViewProps } from './types.ts'
 import { formatDuration, readFileText } from './format.ts'
+import {
+  dangerousStatements,
+  scriptBannerText,
+  scriptConfirmSummaryLines,
+  scriptRunOutcome,
+} from './confirm-text.ts'
 import { DataGrid } from './DataGrid.tsx'
 import {
   Badge,
@@ -112,7 +118,13 @@ export function SqlView(props: ViewProps): React.ReactElement {
     }
   }
 
-  const executeScript = async (confirmed: boolean): Promise<void> => {
+  /**
+   * 执行脚本。
+   *
+   * `snapshot` 是用户点确认那一刻的取值：执行时必须用它而不是实时 state，
+   * 否则确认框里展示的「事务 / 遇错停止」可能和真正执行的不一致（E-5 / 契约 D）。
+   */
+  const executeScript = async (confirmed: boolean, snapshot?: ScriptConfirm): Promise<void> => {
     const text = currentSql()
     if (text === '') return
     const { seq, signal } = beginRun()
@@ -132,21 +144,43 @@ export function SqlView(props: ViewProps): React.ReactElement {
         setConfirm({ statements: preview.statements, dangerous, useTransaction, stopOnError })
         return
       }
-      const response = await api.script({
+      const useTx = snapshot?.useTransaction ?? useTransaction
+      const stop = snapshot?.stopOnError ?? stopOnError
+      const body: Record<string, unknown> = {
         connectionId: tab.connectionId,
         database: tab.database,
         schema: tab.schema,
         sql: text,
-        useTransaction,
-        stopOnError,
-        confirm: true,
-      }, { signal })
+        useTransaction: useTx,
+        stopOnError: stop,
+      }
+      // 契约 B：危险脚本先签票据再执行；普通脚本仍直接执行（服务端只对危险脚本要求票据）。
+      const confirmedRun = (): Promise<ScriptResponse> => runConfirmed(
+        () => api.issueConfirmation(body, { kind: 'script', signal }),
+        ticket => api.script({ ...body, ticket }, { signal }),
+      )
+      let response: ScriptResponse
+      if (snapshot?.dangerous === true) {
+        response = await confirmedRun()
+      } else {
+        try {
+          response = await api.script(body, { signal })
+        } catch (scriptFailure) {
+          // 服务端还有一类「未分类为 dangerous 但仍要票据」的脚本（如 SQLite ATTACH）：
+          // 用户已经在确认框点过执行，这里按契约 B 自动补签一次即可。
+          if (scriptFailure instanceof ApiError && scriptFailure.code === 'CONFIRM_REQUIRED') {
+            response = await confirmedRun()
+          } else {
+            throw scriptFailure
+          }
+        }
+      }
       if (runSeq.current !== seq) return
       setScript(response)
       setResult(null)
       setConfirm(null)
       const failed = response.results?.find(item => item.ok === false)
-      if (failed !== undefined) onToast('error', failed.error?.message ?? t('failed'))
+      if (scriptRunOutcome(response) !== 'ok') onToast('error', failed?.error?.message ?? t('failed'))
       else onToast('ok', t('statementCount', { count: response.statements.length }))
     } catch (scriptError) {
       if (runSeq.current !== seq) return
@@ -165,8 +199,15 @@ export function SqlView(props: ViewProps): React.ReactElement {
 
   const resultView = (): React.ReactElement => {
     if (script !== null) {
+      const outcome = scriptRunOutcome(script)
       return (
         <div className="dbc-detail">
+          <div
+            className={`dbc-banner${outcome === 'rolled-back' ? ' dbc-banner--warn' : outcome === 'ok' ? ' dbc-banner--ok' : ''}`}
+            role={outcome === 'irreversible' ? 'alert' : 'status'}
+          >
+            <div className="dbc-banner-body">{scriptBannerText(t, script)}</div>
+          </div>
           <div className="dbc-kv">
             <Badge>{t('statementCount', { count: script.statements.length })}</Badge>
             {script.useTransaction === true ? <Badge>{t('useTransaction')}</Badge> : null}
@@ -289,15 +330,32 @@ export function SqlView(props: ViewProps): React.ReactElement {
               <Button
                 variant={confirm.dangerous ? 'danger' : 'primary'}
                 loading={running}
-                onClick={() => { void executeScript(true) }}
+                onClick={() => { void executeScript(true, confirm) }}
               >{t('execute')}</Button>
             </>
           )}
         >
+          <div className="dbc-detail" style={{ marginBottom: 8 }}>
+            {scriptConfirmSummaryLines(t, confirm).map((line, index) => (
+              <div
+                key={line}
+                className={index === 2 ? 'dbc-warning-mark' : 'dbc-mono'}
+                style={{ fontSize: 12 }}
+              >{line}</div>
+            ))}
+          </div>
           <div className="dbc-hint" style={{ marginBottom: 8 }}>{t('confirmDangerHint')}</div>
           <pre className="dbc-code-block">
             {confirm.statements.map((item, index) => `${index + 1}. [${item.statementClass}] ${item.sql}`).join('\n')}
           </pre>
+          {confirm.dangerous ? (
+            <>
+              <div className="dbc-hint" style={{ margin: '8px 0' }}>{t('scriptDangerousStatements')}</div>
+              <pre className="dbc-code-block">
+                {dangerousStatements(confirm.statements).map((item, index) => `${index + 1}. ${item.sql}`).join('\n')}
+              </pre>
+            </>
+          ) : null}
         </Modal>
       ) : null}
 

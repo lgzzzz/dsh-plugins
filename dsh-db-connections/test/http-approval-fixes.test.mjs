@@ -4,7 +4,8 @@
  * - GET 数据端点失败按错误码映射状态码；POST 到 GET-only 路由 405 + Allow；413 独立错误码；
  * - 请求体读取超时；取消信号从 HTTP 透传到数据层、从工具透传到数据层；
  * - 工具 schema 边界与 maxRows / limit 实际 clamp；
- * - 危险 HTTP 操作仍要求 confirm:true（不透传、不注入）。
+ * - 危险 HTTP 操作要求服务端签发的一次性票据；请求体里的 confirm:true 不再放行
+ *   （票据协议见 test/http-confirmation.test.mjs）。
  */
 
 import test from 'node:test'
@@ -159,8 +160,8 @@ async function withServer(fn) {
 }
 
 /** 用指定 data 起临时服务。 */
-async function withServerData(data, fn) {
-  const handler = createApiHandler({ connections: fakeConnections(), data, history: fakeHistory() })
+async function withServerData(data, fn, connections = fakeConnections()) {
+  const handler = createApiHandler({ connections, data, history: fakeHistory() })
   const server = createServer((req, res) => {
     void handler(req, res)
   })
@@ -512,7 +513,7 @@ test('HTTP：数据调用拿到取消信号，客户端断开时信号中止', a
   })
 })
 
-test('HTTP：危险操作只透传调用方 confirm，不注入 true', async () => {
+test('HTTP：危险操作要求一次性票据，请求体 confirm:true 不再放行', async () => {
   const { data, calls } = makeData({
     script: async input => {
       calls.push({ name: 'script', input })
@@ -522,31 +523,35 @@ test('HTTP：危险操作只透传调用方 confirm，不注入 true', async () 
       return ok({ statements: [] })
     },
   })
+  // 需要一个能解析出方言与写开关的连接：危险判定依赖连接记录（sqlite + allowWrites）。
+  const connections = fakeConnections()
+  connections.requireRecord = id => {
+    if (id !== 'c_abcdefghij') throw new DbError('NOT_FOUND', '没有这个连接')
+    return { id: 'c_abcdefghij', name: 'local', type: 'sqlite', allowWrites: true }
+  }
+  const body = { connectionId: 'c_abcdefghij', sql: 'DROP TABLE t' }
+
   await withServerData(data, async ({ base }) => {
-    let response = await postJson(`${base}/script`, {
-      connectionId: 'c_abcdefghij',
-      sql: 'DROP TABLE t',
-    })
+    // 只带请求体 confirm:true：自证不再是授权，数据层一次都不该被调用。
+    let response = await postJson(`${base}/script`, { ...body, confirm: true })
     assert.equal(response.status, 403)
-    assert.equal((await response.json()).error.code, 'APPROVAL_REQUIRED')
-    assert.equal(calls.at(-1).input.confirm, undefined)
+    assert.equal((await response.json()).error.code, 'CONFIRM_REQUIRED')
+    assert.equal(calls.length, 0)
 
-    response = await postJson(`${base}/script`, {
-      connectionId: 'c_abcdefghij',
-      sql: 'DROP TABLE t',
-      confirm: false,
-    })
-    assert.equal(response.status, 403)
-    assert.equal(calls.at(-1).input.confirm, false)
-
-    response = await postJson(`${base}/script`, {
-      connectionId: 'c_abcdefghij',
-      sql: 'DROP TABLE t',
-      confirm: true,
-    })
+    // 先 issue 再执行：票据绑定这份 body，成功后数据层拿到核验过的 confirm:true。
+    const issued = await postJson(`${base}/confirm/issue`, { ...body, kind: 'script' })
+    assert.equal(issued.status, 200)
+    const { ticket } = await issued.json()
+    response = await postJson(`${base}/script`, { ...body, ticket })
     assert.equal(response.status, 200)
     assert.equal(calls.at(-1).input.confirm, true)
-  })
+
+    // 一次性：同一张票据再执行被拒。
+    response = await postJson(`${base}/script`, { ...body, ticket })
+    assert.equal(response.status, 403)
+    assert.equal((await response.json()).error.code, 'CONFIRM_INVALID')
+    assert.equal(calls.length, 1)
+  }, connections)
 })
 
 test('服务层：危险操作必须 confirm:true 或工具审批 approved', () => {

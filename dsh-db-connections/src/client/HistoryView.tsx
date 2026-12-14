@@ -4,6 +4,8 @@ import React from 'react'
 import type { HistoryEntry } from '../protocol.ts'
 import type { ViewProps } from './types.ts'
 import { formatDuration } from './format.ts'
+import { isHistoryTruncated } from './confirm-text.ts'
+import { runConfirmed } from './api.ts'
 import { Badge, Button, ConfirmDialog, EmptyState, ErrorBanner, errorText, Icon, Loading } from './ui.tsx'
 
 /** 历史记录恢复成标签时的标题：专有名词，不翻译。 */
@@ -48,7 +50,12 @@ export function HistoryView(props: ViewProps): React.ReactElement {
     if (clearing) return
     setClearing(true)
     try {
-      const response = await api.clearHistory()
+      // 契约 B：清空历史是全局危险操作，先签票据再执行。
+      const body: Record<string, unknown> = {}
+      const response = await runConfirmed(
+        () => api.issueConfirmation(body, { kind: 'history-clear' }),
+        ticket => api.clearHistory(undefined, undefined, { ticket }),
+      )
       setEntries(response.entries)
       setConfirmClear(false)
       props.onToast('ok', t('historyCleared'))
@@ -103,7 +110,8 @@ export function HistoryView(props: ViewProps): React.ReactElement {
         <span className="dbc-history-sql">{entry.text}</span>
         <span className="dbc-nowrap">{formatDuration(entry.durationMs, t)}</span>
         <span className="dbc-nowrap">{t('rowCount', { count: entry.rowCount })}</span>
-        <span style={{ display: 'inline-flex', justifyContent: 'flex-end' }}>
+        <span style={{ display: 'inline-flex', justifyContent: 'flex-end', gap: 4 }}>
+          {isHistoryTruncated(entry) ? <Badge tone="warn">{t('historyTruncated')}</Badge> : null}
           {entry.ok ? (
             <Badge><span style={{ color: 'var(--dsw-alias-state-success-primary, #16a34a)', display: 'inline-flex' }}><Icon name="check" size={12} /></span></Badge>
           ) : (

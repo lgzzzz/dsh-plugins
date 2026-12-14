@@ -279,8 +279,25 @@ export function createMongoAdapter(record: ConnectionRecord, deps: DriverDeps = 
     }
   }
 
-  /** 默认库：显式传入优先，其次 URL / 字段里的认证库，最后 admin。 */
-  const databaseOf = (database?: string): string => database ?? endpoint.database ?? 'admin'
+  /**
+   * 数据操作的目标库：显式传入优先，其次连接串 / 记录里的默认库。
+   *
+   * 以前最后会回落到 `admin`，于是省略 database 的读写会静默打到 admin 库
+   * （连接串写的是 `/app` 时与用户预期完全不同，审计 D-3）。现在没有默认库就直接报错，
+   * 让调用方显式选择；只有「列库 / 列表」这类元数据操作仍按 admin 兜底。
+   */
+  const databaseOf = (database?: string): string => {
+    if (typeof database === 'string' && database !== '') return database
+    if (endpoint.database !== undefined && endpoint.database !== '') return endpoint.database
+    throw new DbError(
+      'INVALID_INPUT',
+      '没有默认数据库：请显式指定 database，或在连接配置 / 连接串里写库名',
+      {
+        field: 'database',
+        hint: '省略 database 不再默认落到 admin 库；库选择必须明确，避免读写到错误的库。',
+      },
+    )
+  }
 
   /** 取集合句柄；集合名为空时直接报输入错误，不触发连接。 */
   const resolveCollection = async (

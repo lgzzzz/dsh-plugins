@@ -5,8 +5,10 @@
  *   未开启直接拒绝（比执行到服务层再报错更早、信息更清楚）；
  * - 配置写里模型不能自行提权：`db_connection_create` / `db_connection_update` 打开
  *   「允许写操作」、`db_connection_delete` 删除配置都必须返回 `ask`；
- * - 危险 SQL（DDL / 权限 / 事务控制等）、批量 Mongo 写、Redis 高危命令返回 `ask`，
+ * - 危险 SQL（DDL / 权限 / 事务控制等）、Mongo 文档写、Redis 高危命令返回 `ask`，
  *   由 DSH 的审批通道交给用户确认；审批服务缺席时调用按拒绝处理。
+ * - 审批文案按原始内容展示：换行 / `\r` / 制表符 / 零宽字符转义成可见形式，绝不折叠成空格，
+ *   并逐条列出全部危险语句（不是只截原文头部），避免「批准 A、执行 B」。
  *
  * 本模块只导出纯判定函数；`tools/pre-execute` 监听器由 `index.ts` 内联注册。
  */
@@ -14,7 +16,7 @@
 import type { ConnectionRecord, HistoryEntry } from '../protocol.ts'
 import type { ConnectionsService } from './connections.ts'
 import { redactHistoryText } from './history.ts'
-import { classifyScript } from './sql/safety.ts'
+import { classifyScript, type ClassifiedStatement } from './sql/safety.ts'
 import type { SqlDialect } from './sql/tokenize.ts'
 import { classifyRedisCommand, parseCommandLine } from './redis/commands.ts'
 
@@ -29,6 +31,27 @@ export interface PreToolExec {
   name: string
   arguments: unknown
 }
+
+/** 审批文案总长度上限（按码点）；超出时保留头尾并标明省略了多少字符。 */
+const DETAIL_MAX_CHARS = 4000
+
+/** 逐条列出危险语句时单条的最大长度（按码点）。 */
+const DANGEROUS_STATEMENT_MAX_CHARS = 300
+
+/** 审批文案里最多逐条列出的危险语句条数，其余只给数量。 */
+const MAX_LISTED_DANGEROUS = 20
+
+/** 会弹审批的 Mongo 写操作：批量写与单文档写都会改动数据，全部要用户确认。 */
+const MONGO_APPROVAL_OPS = new Set([
+  'deleteMany',
+  'deleteOne',
+  'updateMany',
+  'updateOne',
+  'replaceOne',
+])
+
+/** 需要转义成 `U+XXXX` 的不可见字符（零宽、方向控制、BOM、行分隔符、软连字符等）。 */
+const INVISIBLE_EXTRA = /[\u00ad\u200b-\u200f\u2028-\u202e\u2060-\u2064\ufeff]/
 
 /** 参数对象。 */
 function objectOf(value: unknown): Record<string, unknown> {
@@ -45,9 +68,52 @@ function dialectOf(record: ConnectionRecord): SqlDialect | undefined {
   return undefined
 }
 
-/** 截断展示文本。 */
-function clip(text: string, max = 200): string {
-  return text.length > max ? `${text.slice(0, max)}…` : text
+/**
+ * 把不可见字符转成可见形式。
+ *
+ * 审批卡是用户唯一的判断依据：`\r` / 换行绝不能折叠成空格，否则
+ * `ALTER … -- 说明\r; DROP TABLE victim;` 会显示成「DROP 在注释里」。
+ */
+function escapeInvisible(text: string): string {
+  let out = ''
+  for (const char of text) {
+    if (char === '\r') {
+      out += '␍'
+      continue
+    }
+    if (char === '\n') {
+      out += '⏎'
+      continue
+    }
+    if (char === '\t') {
+      out += '⇥'
+      continue
+    }
+    const code = char.codePointAt(0) ?? 0
+    if (code < 0x20 || (code >= 0x7f && code <= 0x9f) || INVISIBLE_EXTRA.test(char)) {
+      out += `U+${code.toString(16).toUpperCase().padStart(4, '0')}`
+      continue
+    }
+    out += char
+  }
+  return out
+}
+
+/** 按码点截断（不会把代理对切成半个字符），尾部带省略号。 */
+function clip(text: string, max: number): string {
+  const chars = [...text]
+  return chars.length > max ? `${chars.slice(0, max).join('')}…` : text
+}
+
+/** 超长文案保留头尾：危险语句已在前面单列，结尾也可能是用户要看的证据。 */
+function clipMiddle(text: string, max = DETAIL_MAX_CHARS): string {
+  const chars = [...text]
+  if (chars.length <= max) return text
+  const budget = max - 16
+  const head = Math.ceil(budget * 0.7)
+  const tail = budget - head
+  const omitted = chars.length - head - tail
+  return `${chars.slice(0, head).join('')}…（已省略 ${omitted} 字符）…${chars.slice(-tail).join('')}`
 }
 
 /** 拒绝：未开启写操作。 */
@@ -58,9 +124,26 @@ function writesDisabled(record: ConnectionRecord): PreToolDecision {
   }
 }
 
-/** 展示文本：先按历史规则脱敏（保留注释 / 换行供规则匹配），再折叠空白、截断。 */
+/** 展示文本：先脱敏（规则依赖原始注释 / 换行结构），再转义不可见字符并限制长度。 */
 function displayDetail(detail: string, kind: HistoryEntry['kind']): string {
-  return clip(redactHistoryText(detail, kind).replace(/\s+/g, ' '))
+  return clipMiddle(escapeInvisible(redactHistoryText(detail, kind)))
+}
+
+/**
+ * 逐条列出危险语句（每条带首关键字），超过上限只给剩余数量。
+ * 只截头部 200 字符会把危险尾部藏起来；这里是「全部危险语句 + 完整原文（头尾保留）」。
+ */
+function listDangerousStatements(classified: readonly ClassifiedStatement[]): string {
+  const dangerous = classified.filter(item => item.class === 'dangerous')
+  const parts = dangerous.slice(0, MAX_LISTED_DANGEROUS).map((item, index) => {
+    // 逐条先脱敏：语句被拆开展示后，靠整段文本做正则可能匹配不到。
+    const text = escapeInvisible(redactHistoryText(item.text, 'sql'))
+    return `[${index + 1}] ${item.keyword === '' ? '未知' : item.keyword}：${clip(text, DANGEROUS_STATEMENT_MAX_CHARS)}`
+  })
+  if (dangerous.length > MAX_LISTED_DANGEROUS) {
+    parts.push(`…其余 ${dangerous.length - MAX_LISTED_DANGEROUS} 条危险语句未列出`)
+  }
+  return parts.join('；')
 }
 
 /** 构造一次审批请求。 */
@@ -112,6 +195,36 @@ function askForDelete(record: ConnectionRecord): PreToolDecision {
   }
 }
 
+/** filter 是否缺省或为空对象（等价于「无条件」）。 */
+function isEmptyFilter(filter: unknown): boolean {
+  if (filter === undefined || filter === null) return true
+  if (typeof filter !== 'object' || Array.isArray(filter)) return false
+  return Object.keys(filter as Record<string, unknown>).length === 0
+}
+
+/** 把 Mongo filter 转成展示文本；无法序列化时退化成 String()。 */
+function filterText(filter: unknown): string {
+  if (filter === undefined) return '未提供'
+  try {
+    return JSON.stringify(filter) ?? String(filter)
+  } catch {
+    return String(filter)
+  }
+}
+
+/**
+ * Mongo 写操作的审批文案：op + collection + filter 全文。
+ * 空 filter 与定向 filter 必须有明显区别，否则「删一条」和「删全集合」的确认文字一样。
+ */
+function mongoWriteDetail(op: string, operation: Record<string, unknown>): string {
+  const collection = typeof operation.collection === 'string' ? operation.collection : ''
+  const filter = operation.filter
+  const scope = isEmptyFilter(filter)
+    ? `filter 为空（${filterText(filter)}）——无条件：将删除/修改集合内全部文档`
+    : `filter：${filterText(filter)}`
+  return `操作 ${op}；集合「${collection}」；${scope}`
+}
+
 /**
  * 判断一次工具调用是否需要拦截 / 审批。
  * 返回 `undefined` 表示放行。
@@ -151,9 +264,12 @@ export function decidePreExecute(exec: PreToolExec, connections: ConnectionsServ
     const dialect = dialectOf(record)
     if (dialect === undefined || typeof args.sql !== 'string') return undefined
     const classified = classifyScript(args.sql, dialect)
-    if (classified.some(item => item.class === 'dangerous')) {
-      const keywords = [...new Set(classified.filter(item => item.class === 'dangerous').map(item => item.keyword))].join(' / ')
-      return askFor(record, '危险 SQL', `${keywords}；${args.sql}`, 'sql')
+    const dangerousCount = classified.filter(item => item.class === 'dangerous').length
+    if (dangerousCount > 0) {
+      const summary = `危险语句 ${dangerousCount} 条（脚本共 ${classified.length} 条）`
+      // 完整原文交给 displayDetail 统一脱敏 / 转义 / 限制长度。
+      const detail = `${summary}；${listDangerousStatements(classified)}；完整 SQL：${args.sql}`
+      return askFor(record, '危险 SQL', detail, 'sql')
     }
     return undefined
   }
@@ -161,11 +277,11 @@ export function decidePreExecute(exec: PreToolExec, connections: ConnectionsServ
   if (exec.name === 'db_mongo_write') {
     if (record.allowWrites !== true) return writesDisabled(record)
     const operation = objectOf(args.operation)
-    const op = operation.op
-    if (op === 'deleteMany' || op === 'updateMany') {
-      return askFor(record, '批量文档操作', `${String(op)} ${String(operation.collection ?? '')}`, 'mongo')
-    }
-    return undefined
+    const op = typeof operation.op === 'string' ? operation.op : ''
+    // 单文档写同样要审批：deleteOne / updateOne / replaceOne 也会改动真实数据。
+    if (!MONGO_APPROVAL_OPS.has(op)) return undefined
+    const what = op.startsWith('delete') ? '文档删除操作' : '文档修改操作'
+    return askFor(record, what, mongoWriteDetail(op, operation), 'mongo')
   }
 
   if (exec.name === 'db_redis_command') {

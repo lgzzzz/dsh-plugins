@@ -141,6 +141,15 @@ function numberOf(value: unknown, fallback: number): number {
   return fallback
 }
 
+/** 把 PRAGMA 读出的默认值归一成 JSON 安全值（开启 readBigInts 后整数字面量可能是 BigInt）。 */
+function defaultValueOf(value: unknown): unknown {
+  if (typeof value === 'bigint') {
+    const number = Number(value)
+    return Number.isSafeInteger(number) ? number : value.toString()
+  }
+  return value ?? null
+}
+
 /** 是否已经取消。 */
 function isAborted(signal: AbortSignal | undefined): boolean {
   return signal?.aborted === true
@@ -496,9 +505,15 @@ export function createSqliteAdapter(record: ConnectionRecord, deps: DriverDeps =
   const runStatements = async (options: RunStatementsOptions): Promise<StatementResult[]> => {
     const maxRows = Math.max(0, Math.trunc(options.maxRows))
     const results: StatementResult[] = []
+    /** 本次请求是否要求数据库级只读（读路径必须传）。 */
+    const requestReadOnly = options.readOnly === true
+    /** 只读请求也包一层事务（与 MySQL / PG 一致），但用延迟事务避免抢写锁。 */
+    const transactional = options.useTransaction || requestReadOnly
     let failed = false
     let broken = false
     let inTransaction = false
+    /** 是否已把可写连接切到 `PRAGMA query_only`（只读兜底）。 */
+    let queryOnlySet = false
     // 事务期间独占适配器：别的请求（读或写）不会插进 BEGIN…COMMIT 之间。
     const release = await acquireLock(options.signal)
     try {
@@ -509,8 +524,15 @@ export function createSqliteAdapter(record: ConnectionRecord, deps: DriverDeps =
       }
       options.signal?.addEventListener('abort', onAbort, { once: true })
       try {
-        if (options.useTransaction) {
-          await sendRequest(active, { op: 'begin' }, options.timeoutMs)
+        if (requestReadOnly && !readOnly) {
+          // 连接以可写模式打开（allowWrites=true）：只读请求再加上数据库级兜底，
+          // 即使文本分类器漏判，SQLite 也会以 SQLITE_READONLY 拒绝写入。
+          await sendRequest(active, { op: 'queryOnly', value: true }, options.timeoutMs)
+          queryOnlySet = true
+        }
+        if (transactional) {
+          // 写请求用 BEGIN IMMEDIATE 提前暴露锁冲突；只读请求用延迟 BEGIN，不阻塞外部写入。
+          await sendRequest(active, { op: 'begin', readOnly: requestReadOnly }, options.timeoutMs)
           inTransaction = true
         }
         for (let index = 0; index < options.statements.length; index += 1) {
@@ -544,10 +566,36 @@ export function createSqliteAdapter(record: ConnectionRecord, deps: DriverDeps =
           }
         }
         if (inTransaction && !broken) {
-          await sendRequest(active, { op: failed ? 'rollback' : 'commit' }, options.timeoutMs)
+          try {
+            await sendRequest(active, { op: failed ? 'rollback' : 'commit' }, options.timeoutMs)
+            inTransaction = false
+          } catch (error) {
+            // COMMIT / ROLLBACK 失败时 SQLite 不会自动结束事务：连接状态未知，绝不能继续复用。
+            // 丢弃 worker（关闭数据库连接 = 由 SQLite 回滚未提交事务），并明确上报。
+            broken = true
+            const wrapped = toDbError(error)
+            await dropWorker(active)
+            throw new DbError(
+              'TRANSACTION_STATE_UNKNOWN',
+              '事务提交或回滚失败，已丢弃该 SQLite 连接（事务是否生效未知）',
+              {
+                hint: '请重新读取数据确认写入结果后再决定是否重试，不要假设本次写入已成功或已回滚。',
+                detail: wrapped.message,
+              },
+            )
+          }
         }
       } finally {
         options.signal?.removeEventListener('abort', onAbort)
+        // 只读兜底必须复位，否则后续写入会被静默拒绝；复位失败就丢弃 worker（新连接默认关闭）。
+        if (queryOnlySet && !broken) {
+          try {
+            await sendRequest(active, { op: 'queryOnly', value: false }, options.timeoutMs)
+          } catch {
+            broken = true
+            await dropWorker(active)
+          }
+        }
       }
       if (isAborted(options.signal)) throw new DbError('CANCELLED', '操作已取消')
       return results
@@ -639,7 +687,7 @@ export function createSqliteAdapter(record: ConnectionRecord, deps: DriverDeps =
           name,
           dataType: String(cellAt(row, columnIndex.type) ?? ''),
           nullable: numberOf(cellAt(row, columnIndex.notnull), 0) === 0,
-          defaultValue: cellAt(row, columnIndex.defaultValue) ?? null,
+          defaultValue: defaultValueOf(cellAt(row, columnIndex.defaultValue)),
           key: pk > 0 ? 'PK' : null,
           ...(extra === undefined ? {} : { extra }),
           position: numberOf(cellAt(row, columnIndex.cid), columns.length),

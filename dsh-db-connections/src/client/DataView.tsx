@@ -3,9 +3,10 @@
 import React from 'react'
 import type { TableDescription, TableFilter, TableSort } from '../protocol.ts'
 import { LIMITS } from '../protocol.ts'
-import type { TablePageResponse } from './api.ts'
+import { runConfirmed, type RowWriteResponse, type TablePageResponse } from './api.ts'
 import type { ViewProps } from './types.ts'
-import { downloadText, formatDuration, readFileText, timestampSuffix } from './format.ts'
+import { downloadText, formatDuration, primaryKeyColumnNames, readFileText, timestampSuffix } from './format.ts'
+import { buildDeleteRowsMessage, deleteRowsToast } from './confirm-text.ts'
 import { toCsv, toJson, toSqlInsert } from './export-formats.ts'
 import { DataGrid, type CellPosition } from './DataGrid.tsx'
 import {
@@ -185,7 +186,7 @@ export function DataView(props: ViewProps): React.ReactElement {
   }, [api, tab.connectionId, tab.database, tab.schema, tab.table, structureToken])
 
   const primaryKey = React.useMemo(
-    () => (structure?.columns ?? []).filter(column => column.key === 'PK').map(column => column.name),
+    () => primaryKeyColumnNames(structure?.columns),
     [structure],
   )
   const columnIndexByName = React.useMemo(() => {
@@ -358,16 +359,25 @@ export function DataView(props: ViewProps): React.ReactElement {
     const indexes = [...selected]
     const keys = indexes.map(rowIndex => rowKey(rowIndex))
     const removed = new Set(indexes.map(rowIndex => signatureOfRow(rowIndex)))
+    const body: Record<string, unknown> = {
+      connectionId: tab.connectionId,
+      database: tab.database,
+      schema: tab.schema,
+      table: tab.table,
+      keys,
+    }
     setBusy(true)
     try {
-      await api.deleteRow({
-        connectionId: tab.connectionId,
-        database: tab.database,
-        schema: tab.schema,
-        table: tab.table,
-        keys,
-        confirm: true,
-      })
+      // 契约 B：批量删除（>1 个主键）必须先签票据；单行删除不需要二次确认。
+      let response: RowWriteResponse
+      if (keys.length > 1) {
+        response = await runConfirmed(
+          () => api.issueConfirmation(body, { kind: 'rows-write' }),
+          ticket => api.deleteRow({ ...body, ticket }),
+        )
+      } else {
+        response = await api.deleteRow(body)
+      }
       setChanges(previous => {
         const next: Record<string, PendingRow> = {}
         for (const [signature, value] of Object.entries(previous)) {
@@ -375,7 +385,8 @@ export function DataView(props: ViewProps): React.ReactElement {
         }
         return next
       })
-      onToast('ok', t('rowsAffected', { count: keys.length }))
+      const toast = deleteRowsToast(t, keys.length, response.affectedRows)
+      onToast(toast.tone, toast.text)
       setDialog(null)
       await load()
     } catch (deleteError) {
@@ -573,6 +584,8 @@ export function DataView(props: ViewProps): React.ReactElement {
   }
 
   const rowCount = data?.rows.length ?? 0
+  /** 删除确认框里的主键样本（当前页选中行）。 */
+  const selectedKeys = [...selected].map(rowIndex => rowKey(rowIndex))
 
   return (
     <div className="dbc-content">
@@ -821,7 +834,13 @@ export function DataView(props: ViewProps): React.ReactElement {
       {dialog?.kind === 'delete' ? (
         <ConfirmDialog
           title={t('deleteRows')}
-          message={t('confirmDeleteRows', { count: selected.size })}
+          message={buildDeleteRowsMessage(t, {
+            database: tab.database,
+            schema: tab.schema,
+            table: tab.table ?? '',
+            count: selected.size,
+            keys: selectedKeys,
+          })}
           confirmLabel={t('delete')}
           cancelLabel={t('cancel')}
           closeLabel={t('close')}
