@@ -1,7 +1,7 @@
 {
   "format": 1,
   "tool": "dsh-config-sync",
-  "createdAt": "2026-12-14T11:37:56.804Z",
+  "createdAt": "2026-12-14T12:51:55.018Z",
   "source": {
     "hostname": "lz.local",
     "platform": "darwin",
@@ -118,8 +118,8 @@
       "from": "profiles/web/package.json",
       "tokenized": true,
       "mode": 384,
-      "bytes": 5760,
-      "sha256": "a89d5ee2aea23bd220f2a06711635892848069260ea3ee6ce0af836fa2547b29"
+      "bytes": 5866,
+      "sha256": "2561601c8617c5e7814c4472869c51bd8fbcba9ecb8ec09384aade872e1b9389"
     },
     {
       "path": "home/profiles/web/cordis.patch.yml",
@@ -127,7 +127,7 @@
       "tokenized": true,
       "mode": 384,
       "bytes": 7844,
-      "sha256": "f952209b94dbf5b6361359632b65f83bfc152706ea49b934124d4a5513228123"
+      "sha256": "a4af7d3330c66d1dc85dea8d735ae0c0efcede7fb0947f953dcb663820c323ff"
     },
     {
       "path": "home/profiles/web/cordis.yml",

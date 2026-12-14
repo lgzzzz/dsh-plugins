@@ -55,11 +55,13 @@
         "dsh-file-read-guard",
         "dsh-proxy",
         "dsh-session-query-any",
-        "dsh-trigger-fuzzy-search"
+        "dsh-trigger-fuzzy-search",
+        "@deepseek-ai/dsh-client-ui-exec-host"
       ]
     }
   },
   "dependencies": {
+    "@deepseek-ai/dsh-client-ui-exec-host": "0.3.0-rc.1",
     "@deepseek-ai/dsh-tool-session-list": "0.3.0-rc.1",
     "@deepseek-ai/dsh-tools": "link:{{DSH_INSTALL}}/node_modules/@deepseek-ai/dsh-tools",
     "@deepseek-ai/dsh-workspace": "link:{{DSH_INSTALL}}/node_modules/@deepseek-ai/dsh-workspace",

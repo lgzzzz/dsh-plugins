@@ -106,8 +106,8 @@
 - id: agent-default-model
   name: "@deepseek-ai/dsh-agent-default-model"
   config:
-    provider: opencode-go
-    model: deepseek-v4.1-flash
+    provider: deepseek-account
+    model: deepseek-flash
     reasoningEffort: max
 - id: web
   name: "@deepseek-ai/dsh-web"
