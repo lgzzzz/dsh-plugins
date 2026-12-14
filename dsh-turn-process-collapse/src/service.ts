@@ -3,7 +3,7 @@
  *
  * 手机端轮次按钮（`dsh-ui-conversation-reading`）不需要复制折叠逻辑，也不需要合成一次
  * `⌘⌥.` 按键：它按服务名取到这份能力，直接调用同一个 `collapseCurrentConversation`，
- * 所以外层 / 单步的先后、锁定轮次跳过、最新一轮封口与阅读线补偿都与按键完全一致。
+ * 所以外层 / 单步的先后、锁定轮次跳过、平铺组封口与阅读线补偿都与按键完全一致。
  *
  * 服务随插件 fiber 注册与注销：`dsh-turn-process-collapse` 被关掉时名字随之消失，调用方
  * 据此把按钮置灰。行为与锚点见同目录 `collapse-steps.ts`。

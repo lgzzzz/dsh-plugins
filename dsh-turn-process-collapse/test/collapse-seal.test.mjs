@@ -67,12 +67,11 @@ function scroll() {
   return new FakeElement('div', { 'data-conversation-scroll': '' })
 }
 
-console.log('--- S① 目标：最新一轮的平铺组（别的轮次 / 非平铺 / 已封口 / 无组头都不算）---')
+console.log('--- S① 目标：所有轮次的平铺组（非平铺 / 已封口 / 无组头都不算）---')
 {
   const root = scroll()
   turnHeader(root, { turn: '1' })
   turnHeader(root, { turn: '2' })
-  // 更早轮次的平铺组在真实页面上不会存在（上一轮早已分组），这里只验证兜底：按最新一轮过滤。
   const oldFlat = group({ turn: '1' })
   const oldGrouped = group({ turn: '1', flat: false })
   const latest = group({ turn: '2' })
@@ -81,7 +80,29 @@ console.log('--- S① 目标：最新一轮的平铺组（别的轮次 / 非平�
   const noActivity = group({ turn: '2', activity: false })
   for (const item of [oldFlat, oldGrouped, latest, grouped, sealed, noActivity]) root.append(item.root)
   const groups = sealableGroups(root)
-  checkTrue('只封最新一轮的平铺组', groups.length === 1 && groups[0] === latest.root)
+  check('旧轮与最新一轮的平铺组都收', groups.length, 2)
+  checkTrue('按渲染顺序返回', groups[0] === oldFlat.root && groups[1] === latest.root)
+}
+
+console.log('--- S①b 多个轮次同时平铺（通知 / 重启续写触发的新一轮）：一次按键收干净 ---')
+{
+  // 上游“下一条输入才折起”的策略会让上一轮与新轮同时是平铺态；中间隔着一行用户消息。
+  const root = scroll()
+  const oldHeader = turnHeader(root, { turn: '1' })
+  const oldFirst = group({ turn: '1' })
+  const oldSecond = group({ turn: '1' })
+  root.append(oldFirst.root)
+  root.append(oldSecond.root)
+  root.append(new FakeElement('div', { 'data-chat-turn': '2', 'data-chat-flow-kind': 'user' }))
+  turnHeader(root, { turn: '2' })
+  const nextFirst = group({ turn: '2' })
+  root.append(nextFirst.root)
+  const groups = sealableGroups(root)
+  check('两个轮次的三个平铺组一次收完', groups.length, 3)
+  checkTrue('两轮都覆盖', groups.includes(oldFirst.root) && groups.includes(oldSecond.root) && groups.includes(nextFirst.root))
+  check('封口三个', sealGroups(groups), 3)
+  check('再按一次无事可做', sealableGroups(root).length, 0)
+  check('旧轮标题保持原样', oldHeader.getAttribute('aria-expanded'), 'true')
 }
 
 console.log('--- S② 目标不要求锁标记：穿插输入的轮次也能封口 ---')
@@ -104,6 +125,17 @@ console.log('--- S② 目标不要求锁标记：穿插输入的轮次也能封�
   turnHeader(folded, { turn: '1', expanded: false })
   folded.append(group({ turn: '1' }).root)
   check('上游已折时不封', sealableGroups(folded).length, 0)
+
+  // 多个轮次时逐轮判断：折起的那轮跳过，展开的那轮照常封。
+  const mixed = scroll()
+  turnHeader(mixed, { turn: '1', expanded: false })
+  const foldedGroup = group({ turn: '1' })
+  mixed.append(foldedGroup.root)
+  turnHeader(mixed, { turn: '2' })
+  const openGroup = group({ turn: '2' })
+  mixed.append(openGroup.root)
+  const kept = sealableGroups(mixed)
+  checkTrue('只封仍展开的那一轮', kept.length === 1 && kept[0] === openGroup.root)
 
   // 标题自己没有轮次值时退回最近的 [data-chat-turn]。
   const inherited = scroll()

@@ -30,7 +30,7 @@
 | `dsh-jobs-detail-reveal` | 点开「后台任务」里某条命令的输出后，会话面板自动把这块命令输出整块滚进可视区，并多让一个任务行（28px）：输出的下沿不压在面板底边上，下一条任务（状态点、名称、时长）整行露出来（按最少滚动对齐，已经在眼里就不动；输出本身比面板还高时对齐顶边）；详情挂载后逐帧校正，跟着流式变高的输出把下沿留在可视区里。只动面板的 `scrollTop`，不改上游产物 | [说明](dsh-jobs-detail-reveal.md) |
 | `dsh-jobs-steady-rows` | 会话面板分两栏：「后台任务」只显示后台任务；前台命令单开一栏「前台任务」——跑满 1 秒才出现（几十毫秒到几百毫秒的命令完全不出现），一结束就消失（不合成「已结束」行，也不留停留时间）。点一行可展开实时输出（面板内容槽 + 上游终端卡片）；展开着的输出在行搬家、上方行增减时补面板 `scrollTop` 停在屏幕原处（两个分区都适用）；读者自己滚过就把镜头交还。前台一栏是自己注册的会话面板活动（不画行、由面板统一渲染），不改显示顺序、不改上游产物、不改 profile | [说明](dsh-jobs-steady-rows.md) |
 | `dsh-turn-process-pin` | 把已结束轮次的中间过程锁定为展开（详细模式下新消息 / 自动收起不再折叠整轮），锁定后标题右侧的展开箭头随之隐藏 | [说明](dsh-turn-process-pin.md) |
-| `dsh-turn-process-collapse` | `⌘⌥.` / `Ctrl+Alt+.` 折叠当前会话已展开的工作步骤（锁定轮次除外），把最新一轮封口成历史轮次的组头形态，并按阅读线保持阅读位置；同一份折叠实现以客户端服务 `turnProcessCollapse` 暴露给其它插件（手机端轮次按钮的「折叠中间步骤」直接调用它） | [说明](dsh-turn-process-collapse.md) |
+| `dsh-turn-process-collapse` | `⌘⌥.` / `Ctrl+Alt+.` 折叠当前会话已展开的工作步骤（锁定轮次除外），把所有仍在平铺的过程组封口成历史轮次的组头形态，并按阅读线保持阅读位置；同一份折叠实现以客户端服务 `turnProcessCollapse` 暴露给其它插件（手机端轮次按钮的「折叠中间步骤」直接调用它） | [说明](dsh-turn-process-collapse.md) |
 | `dsh-changes-open-defaults` | 改动视图默认呈现：改动卡片标题与会话面板那行「本地变更」打开 changes 页面时默认全屏，其余任何打开右栏的入口默认非全屏；审查标签页按呈现方式默认分栏并默认换行 | [说明](dsh-changes-open-defaults.md) |
 | `dsh-changes-card-presentation` | 改动卡片呈现：关掉卡片 500ms 悬停浮层；宿主启动时给上游产物打一行补丁，让单文件改动卡片也按「已编辑 1 个文件 + 文件行」的汇总形制渲染 | [说明](dsh-changes-card-presentation.md) |
 | `dsh-changes-comment-keys` | 行内评论框键盘：Enter 添加到输入框、Shift+Enter 换行、Esc 取消；输入法组合中与空文本放行 | [说明](dsh-changes-comment-keys.md) |
@@ -56,6 +56,7 @@
 | `dsh-approval-reject-stops-turn` | 授权卡上点「拒绝」后立即停止当前回合（`turn/end: aborted(user)`，与点「停止」同一条通路）：被拒工具的结果留在历史里，会话保持打开，你下一条提示词作为新回合执行；`approval: 'never'` 的自动拒绝不停回合。宿主半部只挂 `approval/request`（只观察）与 `session/event` 的 `approval/decided`，无客户端半部 | [说明](dsh-approval-reject-stops-turn.md) |
 | `dsh-question-skip-stops-turn` | 提问卡上把整批问题都点「跳过」再提交、或直接关掉提问卡之后，立即停止当前回合（`turn/end: aborted(user)`，与授权卡点「拒绝」一致）：跳过结果留在历史里，会话保持打开，你下一条提示词作为新回合执行；定时提问超时后的迟到答案整批跳过同样停回合。宿主半部只挂 `session/event`，无客户端半部 | [说明](dsh-question-skip-stops-turn.md) |
 | `dsh-reverse-proxy` | 反向代理：监听 `0.0.0.0:8080` 并转发到 `127.0.0.1:3080`；左侧栏入口顶部显示运行状态与最近错误，下面列出本机 / 局域网地址、打开与复制，并可直接修改监听 / 目标端口；保留 DSH 启动令牌登录 | — |
+| `dsh-session-query-any` | 会话搜索跨工作区：宿主启动时给上游 `@deepseek-ai/dsh-tool-session-query` 的编译产物打补丁，删掉跨会话搜索里无条件的 `cwd` 过滤、`filterSessions()` 的 `cwd` 子句与 `headerAuthorized()` 的 cwd 相等判定，并改掉工具描述与系统提示词里「caller workspace / workspace-scoped」的说法；`session_search` / `session_event_*` / `session_trace` 因此能覆盖全部工作区的会话。补丁幂等、按标记识别，锚点缺失时整份放弃不写半套；卸载时文件仍是本插件写下的才恢复。写的是磁盘产物，首次打上后需再启动一次才生效 | [说明](dsh-session-query-any.md) |
 | `dsh-proxy` | 分流路由：规则是结构化 JSON，模型经 `proxy_routing_check` / `proxy_route_explain` / `proxy_routing_write` 校验与落盘，交给上游 Xray-core 执行（`xray -test` 通过才重启，失败回滚）；面板五个页签看流量统计、规则、节点、访问日志与内核日志；宿主另在 `<dataDir>/stats.sock` 上读内核计数器，把当前上下行速率与今日累计显示在会话面板的「流量」一栏，并按天累计最近 30 天供「流量统计」页签查看；随插件分发 `proxy-routing` 与仅用户的 `/ttft-node-selection` 技能（后者实测两个 API 订阅的逐出口首字节耗时，再把结果写进分流规则） | — |
 | `dsh-db-connections` | 左侧栏「数据库连接」：MySQL / PostgreSQL / SQLite / MongoDB / Redis 工作台——连接与测试、库表 / schema / 集合 / Redis 键空间浏览、只读 SQL 与脚本、表数据分页 / 排序 / 筛选 / 行内编辑 / 增删行、CSV / JSON 导入与 CSV / JSON / SQL 导出、MongoDB 文档读写、Redis 命令台；密码只写入不回显，写操作默认关闭，模型打开写开关 / 删除连接 / 危险 SQL / 命令 / 批量 Mongo 写需审批，历史脱敏；19 个 `db_*` 工具与同源 `/db-connections-api` 共用同一套服务 | [说明](../dsh-db-connections/README.md) |
 
@@ -99,7 +100,7 @@
 | `dsh-skill-list-model-first` | [`contract.json`](../dsh-skill-list-model-first/contract.json) | `sessionSkillCatalog` 服务名与 `skills/list` 端点 / `modelInvocable` 字段 + Cordis 原始实例符号（共 4 条） |
 | `dsh-changes-card-presentation` | [`contract.json`](../dsh-changes-card-presentation/contract.json) | 改动卡片锚点、`singleFile` 初始化、文件行结构、折叠按钮、悬停延迟与浮层内容（共 8 条） |
 | `dsh-changes-comment-keys` | [`contract.json`](../dsh-changes-comment-keys/contract.json) | 评论框 section / props / textarea、「添加到输入框」按钮与取消按钮（共 7 条） |
-| `dsh-turn-process-pin` | [`css-contract.json`](../dsh-turn-process-pin/css-contract.json) | 轮次过程标题 / 计数锚点 + 箭头图标与 `chevron` + fiber 的 `turnProcess` / `setTurnProcessOpen` + 主会话作用域 + 自检的平铺过程组锚点（共 18 条） |
+| `dsh-turn-process-pin` | [`css-contract.json`](../dsh-turn-process-pin/css-contract.json) | 轮次过程标题 / 计数锚点 + 箭头图标与 `chevron` + fiber 的 `turnProcess` / `setTurnProcessOpen` + 主会话作用域（共 15 条） |
 | `dsh-turn-process-collapse` | [`css-contract.json`](../dsh-turn-process-collapse/css-contract.json) | 折叠目标 / 聊天行 / 轮次 / 跟随尾部 / 上游动画 / 封口 / 右栏会话页锚点（含与锁定包共用的 4 条，共 24 条） |
 | `dsh-stats-ttft` | [`contract.json`](../dsh-stats-ttft/contract.json) | `conversation.composer.dock` 槽与 `activity` 注册 / order + 同 id 遮蔽规则 + 渲染期读取条目 component + `stats.counts` 键与调用 + 两个时长单位与上游取整规则 + `sessionStats` 的 TTFT 字段 + `useProjection` / `useChat` 标准 props |
 | `dsh-agent-team-hero-toggle` | [`css-contract.json`](../dsh-agent-team-hero-toggle/css-contract.json) | `conversation.hero.options` 槽 + forge 工作树注册 id + `agentTeam` 投影 + `agentTeams/setEnabled` 端点 + 11 个 `--dsw-*` 令牌 |

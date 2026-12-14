@@ -14,7 +14,7 @@
 | 作用域 | 主会话 `[data-slot="main.conversation"]` 内的 `[data-conversation-scroll]`；槽位标记缺席且全文档只有一个滚动口时才使用它，不锁右栏会话 |
 | 失败收敛 | fiber 找不到、写入口缺席或抛错、标题折叠后重试耗尽 → 不锁、移除标记、保留可交互；连续多轮「有可折标题却没锁住」时告警一次 |
 
-**已知边界**：上游把某轮标成不可折（穿插输入 / 无过程内容）时只能靠 `dsh-turn-process-collapse` 的封口收成组头形态；锁标记是两包之间唯一的约定，定义在 `dsh-turn-process-utils`，改名会同时改两边。记录是内存态，刷新即清。
+**已知边界**：上游把某轮标成不可折（穿插输入 / 无过程内容）时属于正常渲染分支，锁定器静默跳过；这一轮由 `dsh-turn-process-collapse` 的封口收成组头形态。锁标记是两包之间唯一的约定，定义在 `dsh-turn-process-utils`，改名会同时改两边。记录是内存态，刷新即清。
 
 ## 文件职责
 
@@ -26,7 +26,7 @@
 
 ## 上游契约与校验
 
-清单在 [`css-contract.json`](../dsh-turn-process-pin/css-contract.json)（18 条）：轮次过程标题、`aria-expanded`、箭头图标与 `chevron` 局部类名、三个计数属性、`turnProcess` / `setOpen` / `setTurnProcessOpen`、`answerStep`、主会话槽位与会话作用域，以及自检读取的平铺过程组锚点（`data-step-process` / `data-group-expanded-mode` / `data-chat-turn`）。
+清单在 [`css-contract.json`](../dsh-turn-process-pin/css-contract.json)（15 条）：轮次过程标题、`aria-expanded`、箭头图标与 `chevron` 局部类名、三个计数属性、`turnProcess` / `setOpen` / `setTurnProcessOpen`、`answerStep`，以及主会话槽位与会话作用域。
 
 ## 验证
 

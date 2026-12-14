@@ -1,23 +1,26 @@
 /**
- * `⌘⌥.` / `Ctrl+Alt+.` 折叠后的“封口”：把最新一轮的平铺明细即时呈现成历史轮次的组头形态。
+ * `⌘⌥.` / `Ctrl+Alt+.` 折叠后的“封口”：把仍在平铺明细的轮次即时呈现成历史轮次的组头形态。
  *
  * 上游「详细」模式的两种形态由 `deferCollapse` 决定：最新一个 exchange 平铺（组根带
  * `data-group-expanded-mode`，组头容器是普通 `hidden`，组体可见、成员逐行平铺）；更早的轮次
  * 分组（没有该标记，组头可见、组体 `hidden="until-found"`）。发下一条消息后上一轮从前者变成
  * 后者，在 `pin.ts` 把轮次过程锁成展开之后，那正是用户看到的“折叠样式”。本模块让快捷键在
- * 折叠的同一批动作里**立即**把最新一轮切换成同一形态，而不是等下一轮消息。
+ * 折叠的同一批动作里**立即**切到同一形态，而不是等下一轮消息。
  *
- * 两种时机都走同一条规则：回合已结束时最新一轮的过程组全部收成组头；回合还在跑时只收已经跑完
+ * 两种时机都走同一条规则：回合已结束的轮次，过程组全部收成组头；回合还在跑的轮次只收已经跑完
  * 的过程组，组标题带流式标记的那一组（正在输出）保留可见——长回合不用等它结束就能把已输出完毕
  * 的部分收起来。
  *
- * 纯展示层，不改 React 状态、store、设置或消息数据：只对“最新那一轮里仍是平铺态的组”生效，
- * 轮次取自这些组自己的 `data-chat-turn`。**不要求锁标记，也不要求有轮次过程标题**：穿插输入的
- * 轮次被上游标成 `hasContent=false`，标题渲染成 `disabled` 且不带 `aria-expanded`；运行中的轮次
- * 根本没有标题，锁定器与点击路径都跳过这两种标题，只有封口能把摊开的明细收成组头。组根写
- * `data-dsh-collapse-sealed`，并移除组头容器的 `hidden`（避免下一条消息到达时 `useMotionHidden`
- * 把它当成“从隐藏到显示”跑一次 reveal 动画）；组头始终是上游自己的按钮，开合状态与语义不受
- * 影响。
+ * 纯展示层，不改 React 状态、store、设置或消息数据：对“作用域里所有仍是平铺态的组”生效，
+ * 轮次取自这些组自己的 `data-chat-turn`。不只看最新一轮：上游在“下一条输入折起”的策略下会把
+ * 上一轮也留在平铺态（例如新一轮由通知 / 重启续写触发时），若按轮次过滤，一次按键只能收掉其中
+ * 一段，得再按一次才收干净；按键的语义本来就是“收所有过程组”，所以这里逐轮判断：
+ * 标题 `aria-expanded="false"`（上游已把整轮折起）的轮次跳过，运行中的轮次留下正在输出的那一组。
+ * **不要求锁标记，也不要求有轮次过程标题**：穿插输入的轮次被上游标成 `hasContent=false`，标题
+ * 渲染成 `disabled` 且不带 `aria-expanded`；运行中的轮次根本没有标题，锁定器与点击路径都跳过
+ * 这两种标题，只有封口能把摊开的明细收成组头。组根写 `data-dsh-collapse-sealed`，并移除组头容器
+ * 的 `hidden`（避免下一条消息到达时 `useMotionHidden` 把它当成“从隐藏到显示”跑一次 reveal
+ * 动画）；组头始终是上游自己的按钮，开合状态与语义不受影响。
  *
  * 封口随 `data-group-expanded-mode` 消失（下一轮消息到达）自动失效：CSS 选择器同时要求平铺标记，
  * React 切到分组态后本模块的规则不再命中，组头 / 组体交回上游。卸载时把仍处于平铺态的组头
@@ -171,38 +174,63 @@ function groupIsLive(group: Element): boolean {
   return header.querySelector(`[${LIVE_ATTRIBUTE}]`) !== null
 }
 
+/** 一个待封口的组：组根、它所属的轮次，以及该轮次的过程标题（运行中的轮次没有）。 */
+interface SealCandidate {
+  readonly group: Element
+  readonly turn: string
+  readonly header: Element | null
+}
+
 /**
- * 最新一轮“上游仍呈现为展开”的轮次里，处于平铺态、尚未封口、且组头可用的组根。
+ * 作用域里“上游仍呈现为展开”的轮次里，处于平铺态、尚未封口、且组头可用的组根。
  *
- * 平铺组只出现在最新一个 exchange：回合已结束时有轮次过程标题，运行中的回合还没有
- * （上游 `TurnProcessNodeView` 只在 `turn.status === 'closed'` 时渲染），所以轮次直接取
- * 最后一个平铺组上的 `data-chat-turn`，不依赖标题、也不依赖锁标记。
+ * 覆盖所有仍平铺的轮次，而不只是最新一轮：上游会同时把多个轮次留在平铺态（典型是
+ * “下一条输入才折起”策略下，新一轮由通知 / 重启续写触发时，上一轮仍是平铺的）。按轮次
+ * 过滤会让一次按键只收掉其中一段，得再按一次才收干净。逐轮判断：
  *
- * 运行中的回合只保留**正在输出的那一组**（组标题带流式标记），其余已跑完的组照常封口：
- * 长回合跑到一半按一次就能把已经输出完毕的过程收成组头，尾部继续可读。回合结束后
- * （标题已渲染）全部封口，与“下一条消息到达之后”的形态一致。
+ * - 该轮上游已折起（标题 `aria-expanded="false"`）：跳过——正文不在屏上，封口没有意义；
+ * - 该轮还在运行（没有标题，上游 `TurnProcessNodeView` 只在 `turn.status === 'closed'` 时渲染）：
+ *   只保留**正在输出的那一组**（组标题带流式标记），其余已跑完的组照常封口，长回合跑到一半
+ *   按一次就能把已输出完毕的过程收成组头，尾部继续可读；
+ * - 该轮已结束：全部封口，与“下一条消息到达之后”的形态一致。
+ *
+ * 轮次取自组根自己的 `data-chat-turn`，不依赖标题、也不依赖锁标记。
  * @param root - 会话滚动口。
- * @returns 组根列表（没有可封口的平铺组时为空）。
+ * @returns 组根列表（按渲染顺序；没有可封口的平铺组时为空）。
  */
 export function sealableGroups(root: ParentNode): Element[] {
   if (!supportsSeal()) return []
-  const flat: Element[] = []
+  const candidates: SealCandidate[] = []
+  // 同一个轮次只查一次标题；`null` 表示运行中的轮次（还没有标题）。
+  const headers = new Map<string, Element | null>()
   for (const group of root.querySelectorAll(GROUP_SELECTOR)) {
     if (!group.hasAttribute(FLAT_ATTRIBUTE)) continue
     if (group.hasAttribute(SEAL_ATTRIBUTE)) continue
     if (headerContainer(group) === null) continue
-    flat.push(group)
+    const turn = group.getAttribute(CHAT_TURN_ATTRIBUTE)
+    if (turn === null || turn === '') continue
+    let header = headers.get(turn)
+    if (header === undefined) {
+      header = turnHeader(root, turn)
+      headers.set(turn, header)
+    }
+    // 上游已经把这一轮折起：正文不在屏上，封口没有意义，等它重新展开再说。
+    if (header !== null && header.getAttribute('aria-expanded') === 'false') continue
+    candidates.push({ group, turn, header })
   }
-  const newest = flat[flat.length - 1]
-  if (newest === undefined) return []
-  const turn = newest.getAttribute(CHAT_TURN_ATTRIBUTE)
-  if (turn === null || turn === '') return []
-  const groups = flat.filter((group) => group.getAttribute(CHAT_TURN_ATTRIBUTE) === turn)
-  const header = turnHeader(root, turn)
-  // 上游已经把整轮折起：正文不在屏上，封口没有意义，等它重新展开再说。
-  if (header !== null && header.getAttribute('aria-expanded') === 'false') return []
-  // 运行中的回合：最后一组可能还在输出，保留可见；回合结束后（有标题）全部封口。
-  if (header === null && groupIsLive(newest)) groups.pop()
+  if (candidates.length === 0) return []
+  // 运行中的轮次：最后一组可能还在输出，保留可见；回合结束后（有标题）全部封口。
+  const lastOfTurn = new Map<string, number>()
+  for (let index = 0; index < candidates.length; index += 1) lastOfTurn.set(candidates[index].turn, index)
+  const streaming = new Set<number>()
+  for (const index of lastOfTurn.values()) {
+    const candidate = candidates[index]
+    if (candidate.header === null && groupIsLive(candidate.group)) streaming.add(index)
+  }
+  const groups: Element[] = []
+  for (let index = 0; index < candidates.length; index += 1) {
+    if (!streaming.has(index)) groups.push(candidates[index].group)
+  }
   return groups
 }
 
