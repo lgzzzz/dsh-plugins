@@ -15,12 +15,12 @@ export type PaletteLocaleNS = typeof NS
 
 /** 简体中文字典，同时是键的源集合。 */
 export const zh = {
-  workspaceTitle: '新建会话于工作区',
+  workspaceTitle: '切换工作区',
   workspaceUnit: '个工作区',
   workspaceEmptyCount: '左侧栏还没有工作区',
   workspaceEmptyHint: '先在左侧栏添加一个工作区。',
   workspaceListLabel: '工作区',
-  workspaceEnterHint: 'Enter 新建会话',
+  workspaceEnterHint: 'Enter 打开第一个会话',
   sessionTitle: '切换会话',
   sessionUnit: '个会话',
   sessionEmptyCount: '左侧栏还没有会话',
@@ -52,12 +52,12 @@ export type PaletteKey = keyof typeof zh
 
 /** 英文字典，按中文键集合校验。 */
 export const en = {
-  workspaceTitle: 'New session in workspace',
+  workspaceTitle: 'Switch workspace',
   workspaceUnit: 'workspaces',
   workspaceEmptyCount: 'No workspaces in the sidebar',
   workspaceEmptyHint: 'Add a workspace in the sidebar first.',
   workspaceListLabel: 'Workspace',
-  workspaceEnterHint: 'Enter creates a session',
+  workspaceEnterHint: 'Enter opens the first session',
   sessionTitle: 'Switch session',
   sessionUnit: 'sessions',
   sessionEmptyCount: 'No sessions in the sidebar',

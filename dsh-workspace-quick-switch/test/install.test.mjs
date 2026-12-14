@@ -301,7 +301,11 @@ console.log('--- C⑤ᵇ 第二屏上 Enter 命中的是第 11 个工作区 ---'
 
 console.log('--- C⑥ 按键与动作端到端(捕获监听 + 固定行 + uiWorkspace)---')
 {
-  const { shortcuts, startCalls, peek, store } = setup({ current: 'ws-2' })
+  // 两个工作区账下都有会话:工作区浮层按 Enter 应当打开所选工作区顺序第一的会话,而不是新建。
+  const { shortcuts, startCalls, openCalls, peek, store } = setup({
+    current: 'ws-2',
+    byId: { 'ws-1': { id: 'ws-1', updatedAt: 1 }, 'ws-2': { id: 'ws-2', updatedAt: 2 } },
+  })
   // 组件真实挂载时会把 installPaletteKeys 挂到 document 上;这里直接调用同一个安装函数。
   const uninstall = installPaletteKeys(store, dom.document)
   check('捕获监听挂上了', dom.document.listenerCount(), 1)
@@ -311,17 +315,35 @@ console.log('--- C⑥ 按键与动作端到端(捕获监听 + 固定行 + uiWork
   dom.pressKey('ArrowUp')
   check('↑ 移到第一行', peek().rows.map((row) => row.selected), ['true', 'false'])
   dom.pressKey('Enter')
-  check('Enter 在导航后的工作区新建会话', startCalls, ['ws-1'])
+  check('Enter 打开所选工作区顺序第一的会话', openCalls, ['ws-1'])
+  check('没有新建会话', startCalls, [])
   check('浮层关闭', peek().open, false)
 
   // Esc:关闭且不动作。
   openViaShortcut(shortcuts)
   dom.pressKey('Escape')
-  check('Esc 不触发动作', startCalls, ['ws-1'])
+  check('Esc 不触发动作', openCalls, ['ws-1'])
   check('Esc 关闭浮层', peek().open, false)
 
   uninstall()
   check('卸载后撤掉监听', dom.document.listenerCount(), 0)
+}
+
+console.log('--- C⑥ᵇ 工作区里没有可见会话时退回新建 ---')
+{
+  // 工作区账下只有一条已归档会话:候选里没有它,这一按只能落回「新建会话」。
+  const { shortcuts, startCalls, openCalls, store } = setup({
+    workspaces: [workspace('ws-1', 'Alpha', { sessionIds: ['gone'] })],
+    current: undefined,
+    byId: { gone: { id: 'gone', updatedAt: 1 } },
+    rowState: { archived: ['gone'] },
+  })
+  const uninstall = installPaletteKeys(store, dom.document)
+  openViaShortcut(shortcuts)
+  dom.pressKey('Enter')
+  check('没有可见会话时新建', startCalls, ['ws-1'])
+  check('没有打开任何会话', openCalls, [])
+  uninstall()
 }
 
 console.log('--- C⑦ 上游服务缺席时的降级 ---')

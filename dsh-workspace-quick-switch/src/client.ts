@@ -2,7 +2,7 @@
  * 浏览器半部：两张浮层，各占一条固定键。
  *
  *   - **工作区浮层**：`⌘⌥M`（macOS）/ `Ctrl+Alt+M`（Windows、Linux）按左侧栏 Workspace
- *     分组的顺序列出工作区，`Enter` 在该工作区**新建会话**；
+ *     分组的顺序列出工作区，`Enter` **打开该工作区顺序第一的会话**（没有会话时才新建）；
  *   - **会话浮层**：`⌘⌥I`（macOS）/ `Ctrl+Alt+I`（Windows、Linux）按左侧栏「单列表 +
  *     最近更新 + 隐藏已归档」的顺序列出会话，`Enter` **打开**选中的会话。
  *
@@ -55,7 +55,7 @@ import {
 } from './palette.ts'
 import { installStyleTag } from './style.ts'
 import { name } from './runtime.ts'
-import { sessionPaletteEntries } from './sessions.ts'
+import { firstSessionsByWorkspace, sessionPaletteEntries } from './sessions.ts'
 import { sessionView, workspaceView } from './views.ts'
 import type { PaletteTranslate } from './views.ts'
 
@@ -153,6 +153,12 @@ export function apply(ctx: Context): void {
 
     const workspaceStore = createPaletteStore()
     const sessionStore = createPaletteStore()
+    /**
+     * 每个工作区顺序第一的会话（工作区浮层按 Enter 时打开它）。
+     *
+     * 与两份候选一起在 `refresh` 里现算:工作区归属、会话目录、置顶/归档集合任一变化都会让它跟着变。
+     */
+    let firstSessions = new Map<WorkspaceId, SessionId>()
     // 平台只决定 `primary` 往哪边展开;服务缺席时按 Windows/Linux 的 `Ctrl+Alt` 兜底。
     const platform: ShortcutPlatform = (shortcuts.platform as ShortcutPlatform | undefined) ?? 'windows'
 
@@ -169,7 +175,7 @@ export function apply(ctx: Context): void {
       const sessions = readSessions(scope)
       const list = sessions?.list.getSnapshot()
       workspaceStore.sync(paletteEntries(hosts, currentWorkspaceId(sessions, hosts)))
-      sessionStore.sync(list === undefined ? [] : sessionPaletteEntries({
+      const sessionEntries = list === undefined ? [] : sessionPaletteEntries({
         sessions: list,
         workspaces: hosts,
         rowState: {
@@ -177,7 +183,9 @@ export function apply(ctx: Context): void {
           pinnedSessionIds: snapshot?.pinnedSessionIds ?? [],
         },
         texts: sessionTexts,
-      }))
+      })
+      sessionStore.sync(sessionEntries)
+      firstSessions = firstSessionsByWorkspace(hosts, sessionEntries)
     }
 
     /** 打开会话浮层:先关掉工作区浮层(两张浮层互斥),动作为「打开选中会话」。 */
@@ -186,10 +194,10 @@ export function apply(ctx: Context): void {
       openSessionStore(sessionStore, readNavigation(scope))
     }
 
-    /** 打开工作区浮层:先关掉会话浮层,动作为「在选中工作区新建会话」。 */
+    /** 打开工作区浮层:先关掉会话浮层,动作为「打开选中工作区顺序第一的会话」。 */
     const openWorkspacePalette = (): void => {
       sessionStore.close()
-      openWorkspaceStore(workspaceStore, readNavigation(scope))
+      openWorkspaceStore(workspaceStore, readNavigation(scope), (workspaceId) => firstSessions.get(workspaceId))
     }
 
     scope.effect(installStyleTag, `${name}: palette styles`)
@@ -330,10 +338,23 @@ function registerFixedRow(shortcuts: Shortcuts, command: ShortcutFixedCommand): 
   }
 }
 
-/** 打开工作区浮层:动作为「在选中工作区新建会话」,初始选中行落在当前会话所在的工作区。 */
-function openWorkspaceStore(store: PaletteStore, navigation: UiWorkspace | undefined): void {
+/**
+ * 打开工作区浮层:动作为「打开选中工作区顺序第一的会话」,初始选中行落在当前会话所在的工作区。
+ *
+ * `firstSessionOf` 给出该工作区顺序第一的会话(见 `sessions.ts` 的
+ * `firstSessionsByWorkspace`);它返回 undefined(工作区里没有可见会话)时退回
+ * `startSession(workspaceId)` —— 空工作区没有可切换的会话,「进入工作区」本来就等于建一个新会话。
+ * @param store - 工作区浮层的状态存储。
+ * @param navigation - `uiWorkspace`;缺席时只告警、不开浮层。
+ * @param firstSessionOf - 按工作区 id 取顺序第一的会话 id。
+ */
+function openWorkspaceStore(
+  store: PaletteStore,
+  navigation: UiWorkspace | undefined,
+  firstSessionOf: (workspaceId: WorkspaceId) => SessionId | undefined,
+): void {
   if (navigation === undefined) {
-    warn('uiWorkspace 服务不可用:无法新建会话')
+    warn('uiWorkspace 服务不可用:无法切换工作区')
     return
   }
   const entry = (): void => {
@@ -341,10 +362,20 @@ function openWorkspaceStore(store: PaletteStore, navigation: UiWorkspace | undef
     const index = clampIndex(snapshot.activeIndex, snapshot.entries.length)
     const picked = index < 0 ? undefined : snapshot.entries[index]
     if (picked === undefined) return
+    const workspaceId = picked.key as WorkspaceId
+    const sessionId = firstSessionOf(workspaceId)
     try {
-      navigation.startSession(picked.key as WorkspaceId)
+      if (sessionId === undefined) {
+        navigation.startSession(workspaceId)
+        return
+      }
+      if (typeof navigation.openSession !== 'function') {
+        warn('uiWorkspace 服务没有 openSession:无法打开工作区的第一个会话')
+        return
+      }
+      navigation.openSession(sessionId)
     } catch (error) {
-      warn(`新建会话失败(${picked.key}):`, error)
+      warn(`切换工作区失败(${workspaceId}):`, error)
     }
   }
   const current = currentRowIndex(store.getSnapshot().entries)

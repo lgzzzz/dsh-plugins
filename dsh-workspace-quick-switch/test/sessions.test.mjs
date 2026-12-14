@@ -15,6 +15,7 @@ import {
   RUNNING_BADGE,
   UNTITLED_SESSION_TITLE,
   flatMembers,
+  firstSessionsByWorkspace,
   mainViewSessionId,
   orderByRecency,
   pathBasename,
@@ -180,6 +181,52 @@ console.log('--- S⑧ 空输入 ---')
     workspaces: [],
     rowState: {},
   }), [])
+}
+
+console.log('--- S⑨ 每个工作区顺序第一的会话(工作区浮层的确认目标)---')
+{
+  const list = catalog([
+    session('a-old', 100),
+    session('a-new', 300),
+    session('a-blank', 0, { blank: true }),
+    session('b-newest', 200),
+    session('b-archived', 500),
+    session('sub', 400, { origin: 'subagent' }),
+  ], 'a-blank')
+  const workspaces = [
+    { workspaceId: 'w1', title: 'Alpha', path: '/p/alpha', sessionIds: ['a-old', 'a-new', 'a-blank'] },
+    { workspaceId: 'w2', title: 'Beta', path: '/p/beta', sessionIds: ['b-newest', 'b-archived'] },
+    { workspaceId: 'w3', title: 'OnlyArchived', path: '/p/archived', sessionIds: ['b-archived'] },
+    { workspaceId: 'w4', title: 'OnlySubagent', path: '/p/sub', sessionIds: ['sub'] },
+    // 同一个会话同时出现在两个工作区账下时,归属先出现的工作区(所以这里是空的)。
+    { workspaceId: 'w6', title: 'Duplicate', path: '/p/dup', sessionIds: ['a-new'] },
+  ]
+  const entries = sessionPaletteEntries({
+    sessions: list,
+    workspaces,
+    rowState: { archivedSessionIds: ['b-archived'], pinnedSessionIds: [] },
+  })
+  const first = firstSessionsByWorkspace(workspaces, entries)
+  check('空白会话在前,组内第一行就是它', first.get('w1'), 'a-blank')
+  check('归属第二个工作区时取该工作区的第一条', first.get('w2'), 'b-newest')
+  checkUndefined('只有归档会话的工作区没有可打开的会话', first.get('w3'))
+  checkUndefined('只有 subagent 会话的工作区没有可打开的会话', first.get('w4'))
+  checkUndefined('重复归属时只归第一个工作区', first.get('w6'))
+
+  // 置顶行在组内前置:同一批会话里置顶的那条排在最近更新之前。
+  const pinned = sessionPaletteEntries({
+    sessions: catalog([session('x', 100), session('y', 200)]),
+    workspaces: [],
+    rowState: { pinnedSessionIds: ['x'] },
+  })
+  const pinnedFirst = firstSessionsByWorkspace(
+    [{ workspaceId: 'w5', title: 'Gamma', path: '/p/gamma', sessionIds: ['x', 'y'] }],
+    pinned,
+  )
+  check('置顶会话排第一', pinnedFirst.get('w5'), 'x')
+
+  check('没有工作区时为空', [...firstSessionsByWorkspace([], entries)], [])
+  check('没有会话时为空', [...firstSessionsByWorkspace(workspaces, [])], [])
 }
 
 finish()

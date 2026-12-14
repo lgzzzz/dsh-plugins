@@ -128,8 +128,8 @@ export interface PaletteRow {
 /**
  * 一张浮层的静态文案。
  *
- * 两个浮层共用同一个组件,差异只在这份文案与候选来源上:工作区浮层的确认动作是「新建
- * 会话」,会话浮层是「打开会话」。
+ * 两个浮层共用同一个组件,差异只在这份文案与候选来源上:工作区浮层的确认动作是「打开该
+ * 工作区顺序第一的会话」,会话浮层是「打开选中的会话」。
  */
 export interface PaletteView {
   /** 浮层标识(槽位注册 id)。 */
@@ -148,7 +148,7 @@ export interface PaletteView {
   readonly emptyHint: string
   /** 列表的 aria-label。 */
   readonly listLabel: string
-  /** 底栏的确认提示,如「Enter 新建会话」。 */
+  /** 底栏的确认提示,如「Enter 打开第一个会话」。 */
   readonly enterHint: string
 }
 
@@ -159,8 +159,8 @@ export interface PaletteView {
  * **是全部候选**、不截断;`activeIndex` 是选中行在 `entries` 里的下标(`entries` 为空时固定为
  * -1);`offset` 是窗口第一行在 `entries` 里的下标 —— 窗口连续滑动,一屏 {@link PAGE_SIZE}
  * 行,不按页对齐(第 2 行起头时显示的是 2–11 这样的跨页窗口)。
- * `binding` 是本次打开时的动作:Enter / 点击都执行它(工作区是「新建会话」,会话是
- * 「打开会话」)。
+ * `binding` 是本次打开时的动作:Enter / 点击都执行它(工作区是「打开该工作区顺序第一的
+ * 会话」,会话是「打开选中的会话」)。
  *
  * 泛型参数是候选行的类型:store 只按长度与下标工作,不读候选的字段。
  */

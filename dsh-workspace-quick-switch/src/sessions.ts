@@ -17,10 +17,14 @@
  * 直接喂快照断言顺序。
  *
  * 本文件不 import React、不碰 DOM、也不读任何服务:与 `palette.ts` 一样只做规则。
+ *
+ * 会话候选顺序还有第二个消费方:工作区浮层按 `Enter` 时打开该工作区顺序第一的会话,
+ * 它同样从这份投影里取(见 {@link firstSessionsByWorkspace}),所以两张浮层的「第一行」
+ * 永远不会各说各话。
  */
 import type { SessionListState, SessionSummary } from '@deepseek-ai/dsh-api-session-controller/client'
 import { ZH_SESSION_TEXTS, type SessionPaletteTexts } from './locales.ts'
-import type { WorkspaceSnapshot, WorkspaceView } from '@deepseek-ai/dsh-api-workspace-controller/client'
+import type { WorkspaceId, WorkspaceSnapshot, WorkspaceView } from '@deepseek-ai/dsh-api-workspace-controller/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { PaletteRow } from './palette.ts'
 
@@ -238,4 +242,34 @@ export function sessionPaletteEntries(source: SessionCandidateSource, now: numbe
       ...badges.length > 0 ? { badges } : {},
     }
   })
+}
+
+/**
+ * 每个工作区在左侧栏分组里顺序第一的会话 —— 工作区浮层按 Enter 时打开的就是它。
+ *
+ * 候选顺序本身就是左侧栏的显示顺序,所以只需按工作区归属筛出每组的第一个可见会话:
+ * 空白会话在前、置顶其次、其余按最近更新,与左侧栏那三个筛选条件下的分组内容一致。
+ * 归档 / subagent 会话与非当前的空白会话已经在投影里被排除;没有可见会话的工作区不出现在结果里
+ * (调用方据此退回「新建会话」)。
+ * @param workspaces - 上游工作区(提供每个工作区的会话归属 `sessionIds`)。
+ * @param entries - 会话浮层候选(已按左侧栏顺序排好)。
+ * @returns 工作区 id → 该工作区顺序第一的会话 id。
+ */
+export function firstSessionsByWorkspace(
+  workspaces: readonly WorkspaceView[],
+  entries: readonly SessionPaletteEntry[],
+): Map<WorkspaceId, SessionId> {
+  // 先记下每个会话的归属;一个会话同时出现在两个工作区账下时以先出现的工作区为准。
+  const owners = new Map<SessionId, WorkspaceId>()
+  for (const workspace of workspaces) {
+    for (const sessionId of workspace.sessionIds) {
+      if (!owners.has(sessionId)) owners.set(sessionId, workspace.workspaceId)
+    }
+  }
+  const first = new Map<WorkspaceId, SessionId>()
+  for (const entry of entries) {
+    const owner = owners.get(entry.sessionId)
+    if (owner !== undefined && !first.has(owner)) first.set(owner, entry.sessionId)
+  }
+  return first
 }

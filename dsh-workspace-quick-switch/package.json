@@ -5,7 +5,7 @@
   "engines": {
     "dsh": ">=0.3.0-rc.1 <0.3.1-0"
   },
-  "description": "⌘⌥M / ⌘⌥I 弹出工作区与会话浮层，Enter 在该处新建或打开。",
+  "description": "⌘⌥M / ⌘⌥I 弹出工作区与会话浮层，Enter 打开该工作区顺序第一的会话或选中会话。",
   "type": "module",
   "exports": {
     ".": {

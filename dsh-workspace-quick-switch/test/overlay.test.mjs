@@ -77,7 +77,7 @@ function countText(html) {
 
 /** 底栏的提示条目。 */
 function footHints(html) {
-  return [...html.matchAll(/<span[^>]*>(↑ ↓ 选择|← → 翻页|← → 翻一屏|Enter 新建会话|Enter 打开会话|Esc 关闭)<\/span>/g)].map(([, text]) => text)
+  return [...html.matchAll(/<span[^>]*>(↑ ↓ 选择|← → 翻页|← → 翻一屏|Enter 打开第一个会话|Enter 打开会话|Esc 关闭)<\/span>/g)].map(([, text]) => text)
 }
 
 /**
@@ -159,7 +159,7 @@ console.log('--- E② 渲染候选:顺序、标题、路径、当前标记与选
     rendered.html.includes('aria-activedescendant="dsh-workspace-quick-switch-option-1"'),
   )
   checkTrue('面板是 aria-modal 对话框', rendered.html.includes('role="dialog"') && rendered.html.includes('aria-modal="true"'))
-  checkTrue('提示了快捷键', rendered.html.includes('Enter 新建会话') && rendered.html.includes('Esc 关闭'))
+  checkTrue('提示了快捷键', rendered.html.includes('Enter 打开第一个会话') && rendered.html.includes('Esc 关闭'))
 
   // 选中行跟随 store,不必重挂。
   store.select(2)
@@ -390,7 +390,7 @@ console.log('--- E⑦ 一屏 10 行、窗口连续滑动、可见范围跟着走
   ])
   check('选中当前工作区那一行', second.rows.map((row) => row.selected).indexOf('true'), 2)
   check('计数文案报可见范围', countText(second.html), '25 个工作区 · 显示 11–20')
-  check('多于一屏时底栏提示整屏滑动', footHints(second.html), ['↑ ↓ 选择', '← → 翻一屏', 'Enter 新建会话', 'Esc 关闭'])
+  check('多于一屏时底栏提示整屏滑动', footHints(second.html), ['↑ ↓ 选择', '← → 翻一屏', 'Enter 打开第一个会话', 'Esc 关闭'])
 
   // 滚一行:窗口连续滑动(这就是「1–10 → 2–11」)。
   store.slide(1)
@@ -432,7 +432,7 @@ console.log('--- E⑦ 一屏 10 行、窗口连续滑动、可见范围跟着走
   few.sync(paletteEntries(many.slice(0, 4), undefined))
   few.open(() => {})
   check('一屏装得下时报总数', countText(render(few).html), '4 个工作区')
-  check('一屏装得下时没有滑动提示', footHints(render(few).html), ['↑ ↓ 选择', 'Enter 新建会话', 'Esc 关闭'])
+  check('一屏装得下时没有滑动提示', footHints(render(few).html), ['↑ ↓ 选择', 'Enter 打开第一个会话', 'Esc 关闭'])
 }
 
 console.log('--- E⑧ 选中行滚进可见区 ---')

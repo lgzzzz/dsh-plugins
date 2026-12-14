@@ -24,7 +24,8 @@ export const SESSION_OPTION_ATTR = 'data-session-quick-switch-option'
 export type PaletteTranslate = TranslateNS<PaletteLocaleNS>
 
 /**
- * 工作区浮层的文案：按左侧栏 Workspace 分组的顺序列出工作区，确认动作是新建会话。
+ * 工作区浮层的文案：按左侧栏 Workspace 分组的顺序列出工作区，确认动作是打开该工作区
+ * 顺序第一的会话（工作区里没有会话时才新建）。
  *
  * @param t - 本插件字典的翻译函数。
  * @returns 槽位注册与组件共用的静态文案。
