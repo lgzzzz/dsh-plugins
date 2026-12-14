@@ -5,7 +5,7 @@
   "engines": {
     "dsh": ">=0.3.0-rc.1 <0.3.1-0"
   },
-  "description": "把 / 技能列表分成两段：模型可见的技能在前半段，仅限用户触发的技能在后半段。",
+  "description": "给 / 技能列表按 frontmatter 的 order 序号排位：显式序号优先，没写的按调用面分段（模型可见在前）。",
   "type": "module",
   "main": "index.ts",
   "exports": {

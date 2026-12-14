@@ -20,7 +20,7 @@
 | `dsh-workspace-recency-order` | 工作区的会话列表固定按最近更新排序：视图选项里不再显示「手动排序」，会话行拖不起来；从旧版本留下的手动顺序在加载时写回最近更新并清掉。置顶行仍排在各分组最前，空白「新会话」占位行仍在第一位，插件不给任何行加标签；只改排序，不动分组、归档筛选与搜索 | [说明](dsh-workspace-recency-order.md) |
 | `dsh-workspace-drag-off` | 左侧栏的工作区行拖不动：工作区顺序固定为宿主顺序，拖动不会开始，插入线、落点与 `insertBefore` 写入都不会发生；会话行与空白「新会话」占位行不动，点击展开、行内按钮、右键菜单与悬停卡片照常 | [说明](dsh-workspace-drag-off.md) |
 | `dsh-workspace-activity-sort` | 宿主半部：最近有会话活动、任务完成、大模型请求重试耗尽、正在等用户处理（工具审批、提问、计划确认），或新会话落位的工作区自动浮到最前；审批 / 提问两条 waterfall 上只观察、原样把请求交还应答链。浏览器半部：某个工作区被排到第一位、有会话活动，或发生一次新建会话 / fork / 选择工作区时，把左侧栏的工作区列表滚回最上面——「新建会话」复用了已有空白会话也算 | [说明](dsh-workspace-activity-sort.md) |
-| `dsh-skill-list-model-first` | `/` 技能列表按调用面分段：模型也能看到的技能排在前半段，仅限用户触发的技能排在后半段；两段内部保持宿主顺序，不改条目内容、搜索打分与模型侧目录 | [说明](dsh-skill-list-model-first.md) |
+| `dsh-skill-list-model-first` | `/` 技能列表按序号排位：技能 frontmatter 的整数 `order:` 优先，没写的按调用面分段（模型可见记 0、仅用户记 1）；同键保持宿主顺序，小序号能把仅用户技能提到前面、大序号能压到最后（`dsh-plugins-install` 用 `order: 999` 停在末尾），不改条目内容、搜索打分与模型侧目录 | [说明](dsh-skill-list-model-first.md) |
 | `dsh-trigger-fuzzy-search` | `@` 与 `/` 候选清单的宽松模糊搜索：浏览器半部给 `/` 命令、`/` 技能、`@` 插件补上「任意位置起跳的跳字母缩写」与描述子串命中（每次最多补 12 条），宿主半部把 `@` 文件与会话按更紧凑的对齐重排（文件名内匹配优先于路径散落命中，会话保留同工作区优先）；空查询、选择动作与分区不改，直接用上游本次已建好的索引，不额外遍历工作区或重新列会话 | [说明](dsh-trigger-fuzzy-search.md) |
 | `dsh-stats-ttft` | 在输入框下方的性能统计按钮上直接显示会话平均首 token 时长（只显示 `2.3秒` 这样的裸时长，不带标签）：按 id 遮蔽 `activity` 条目并只改写按钮第一段的译文 | [说明](dsh-stats-ttft.md) |
 | `dsh-agent-team-hero-toggle` | 空白新会话行的「新建工作树」右侧加「团队协作」开关：读 `agentTeam` 投影、写 `remote.agentTeams.setEnabled`，模型菜单旧入口保留（A2）；首轮后随 hero 行消失。宿主半部把每次开关写入记成新会话默认值（`volatile` 配置，写回 profile patch），之后新建与恢复后仍空白的会话自动带上，直到再次关闭 | [说明](dsh-agent-team-hero-toggle.md) |
