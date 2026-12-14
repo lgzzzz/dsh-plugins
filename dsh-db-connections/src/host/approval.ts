@@ -41,6 +41,24 @@ const DANGEROUS_STATEMENT_MAX_CHARS = 300
 /** 审批文案里最多逐条列出的危险语句条数，其余只给数量。 */
 const MAX_LISTED_DANGEROUS = 20
 
+/**
+ * 会隐式提交事务（或脱离脚本事务）从而「无法用事务回滚」的危险语句首关键字。
+ *
+ * MySQL 的 DDL 与 `COMMIT` 都会隐式提交当前事务；PostgreSQL 的 DDL 虽然在显式事务里
+ * 可回滚，但脚本事务的边界由驱动决定、插件不保证，因此审批文案统一提示「不可回滚」。
+ * 用户看到这句话才不会把一次 DDL 当成可撤销的事务操作。
+ */
+const NO_ROLLBACK_KEYWORDS = new Set([
+  'CREATE',
+  'ALTER',
+  'DROP',
+  'TRUNCATE',
+  'RENAME',
+  'INDEX',
+  'VIEW',
+  'COMMIT',
+])
+
 /** 会弹审批的 Mongo 写操作：批量写与单文档写都会改动数据，全部要用户确认。 */
 const MONGO_APPROVAL_OPS = new Set([
   'deleteMany',
@@ -144,6 +162,20 @@ function listDangerousStatements(classified: readonly ClassifiedStatement[]): st
     parts.push(`…其余 ${dangerous.length - MAX_LISTED_DANGEROUS} 条危险语句未列出`)
   }
   return parts.join('；')
+}
+
+/**
+ * 危险语句里出现哪些 DDL / `COMMIT`（去重，保持出现顺序）。
+ * 空数组表示本次脚本没有「隐式提交 / 不可回滚」类语句，不需要追加提示。
+ */
+function noRollbackKeywords(classified: readonly ClassifiedStatement[]): string[] {
+  const found: string[] = []
+  for (const item of classified) {
+    if (item.class !== 'dangerous') continue
+    if (!NO_ROLLBACK_KEYWORDS.has(item.keyword)) continue
+    if (!found.includes(item.keyword)) found.push(item.keyword)
+  }
+  return found
 }
 
 /** 构造一次审批请求。 */
@@ -267,8 +299,15 @@ export function decidePreExecute(exec: PreToolExec, connections: ConnectionsServ
     const dangerousCount = classified.filter(item => item.class === 'dangerous').length
     if (dangerousCount > 0) {
       const summary = `危险语句 ${dangerousCount} 条（脚本共 ${classified.length} 条）`
+      // P2-8：DDL / COMMIT 会隐式提交，失败或中断也无法用事务回滚。文案必须说清，
+      // 否则用户会以为批准的是一个可以撤销的事务操作。
+      const irreversible = noRollbackKeywords(classified)
+      const rollbackHint = irreversible.length === 0
+        ? ''
+        : `不可回滚提示：脚本含 DDL / 事务控制语句（${irreversible.join(' / ')}），`
+          + '这类语句会隐式提交或脱离脚本事务，失败或中断后也无法用事务回滚（不可撤销）；'
       // 完整原文交给 displayDetail 统一脱敏 / 转义 / 限制长度。
-      const detail = `${summary}；${listDangerousStatements(classified)}；完整 SQL：${args.sql}`
+      const detail = `${summary}；${rollbackHint}${listDangerousStatements(classified)}；完整 SQL：${args.sql}`
       return askFor(record, '危险 SQL', detail, 'sql')
     }
     return undefined

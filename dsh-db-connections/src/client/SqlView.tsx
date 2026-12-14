@@ -250,6 +250,8 @@ export function SqlView(props: ViewProps): React.ReactElement {
           <span>{t('rowCount', { count: result.rowCount })}</span>
           <span>{formatDuration(result.durationMs, t)}</span>
           {result.truncated ? <Badge tone="warn">{t('truncated')}</Badge> : null}
+          {/* 被 maxRows 截断时服务端会置 hasMore：没有这个徽标，用户会以为这就是全部结果。 */}
+          {result.hasMore === true ? <Badge tone="warn">{t('loadMore')}</Badge> : null}
         </div>
         <DataGrid
           columns={result.columns}

@@ -11,6 +11,14 @@ import type { SqlDialect } from './sql/tokenize.ts'
 const MAX_SAFE_INTEGER_BIGINT = BigInt(Number.MAX_SAFE_INTEGER)
 /** 安全整数下界。 */
 const MIN_SAFE_INTEGER_BIGINT = BigInt(Number.MIN_SAFE_INTEGER)
+/**
+ * IEEE 754 double 能无损表示的有效十进制位数上限。
+ *
+ * 超过这个位数的整数字面量（如 `9007199254740993`）和小数字面量
+ * （如 `12345678901234567890.1234567890`）在 `JSON.parse` 里都会被舍入成 double，
+ * 所以必须在解析之前按字面量改写成字符串（P2-13）。
+ */
+const MAX_EXACT_DECIMAL_DIGITS = 15
 
 /** 跳过一个 JSON 字符串字面量（从引号开始），返回右引号之后的位置。 */
 function skipJsonString(text: string, start: number): number {
@@ -34,13 +42,42 @@ function isUnsafeJsonInteger(literal: string): boolean {
 }
 
 /**
- * 把 JSON 文本里超出安全整数范围的整数字面量提前转成字符串。
+ * 整数字面量的有效十进制位数（去掉符号与高位零）。
+ *
+ * `0` 单独算 1 位，避免把 `0.0001` 这类高位补零算成精度损失。
+ */
+function significantDigits(literal: string): number {
+  const mantissa = literal.replace(/^[+-]/, '').split(/[eE]/)[0] ?? ''
+  const digits = mantissa.replace('.', '').replace(/^0+/, '')
+  if (digits === '') return 1
+  return digits.replace(/0+$/, '').length || 1
+}
+
+/**
+ * 数字字面量经 `JSON.parse` 是否可能丢精度。
+ *
+ * - 整数：超出 JS 安全整数范围就丢精度；
+ * - 小数 / 指数：有效数字超过 IEEE 754 的双精度上限就丢精度；
+ * - 溢出成 Infinity 的字面量同样按字符串保留。
+ */
+function isLossyJsonNumber(literal: string): boolean {
+  if (/^-?\d+$/.test(literal)) return isUnsafeJsonInteger(literal)
+  if (!Number.isFinite(Number(literal))) return true
+  return significantDigits(literal) > MAX_EXACT_DECIMAL_DIGITS
+}
+
+/**
+ * 把 JSON 文本里会丢精度的数字字面量提前转成字符串。
  *
  * `JSON.parse` 会把 `9007199254740993` 直接舍入成 `9007199254740992`，
+ * 也会把 `12345678901234567890.1234567890` 舍入成近似 double；
  * 解析之后任何转换都无法还原原始数字，所以必须在解析之前按字面量改写成字符串。
- * 只处理「整数字面量」：小数、指数、字符串内容与对象键都原样保留。
+ * 字符串内容与对象键都原样保留；能被 double 精确表示的普通小数 / 指数不动。
+ *
+ * 副作用（与 P1-10 的既有取舍一致）：JSON 文档内的超大数字会从 number 变成 string，
+ * 但这是「保精度」优先于「保留 JSON 数字类型」的有意选择；普通数字不受影响。
  */
-function quoteUnsafeIntegers(text: string): string {
+function quoteLossyNumbers(text: string): string {
   let out = ''
   let index = 0
   while (index < text.length) {
@@ -55,7 +92,7 @@ function quoteUnsafeIntegers(text: string): string {
       const match = /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?/.exec(text.slice(index))
       if (match !== null) {
         const literal = match[0]
-        if (/^-?\d+$/.test(literal) && isUnsafeJsonInteger(literal)) out += `"${literal}"`
+        if (isLossyJsonNumber(literal)) out += `"${literal}"`
         else out += literal
         index += literal.length
         continue
@@ -78,7 +115,7 @@ function quoteUnsafeIntegers(text: string): string {
  * @returns 解析结果；语法错误时抛 {@link SyntaxError}（由调用方转成 `INVALID_INPUT`）。
  */
 export function parseJsonText(text: string): unknown {
-  return JSON.parse(quoteUnsafeIntegers(text))
+  return JSON.parse(quoteLossyNumbers(text))
 }
 
 /** 是否数值类型。 */
@@ -106,14 +143,32 @@ function isBooleanType(dataType: string): boolean {
   return /^(bool|boolean|bit)/i.test(dataType)
 }
 
-/** 是否 JSON 类型。 */
-function isJsonType(dataType: string): boolean {
-  return /json/i.test(dataType)
+/**
+ * 列类型是否 JSON。
+ *
+ * MySQL 驱动拿不到 `typeName` 时会把 mysql2 的数字类型码当 `dataType`
+ * （JSON = `245`，见 P3-1），所以数字码也要认。
+ */
+export function isJsonDataType(dataType: string | undefined): boolean {
+  const text = (dataType ?? '').trim()
+  return text === '245' || /json/i.test(text)
 }
 
 /** 是否二进制类型。 */
-function isBinaryType(dataType: string): boolean {
-  return /(bytea|blob|binary|varbinary)/i.test(dataType)
+export function isBinaryDataType(dataType: string | undefined): boolean {
+  return /(bytea|blob|binary|varbinary)/i.test(dataType ?? '')
+}
+
+/** 二进制预览对象（与 protocol / serialize 的 `{type:'binary'}` 对齐）。 */
+function binaryBytesOf(value: unknown): Uint8Array | undefined {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined
+  const record = value as { type?: unknown; base64?: unknown }
+  if (record.type !== 'binary' || typeof record.base64 !== 'string') return undefined
+  try {
+    return new Uint8Array(Buffer.from(record.base64, 'base64'))
+  } catch {
+    return undefined
+  }
 }
 
 /** 是否文本类型。 */
@@ -127,7 +182,17 @@ export function coerceValue(value: unknown, dataType: string | undefined, dialec
   if (value === null) return null
   const type = dataType ?? ''
   if (typeof value === 'string' && value === '') {
-    return isTextType(type) || isJsonType(type) || isBinaryType(type) ? '' : null
+    return isTextType(type) || isJsonDataType(type) || isBinaryDataType(type) ? '' : null
+  }
+  // 二进制列的导入约定（P2-12）：CSV / JSON 导出写成 `0x<hex>`，
+  // 旧版 JSON 导出的 `{type:'binary',base64}` 也继续接受。
+  if (isBinaryDataType(type)) {
+    if (typeof value === 'string') {
+      const text = value.trim()
+      if (/^0x[0-9a-f]*$/i.test(text)) return Buffer.from(text.slice(2), 'hex')
+    }
+    const bytes = binaryBytesOf(value)
+    if (bytes !== undefined) return Buffer.from(bytes)
   }
   if (isBooleanType(type)) {
     if (typeof value === 'boolean') return dialect === 'sqlite' ? (value ? 1 : 0) : value
@@ -158,13 +223,21 @@ export function coerceValue(value: unknown, dataType: string | undefined, dialec
     }
     return text
   }
-  if (isJsonType(type) && typeof value === 'string') {
-    try {
-      JSON.parse(value)
-      return value
-    } catch {
-      return value
+  if (isJsonDataType(type)) {
+    // JSON 列统一交给数据库 JSON 校验：
+    // - 字符串先当 JSON 文本尝试解析（导入 `{"a":1}` / `"s"` / `42` 都走这里）；
+    // - 不是合法 JSON 文本的普通字符串按 JSON 字符串字面量序列化，
+    //   这样「导出 JSON 字符串标量 → 导入」能还原成 JSON string 而不是 `Invalid JSON text`（P2-11）；
+    // - 对象 / 数组 / 数字 / 布尔从 JSON 导入进来时直接序列化。
+    if (typeof value === 'string') {
+      try {
+        JSON.parse(value)
+        return value
+      } catch {
+        return JSON.stringify(value)
+      }
     }
+    return JSON.stringify(value)
   }
   return value
 }

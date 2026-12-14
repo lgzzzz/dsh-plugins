@@ -141,6 +141,67 @@ function readString(value: unknown): string | undefined {
   return typeof value === 'string' && value !== '' ? value : undefined
 }
 
+/** 读一个有限数字字段：mysql2 的 `code` 是 `ER_*` 字符串，数字错误码在 `errno` 上。 */
+function readNumber(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) ? value : undefined
+}
+
+/** 一组映射结果：稳定错误码 + 面向用户的中文提示。 */
+interface ErrorMapping {
+  code: ErrorCode
+  hint: string
+}
+
+/**
+ * MySQL / MariaDB 常见 errno → 映射。
+ *
+ * 数字码才是稳定的判据：mysql2 的 `sqlState` 是 `42S02` / `42000` 这类五字符 SQLSTATE，
+ * 拿 `sqlState === '1146'` / `'1049'` 去比较永远不成立（旧代码里的死分支）。
+ */
+const MYSQL_ERRNO_MAP: Record<number, ErrorMapping> = {
+  1044: { code: 'FORBIDDEN', hint: '没有该数据库的访问权限：请 DBA 授权，或改用有权限的数据库。' },
+  1142: { code: 'FORBIDDEN', hint: '没有该表的操作权限：请 DBA 授予对应的 SELECT / INSERT / UPDATE / DELETE 权限。' },
+  1143: { code: 'FORBIDDEN', hint: '没有该列的权限：请 DBA 授予对应的列级权限。' },
+  1049: { code: 'CONNECTION_FAILED', hint: '数据库不存在：检查数据库名，或先创建它。' },
+  1146: { code: 'QUERY_FAILED', hint: '表不存在：刷新对象树确认表名与 schema。' },
+  1054: { code: 'QUERY_FAILED', hint: '列不存在：检查列名拼写，或刷新结构确认表结构已变更。' },
+  1052: { code: 'QUERY_FAILED', hint: '列名有歧义：给同名列加上表名 / 别名前缀。' },
+  1064: { code: 'QUERY_FAILED', hint: 'SQL 语法错误：检查语句拼写与服务端提示的位置。' },
+  // 只读事务 / 只读服务器：写操作被服务端拒绝，属于策略限制，不是「查询失败」。
+  1792: { code: 'WRITES_DISABLED', hint: '当前事务是只读的，不能执行写操作：改用读查询，或关闭只读事务。' },
+  1290: { code: 'WRITES_DISABLED', hint: '服务器处于只读模式（read_only / super_read_only）：请写入主库或联系 DBA。' },
+  // 1205 的原文含 "timeout"，必须在消息关键词之前按 errno 判断，否则会被误判成网络超时。
+  1205: { code: 'CONFLICT', hint: '锁等待超时：有其它事务长时间持有锁，稍后重试或缩短事务。' },
+  1213: { code: 'CONFLICT', hint: '检测到死锁，事务已被回滚：重试整个事务。' },
+}
+
+/** 通用 SQLSTATE（PostgreSQL / 标准）→ 映射，用于没有数字 errno 的驱动。 */
+const SQLSTATE_MAP: Record<string, ErrorMapping> = {
+  '42501': { code: 'FORBIDDEN', hint: '权限不足：请 DBA 授予对应对象的权限。' },
+  '42703': { code: 'QUERY_FAILED', hint: '列不存在：检查列名拼写，或刷新结构确认表结构已变更。' },
+  '42601': { code: 'QUERY_FAILED', hint: 'SQL 语法错误：检查语句拼写与服务端提示的位置。' },
+  '42702': { code: 'QUERY_FAILED', hint: '列名有歧义：给同名列加上表名 / 别名前缀。' },
+  '23505': { code: 'CONFLICT', hint: '违反唯一约束：目标记录已存在，检查主键 / 唯一键取值。' },
+  '23503': { code: 'CONFLICT', hint: '违反外键约束：被引用的记录不存在，或仍被其它记录引用。' },
+  '40001': { code: 'CONFLICT', hint: '事务冲突（序列化失败）：重试整个事务。' },
+  '40P01': { code: 'CONFLICT', hint: '检测到死锁，事务已被回滚：重试整个事务。' },
+  '55P03': { code: 'CONFLICT', hint: '目标对象被其它事务加锁：稍后重试或缩短事务。' },
+  '25006': { code: 'WRITES_DISABLED', hint: '当前事务是只读的，不能执行写操作：改用读查询，或关闭只读事务。' },
+}
+
+/**
+ * 只保留可诊断的错误码，不透出驱动英文原文。
+ *
+ * 原文里常带 SQL 片段（1064 的 `near '…'`）、账号与库名（1044 / 1142 的
+ * `Access denied for user '…'@'…'`）；这些既没有更多信息量，又会把用户 SQL 带进响应。
+ */
+function diagnosticDetail(errno: number | undefined, sqlState: string | undefined): string {
+  if (errno !== undefined) {
+    return sqlState === undefined ? `MySQL errno ${errno}` : `MySQL errno ${errno} / SQLSTATE ${sqlState}`
+  }
+  return sqlState === undefined ? '数据库返回了未分类的错误' : `SQLSTATE ${sqlState}`
+}
+
 /** 把驱动异常映射成错误码、中文提示与驱动原文。 */
 export function hintForDriverError(
   message: string,
@@ -148,6 +209,7 @@ export function hintForDriverError(
 ): { code: ErrorCode; hint: string; detail: string } {
   const shape = (typeof error === 'object' && error !== null ? error : {}) as DriverErrorShape
   const code = readString(shape.code) ?? ''
+  const errno = readNumber(shape.errno)
   const sqlState = readString(shape.sqlState) ?? readString(shape.code) ?? ''
   const lower = message.toLowerCase()
   const detail = message
@@ -158,20 +220,38 @@ export function hintForDriverError(
   if (code === 'ENOTFOUND' || code === 'EAI_AGAIN' || lower.includes('getaddrinfo')) {
     return { code: 'CONNECTION_FAILED', hint: '主机名解析失败：检查主机名拼写或网络 / DNS。', detail }
   }
-  if (code === 'ETIMEDOUT' || lower.includes('timeout') || lower.includes('timed out')) {
-    return { code: 'TIMEOUT', hint: '连接或查询超时：检查网络、防火墙与数据库负载。', detail }
-  }
   if (code === 'ECONNRESET' || lower.includes('connection reset')) {
     return { code: 'CONNECTION_FAILED', hint: '连接被对端重置：可能是 TLS 配置不匹配或服务端主动断开。', detail }
   }
-  if (code === 'ER_ACCESS_DENIED_ERROR' || sqlState === '28P01' || sqlState === '28000') {
+  // 数字错误码优先于消息关键词：1205 的原文含 "timeout"，先按关键词判断会误判成网络超时。
+  if (errno !== undefined) {
+    const byErrno = MYSQL_ERRNO_MAP[errno]
+    if (byErrno !== undefined) return { ...byErrno, detail: diagnosticDetail(errno, sqlState) }
+  }
+  if (sqlState !== '') {
+    const byState = SQLSTATE_MAP[sqlState.toUpperCase()]
+    if (byState !== undefined) return { ...byState, detail: diagnosticDetail(errno, sqlState) }
+  }
+  if (code === 'ER_ACCESS_DENIED_ERROR' || errno === 1045 || sqlState === '28P01' || sqlState === '28000') {
     return { code: 'AUTH_FAILED', hint: '认证失败：检查用户名、密码与允许的来源主机。', detail }
   }
-  if (code === 'ER_BAD_DB_ERROR' || sqlState === '3D000' || sqlState === '1049') {
+  if (code === 'ER_BAD_DB_ERROR' || sqlState === '3D000') {
     return { code: 'CONNECTION_FAILED', hint: '数据库不存在：检查数据库名，或先创建它。', detail }
   }
-  if (code === 'ER_NO_SUCH_TABLE' || sqlState === '42P01' || sqlState === '1146') {
+  if (code === 'ER_NO_SUCH_TABLE' || sqlState === '42P01') {
     return { code: 'QUERY_FAILED', hint: '表不存在：刷新对象树确认表名与 schema。', detail }
+  }
+  if (code === 'ER_DBACCESS_DENIED_ERROR') {
+    return { code: 'FORBIDDEN', hint: '没有该数据库的访问权限：请 DBA 授权，或改用有权限的数据库。', detail: diagnosticDetail(errno, sqlState) }
+  }
+  if (code === 'ER_TABLEACCESS_DENIED_ERROR') {
+    return { code: 'FORBIDDEN', hint: '没有该表的操作权限：请 DBA 授予对应的 SELECT / INSERT / UPDATE / DELETE 权限。', detail: diagnosticDetail(errno, sqlState) }
+  }
+  if (code === 'ER_BAD_FIELD_ERROR') {
+    return { code: 'QUERY_FAILED', hint: '列不存在：检查列名拼写，或刷新结构确认表结构已变更。', detail: diagnosticDetail(errno, sqlState) }
+  }
+  if (code === 'ER_PARSE_ERROR') {
+    return { code: 'QUERY_FAILED', hint: 'SQL 语法错误：检查语句拼写与服务端提示的位置。', detail: diagnosticDetail(errno, sqlState) }
   }
   if (code === 'NOAUTH' || lower.includes('noauth') || lower.includes('authentication required')) {
     return { code: 'AUTH_FAILED', hint: 'Redis 需要认证：填写密码或 ACL 用户名。', detail }
@@ -196,6 +276,16 @@ export function hintForDriverError(
   }
   if (code === 'SQLITE_NOTADB') {
     return { code: 'QUERY_FAILED', hint: '目标文件不是有效的 SQLite 数据库。', detail }
+  }
+  if (lower.includes('caching_sha2_password') && lower.includes('rsa public key')) {
+    return {
+      code: 'AUTH_FAILED',
+      hint: '明文连接无法完成 caching_sha2_password 认证：把 SSL 模式改为 prefer / require（走 TLS），或让服务器允许明文取公钥。',
+      detail: 'MySQL caching_sha2_password 在明文连接下需要 RSA 公钥交换，客户端默认不允许',
+    }
+  }
+  if (code === 'ETIMEDOUT' || lower.includes('timeout') || lower.includes('timed out')) {
+    return { code: 'TIMEOUT', hint: '连接或查询超时：检查网络、防火墙与数据库负载。', detail }
   }
   if (lower.includes('self-signed certificate') || lower.includes('certificate')) {
     return { code: 'CONNECTION_FAILED', hint: 'TLS 证书校验失败：调整 SSL 模式，或使用可信任的证书。', detail }

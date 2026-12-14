@@ -230,9 +230,10 @@ test('P1-10 补充：缺省 sslMode 从 URL query 推断，显式字段优先', 
   )
   // 没有 URL 参数时才落默认 prefer。
   assert.equal(normalizeCreateInput({ name: 'a', type: 'postgres', host: 'h' }).sslMode, 'prefer')
-  assert.equal(
-    normalizeCreateInput({ name: 'a', type: 'postgres', url: 'postgres://h/db?sslmode=bogus' }).sslMode,
-    'prefer',
+  // 无法识别的 sslmode 取值必须报错：静默回落 prefer 会把「要求校验证书」降级成「不校验」（P2-5）。
+  assert.throws(
+    () => normalizeCreateInput({ name: 'a', type: 'postgres', url: 'postgres://h/db?sslmode=bogus' }),
+    error => error.code === 'INVALID_INPUT' && error.field === 'url',
   )
 
   // 旧记录迁移走同一套推断：没有 sslMode 字段时看 URL。

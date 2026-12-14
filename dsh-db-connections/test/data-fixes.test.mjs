@@ -602,7 +602,12 @@ test('CSV：显式空值行保留，未闭合引号带行号报错', () => {
 test('CSV：公式注入转义与 BigInt/Date/对象安全序列化', () => {
   assert.equal(stringifyCsv([['=1+1']]), "'=1+1")
   assert.equal(stringifyCsv([['+1']]), "'+1")
-  assert.equal(stringifyCsv([['-1']]), "'-1")
+  // `-` 开头的纯数值是数字而不是公式：不能加前缀，否则负数会被改写成文本。
+  assert.equal(stringifyCsv([['-1']]), '-1')
+  assert.equal(stringifyCsv([['-2147483648']]), '-2147483648')
+  assert.equal(stringifyCsv([['-0.0000000001']]), '-0.0000000001')
+  // 不是合法数值的 `-` 开头文本仍然按公式注入转义。
+  assert.equal(stringifyCsv([['-1+1']]), "'-1+1")
   assert.equal(stringifyCsv([['@x']]), "'@x")
   assert.equal(stringifyCsv([['\tfoo']]), "'\tfoo")
   assert.equal(stringifyCsv([['=a,b']]), '"\'=a,b"')

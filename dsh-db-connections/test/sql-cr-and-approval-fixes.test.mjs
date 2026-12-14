@@ -75,11 +75,23 @@ test('P0-1 行注释：CR / CRLF / LF 都要切断，DDL 必须单独成条并�
   assert.equal(executeDecision(PG, onlyCr)?.kind, 'ask')
 })
 
-test('P0-1 行注释：MySQL `#` / `-- ` 与 SQLite 同样按 \r 切断（宁可多切）', () => {
+test('P2-15 行注释：MySQL `#` / `-- ` 只在 \\n 结束（与 SQLite / PG 的 \\r 处理不同）', () => {
+  // MySQL 服务端实测 `\r` 不结束注释：`INSERT … -- x␍; DROP …` 在服务端只是一条 INSERT。
+  // 插件必须与之一致，否则会把服务端视作注释的 DROP 拆出来执行。
   const hash = 'INSERT INTO t VALUES (1) # x\r; DROP TABLE victim;'
-  assert.deepEqual(classes(hash, 'mysql'), ['write', 'dangerous'])
+  assert.deepEqual(classes(hash, 'mysql'), ['write'])
+  assert.equal(splitStatements(hash, 'mysql').length, 1)
   const dash = 'INSERT INTO t VALUES (1) -- x\r; DROP TABLE victim;'
-  assert.deepEqual(classes(dash, 'mysql'), ['write', 'dangerous'])
+  assert.deepEqual(classes(dash, 'mysql'), ['write'])
+  assert.equal(splitStatements(dash, 'mysql').length, 1)
+  assert.equal(executeDecision(MYSQL, dash), undefined)
+  // `\r\n` 里 `\n` 是行尾：注释结束，DROP 回到语句里（服务端也会执行它）。
+  assert.deepEqual(classes('INSERT INTO t VALUES (1) -- x\r\n; DROP TABLE victim;', 'mysql'), ['write', 'dangerous'])
+  // `\n` 结束注释，DROP 是独立语句 → 需要审批。
+  assert.deepEqual(classes('INSERT INTO t VALUES (1) -- x\n; DROP TABLE victim;', 'mysql'), ['write', 'dangerous'])
+  assert.equal(executeDecision(MYSQL, 'INSERT INTO t VALUES (1) -- x\n; DROP TABLE victim;')?.kind, 'ask')
+  // 其它方言保持 `\r` 行尾（PG 的 P0-1 修复不能被改回去）。
+  assert.deepEqual(classes('INSERT INTO t VALUES (1) -- x\r; DROP TABLE victim;', 'postgres'), ['write', 'dangerous'])
   assert.deepEqual(classes('INSERT INTO t VALUES (1) -- x\r; DROP TABLE victim;', 'sqlite'), ['write', 'dangerous'])
 })
 

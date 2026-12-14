@@ -43,7 +43,7 @@ import {
   requireWrites,
   toResultSet,
 } from './data-shared.ts'
-import { classifyScript } from './sql/safety.ts'
+import { classifyScript, type ClassifiedStatement } from './sql/safety.ts'
 import {
   assertKeyCoversPrimaryKey,
   buildCountQuery,
@@ -85,6 +85,10 @@ export interface SqlDataService {
     inserted?: number
     preview?: unknown[][]
     errors?: { row: number; message: string }[]
+    /** `errors` 只返回前 100 条；true 表示还有未返回的错误。 */
+    errorsTruncated?: true
+    /** 全部错误条数（含被截断的部分）。 */
+    errorCount?: number
   }>>
   script(input: ScriptInput): Promise<ScriptDataResult>
   execute(input: ScriptInput): Promise<ScriptDataResult>
@@ -94,6 +98,8 @@ export interface SqlDataService {
 interface ImportPlan {
   columns: string[]
   rows: ImportCell[][]
+  /** 与 rows 一一对应的源行号（CSV = 文件行号，JSON = 数组下标 + 1）。 */
+  rowNumbers: number[]
   errors: { row: number; message: string }[]
   total: number
 }
@@ -391,8 +397,9 @@ function convertImportRows(
   source: ImportSource,
   mapping: ImportMapping,
   dialect: SqlDialect,
-): { rows: ImportCell[][]; errors: { row: number; message: string }[] } {
+): { rows: ImportCell[][]; rowNumbers: number[]; errors: { row: number; message: string }[] } {
   const rows: ImportCell[][] = []
+  const rowNumbers: number[] = []
   const errors = [...source.errors]
   for (const sourceRow of source.rows) {
     const positions = Object.keys(sourceRow.value)
@@ -408,17 +415,18 @@ function convertImportRows(
         continue
       }
       rows.push(cells)
+      rowNumbers.push(sourceRow.row)
     } catch (error) {
       errors.push({ row: sourceRow.row, message: error instanceof Error ? error.message : String(error) })
     }
   }
-  return { rows, errors }
+  return { rows, rowNumbers, errors }
 }
 
 /** 一组列相同的导入行：同组可以复用一条多行 INSERT。 */
 interface ImportGroup {
   columns: string[]
-  rows: unknown[][]
+  rows: { values: unknown[]; row: number }[]
 }
 
 /**
@@ -429,9 +437,13 @@ interface ImportGroup {
  * 缺列的那一组不会在 SQL 里列出该列，从而使用数据库 DEFAULT。
  * 分组只改变跨组行之间的插入顺序，组内顺序保持不变。
  */
-function groupImportRows(columns: readonly string[], rows: readonly ImportCell[][]): ImportGroup[] {
+function groupImportRows(
+  columns: readonly string[],
+  rows: readonly ImportCell[][],
+  rowNumbers: readonly number[],
+): ImportGroup[] {
   const groups = new Map<string, ImportGroup>()
-  for (const row of rows) {
+  rows.forEach((row, rowIndex) => {
     const present: number[] = []
     const values: unknown[] = []
     row.forEach((cell, index) => {
@@ -445,8 +457,8 @@ function groupImportRows(columns: readonly string[], rows: readonly ImportCell[]
       group = { columns: present.map(index => columns[index]), rows: [] }
       groups.set(signature, group)
     }
-    group.rows.push(values)
-  }
+    group.rows.push({ values, row: rowNumbers[rowIndex] ?? rowIndex + 1 })
+  })
   return [...groups.values()]
 }
 
@@ -475,6 +487,7 @@ function buildImportPlan(
   return {
     columns: mapping.columns.map(column => column.name),
     rows: converted.rows,
+    rowNumbers: converted.rowNumbers,
     errors: converted.errors,
     total: source.total,
   }
@@ -489,6 +502,8 @@ interface RunStatementsArgs {
   stopOnError: boolean
   maxRows: number
   timeoutMs: number
+  /** 单次执行累计影响行数上限（仅 MySQL 适配器实现，且需 useTransaction:true）。 */
+  maxAffectedRows?: number
   /** 只读路径必须传 true，由驱动开数据库级只读事务兜底。 */
   readOnly: boolean
   signal?: AbortSignal
@@ -498,6 +513,181 @@ interface RunStatementsArgs {
 interface PrimaryKeyCacheEntry {
   columns: string[]
   expiresAt: number
+}
+
+/**
+ * 会让 MySQL 隐式提交当前事务的语句首关键字。
+ *
+ * MySQL 的 DDL、权限语句、LOCK TABLES 以及 `BEGIN` / `START TRANSACTION`
+ * 在执行前都会先提交当前事务；`COMMIT` 则直接提交。脚本里出现这些语句时，
+ * 事务回滚撤不回它们之前的写入（P1-2）。
+ */
+const MYSQL_IMPLICIT_COMMIT_KEYWORDS = new Set([
+  'CREATE',
+  'DROP',
+  'ALTER',
+  'RENAME',
+  'TRUNCATE',
+  'GRANT',
+  'REVOKE',
+  'LOCK',
+  'UNLOCK',
+  'ANALYZE',
+  'OPTIMIZE',
+  'REPAIR',
+  'FLUSH',
+  'INSTALL',
+  'UNINSTALL',
+])
+
+/** 会改变 schema / 权限、回滚无法撤销的语句首关键字。 */
+const SCHEMA_CHANGE_KEYWORDS = new Set([
+  'CREATE',
+  'DROP',
+  'ALTER',
+  'RENAME',
+  'TRUNCATE',
+  'GRANT',
+  'REVOKE',
+  'INSTALL',
+  'UNINSTALL',
+])
+
+/** 脚本执行结果的不可逆判定。 */
+interface ScriptOutcome {
+  failedCount: number
+  rolledBack: boolean
+  irreversible: boolean
+  hint: string
+}
+
+/** 按「是否真的回滚 / 是否已有变更不可撤销」分档选取错误提示，避免谎称没有留下变更。 */
+function scriptFailureHint(rolledBack: boolean, irreversible: boolean): string {
+  if (rolledBack && irreversible) {
+    return '事务已回滚，但脚本中的 DDL / COMMIT / BEGIN 等语句会隐式提交部分变更，这些变更已生效且无法撤销；请核对数据库当前状态后再决定是否重试。'
+  }
+  if (rolledBack) return '事务已回滚，本次脚本没有留下变更；请修正失败语句后重试。'
+  if (irreversible) {
+    return '未开启事务或脚本已显式提交：失败之前的变更已生效且无法回滚；请核对数据库当前状态后再决定是否重试。'
+  }
+  return '脚本执行失败，但未检测到已提交的数据变更；请修正失败语句后重试。'
+}
+
+/**
+ * 根据实际执行过的语句判断脚本的真实后果（P1-2 / P2-8 / P3-4）。
+ *
+ * 不能只看「失败点之前有没有 dangerous 语句」：`stopOnError:false` 时失败点**之后**的
+ * DDL / COMMIT 照样会隐式提交前面的写入；反过来，失败前只有空 `BEGIN` 时并没有任何数据被提交。
+ * 这里按执行顺序模拟事务状态：
+ *
+ * - `useTransaction:false`：写入逐条自动提交；
+ * - MySQL 的 DDL / COMMIT / BEGIN：把当时的待提交写入标记为已提交；
+ * - 只有「确实有写入被提交」或「成功执行了改 schema 的语句」才算 irreversible。
+ */
+function evaluateScriptOutcome(
+  classified: readonly ClassifiedStatement[],
+  results: readonly StatementResult[],
+  useTransaction: boolean,
+  dialect: SqlDialect,
+): ScriptOutcome {
+  const resultByIndex = new Map<number, StatementResult>()
+  results.forEach((result, position) => resultByIndex.set(result.index ?? position, result))
+  let failedCount = 0
+  /** 当前事务里已执行成功、尚未提交的写入。 */
+  let pendingWrites = false
+  /** 已经无法回滚的写入。 */
+  let committedWrites = false
+  /** 已经执行的 schema / 权限变更（本身就不可回滚）。 */
+  let schemaChanged = false
+  /** 当前是否处在数据库事务里（useTransaction:false + 脚本内 BEGIN 也会进入事务）。 */
+  let inTransaction = useTransaction
+  for (let index = 0; index < classified.length; index += 1) {
+    const result = resultByIndex.get(index)
+    // stopOnError 之后没有执行的语句不在 results 里，不参与判定。
+    if (result === undefined) continue
+    if (!result.ok) failedCount += 1
+    const statement = classified[index]
+    if (statement.class === 'read') continue
+    const keyword = statement.keyword.toUpperCase()
+    if (statement.class === 'write') {
+      // 失败的写入不产生数据（InnoDB 会回滚该语句本身）。
+      if (!result.ok) continue
+      if (inTransaction) pendingWrites = true
+      else committedWrites = true
+      continue
+    }
+    // 以下都是 dangerous 语句。
+    if (keyword === 'COMMIT') {
+      if (pendingWrites) committedWrites = true
+      pendingWrites = false
+      inTransaction = false
+      continue
+    }
+    if (keyword === 'ROLLBACK') {
+      pendingWrites = false
+      inTransaction = false
+      continue
+    }
+    if (dialect === 'mysql' && (keyword === 'BEGIN' || keyword === 'START')) {
+      // BEGIN 先隐式提交当前事务；空的 BEGIN 不会提交任何数据（P3-4）。
+      if (pendingWrites) committedWrites = true
+      pendingWrites = false
+      inTransaction = true
+      continue
+    }
+    if (dialect === 'mysql' && MYSQL_IMPLICIT_COMMIT_KEYWORDS.has(keyword)) {
+      // 隐式提交发生在语句执行之前：即使语句本身失败，之前的写入也已经提交。
+      if (pendingWrites) committedWrites = true
+      pendingWrites = false
+      inTransaction = false
+      if (result.ok && SCHEMA_CHANGE_KEYWORDS.has(keyword)) schemaChanged = true
+      continue
+    }
+    // CALL / DO 可能执行包含 COMMIT 的过程体；保守地视为已提交（仅当确有写入待提交）。
+    if ((keyword === 'CALL' || keyword === 'DO') && pendingWrites) {
+      committedWrites = true
+      pendingWrites = false
+    }
+  }
+  const irreversible = failedCount > 0 && (committedWrites || schemaChanged)
+  const rolledBack = failedCount > 0 && useTransaction
+  return {
+    failedCount,
+    rolledBack,
+    irreversible,
+    hint: scriptFailureHint(rolledBack, irreversible),
+  }
+}
+
+/**
+ * 把异步任务和 AbortSignal 竞速。
+ *
+ * 元数据读取（listTables / describe 等）的适配器契约没有 signal，不能真正中断在途查询；
+ * 这里在服务层保证「取消后调用方立即拿到 CANCELLED」，同时吞掉原任务的后续结果，
+ * 避免未处理的 rejection（P3-3 的可行兜底）。
+ */
+async function raceWithSignal<T>(task: Promise<T>, signal: AbortSignal | undefined, cancelledMessage: string): Promise<T> {
+  if (signal === undefined) return await task
+  if (signal.aborted) {
+    task.catch(() => {})
+    throw new DbError('CANCELLED', cancelledMessage)
+  }
+  return await new Promise<T>((resolve, reject) => {
+    const onAbort = (): void => {
+      reject(new DbError('CANCELLED', cancelledMessage))
+    }
+    signal.addEventListener('abort', onAbort, { once: true })
+    task.then(
+      value => {
+        signal.removeEventListener('abort', onAbort)
+        resolve(value)
+      },
+      error => {
+        signal.removeEventListener('abort', onAbort)
+        reject(error)
+      },
+    )
+  })
 }
 
 /** 主键缓存有效期：结构变更通常由 UI 重新描述感知，这里只避免翻页重复 describe。 */
@@ -569,6 +759,14 @@ export function createSqlDataService(context: DataContext): SqlDataService {
   const run = <T>(record: ConnectionRecord, task: (adapter: DriverAdapter) => Promise<T>): Promise<T> =>
     pool.run(record, task)
 
+  /** 元数据读取的取消兜底：适配器接口没有 signal，只在服务层保证调用方及时拿到 CANCELLED。 */
+  const runCancellable = <T>(
+    record: ConnectionRecord,
+    signal: AbortSignal | undefined,
+    message: string,
+    task: (adapter: DriverAdapter) => Promise<T>,
+  ): Promise<T> => raceWithSignal(run(record, task), signal, message)
+
   const runStatements = async (record: ConnectionRecord, options: RunStatementsArgs): Promise<StatementResult[]> =>
     run(record, adapter => adapter.runStatements({
       ...(options.database === undefined ? {} : { database: options.database }),
@@ -578,6 +776,7 @@ export function createSqlDataService(context: DataContext): SqlDataService {
       stopOnError: options.stopOnError,
       maxRows: options.maxRows,
       timeoutMs: options.timeoutMs,
+      ...(options.maxAffectedRows === undefined ? {} : { maxAffectedRows: options.maxAffectedRows }),
       readOnly: options.readOnly,
       ...(options.signal === undefined ? {} : { signal: options.signal }),
     }))
@@ -696,6 +895,9 @@ export function createSqlDataService(context: DataContext): SqlDataService {
       if (readBoolean(input.dryRun, false)) return { ok: true, statements, failedCount: 0, rolledBack: false }
       const useTransaction = readBoolean(input.useTransaction, true)
       const stopOnError = readBoolean(input.stopOnError, true)
+      // P2-9：db_execute 的单条写语句最多影响 500 行，超过时由 MySQL 适配器在事务内回滚。
+      // PG / SQLite 适配器尚未实现 maxAffectedRows，按「缺失即不传」处理，避免假装有上限。
+      const maxAffectedRows = singleStatement && hasWrite && dialect === 'mysql' ? 500 : undefined
       const results = await runStatements(record, {
         database,
         schema,
@@ -704,19 +906,17 @@ export function createSqlDataService(context: DataContext): SqlDataService {
         stopOnError,
         maxRows: LIMITS.toolMaxRows,
         timeoutMs: clampTimeout(input.timeoutMs),
+        ...(maxAffectedRows === undefined ? {} : { maxAffectedRows }),
         // 纯读脚本也走只读事务兜底；含写语句的脚本不能开只读。
         readOnly: !hasWrite,
         signal: input.signal,
       })
       // 驱动的约定是「语句失败写进 results[i].ok=false 并正常返回」，服务层必须自己检查，
       // 否则失败会被当成成功进入自动化链路（契约 A / P1-1）。
-      const failedIndexes = results.flatMap((item, index) => (item.ok ? [] : [index]))
-      const failedCount = failedIndexes.length
-      const rolledBack = failedCount > 0 && useTransaction
-      // MySQL 的 DDL 会隐式提交：失败前出现过 dangerous 语句时，回滚无法撤销那些已提交的变更。
-      const mysqlImplicitCommit = dialect === 'mysql'
-        && failedIndexes.some(index => classified.slice(0, index).some(item => item.class === 'dangerous'))
-      const irreversible = failedCount > 0 && (mysqlImplicitCommit || !useTransaction)
+      // 真实后果必须结合执行顺序判断：失败点之后的 DDL / COMMIT、useTransaction:false
+      // 以及脚本内显式提交都会让变更落地（P1-2）；失败前只有空 BEGIN 时则不应误报（P3-4）。
+      const outcome = evaluateScriptOutcome(classified, results, useTransaction, dialect)
+      const { failedCount, rolledBack, irreversible } = outcome
       await addHistory(history, record, {
         kind: 'sql', text: sql, database, schema, startedAt,
         durationMs: Date.now() - started,
@@ -738,9 +938,7 @@ export function createSqlDataService(context: DataContext): SqlDataService {
           error: {
             code: 'SCRIPT_PARTIAL_FAILURE',
             message: `脚本执行未完全成功：共 ${failedCount} 条语句失败`,
-            hint: rolledBack
-              ? '事务已回滚，本次脚本没有留下变更；请修正失败语句后重试。'
-              : '未开启事务或回滚不可靠：失败之前的语句可能已经提交，请核对数据库当前状态。',
+            hint: outcome.hint,
           },
           ...payload,
         }
@@ -763,7 +961,7 @@ export function createSqlDataService(context: DataContext): SqlDataService {
       try {
         const record = recordOfId(input.connectionId)
         assertCapability(record, 'rows')
-        const databases = await run(record, adapter => adapter.listDatabases())
+        const databases = await runCancellable(record, input.signal, '读取数据库列表已取消', adapter => adapter.listDatabases())
         return { ok: true, databases }
       } catch (error) {
         return failureOf(error)
@@ -775,7 +973,12 @@ export function createSqlDataService(context: DataContext): SqlDataService {
         const record = recordOfId(input.connectionId)
         assertCapability(record, 'rows')
         const database = optionalText(input.database, 'database', 256)
-        const schemas = await run(record, adapter => adapter.listSchemas(database))
+        const schemas = await runCancellable(
+          record,
+          input.signal,
+          '读取 schema 列表已取消',
+          adapter => adapter.listSchemas(database),
+        )
         return { ok: true, schemas }
       } catch (error) {
         return failureOf(error)
@@ -789,7 +992,7 @@ export function createSqlDataService(context: DataContext): SqlDataService {
         const database = optionalText(input.database, 'database', 256)
         const schema = optionalText(input.schema, 'schema', 256)
         const like = optionalText(input.like, 'like', 256)
-        const tables = await run(record, adapter => adapter.listTables({
+        const tables = await runCancellable(record, input.signal, '读取表列表已取消', adapter => adapter.listTables({
           ...(database === undefined ? {} : { database }),
           ...(schema === undefined ? {} : { schema }),
           ...(like === undefined ? {} : { like }),
@@ -804,11 +1007,18 @@ export function createSqlDataService(context: DataContext): SqlDataService {
       try {
         const record = recordOfId(input.connectionId)
         assertCapability(record, 'rows')
-        const description = await describeTable(
+        const table = requireText(input.table, 'table', 256)
+        const database = optionalText(input.database, 'database', 256)
+        const schema = optionalText(input.schema, 'schema', 256)
+        const description = await runCancellable(
           record,
-          requireText(input.table, 'table', 256),
-          optionalText(input.database, 'database', 256),
-          optionalText(input.schema, 'schema', 256),
+          input.signal,
+          '读取表结构已取消',
+          adapter => adapter.describe({
+            table,
+            ...(database === undefined ? {} : { database }),
+            ...(schema === undefined ? {} : { schema }),
+          }),
         )
         return { ok: true, description }
       } catch (error) {
@@ -1123,6 +1333,13 @@ export function createSqlDataService(context: DataContext): SqlDataService {
           throw new DbError('INVALID_INPUT', `导入内容不能超过 ${LIMITS.importMaxBytes} 字节`, { field: 'text' })
         }
         const description = await describeTable(record, table, database, schema)
+        // 适配器对不存在的表可能返回空列清单；在 mapping 阶段报「表中没有列」会误导用户（P3-6）。
+        if (description.columns.length === 0) {
+          throw new DbError('NOT_FOUND', `表「${table}」不存在或没有可见列`, {
+            field: 'table',
+            hint: '请检查表名、当前库 / schema 与账号权限后重试。',
+          })
+        }
         const plan = buildImportPlan(input, format, text, description.columns, columnIndex(description.columns), dialect)
         if (plan.rows.length > LIMITS.importMaxRows) {
           throw new DbError('LIMIT_REACHED', `一次最多导入 ${LIMITS.importMaxRows} 行`)
@@ -1145,15 +1362,19 @@ export function createSqlDataService(context: DataContext): SqlDataService {
           })
         }
         const statements: Statement[] = []
+        // 与 statements 一一对应：每条 INSERT 覆盖的源行号，用于把数据库级错误映射回文件行（P3-6）。
+        const statementRows: number[][] = []
         // 按每行实际出现的列分组：JSON 缺键的列不出现在 INSERT 里，交给数据库 DEFAULT（B-15）。
-        for (const group of groupImportRows(plan.columns, plan.rows)) {
+        for (const group of groupImportRows(plan.columns, plan.rows, plan.rowNumbers)) {
           for (let start = 0; start < group.rows.length; start += LIMITS.importBatchSize) {
+            const batch = group.rows.slice(start, start + LIMITS.importBatchSize)
             statements.push(buildMultiInsert(
               dialect,
               tableRefOf(table, database, schema),
               group.columns,
-              group.rows.slice(start, start + LIMITS.importBatchSize),
+              batch.map(item => item.values),
             ))
+            statementRows.push(batch.map(item => item.row))
           }
         }
         const results = await runStatements(record, {
@@ -1169,15 +1390,34 @@ export function createSqlDataService(context: DataContext): SqlDataService {
         })
         const failed = results.find(result => !result.ok)
         if (failed !== undefined) {
-          throw new DbError('IMPORT_FAILED', failed.error?.message ?? '导入失败', { hint: '整批已回滚，未写入任何行。' })
+          const message = failed.error?.message ?? '导入失败'
+          const failedIndex = results.indexOf(failed)
+          const rows = statementRows[failedIndex] ?? []
+          // MySQL 的批量 INSERT 错误会带「at row N」的语句内相对行号；映射回源文件行号。
+          const offsetMatch = /at row (\d+)/i.exec(message)
+          const offset = offsetMatch === null ? Number.NaN : Number(offsetMatch[1])
+          const row = Number.isInteger(offset) && offset > 0 ? rows[offset - 1] : undefined
+          const location = row !== undefined
+            ? `第 ${row} 行`
+            : rows.length === 1
+              ? `第 ${rows[0]} 行`
+              : rows.length > 1
+                ? `第 ${rows[0]}–${rows[rows.length - 1]} 行`
+                : '批量导入'
+          throw new DbError('IMPORT_FAILED', `${location}写入失败：${message}`, {
+            detail: `整批已回滚，未写入任何行；失败语句覆盖 ${rows.length} 行。`,
+            hint: '数据库级错误（唯一键 / NOT NULL / 列宽等）不会因 stopOnError:false 被跳过；请修正该行后重试，或先移除冲突行。',
+          })
         }
         const inserted = results.reduce((sum, result) => sum + (result.affectedRows ?? 0), 0)
+        const errorCount = plan.errors.length
         return {
           ok: true,
           columns: plan.columns,
           total: plan.total,
           inserted,
-          ...(plan.errors.length === 0 ? {} : { errors: plan.errors.slice(0, 100) }),
+          ...(errorCount === 0 ? {} : { errors: plan.errors.slice(0, 100), errorCount }),
+          ...(errorCount > 100 ? { errorsTruncated: true as const } : {}),
         }
       } catch (error) {
         return failureOf(error)

@@ -65,9 +65,20 @@ function editText(value: unknown): string {
   }
 }
 
-/** 是否 JSON 列（编辑时按 JSON 解析）。 */
-function isJsonColumn(dataType: string | undefined): boolean {
-  return dataType !== undefined && /json/i.test(dataType)
+/** MySQL 的 JSON 类型码（`MYSQL_TYPE_JSON`）；驱动侧会转成可读名，这里做兼容。 */
+const MYSQL_JSON_TYPE_CODE = 245
+
+/**
+ * 是否 JSON 列（编辑时按 JSON 解析）。
+ *
+ * 列类型名来自驱动：PostgreSQL 给 `json` / `jsonb`，MySQL 在旧驱动里可能只有数字类型码
+ * `245`（`mysql2` 的 `FieldPacket` 没有 `typeName` 时回退成数字）。两种形状都认。
+ */
+function isJsonColumn(dataType: string | number | undefined | null): boolean {
+  if (dataType === undefined || dataType === null) return false
+  if (typeof dataType === 'number') return dataType === MYSQL_JSON_TYPE_CODE
+  const text = dataType.trim()
+  return text === String(MYSQL_JSON_TYPE_CODE) || /json/i.test(text)
 }
 
 /** 编辑态。 */

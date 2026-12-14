@@ -6,8 +6,10 @@
  * - 按方言处理字符串转义：MySQL 的 `\`；PostgreSQL 中 `E'…'` / `U&'…'` 的 `\`
  *   （普通 `'…'` 在 standard_conforming_strings 默认开启时不认反斜杠转义）；
  *   MySQL 反引号标识符只认双写 `` `` ``，反斜杠按字面处理；
- * - 行注释在 `\r` / `\n` 中先出现者处结束（PostgreSQL 的 `--` 注释在 `\r` 处结束，
- *   只认 `\n` 会把后面的语句吞进注释，造成「分类只看到 write、服务端却执行了 DDL」）；
+ * - 行注释按方言结束：PostgreSQL 的 `--` 注释在 `\r` 或 `\n` 处结束（只认 `\n` 会把后面的
+ *   语句吞进注释，造成「分类只看到 write、服务端却执行了 DDL」）；MySQL 服务端实测只在
+ *   `\n` 结束（`\r` 不结束注释），因此 MySQL 方言同样只认 `\n`，否则会把服务端视作注释的
+ *   `DROP` 拆出来执行；
  * - 引号 / 反引号 / dollar-quote / SQLite 方括号标识符未闭合时交给分类器 fail-closed 判 dangerous；
  * - 只在顶层分号切分语句；
  * - 额外提供「引号外关键字序列」，用于识别写关键字与锁读短语。
@@ -20,6 +22,18 @@ export type SqlDialect = 'mysql' | 'postgres' | 'sqlite'
 export interface StatementSlice {
   text: string
   keyword: string
+}
+
+/** 词法单元：引号 / 注释之外的一个词，带括号深度与原文位置。 */
+export interface SqlToken {
+  /** 大写词面（数字与标识符同样算词）。 */
+  word: string
+  /** 括号深度：顶层为 0，每进入一层 `(` 加一。 */
+  depth: number
+  /** 在原文中的起始偏移。 */
+  start: number
+  /** 在原文中的结束偏移（不含）。 */
+  end: number
 }
 
 /** 空白或控制字符；MySQL 的 `--` 注释要求第二个 `-` 后面是这类字符。 */
@@ -62,13 +76,22 @@ function isDashCommentStart(text: string, index: number, dialect: SqlDialect | u
 }
 
 /**
- * 行注释结束位置（`\r` 或 `\n` 中先出现者为行尾，`\r\n` 算一个行尾）。
+ * 行注释结束位置（按方言区分注释终止符）。
  *
- * PostgreSQL 的词法器把行注释定义为 `--` 到 `\r` 或 `\n`（`scan.l` 的 `non_newline [^\n\r]`），
- * 只认 `\n` 会让 `DELETE FROM t -- x\r; DROP TABLE victim;` 整段被当成一条语句。
- * MySQL / SQLite 的行尾通常只有 `\n`，把 `\r` 也当行尾是更保守的切分（多切出语句只会多判危险）。
+ * - PostgreSQL 的词法器把行注释定义为 `--` 到 `\r` 或 `\n`（`scan.l` 的 `non_newline [^\n\r]`），
+ *   只认 `\n` 会让 `DELETE FROM t -- x\r; DROP TABLE victim;` 整段被当成一条语句。
+ * - MySQL 服务端实测 `--` / `#` 注释只在 `\n` 结束，`\r` 不会结束注释
+ *   （`SELECT 1 -- x␍; SELECT 2` 只返回一列）。若这里按 `\r` 结束，会把服务端视作注释的
+ *   `DROP` 拆出来当独立语句执行 —— 「插件执行了服务端本来会忽略的语句」。
+ * - SQLite（方言未指定时同此）行尾通常只有 `\n`，把 `\r` 也当行尾是更保守的切分
+ *   （多切出语句只会多判危险）。
  */
-function lineCommentEnd(text: string, index: number): number {
+function lineCommentEnd(text: string, index: number, dialect: SqlDialect | undefined): number {
+  if (dialect === 'mysql') {
+    // `\r\n` 里的 `\r` 属于注释内容，`\n` 才是行尾。
+    const end = text.indexOf('\n', index + 1)
+    return end === -1 ? text.length : end + 1
+  }
   let cursor = index + 1
   while (cursor < text.length && text[cursor] !== '\n' && text[cursor] !== '\r') cursor += 1
   if (cursor >= text.length) return text.length
@@ -176,19 +199,22 @@ function scanDollarQuote(text: string, index: number, tag: { tag: string; length
 
 /** 词法遍历回调。 */
 interface WalkHooks {
-  onWord?: (word: string) => void
+  /** 引号外的词：大写词面、原文起止偏移、括号深度。 */
+  onWord?: (word: string, start: number, end: number, depth: number) => void
   onSemicolon?: (index: number) => void
   onExecutableComment?: () => void
   onUnterminatedQuote?: () => void
 }
 
-/** 词法遍历：跳过注释与字符串，把引号外单词与顶层分号交给回调。 */
+/** 词法遍历：跳过注释与字符串，把引号外单词（带括号深度）与顶层分号交给回调。 */
 function walkSql(text: string, dialect: SqlDialect, hooks: WalkHooks): void {
   let index = 0
   let buffer = ''
+  let bufferStart = 0
+  let depth = 0
   const flush = (): void => {
     if (buffer !== '') {
-      hooks.onWord?.(buffer.toUpperCase())
+      hooks.onWord?.(buffer.toUpperCase(), bufferStart, bufferStart + buffer.length, depth)
       buffer = ''
     }
   }
@@ -196,12 +222,12 @@ function walkSql(text: string, dialect: SqlDialect, hooks: WalkHooks): void {
     const char = text[index]
     if (isDashCommentStart(text, index, dialect)) {
       flush()
-      index = lineCommentEnd(text, index)
+      index = lineCommentEnd(text, index, dialect)
       continue
     }
     if (char === '#' && dialect === 'mysql') {
       flush()
-      index = lineCommentEnd(text, index)
+      index = lineCommentEnd(text, index, dialect)
       continue
     }
     if (char === '/' && text[index + 1] === '*') {
@@ -235,12 +261,15 @@ function walkSql(text: string, dialect: SqlDialect, hooks: WalkHooks): void {
       }
     }
     if (isIdentifierChar(char)) {
+      if (buffer === '') bufferStart = index
       buffer += char
       index += 1
       continue
     }
     flush()
     if (char === ';') hooks.onSemicolon?.(index)
+    if (char === '(') depth += 1
+    if (char === ')' && depth > 0) depth -= 1
     index += 1
   }
   flush()
@@ -256,11 +285,11 @@ function skipIgnorables(text: string, start: number, dialect: SqlDialect | undef
       continue
     }
     if (isDashCommentStart(text, index, dialect)) {
-      index = lineCommentEnd(text, index)
+      index = lineCommentEnd(text, index, dialect)
       continue
     }
     if (char === '#' && (dialect === undefined || dialect === 'mysql')) {
-      index = lineCommentEnd(text, index)
+      index = lineCommentEnd(text, index, dialect)
       continue
     }
     if (char === '/' && text[index + 1] === '*') {
@@ -275,6 +304,55 @@ function skipIgnorables(text: string, start: number, dialect: SqlDialect | undef
 /** 去掉前导空白与注释。 */
 export function stripLeadingComments(text: string, dialect?: SqlDialect): string {
   return text.slice(skipIgnorables(text, 0, dialect))
+}
+
+/**
+ * 去掉引号外的注释（字符串 / 标识符 / dollar-quote 内部原样保留），注释替换成一个空格。
+ *
+ * 用于「把 WHERE 条件原文归一化后再判断是否恒真」：注释可能夹在操作数之间
+ * （`WHERE 1 /* x *\/ = 1`）或吞掉后半段条件（`WHERE 1=1 -- AND id = 1`），
+ * 不先去掉会让恒真判定漏掉。
+ */
+export function stripComments(text: string, dialect: SqlDialect): string {
+  let out = ''
+  let index = 0
+  while (index < text.length) {
+    const char = text[index]
+    if (isDashCommentStart(text, index, dialect) || (char === '#' && dialect === 'mysql')) {
+      index = lineCommentEnd(text, index, dialect)
+      out += ' '
+      continue
+    }
+    if (char === '/' && text[index + 1] === '*') {
+      index = blockCommentEnd(text, index)
+      out += ' '
+      continue
+    }
+    if (char === '\'' || char === '"' || char === '`') {
+      const scan = scanQuoted(text, index, dialect)
+      out += text.slice(index, scan.end)
+      index = scan.end
+      continue
+    }
+    if (char === '[' && dialect === 'sqlite') {
+      const scan = scanBracket(text, index)
+      out += text.slice(index, scan.end)
+      index = scan.end
+      continue
+    }
+    if (char === '$' && dialect === 'postgres') {
+      const tag = matchDollarTag(text, index)
+      if (tag !== undefined) {
+        const scan = scanDollarQuote(text, index, tag)
+        out += text.slice(index, scan.end)
+        index = scan.end
+        continue
+      }
+    }
+    out += char
+    index += 1
+  }
+  return out
 }
 
 /** 从指定位置起跳过空白与注释，返回第一个非空白非注释字符的位置。 */
@@ -300,11 +378,11 @@ export function skipParentheses(text: string, start: number, dialect: SqlDialect
   while (index < text.length) {
     const char = text[index]
     if (isDashCommentStart(text, index, dialect)) {
-      index = lineCommentEnd(text, index)
+      index = lineCommentEnd(text, index, dialect)
       continue
     }
     if (char === '#' && dialect === 'mysql') {
-      index = lineCommentEnd(text, index)
+      index = lineCommentEnd(text, index, dialect)
       continue
     }
     if (char === '/' && text[index + 1] === '*') {
@@ -381,6 +459,22 @@ export function keywordsOutsideQuotes(text: string, dialect: SqlDialect): string
   return words
 }
 
+/**
+ * 引号与注释之外的词序列（带括号深度与原文位置）。
+ *
+ * 分类器用它区分「同层」与「子查询里」的 `WHERE`（P1-1：子查询里的 WHERE 不能给顶层
+ * 全表 UPDATE/DELETE 背书），以及判断恒真 WHERE 的条件原文（P2-9）。
+ */
+export function scanTokens(text: string, dialect: SqlDialect): SqlToken[] {
+  const tokens: SqlToken[] = []
+  walkSql(text, dialect, {
+    onWord: (word, start, end, depth) => {
+      tokens.push({ word, depth, start, end })
+    },
+  })
+  return tokens
+}
+
 /** 关键字序列里是否出现连续短语。 */
 export function hasPhrase(words: readonly string[], phrase: readonly string[]): boolean {
   if (phrase.length === 0 || words.length < phrase.length) return false
@@ -397,24 +491,105 @@ export function hasPhrase(words: readonly string[], phrase: readonly string[]): 
   return false
 }
 
+/** `CREATE` 之后跟着这些词时，语句是存储程序定义（体内可以有 `BEGIN … END` 等复合块）。 */
+const ROUTINE_TARGETS = new Set(['PROCEDURE', 'FUNCTION', 'TRIGGER', 'EVENT'])
+
+/** 存储程序体里的复合块开头：块内部的 `;` 不能切分语句。 */
+const COMPOUND_BLOCK_OPENERS = new Set(['BEGIN', 'CASE', 'IF', 'LOOP', 'REPEAT', 'WHILE'])
+
+/** 出现在这些词之后的 `IF` 一定是语句块开头（不是 `IF(…)` 函数调用）。 */
+const IF_STATEMENT_PREFIX = new Set(['BEGIN', 'THEN', 'ELSE', 'LOOP', 'DO', 'REPEAT', 'WHILE'])
+
+/**
+ * `index` 之后（跳过空白）是否紧跟 `(`。
+ * 用于区分 `IF(…)` 函数调用与 `IF … THEN … END IF` 语句块。
+ */
+function nextNonSpaceIsParen(text: string, index: number): boolean {
+  let cursor = index
+  while (cursor < text.length && CONTROL_OR_SPACE.test(text[cursor])) cursor += 1
+  return text[cursor] === '('
+}
+
 /**
  * 按顶层分号切分 SQL；忽略注释与字符串里的分号。
+ *
+ * MySQL 的存储程序（`CREATE PROCEDURE / FUNCTION / TRIGGER / EVENT`）体内用 `BEGIN … END`
+ * 复合块（含 `CASE … END`、`IF … END IF`、`LOOP … END LOOP`、`REPEAT`、`WHILE`）组织语句，
+ * 块内的 `;` 属于程序体而不是语句分隔符。盲目按 `;` 切分会把
+ * `CREATE TRIGGER … BEGIN SET @a = 1; DROP TABLE victim; END` 切成三条，
+ * 让 `DROP` 成为独立语句被执行（P2-6）。这里只对存储程序定义做复合块保护：
+ * 普通脚本里的 `BEGIN; …; COMMIT;` 仍按 `;` 切分。
+ *
+ * 复合块未闭合时整段不切分；该片段以 `CREATE` 开头，分类器必然判 dangerous 并要求审批，
+ * 因此「把语句藏进程序体」不会变成静默绕过。
+ *
  * 返回的 `text` 已 trim；空语句与「只有普通注释」的片段被丢弃，
  * 只含 MySQL 可执行注释的片段会保留，交给分类器判 dangerous。
  */
 export function splitStatements(sql: string, dialect: SqlDialect): StatementSlice[] {
   const out: StatementSlice[] = []
   let start = 0
+  // 当前片段开头的几个词，用来识别 `CREATE [OR REPLACE] PROCEDURE/FUNCTION/TRIGGER/EVENT`。
+  let headWords: string[] = []
+  // 当前片段是否是存储程序定义（只有它是，才启用复合块保护）。
+  let routine = false
+  // 复合块嵌套深度（>0 时块内的 `;` 不切分）。
+  let compoundDepth = 0
+  // 上一词是 `END` 时，紧跟的 IF / LOOP / CASE 是块结束语法，不是新块开头。
+  let afterEnd = false
+  // 是否处于语句起始位置（块内 `;` 之后、块开头）。
+  let statementStart = false
+  // 上一个词。
+  let previousWord = ''
   const push = (end: number): void => {
     const text = sql.slice(start, end).trim()
-    if (text === '') return
-    if (stripLeadingComments(text, dialect).trim() === '' && !hasMysqlExecutableComment(text, dialect)) return
-    out.push({ text, keyword: firstKeyword(text, dialect) })
+    if (text !== '') {
+      if (stripLeadingComments(text, dialect).trim() !== '' || hasMysqlExecutableComment(text, dialect)) {
+        out.push({ text, keyword: firstKeyword(text, dialect) })
+      }
+    }
+    start = end + 1
+    headWords = []
+    routine = false
+    compoundDepth = 0
+    afterEnd = false
+    statementStart = false
+    previousWord = ''
   }
   walkSql(sql, dialect, {
+    onWord: (word, _wordStart, wordEnd) => {
+      if (headWords.length < 4) headWords.push(word)
+      if (!routine && headWords[0] === 'CREATE' && ROUTINE_TARGETS.has(word) && headWords.length <= 4) {
+        routine = true
+      }
+      if (routine) {
+        if (afterEnd) {
+          // `END IF` / `END LOOP` / `END CASE` 的第二词不是新的块开头。
+          afterEnd = false
+        } else if (word === 'END') {
+          if (compoundDepth > 0) compoundDepth -= 1
+          afterEnd = true
+        } else if (word === 'IF') {
+          // `IF(…)` 是函数调用；语句块形态 `IF … THEN`（含 `IF (x) THEN`）计一层。
+          const statementPosition = statementStart || IF_STATEMENT_PREFIX.has(previousWord)
+          if (statementPosition || !nextNonSpaceIsParen(sql, wordEnd)) compoundDepth += 1
+        } else if (COMPOUND_BLOCK_OPENERS.has(word)) {
+          // `REPEAT(…)` 是字符串函数；`REPEAT` 语句后面不会紧跟括号。
+          if (!(word === 'REPEAT' && nextNonSpaceIsParen(sql, wordEnd))) compoundDepth += 1
+        }
+        statementStart = false
+        previousWord = word
+        return
+      }
+      previousWord = word
+    },
     onSemicolon: (index) => {
+      // 存储程序复合块内部的分号不切分，但标记「下一条语句的开始」。
+      if (routine && compoundDepth > 0) {
+        statementStart = true
+        return
+      }
       push(index)
-      start = index + 1
     },
   })
   push(sql.length)

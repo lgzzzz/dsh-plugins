@@ -13,11 +13,14 @@ import {
   hasPhrase,
   hasUnterminatedQuotedRegion,
   keywordsOutsideQuotes,
+  scanTokens,
   skipParentheses,
   skipWhitespaceAndComments,
   splitStatements,
+  stripComments,
   stripLeadingComments,
   type SqlDialect,
+  type SqlToken,
 } from './tokenize.ts'
 
 /** 语句类别。 */
@@ -232,53 +235,296 @@ function hasSideEffectFunction(words: readonly string[]): boolean {
  * `UPDATE` 这个词是否在修改数据（而不是锁读 / upsert 子句的一部分）。
  * 排除 `FOR UPDATE`、`FOR NO KEY UPDATE`、`ON DUPLICATE KEY UPDATE`、`ON CONFLICT … DO UPDATE`。
  */
-function isDataChangingUpdate(words: readonly string[], index: number): boolean {
-  const before = words[index - 1]
+function isDataChangingUpdate(tokens: readonly SqlToken[], index: number): boolean {
+  const before = tokens[index - 1]?.word
   return before !== 'FOR' && before !== 'KEY' && before !== 'DO'
 }
 
-/**
- * 是否含「没有 WHERE 约束」的数据修改：`DELETE` 一律算，`UPDATE` 排除锁读 / upsert 子句。
- *
- * 判定用两条保守规则（不解析条件是否恒真）：
- * - `WHERE` 数量少于数据修改点数时，必然至少有一个修改没有约束（覆盖 CTE 里「一个带 WHERE、
- *   一个不带」的混合形态）；
- * - 每个修改点之后都必须能遇到 `WHERE`；有 `RETURNING` 时 `WHERE` 必须出现在它之前，
- *   因为数据修改型 CTE 的删除范围在 `RETURNING` 之前就已经确定。
- */
-function hasUnscopedDataChange(words: readonly string[]): boolean {
-  const changes: number[] = []
-  let wheres = 0
-  for (let index = 0; index < words.length; index += 1) {
-    const word = words[index]
-    if (word === 'WHERE') {
-      wheres += 1
-      continue
+/** 范围判定需要的语句摘要：原文、方言与带括号深度的词序列。 */
+interface StatementContext {
+  text: string
+  dialect: SqlDialect
+  tokens: readonly SqlToken[]
+}
+
+/** 条件表达式的三值结果（`unknown` 表示无法判定，按「有约束」处理）。 */
+type Truth = 'true' | 'false' | 'unknown'
+
+/** 数值字面量。 */
+const NUMBER_LITERAL = /^[+-]?\d+(?:\.\d+)?$/
+
+/** 比较表达式：`操作数 运算符 操作数`（运算符按最长匹配排前面）。 */
+const COMPARISON = /^(.+?)\s*(<=>|<>|!=|>=|<=|=|>|<)\s*(.+)$/s
+
+/** 从 `from` 起找第一个「与 depth 同层」的指定词，返回下标；找不到返回 -1。 */
+function findTokenAtDepth(tokens: readonly SqlToken[], from: number, depth: number, word: string): number {
+  for (let index = from; index < tokens.length; index += 1) {
+    if (tokens[index].depth === depth && tokens[index].word === word) return index
+  }
+  return -1
+}
+
+/** `LIMIT` 之后是否真的是分页子句（而不是名为 limit 的列）。 */
+function isLimitClause(rest: string): boolean {
+  return /^\s*(?:\d+|\?|\$\d+|ALL\b)/i.test(rest)
+}
+
+/** WHERE 条件的原文（截止到同层的 `RETURNING` / `ORDER BY` / `LIMIT` / `PROCEDURE`）。 */
+function whereConditionText(context: StatementContext, whereIndex: number): string {
+  const { tokens, text } = context
+  const depth = tokens[whereIndex].depth
+  let end = text.length
+  for (let index = whereIndex + 1; index < tokens.length; index += 1) {
+    const token = tokens[index]
+    if (token.depth !== depth) continue
+    if (token.word === 'RETURNING' || token.word === 'PROCEDURE') {
+      end = token.start
+      break
     }
-    if (word === 'DELETE' || (word === 'UPDATE' && isDataChangingUpdate(words, index))) changes.push(index)
+    if (token.word === 'ORDER' && findTokenAtDepth(tokens, index + 1, depth, 'BY') !== -1) {
+      end = token.start
+      break
+    }
+    if (token.word === 'LIMIT' && isLimitClause(text.slice(token.end))) {
+      end = token.start
+      break
+    }
+  }
+  return stripComments(text.slice(tokens[whereIndex].end, end), context.dialect).trim()
+}
+
+/** 按相对深度 0 的 `AND` / `OR` 切分条件；没有该连接词时返回 undefined。 */
+function splitCondition(text: string, keyword: 'AND' | 'OR', dialect: SqlDialect): string[] | undefined {
+  const cuts = scanTokens(text, dialect).filter(token => token.depth === 0 && token.word === keyword)
+  if (cuts.length === 0) return undefined
+  const parts: string[] = []
+  let start = 0
+  for (const token of cuts) {
+    parts.push(text.slice(start, token.start))
+    start = token.end
+  }
+  parts.push(text.slice(start))
+  return parts
+}
+
+/** 数值比较求值。 */
+function compareNumbers(left: string, right: string, operator: string): Truth {
+  const a = Number(left)
+  const b = Number(right)
+  switch (operator) {
+    case '=':
+    case '<=>':
+      return a === b ? 'true' : 'false'
+    case '<>':
+    case '!=':
+      return a !== b ? 'true' : 'false'
+    case '>':
+      return a > b ? 'true' : 'false'
+    case '<':
+      return a < b ? 'true' : 'false'
+    case '>=':
+      return a >= b ? 'true' : 'false'
+    default:
+      return a <= b ? 'true' : 'false'
+  }
+}
+
+/** 单个原子条件的真值：`TRUE` / 非零字面量 / 两侧相同的等式。 */
+function evaluateAtom(text: string, dialect: SqlDialect): Truth {
+  let atom = text.trim()
+  // 去掉整体包住条件的括号：`(1 = 1)` 与 `1 = 1` 等价。
+  while (atom.startsWith('(')) {
+    const end = skipParentheses(atom, 0, dialect)
+    if (end !== atom.length) break
+    atom = atom.slice(1, Math.max(1, end - 1)).trim()
+  }
+  if (atom === '') return 'unknown'
+  const upper = atom.toUpperCase()
+  if (upper === 'TRUE') return 'true'
+  if (upper === 'FALSE') return 'false'
+  if (NUMBER_LITERAL.test(atom)) return Number(atom) === 0 ? 'false' : 'true'
+  const match = COMPARISON.exec(atom)
+  if (match === null) return 'unknown'
+  const [, left, operator, right] = match
+  const lhs = left.trim()
+  const rhs = right.trim()
+  // 数值字面量直接比较：`1=1` 真、`1=0` 假、`1<>0` 真。
+  if (NUMBER_LITERAL.test(lhs) && NUMBER_LITERAL.test(rhs)) return compareNumbers(lhs, rhs, operator)
+  // 两侧完全相同的操作数（方言标识符不区分大小写）：`a = a` / `'x' = 'x'` 恒真。
+  if (lhs.toLowerCase() === rhs.toLowerCase()) return operator === '=' || operator === '<=>' ? 'true' : 'unknown'
+  return 'unknown'
+}
+
+/**
+ * 条件表达式的真值。
+ *
+ * `OR` 只要有恒真分支即恒真；`AND` 只要有一个恒假分支即恒假、全部恒真才恒真；
+ * 其它形态（子查询、列比较、函数调用…）一律 `unknown`，按「有约束」处理 ——
+ * 只有确实没有其它有效条件时才把 WHERE 当成没有约束。
+ */
+function evaluateCondition(text: string, dialect: SqlDialect): Truth {
+  const condition = stripLeadingComments(text, dialect).trim()
+  if (condition === '') return 'unknown'
+  const orParts = splitCondition(condition, 'OR', dialect)
+  if (orParts !== undefined) {
+    const truths = orParts.map(part => evaluateCondition(part, dialect))
+    if (truths.includes('true')) return 'true'
+    return truths.every(truth => truth === 'false') ? 'false' : 'unknown'
+  }
+  const andParts = splitCondition(condition, 'AND', dialect)
+  if (andParts !== undefined) {
+    const truths = andParts.map(part => evaluateCondition(part, dialect))
+    if (truths.includes('false')) return 'false'
+    return truths.every(truth => truth === 'true') ? 'true' : 'unknown'
+  }
+  return evaluateAtom(condition, dialect)
+}
+
+/**
+ * 同层 WHERE 是否「恒真」而没有实际约束：
+ * `WHERE 1=1`、`WHERE TRUE`、`WHERE a=a`、`WHERE 1=1 AND 1=1`。
+ *
+ * `WHERE 1=0`（恒假）与 `WHERE 1=1 AND status='paid'`（带有效条件）都不算。
+ */
+function isConstantTrueCondition(context: StatementContext, whereIndex: number): boolean {
+  const condition = whereConditionText(context, whereIndex)
+  if (condition === '') return false
+  return evaluateCondition(condition, context.dialect) === 'true'
+}
+
+/**
+ * 是否含「没有实际 WHERE 约束」的数据修改：`DELETE` 一律算，`UPDATE` 排除锁读 / upsert 子句。
+ *
+ * 三条规则：
+ * - 只认**同层**（与修改点相同括号深度）的 `WHERE`：`UPDATE t SET n = (SELECT … WHERE …)`
+ *   的 `WHERE` 在子查询里，不能给顶层全表改写作约束（P1-1）；
+ * - 有 `RETURNING` 时 `WHERE` 必须出现在它之前，因为修改范围在 `RETURNING` 前已确定；
+ * - 同层 `WHERE` 的条件恒真（`WHERE 1=1` / `WHERE TRUE` / `WHERE a=a`）等价于没有约束（P2-9）。
+ */
+function hasUnscopedDataChange(context: StatementContext): boolean {
+  const { tokens } = context
+  const changes: number[] = []
+  for (let index = 0; index < tokens.length; index += 1) {
+    const word = tokens[index].word
+    if (word === 'DELETE' || (word === 'UPDATE' && isDataChangingUpdate(tokens, index))) changes.push(index)
   }
   if (changes.length === 0) return false
-  if (wheres < changes.length) return true
   return changes.some((index) => {
-    const rest = words.slice(index + 1)
-    const where = rest.indexOf('WHERE')
-    if (where === -1) return true
-    const returning = rest.indexOf('RETURNING')
-    return returning !== -1 && where > returning
+    const depth = tokens[index].depth
+    const whereIndex = findTokenAtDepth(tokens, index + 1, depth, 'WHERE')
+    if (whereIndex === -1) return true
+    const returningIndex = findTokenAtDepth(tokens, index + 1, depth, 'RETURNING')
+    if (returningIndex !== -1 && returningIndex < whereIndex) return true
+    return isConstantTrueCondition(context, whereIndex)
   })
 }
 
-/** WITH 语句分类：扫描引号外的单词，区分 CTE 内的写 / 危险 / 锁读。 */
-function classifyWith(words: readonly string[]): StatementClass {
-  const inner = words.slice(1)
-  if (inner.some(word => DANGEROUS_KEYWORDS.has(word))) return 'dangerous'
-  // `WITH x AS (DELETE FROM t RETURNING *) …` 这类整表修改与直接 `DELETE` 同等对待。
-  if (hasUnscopedDataChange(inner)) return 'dangerous'
-  if (inner.some(word => WRITE_KEYWORDS.has(word))) return 'write'
-  // `WITH … SELECT … INTO` 是 CTAS；`INSERT INTO` 已在上面按 write 返回。
-  if (inner.includes('INTO')) return 'dangerous'
-  if (hasLockingPhrase(inner)) return 'write'
+/** WITH 的结构：各 CTE 体与主动词之后的语句原文。 */
+interface WithParts {
+  ctes: string[]
+  main: string
+}
+
+/**
+ * 解析 WITH 语句结构：`WITH [RECURSIVE] name [(列)] AS [NOT] [MATERIALIZED] (…) , … 主动词 …`。
+ * 无法解析时返回 undefined，调用方 fail-closed 判 dangerous。
+ */
+function parseWith(text: string, dialect: SqlDialect): WithParts | undefined {
+  const rest = stripLeadingComments(text, dialect)
+  const keyword = /^WITH\b/i.exec(rest)
+  if (keyword === null) return undefined
+  let index = keyword[0].length
+  const ctes: string[] = []
+  let recursiveSeen = false
+  for (;;) {
+    index = skipWhitespaceAndComments(rest, index, dialect)
+    if (!recursiveSeen) {
+      const recursive = /^RECURSIVE\b/i.exec(rest.slice(index))
+      if (recursive !== null) {
+        recursiveSeen = true
+        index = skipWhitespaceAndComments(rest, index + recursive[0].length, dialect)
+      }
+    }
+    const name = readPragmaIdentifier(rest, index)
+    if (name === undefined) return undefined
+    index = skipWhitespaceAndComments(rest, name.end, dialect)
+    // 可选的列名列表 `cte_name(col, …)`。
+    if (rest[index] === '(') index = skipWhitespaceAndComments(rest, skipParentheses(rest, index, dialect), dialect)
+    const as = /^AS\b/i.exec(rest.slice(index))
+    if (as === null) return undefined
+    index = skipWhitespaceAndComments(rest, index + as[0].length, dialect)
+    // `AS MATERIALIZED (…)` / `AS NOT MATERIALIZED (…)`
+    const materialized = /^(?:NOT\s+)?MATERIALIZED\b/i.exec(rest.slice(index))
+    if (materialized !== null) index = skipWhitespaceAndComments(rest, index + materialized[0].length, dialect)
+    if (rest[index] !== '(') return undefined
+    const end = skipParentheses(rest, index, dialect)
+    ctes.push(rest.slice(index + 1, Math.max(index + 1, end - 1)))
+    index = skipWhitespaceAndComments(rest, end, dialect)
+    if (rest[index] !== ',') break
+    index += 1
+  }
+  const main = rest.slice(index).trim()
+  if (main === '') return undefined
+  return { ctes, main }
+}
+
+/** 分类等级：合并 WITH 的 CTE 体与主动词时取最严重者。 */
+const CLASS_SEVERITY: Record<StatementClass, number> = { read: 0, write: 1, dangerous: 2 }
+
+/** 取两个分类里更严重的一个。 */
+function worseClass(a: StatementClass, b: StatementClass): StatementClass {
+  return CLASS_SEVERITY[a] >= CLASS_SEVERITY[b] ? a : b
+}
+
+/**
+ * 词扫描兜底分类：只用于主动词无法按语句解析的形态（例如括号包裹的 SELECT 组之间的
+ * `UNION` 连接词）。判据与 P3-5 修复前一致，宁可多拦。
+ */
+function classifyWithWordsText(text: string, dialect: SqlDialect): StatementClass {
+  const words = keywordsOutsideQuotes(text, dialect)
+  if (words.some(word => DANGEROUS_KEYWORDS.has(word))) return 'dangerous'
+  if (words.some(word => WRITE_KEYWORDS.has(word))) return 'write'
+  if (words.includes('INTO')) return 'dangerous'
+  if (hasLockingPhrase(words)) return 'write'
   return 'read'
+}
+
+/**
+ * WITH 的主动词分类。
+ *
+ * PostgreSQL 允许 `WITH x AS (…) (SELECT …) UNION (SELECT …)` 这种「括号包住的 SELECT 组」，
+ * 首关键字不是语句词；这里逐个括号组分类，组间连接词（`UNION` / `INTERSECT` / `EXCEPT` /
+ * `ALL` / `DISTINCT`）走词扫描兜底，避免把合法的只读 CTE 判成 dangerous。
+ */
+function classifyWithMain(main: string, dialect: SqlDialect, depth: number): StatementClass {
+  let rest = stripLeadingComments(main, dialect).trim()
+  if (!rest.startsWith('(')) return classifyStatementAt(rest, dialect, depth + 1)
+  let result: StatementClass = 'read'
+  for (;;) {
+    rest = rest.trim()
+    if (rest === '') return result
+    if (!rest.startsWith('(')) return worseClass(result, classifyWithWordsText(rest, dialect))
+    const end = skipParentheses(rest, 0, dialect)
+    result = worseClass(result, classifyStatementAt(rest.slice(1, Math.max(1, end - 1)), dialect, depth + 1))
+    rest = rest.slice(end)
+  }
+}
+
+/**
+ * WITH 语句分类：各 CTE 体与主动词分别按普通语句分类，再取最严重者。
+ *
+ * 修复前按「整段词序列里是否出现危险关键字」判定：`WITH … UPDATE … SET …` 的 `SET`
+ * 命中危险关键字被误判 dangerous（带 WHERE 也弹审批），而 `WITH … DELETE …` 却按 write
+ * 放行（P3-5，同类语句不一致）。现在 `SET` 这类子句关键字只在主动词自己的分类里起作用：
+ * `WITH … UPDATE … WHERE …` 判 write、`WITH … UPDATE …`（无 WHERE）判 dangerous，
+ * 与 `WITH … DELETE …` 完全一致；CTE 体里的整表 DELETE 仍判 dangerous。
+ */
+function classifyWith(text: string, dialect: SqlDialect, depth: number): StatementClass {
+  const parts = parseWith(text, dialect)
+  if (parts === undefined) return 'dangerous'
+  let result: StatementClass = 'read'
+  for (const cte of parts.ctes) result = worseClass(result, classifyStatementAt(cte, dialect, depth + 1))
+  return worseClass(result, classifyWithMain(parts.main, dialect, depth))
 }
 
 /** SELECT / VALUES / TABLE 分类。 */
@@ -428,12 +674,13 @@ function classifyStatementAt(text: string, dialect: SqlDialect, depth: number): 
   // 未闭合的引号 / 反引号 / dollar-quote：服务端必然语法错误，按 dangerous 处理。
   if (hasUnterminatedQuotedRegion(text, dialect)) return 'dangerous'
 
-  const words = keywordsOutsideQuotes(text, dialect)
+  const tokens = scanTokens(text, dialect)
+  const words = tokens.map(token => token.word)
   if (DANGEROUS_PHRASES.some(phrase => hasPhrase(words, phrase))) return 'dangerous'
   // 只读语句里的高危函数（`SELECT pg_read_file(…)` / `SELECT LOAD_FILE(…)` 等）。
   if (hasSideEffectFunction(words)) return 'dangerous'
 
-  if (keyword === 'WITH') return classifyWith(words)
+  if (keyword === 'WITH') return classifyWith(text, dialect, depth)
   if (keyword === 'EXPLAIN') return classifyExplain(text, dialect, depth)
   if (keyword === 'SELECT' || keyword === 'VALUES' || keyword === 'TABLE') return classifySelect(words)
   if (keyword === 'SHOW' || keyword === 'DESCRIBE' || keyword === 'DESC') return 'read'
@@ -441,7 +688,10 @@ function classifyStatementAt(text: string, dialect: SqlDialect, depth: number): 
   if (keyword === 'COPY') return classifyCopy(words)
 
   // 没有 WHERE 的 UPDATE / DELETE 影响面是整张表，需要用户确认。
-  if ((keyword === 'DELETE' || keyword === 'UPDATE') && hasUnscopedDataChange(words)) return 'dangerous'
+  if (
+    (keyword === 'DELETE' || keyword === 'UPDATE')
+    && hasUnscopedDataChange({ text, dialect, tokens })
+  ) return 'dangerous'
   if (WRITE_KEYWORDS.has(keyword)) return 'write'
   if (DANGEROUS_KEYWORDS.has(keyword)) return 'dangerous'
   if (READ_KEYWORDS.has(keyword)) return 'read'

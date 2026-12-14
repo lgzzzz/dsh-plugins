@@ -1,6 +1,10 @@
 /**
  * TLS 语义辅助：从连接串 query 解析 sslMode、判定「服务器不支持 TLS」类错误。
  *
+ * 支持的 query 参数名：`sslmode`（PostgreSQL）、`ssl-mode` / `ssl_mode`（MySQL，取值
+ * `DISABLED` / `PREFERRED` / `REQUIRED` / `VERIFY_CA` / `VERIFY_IDENTITY`）、
+ * `tls` / `ssl`（布尔式）。取值的映射见 {@link resolveSslModeQuery}。
+ *
  * 四种模式在驱动里的落地方式：
  * - `disable`：不加密；
  * - `prefer`：先试 TLS，服务器不支持 TLS 时只回落一次明文（认证 / 证书类错误不回落）；
@@ -15,35 +19,114 @@ const TRUE_VALUES = new Set(['1', 'true', 'yes', 'on', 'required'])
 const FALSE_VALUES = new Set(['0', 'false', 'no', 'off', 'disabled'])
 
 /**
- * 从连接串 query 解析 sslMode：支持 `sslmode=`（PostgreSQL 习惯）、`tls=` / `ssl=`（MySQL / MongoDB 习惯）。
- * 显式字段（`record.sslMode`）优先于本结果，本结果优先于默认值；query 未给出有效值时返回 undefined。
+ * `ssl-mode` 参数名：MySQL 客户端 / Connector-J 写 `ssl-mode`，PostgreSQL 写 `sslmode`，
+ * 中间还有 `ssl_mode` 的写法。比较时忽略大小写与 `-` / `_` 的差异。
  */
-export function sslModeFromQuery(params: URLSearchParams): SslMode | undefined {
-  const sslmode = (params.get('sslmode') ?? '').trim().toLowerCase()
-  if (sslmode !== '') {
-    switch (sslmode) {
-      case 'disable':
-        return 'disable'
-      case 'allow':
-      case 'prefer':
-        return 'prefer'
-      case 'require':
-        return 'require'
-      // 协议只有四档：verify-ca 要求校验证书链，映射到更严格的 verify-full（额外校验主机名）。
-      case 'verify-ca':
-      case 'verify-full':
-        return 'verify-full'
-      default:
-        return undefined
+const SSL_MODE_KEY_PATTERN = /^ssl[-_]?mode$/i
+
+/** 取值规范化：去空白、小写，`_` 视同 `-`（同时接受 MySQL 的 `VERIFY_IDENTITY` 与 PG 的 `verify-full`）。 */
+function normalizeSslModeValue(raw: string): string {
+  return raw.trim().toLowerCase().replace(/_/g, '-')
+}
+
+/**
+ * 把 `ssl-mode` 取值映射到协议里的四档（见文件头）：
+ *
+ * | 取值（不区分大小写，`_` = `-`） | 语义 | 映射 |
+ * | --- | --- | --- |
+ * | `DISABLED` / `disable` | 不加密 | `disable` |
+ * | `PREFERRED` / `prefer` / `allow` | 能加密就加密，服务器不支持时回落明文 | `prefer` |
+ * | `REQUIRED` / `require` | 必须加密，但不校验证书 | `require` |
+ * | `VERIFY_CA` / `verify-ca` | 校验证书链 | `verify-full`（更严格：再校验主机名） |
+ * | `VERIFY_IDENTITY` / `verify-identity` / `verify-full` | 校验证书链 + 主机名 | `verify-full` |
+ *
+ * 无法识别时返回 undefined，由调用方决定报错（严格解析）还是忽略（运行期 / 历史数据）。
+ */
+function parseSslModeValue(raw: string): SslMode | undefined {
+  switch (normalizeSslModeValue(raw)) {
+    case 'disable':
+    case 'disabled':
+      return 'disable'
+    case 'allow':
+    case 'prefer':
+    case 'preferred':
+      return 'prefer'
+    case 'require':
+    case 'required':
+      return 'require'
+    // 协议只有四档：verify-ca 要求校验证书链，映射到更严格的 verify-full（额外校验主机名）。
+    case 'verify-ca':
+    case 'verify-full':
+    case 'verify-identity':
+      return 'verify-full'
+    default:
+      return undefined
+  }
+}
+
+/** 读 `ssl-mode` 参数：多个别名同时出现时按固定顺序取第一个非空值，保证结果可复现。 */
+function readSslModeParam(params: URLSearchParams): { key: string; value: string } | undefined {
+  for (const key of ['sslmode', 'ssl-mode', 'ssl_mode', 'sslMode']) {
+    const value = params.get(key)
+    if (value !== null && value.trim() !== '') return { key, value }
+  }
+  for (const [key, value] of params) {
+    if (SSL_MODE_KEY_PATTERN.test(key) && value.trim() !== '') return { key, value }
+  }
+  return undefined
+}
+
+/** query 里 sslMode 的解析结果：命中取值时给 `mode`，取值不支持（严格模式）时给 `error`。 */
+export interface SslModeQueryResult {
+  mode?: SslMode
+  /** 严格模式下遇到无法识别的取值时的说明（中文，可直接作为 INVALID_INPUT 的 message）。 */
+  error?: string
+  /** 命中的 query 参数名，便于提示用户改哪一项。 */
+  key?: string
+}
+
+/**
+ * 从连接串 query 解析 sslMode，支持：
+ * - `sslmode=`（PostgreSQL 习惯）、`ssl-mode=` / `ssl_mode=`（MySQL 习惯，同一套取值）；
+ * - `tls=` / `ssl=`（MySQL / MongoDB 的布尔式写法）。
+ *
+ * `strict: true` 时，无法识别的 `ssl-mode` / `tls` / `ssl` 取值会返回 `error` 而不是静默忽略；
+ * 运行期（endpoint 复用 URL query）与历史数据迁移用宽松模式，避免旧记录直接不可用。
+ */
+export function resolveSslModeQuery(
+  params: URLSearchParams,
+  options: { strict?: boolean } = {},
+): SslModeQueryResult {
+  const sslmode = readSslModeParam(params)
+  if (sslmode !== undefined) {
+    const mode = parseSslModeValue(sslmode.value)
+    if (mode !== undefined) return { mode, key: sslmode.key }
+    if (options.strict === true) {
+      return {
+        key: sslmode.key,
+        error: `URL 的 ${sslmode.key}=${sslmode.value} 无法识别；支持 disable / preferred / required / verify-ca / verify-identity`,
+      }
     }
   }
   for (const key of ['tls', 'ssl']) {
-    const raw = (params.get(key) ?? '').trim().toLowerCase()
+    const rawValue = params.get(key)
+    const raw = (rawValue ?? '').trim().toLowerCase()
     if (raw === '') continue
-    if (TRUE_VALUES.has(raw)) return 'require'
-    if (FALSE_VALUES.has(raw)) return 'disable'
+    if (TRUE_VALUES.has(raw)) return { mode: 'require', key }
+    if (FALSE_VALUES.has(raw)) return { mode: 'disable', key }
+    if (options.strict === true) {
+      return { key, error: `URL 的 ${key}=${rawValue ?? ''} 无法识别；请写成 true / false，或改用 ssl-mode` }
+    }
   }
-  return undefined
+  return {}
+}
+
+/**
+ * 宽松解析：显式字段（`record.sslMode`）优先于本结果，本结果优先于默认值。
+ * query 未给出可识别取值时返回 undefined（运行期与历史数据迁移使用）。
+ */
+export function sslModeFromQuery(params: URLSearchParams): SslMode | undefined {
+  return resolveSslModeQuery(params).mode
 }
 
 /** 收集异常链上的 code / name / message，供 TLS 判定使用。 */

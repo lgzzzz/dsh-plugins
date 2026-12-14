@@ -18,7 +18,7 @@ import type {
   SslMode,
 } from '../protocol.ts'
 import { DbError } from './errors.ts'
-import { sslModeFromQuery } from './drivers/ssl.ts'
+import { resolveSslModeQuery, sslModeFromQuery } from './drivers/ssl.ts'
 import {
   CONNECTION_COLORS,
   DEFAULT_SSL_MODE,
@@ -137,6 +137,28 @@ function sslModeFromUrl(url: string | undefined): SslMode | undefined {
     // URL 形状已在 normalizeUrlText 校验；这里只防御无法解析的极端输入。
     return undefined
   }
+}
+
+/**
+ * 严格版 {@link sslModeFromUrl}：供新建 / 修改使用。
+ *
+ * URL 的 `ssl-mode` 取值写错时（例如拼成 `verifyidentify`）必须报错，
+ * 否则「要求校验证书」会被静默降级成默认的 prefer，属于安全相关的静默忽略。
+ * 历史记录迁移仍走宽松版，不因为旧数据让整份配置失效。
+ */
+function strictSslModeFromUrl(url: string | undefined): SslMode | undefined {
+  if (url === undefined) return undefined
+  let params: URLSearchParams
+  try {
+    params = new URL(url).searchParams
+  } catch {
+    return undefined
+  }
+  const resolved = resolveSslModeQuery(params, { strict: true })
+  if (resolved.error !== undefined) {
+    throw new DbError('INVALID_INPUT', resolved.error, { field: 'url' })
+  }
+  return resolved.mode
 }
 
 /** database 的通用校验（长度、类型）；Redis 的库编号范围在合并类型后再查。 */
@@ -296,7 +318,7 @@ export function normalizeComplete(record: unknown): NormalizedProfile {
   const schema = file ? undefined : optionalText(record.schema, 'schema', SCHEMA_MAX, 'schema')
   const sslMode = file
     ? undefined
-    : (normalizeSslMode(record.sslMode) ?? sslModeFromUrl(url) ?? DEFAULT_SSL_MODE)
+    : (normalizeSslMode(record.sslMode) ?? strictSslModeFromUrl(url) ?? DEFAULT_SSL_MODE)
   const notes = optionalText(record.notes, '备注', NOTES_MAX, 'notes')
   const allowWrites = normalizeBoolean(record.allowWrites, 'allowWrites', 'allowWrites') ?? false
   const color = normalizeColor(record.color) ?? 'default'
@@ -472,36 +494,107 @@ function maskUrlQuery(query: string): string {
   }).join('&')
 }
 
-/** URL 的 userinfo 脱敏：`scheme://user:pass@host` → `scheme://***:***@host`。 */
-export function maskUrl(url: unknown): string | undefined {
-  if (typeof url !== 'string' || url === '') return undefined
-  const fragmentIndex = url.indexOf('#')
-  const beforeFragment = fragmentIndex === -1 ? url : url.slice(0, fragmentIndex)
-  const fragment = fragmentIndex === -1 ? '' : url.slice(fragmentIndex)
+/** 脱敏 `userinfo` 之后的文本：query 参数照旧处理，fragment 原样保留。 */
+function maskUrlQueryAndFragment(text: string): string {
+  const fragmentIndex = text.indexOf('#')
+  const beforeFragment = fragmentIndex === -1 ? text : text.slice(0, fragmentIndex)
+  const fragment = fragmentIndex === -1 ? '' : text.slice(fragmentIndex)
   const queryIndex = beforeFragment.indexOf('?')
-  const address = queryIndex === -1 ? beforeFragment : beforeFragment.slice(0, queryIndex)
-  const maskedAddress = address.replace(/^([A-Za-z][A-Za-z0-9+.-]*:\/\/)([^/?#]*@)/, '$1***:***@')
-  if (queryIndex === -1) return `${maskedAddress}${fragment}`
-  const query = beforeFragment.slice(queryIndex + 1)
-  return `${maskedAddress}?${maskUrlQuery(query)}${fragment}`
+  if (queryIndex === -1) return `${beforeFragment}${fragment}`
+  return `${beforeFragment.slice(0, queryIndex)}?${maskUrlQuery(beforeFragment.slice(queryIndex + 1))}${fragment}`
+}
+
+/** `scheme://` 前缀与其后的全部文本。 */
+const URL_SCHEME_PREFIX = /^([A-Za-z][A-Za-z0-9+.-]*:\/\/)([\s\S]*)$/
+
+/** userinfo 定位结果。 */
+interface UrlUserinfoSplit {
+  /** `scheme://` 前缀（原样保留）。 */
+  prefix: string
+  /** 凭据段；`undefined` 表示没有 userinfo。 */
+  userinfo: string | undefined
+  /** userinfo 之后可原样返回的地址 / path / query / fragment。 */
+  rest: string
+  /** `rest` 是否含有地址（区分 `u:p@host` 与缺 host 的 `u:p#frag`）。 */
+  hasAddress: boolean
+}
+
+/** 解析 URL；形状非法（密码里有未编码的 `#` / `?` / `@` 等）时返回 undefined。 */
+function tryParseUrl(url: string): URL | undefined {
+  try {
+    return new URL(url)
+  } catch {
+    return undefined
+  }
 }
 
 /**
- * URL 是否携带凭据：userinfo 里的密码段，或任一非空的敏感 query 参数。
- * 只有用户名（`scheme://user@host`）不算密码。
+ * 定位 URL 的 userinfo 段。
+ *
+ * 关键点：先找 `scheme://` 之后的 `@`，而不是先按 `?` / `#` 切串。密码里未编码的
+ * `#` / `?` 会让「先切 query / fragment」的做法把 `@` 留在地址段之外，随后
+ * `scheme://userinfo@` 正则匹配不到，整条凭据就漏遮了（P1-3）。
+ *
+ * 判定顺序：
+ * 1. URL 可解析：只有 authority 段（首个 `/` / `?` / `#` 之前）里的 `@` 才是分隔符；
+ *    多个 `@` 时取 authority 段里**最后一个**（RFC 3986 里 `@` 只能以 `%40` 出现）；
+ * 2. URL 不可解析：没有可信的 authority 边界，取整串**最后一个** `@`，宁可多遮；
+ * 3. 完全没有 `@`：没有 userinfo 语法；若串形如 `u:pass`（缺 host 的畸形凭据）则整段遮掉。
  */
-export function urlHasPassword(url: unknown): boolean {
-  if (typeof url !== 'string' || url === '') return false
-  const fragmentIndex = url.indexOf('#')
-  const beforeFragment = fragmentIndex === -1 ? url : url.slice(0, fragmentIndex)
-  const queryIndex = beforeFragment.indexOf('?')
-  const address = queryIndex === -1 ? beforeFragment : beforeFragment.slice(0, queryIndex)
-  const userinfo = /^[A-Za-z][A-Za-z0-9+.-]*:\/\/([^/?#]*)@/.exec(address)
-  if (userinfo !== null) {
-    const credentials = userinfo[1] ?? ''
-    const colon = credentials.indexOf(':')
-    if (colon !== -1 && credentials.slice(colon + 1) !== '') return true
+function splitUrlUserinfo(url: string): UrlUserinfoSplit | undefined {
+  const matched = URL_SCHEME_PREFIX.exec(url)
+  if (matched === null) return undefined
+  const prefix = matched[1] ?? ''
+  const rest = matched[2] ?? ''
+  const parsed = tryParseUrl(url)
+  if (parsed !== undefined) {
+    const authorityEnd = rest.search(/[/?#]/)
+    const limit = authorityEnd === -1 ? rest.length : authorityEnd
+    if (limit === 0) return { prefix, userinfo: undefined, rest, hasAddress: true }
+    const at = rest.lastIndexOf('@', limit - 1)
+    if (at === -1) return { prefix, userinfo: undefined, rest, hasAddress: true }
+    return { prefix, userinfo: rest.slice(0, at), rest: rest.slice(at + 1), hasAddress: true }
   }
+  const at = rest.lastIndexOf('@')
+  if (at !== -1) {
+    return { prefix, userinfo: rest.slice(0, at), rest: rest.slice(at + 1), hasAddress: true }
+  }
+  if (looksLikeBareUserinfo(rest)) {
+    return { prefix, userinfo: rest, rest: '', hasAddress: false }
+  }
+  return { prefix, userinfo: undefined, rest, hasAddress: true }
+}
+
+/**
+ * 「缺 host 的畸形凭据」判断：`u:pass` / `u:pass#frag` 这类没有 `@` 的串。
+ * `host:3306`（端口是纯数字）不算，避免把正常地址误当凭据整段遮掉。
+ */
+function looksLikeBareUserinfo(rest: string): boolean {
+  const end = rest.search(/[/?#]/)
+  const head = end === -1 ? rest : rest.slice(0, end)
+  const colon = head.indexOf(':')
+  if (colon <= 0) return false
+  const after = head.slice(colon + 1)
+  return after !== '' && !/^\d+$/.test(after)
+}
+
+/** URL 的 userinfo 脱敏：`scheme://user:pass@host` → `scheme://***:***@host`。 */
+export function maskUrl(url: unknown): string | undefined {
+  if (typeof url !== 'string' || url === '') return undefined
+  const split = splitUrlUserinfo(url)
+  if (split === undefined) return maskUrlQueryAndFragment(url)
+  if (split.userinfo !== undefined) {
+    const tail = split.hasAddress ? `@${maskUrlQueryAndFragment(split.rest)}` : ''
+    return `${split.prefix}***:***${tail}`
+  }
+  return `${split.prefix}${maskUrlQueryAndFragment(split.rest)}`
+}
+
+/** `?query` 里是否存在非空的敏感参数。 */
+function urlQueryHasPassword(rest: string): boolean {
+  const fragmentIndex = rest.indexOf('#')
+  const beforeFragment = fragmentIndex === -1 ? rest : rest.slice(0, fragmentIndex)
+  const queryIndex = beforeFragment.indexOf('?')
   if (queryIndex === -1) return false
   for (const part of beforeFragment.slice(queryIndex + 1).split('&')) {
     const equals = part.indexOf('=')
@@ -509,6 +602,21 @@ export function urlHasPassword(url: unknown): boolean {
     if (part.slice(equals + 1) !== '' && isSensitiveUrlQueryKey(part.slice(0, equals))) return true
   }
   return false
+}
+
+/**
+ * URL 是否携带凭据：userinfo 里的密码段，或任一非空的敏感 query 参数。
+ * 只有用户名（`scheme://user@host`）不算密码；userinfo 的定位方式与 {@link maskUrl} 完全一致。
+ */
+export function urlHasPassword(url: unknown): boolean {
+  if (typeof url !== 'string' || url === '') return false
+  const split = splitUrlUserinfo(url)
+  if (split === undefined) return urlQueryHasPassword(url)
+  if (split.userinfo !== undefined) {
+    const colon = split.userinfo.indexOf(':')
+    if (colon !== -1 && split.userinfo.slice(colon + 1) !== '') return true
+  }
+  return urlQueryHasPassword(split.rest)
 }
 
 /** 从 URL 里读端口；解析失败或无端口返回 undefined。 */

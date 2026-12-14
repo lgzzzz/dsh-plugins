@@ -53,6 +53,11 @@ export interface RunStatementsOptions {
   stopOnError: boolean
   maxRows: number
   timeoutMs: number
+  /**
+   * 单次执行累计影响行数上限：超过时在事务内回滚并抛 `MULTI_ROW_AFFECTED`。
+   * 目前仅 MySQL 适配器实现；`useTransaction:true` 时才保证可回滚。
+   */
+  maxAffectedRows?: number
   /** 在数据库级只读事务里执行（PG `READ ONLY` / MySQL `READ ONLY`），只读查询必须传。 */
   readOnly?: boolean
   signal?: AbortSignal

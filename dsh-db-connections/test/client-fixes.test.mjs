@@ -460,7 +460,9 @@ describe('export-formats.ts 导出转义', () => {
   it('CSV：公式注入前缀 + RFC 4180 引号', () => {
     assert.equal(toCsv([{ name: 'v' }], [['=1+1']]), "v\r\n'=1+1")
     assert.equal(toCsv([{ name: 'v' }], [['+cmd']]), "v\r\n'+cmd")
-    assert.equal(toCsv([{ name: 'v' }], [['-1']]), "v\r\n'-1")
+    // `-` 开头的纯数值是数字，不应被加上文本前缀（P1-4）；非数值的 `-` 文本仍转义。
+    assert.equal(toCsv([{ name: 'v' }], [['-1']]), 'v\r\n-1')
+    assert.equal(toCsv([{ name: 'v' }], [['-1+1']]), "v\r\n'-1+1")
     assert.equal(toCsv([{ name: 'v' }], [['@x']]), "v\r\n'@x")
     assert.equal(toCsv([{ name: 'v' }], [['\t=1']]), "v\r\n'\t=1")
     assert.equal(toCsv([{ name: 'v' }], [['\r=1']]), 'v\r\n"\'\r=1"')
@@ -468,8 +470,8 @@ describe('export-formats.ts 导出转义', () => {
     assert.equal(toCsv([{ name: 'v' }], [['a,b']]), 'v\r\n"a,b"')
     assert.equal(toCsv([{ name: 'v' }], [['a"b']]), 'v\r\n"a""b"')
     assert.equal(toCsv([{ name: 'v' }], [['a\r\nb']]), 'v\r\n"a\r\nb"')
-    // NULL 导出为空单元格；二进制导出 base64（不参与公式注入判断）。
-    assert.equal(toCsv([{ name: 'v' }], [[null], [{ type: 'binary', bytes: 3, base64: '=AP8Q' }]]), 'v\r\n\r\n\'=AP8Q')
+    // NULL 导出为空单元格；二进制导出 `0x<hex>`（导入端可解码，P2-12），不再套公式前缀。
+    assert.equal(toCsv([{ name: 'v' }], [[null], [{ type: 'binary', bytes: 3, base64: 'AP8Q' }]]), 'v\r\n\r\n0x00ff10')
     // 表头同样防注入。
     assert.equal(toCsv([{ name: '=h' }], [['ok']]), "'=h\r\nok")
   })

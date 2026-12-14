@@ -95,6 +95,40 @@ export function parseCsv(text: string): string[][] {
 /** CSV 公式注入前缀：以这些字符开头的单元格会被 Excel / Sheets 当公式执行。 */
 const FORMULA_PREFIX = /^[=+\-@\t\r]/
 
+/** 纯数字文本（含负号、小数、指数），表格软件会按数值而不是公式处理。 */
+const NUMERIC_TEXT = /^-?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/
+
+/**
+ * 文本是否需要公式注入前缀。
+ *
+ * `-` 开头的纯数值（`-5`、`-2147483648`、`-0.0000000001`）在表格软件里是数值，
+ * 不是公式；给它们加 `'` 会把数字改写成文本并破坏回导（P1-4）。
+ * 其余 `= + - @` / 制表 / 回车开头的文本仍然转义。
+ */
+function needsFormulaPrefix(text: string): boolean {
+  if (!FORMULA_PREFIX.test(text)) return false
+  if (text[0] === '-' && NUMERIC_TEXT.test(text)) return false
+  return true
+}
+
+/**
+ * 按 RFC 4180 转义一个已经字符串化的单元格。
+ *
+ * 公式注入防护只在 `formulaGuard` 为 true 时生效，调用方必须按「值的来源类型」决定：
+ * 只有真正的文本才加前导单引号；数字 / 布尔 / 日期与序列化后的 JSON / 二进制文本
+ * 必须原样输出，否则 `-5` 会变成文本 `'-5`（P1-4）。
+ *
+ * 客户端导出与宿主 `stringifyCsv` 共用这一个函数，避免两份实现再次漂移。
+ *
+ * @param text 已转成文本的单元格内容。
+ * @param formulaGuard 是否对危险开头加 `'` 前缀（默认 true，保守）。
+ */
+export function escapeCsvCell(text: string, formulaGuard = true): string {
+  let safe = text
+  if (formulaGuard && needsFormulaPrefix(safe)) safe = `'${safe}`
+  return /[",\r\n]/.test(safe) ? `"${safe.replaceAll('"', '""')}"` : safe
+}
+
 /** 把单个值转成安全的文本。 */
 function cellText(value: unknown): string {
   if (value === null || value === undefined) return ''
@@ -123,12 +157,9 @@ function cellText(value: unknown): string {
 
 /** 把二维数组序列化成 CSV 文本（导出与测试用）。 */
 export function stringifyCsv(rows: readonly (readonly unknown[])[]): string {
-  const escapeCell = (value: unknown): string => {
-    let text = cellText(value)
-    // 对字符串 / 对象文本做公式注入转义；真正的数字、布尔与日期不转义，避免把数值变成文本。
-    const mayBeFormula = typeof value === 'string' || (typeof value === 'object' && value !== null && !(value instanceof Date))
-    if (mayBeFormula && FORMULA_PREFIX.test(text)) text = `'${text}`
-    return /[",\r\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text
-  }
+  const escapeCell = (value: unknown): string =>
+    // 只对真正的文本做公式注入转义；数字、布尔与日期不转义，避免把数值变成文本（P1-4）。
+    // 对象字符串化后必然以 `{` / `[` 开头，不需要公式防护，也无需在此特判。
+    escapeCsvCell(cellText(value), typeof value === 'string')
   return rows.map(row => row.map(escapeCell).join(',')).join('\r\n')
 }
