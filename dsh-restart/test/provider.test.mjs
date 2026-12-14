@@ -25,7 +25,7 @@ assert.deepEqual(plugin.default.inject, inject, '默认导出带 inject')
 assert.equal(provider.name, name, 'provider 名与插件名一致（注册表按它查重）')
 
 const candidates = await provider.list({})
-assert.equal(candidates.length, 2, '提供两条候选：重启技能与本地适配技能')
+assert.equal(candidates.length, 1, '提供一条候选：重启技能')
 
 /** 按名字取候选，缺失时直接失败。 */
 function candidateOf(skillName) {
@@ -45,13 +45,6 @@ for (const candidate of candidates) {
 const restart = candidateOf('dsh-restart')
 assert.deepEqual(restart.invocation, { modelInvocable: true, userInvocable: true }, '重启技能：模型与用户都可调用')
 
-const adapt = candidateOf('ds-local-adapt')
-assert.deepEqual(
-  adapt.invocation,
-  { modelInvocable: false, userInvocable: true },
-  '本地适配技能只给用户：模型目录里不可见，唯一入口是 /ds-local-adapt',
-)
-
 /** 读一条候选的正文资产，并核对与候选身份一致。 */
 async function bodyOf(candidate, assetName) {
   const assetPath = fileURLToPath(new URL(`../assets/${assetName}`, import.meta.url))
@@ -67,7 +60,6 @@ async function bodyOf(candidate, assetName) {
 }
 
 assert.ok((await bodyOf(restart, 'dsh-restart.md')).startsWith('# 重启 DSH Web'), '重启技能正文标题')
-assert.ok((await bodyOf(adapt, 'ds-local-adapt.md')).startsWith('# 把 ds 脚本适配到本机'), '适配技能正文标题')
 
 await assert.rejects(
   provider.get(candidateOf('dsh-restart'), { signal: AbortSignal.abort() }),

@@ -8,7 +8,7 @@
       "paths": [
         "dsh-skill/lib"
       ],
-      "hint": "技能注册接口改名：两个自带技能注册不上，/dsh-restart 与 /ds-local-adapt 从菜单消失"
+      "hint": "技能注册接口改名：自带技能注册不上，/dsh-restart 从菜单消失"
     },
     {
       "id": "pre-execute-event",

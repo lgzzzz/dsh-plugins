@@ -42,18 +42,10 @@ export const inject = ['skills']
 /** 重启技能：模型与用户都能调用。 */
 const RESTART_SKILL = 'dsh-restart'
 
-/** 本地适配技能：只给用户，模型目录里看不到它。 */
-const ADAPT_SKILL = 'ds-local-adapt'
-
 /** 重启技能的路由描述。 */
 const RESTART_SKILL_DESCRIPTION =
   '重启本机 dsh web 时使用：改端口或启动参数、更新插件或配置后要生效、服务卡死、会话异常。给出免授权的 '
   + '`ds restart` 调用形态、预期断连、重启后的验证口径与失败处置。只做重启与验证，不改 dsh 的配置内容。'
-
-/** 本地适配技能的路由描述（只有用户界面的 `/` 菜单会用到）。 */
-const ADAPT_SKILL_DESCRIPTION =
-  '把插件自带的 bin/ds 适配到本机并装回 PATH：dsh 可执行文件、监听端口、PID 与日志路径、平台相关命令。'
-  + '只应由用户触发，因为它会改本机启动脚本。'
 
 /** 正文资产与相对资源根：按模块 URL 解析，因此与进程 cwd 无关。 */
 const RESOURCE_BASE: SkillResourceBase = {
@@ -69,21 +61,13 @@ interface BundledSkill {
   readonly bodyUrl: URL
 }
 
-/** 本插件带的两个技能。 */
+/** 本插件带的技能。 */
 const SKILLS: readonly BundledSkill[] = [
   {
     name: RESTART_SKILL,
     description: RESTART_SKILL_DESCRIPTION,
     invocation: { modelInvocable: true, userInvocable: true },
     bodyUrl: new URL('./assets/dsh-restart.md', import.meta.url),
-  },
-  {
-    name: ADAPT_SKILL,
-    description: ADAPT_SKILL_DESCRIPTION,
-    // 改本机启动脚本与 PATH 这类事只有用户能发起：模型目录与 skill 工具都看不到它，
-    // 唯一入口是用户消息里的 `/ds-local-adapt`。
-    invocation: { modelInvocable: false, userInvocable: true },
-    bodyUrl: new URL('./assets/ds-local-adapt.md', import.meta.url),
   },
 ]
 

@@ -47,7 +47,7 @@
 判定只看结构与命令文本，不解析模型写的 `justification` 文案：文案由模型自由生成，不可作为
 授权依据。
 
-## 4. 两个技能
+## 4. 自带技能
 
 正文唯一来源是 `assets/*.md`（无 frontmatter，描述写在 `index.ts`），经
 `ctx.skills.registerProvider` 注册为 `bundled` 候选、`rank` 取 `BUNDLED_SKILL_RANK`。因此用户目录
@@ -56,11 +56,6 @@
 | 技能 | 调用面 | 正文 | 内容 |
 | --- | --- | --- | --- |
 | `dsh-restart` | 模型 + 用户 | `assets/dsh-restart.md` | 预授权的调用形态、仍会弹卡的形态、重启必然中断本轮调用、四条成功判据、失败处置表 |
-| `ds-local-adapt` | **仅用户**（`modelInvocable: false`） | `assets/ds-local-adapt.md` | 把 `bin/ds` 适配到本机：改哪些变量、怎么干跑、怎么装回 PATH、怎么回滚 |
-
-`ds-local-adapt` 不在模型目录里，`skill` 工具也取不到它；唯一入口是用户消息里的
-`/ds-local-adapt`（客户端 `/` 菜单会把它标成仅限用户）。理由：它会改本机启动脚本、替换
-`PATH` 上的 `ds`，属于系统级改动，不该由模型自主发起。
 
 ## 4.1 自带的 `bin/ds`
 
@@ -68,8 +63,8 @@
 `eb7b8c0e…d47ff4`，与 `/opt/homebrew/bin/ds` 一致）。它承担两件事：
 
 - 免授权判定把 `<插件>/bin/ds restart` 也算作合法入口（见第 3 节），直接跑插件副本不会弹卡；
-- `ds-local-adapt` 以它为蓝本做本机适配，再 symlink 到 `PATH`（`ln -sfn <插件>/bin/ds
-  /opt/homebrew/bin/ds`），从此脚本只有一份、改动可回滚。
+- 本机适配以它为蓝本（步骤见 `.agents/skills/dsh-plugins-install/SKILL.md` 的附录），再
+  symlink 到 `PATH`（`ln -sfn <插件>/bin/ds /opt/homebrew/bin/ds`），从此脚本只有一份、改动可回滚。
 
 上游脚本更新后的同步方式：
 
