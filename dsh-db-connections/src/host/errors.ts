@@ -122,12 +122,7 @@ function readString(value: unknown): string | undefined {
   return typeof value === 'string' && value !== '' ? value : undefined
 }
 
-/**
- * 把驱动异常映射成错误码与中文提示。
- * @param message 驱动原始消息。
- * @param error 驱动异常对象。
- * @returns 错误码、提示与原文。
- */
+/** 把驱动异常映射成错误码、中文提示与驱动原文。 */
 export function hintForDriverError(
   message: string,
   error: unknown,

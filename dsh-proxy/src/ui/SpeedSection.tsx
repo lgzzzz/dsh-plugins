@@ -2,12 +2,12 @@
  * 会话面板里的「流量」一栏：内核当前的上下行速率与今日累计流量。
  *
  * 这是**全局**读数，与当前会话无关，所以排在按会话展开的分区之后。数据走宿主半部
- * 的同源 `/proxy-api/state`：内核被按固定间隔采样（见宿主的 `src/stats.ts`），增量由
- * 账本按自然日累计（`src/usage.ts`），这里只负责取数、格式化与画四行。
+ * 的同源 `/proxy-api/state`：内核按固定间隔采样（`src/stats.ts`），增量由账本按自然日
+ * 累计（`src/usage.ts`），这里只负责取数、格式化与画四行。
  *
  * 边界照实说：`up` / `down` 是经本插件 SOCKS / HTTP 端口的全量吞吐，含直连与代理；
- * 内核没在跑、或刚起来还没拿到第二个样本时显示 `—`，并在下面用一行说明原因。
- * 今日累计在内核停止后仍然显示，因为它是从计数增量累计出来的，不依赖此刻的速率。
+ * 内核没在跑、或刚起来还没拿到第二个样本时显示 `—` 并在下面说明原因。今日累计在内核停止后
+ * 仍然显示：它是从计数增量累计出来的，不依赖此刻的速率。
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react'
@@ -52,7 +52,7 @@ interface SectionSnapshot {
 /**
  * 一次取数：只要 `/state` 里的 `status.traffic` 与 `status.usage`。
  *
- * 取不到就保持上一次的读数 —— 面板闪烁比数字旧两秒更糟。
+ * 取不到就保持上一次的读数：面板闪烁比数字旧两秒更糟。
  * @param signal - 卸载时中止请求。
  * @returns 两块读数；请求失败时为 undefined。
  */
@@ -100,9 +100,8 @@ function RateRow({ label, direction, value, mark }: {
 /**
  * 渲染「流量」一栏。
  *
- * 行用会话面板给 `[data-session-panel-row]` / `[data-row-part]` 铺的通用样式：每行一个
- * 16px 字形，标签在 content、数值在 trailing；没有读数时再补一行 `detail`（12px 三级色），
- * 说明为什么是 `—`。
+ * 行用会话面板给 `[data-session-panel-row]` / `[data-row-part]` 铺的通用样式：每行一个 16px
+ * 字形，标签在 content、数值在 trailing；没有读数时再补一行 `detail` 说明为什么是 `—`。
  * @returns 上行速率 / 下行速率 / 今日上行 / 今日下行 四行。
  */
 export function SpeedSection(): ReactNode {

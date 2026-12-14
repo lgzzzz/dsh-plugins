@@ -52,8 +52,7 @@ const MYSQL_NETWORK_ERRNOS = new Set([2002, 2003, 2006, 2013])
  * 通用映射（host/port、SQLSTATE、消息关键词）仍交给 `hintForDriverError`；
  * 这里只补它看不到的三类信号：Mongo 的 `name` / 数字 `code`、ioredis 的
  * `ReplyError` 消息前缀、以及各驱动独有的超时 / 断连文案。
- * @param error 驱动异常。
- * @returns 命中的错误码与提示；未命中时返回 undefined，由通用映射兜底。
+ * 未命中时返回 undefined，由通用映射兜底。
  */
 function classifyDriverError(error: unknown): DriverErrorMapping | undefined {
   const shape = (typeof error === 'object' && error !== null ? error : {}) as DriverErrorShape

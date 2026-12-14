@@ -6,34 +6,34 @@
  *   - `dsh-keyboard-bridge.session-active-cycle`(`⌘⌥↑` / `⌘⌥↓`；Windows/Linux
  *     `Ctrl+Alt+↑` / `Ctrl+Alt+↓`)：只在**活跃会话之间**步进。
  *
- * 两条行声明的都是逻辑组合(`primary` / `primary+alt`)。注册表在 macOS 上把 `primary`
- * 展开成 `meta`(⌘)，在 Windows/Linux 上展开成 `control`(Ctrl)。
+ * 两条行声明的都是逻辑组合(`primary` / `primary+alt`)：注册表在 macOS 上把 `primary` 展开成
+ * `meta`(⌘)，在 Windows/Linux 上展开成 `control`(Ctrl)。
  *
  * 候选只取左侧栏此刻真的画出来的会话行：前三个工作区分组内、未被折叠、未被每分组 5 行上限
- * 挡在「展开更多」之后、也未被归档过滤隐藏的行，顺序即侧栏显示顺序(实现见 `displayedSidebar` /
- * `displayedSessionIds`)。行由 Workspace browser 发布的 `[data-row-key]` 标记识别，所以候选与
- * 「点击某一行」是同一批对象；`uiWorkspace.openSession(id)` 就是那一击。候选口径的边界见
+ * 挡在「展开更多」之后、也未被归档过滤隐藏，顺序即侧栏显示顺序(见 `displayedSidebar` /
+ * `displayedSessionIds`)。行以 Workspace browser 发布的 `[data-row-key]` 识别，所以候选与
+ * 「点击某一行」是同一批对象、`uiWorkspace.openSession(id)` 就是那一击；边界见
  * docs/dsh-keyboard-bridge/06-boundaries-and-contracts.md。
  *
  * 活跃 = 行上有状态点的会话：待答交互(审批 / 计划 / 提问)、正在运行、或「已完成未读」的那
- * 一颗绿点。三项状态事实的读数与退回规则见 `sessionActive`。活跃池里没有活跃会话、或只剩
- * 当前会话时，第二条行不动作，但仍消费这一按(见下)，常规导航交给第一条行。
+ * 颗绿点，读数与退回规则见 `sessionActive`。活跃池里没有活跃会话、或只剩当前会话时，第二条
+ * 行不动作，但仍消费这一按(见下)，常规导航交给第一条行。
  *
- * 两条行在切换之后都把侧栏的「工作区 / 会话」区块送回顶部（`src/sidebar-scroll.ts`）：
- * 切换只换主视图的会话，工作区顺序不动，滚回去的眼睛才落得到刚切到的会话上。
+ * 两条行切换之后都把侧栏的「工作区 / 会话」区块送回顶部(`src/sidebar-scroll.ts`)：切换只换
+ * 主视图的会话，工作区顺序不动，滚回去的眼睛才落得到刚切到的会话上。
  *
  * 两条行都守「归本行就消费」：只要这一按落在本桥挂载的行上(绑定命中、不在输入法组字中)，
  * 本桥就 `preventDefault()` 把它吞掉，与有没有可跳的目标无关 —— 否则这个组合会漏到下层，
  * 在终端里变成 xterm 修饰方向键的转义序列送进 shell，在文本框里变成浏览器自己的光标移动。
- * 消费与动作是两件事：长按重复、模态层打开、候选为空、目标就是当前会话都只影响动作，
- * 不撤销消费；只有输入法组字中(这一按归输入法)既不消费也不动作。
+ * 消费与动作是两件事：长按重复、模态层打开、候选为空、目标就是当前会话都只影响动作，不撤销
+ * 消费；只有输入法组字中(这一按归输入法)既不消费也不动作。
  *
- * 落在 `.xterm` 内的按键不会到达 window 上的 fixed-input 监听(终端在自己的 textarea
- * 处理器里 `stopPropagation()`)，因此与页面循环桥一样另装捕获阶段的 window `keydown`。
- * 两条路径共用同一个判定函数(`sessionCycleDecision`)，一次按键只被处理一次。
+ * 落在 `.xterm` 内的按键不会到达 window 上的 fixed-input 监听(终端在自己的 textarea 处理器里
+ * `stopPropagation()`)，因此与页面循环桥一样另装捕获阶段的 window `keydown`；两条路径共用
+ * 同一个判定函数(`sessionCycleDecision`)，一次按键只被处理一次。
  *
- * 切换动词 `uiWorkspace.openSession` 所在的服务声明为注入依赖。该服务来自 Workspace browser
- * 的客户端包，激活可能晚于本插件；直接 `ctx.get` 一次会把「还没激活」误判成「缺席」，整条桥
+ * 切换动词 `uiWorkspace.openSession` 所在的服务声明为注入依赖：该服务来自 Workspace browser
+ * 的客户端包，激活可能晚于本插件，直接 `ctx.get` 一次会把「还没激活」误判成「缺席」，整条桥
  * 就不再安装。
  */
 import { captureContext, captureGesture, composedElement, terminalTarget } from './capture.ts'
@@ -62,9 +62,9 @@ import type {Context} from '@deepseek-ai/cordis'
 /**
  * 会话导航面:上游 `UiWorkspace` 公开面里本插件唯一要用的动词。
  *
- * `openSession` 的类型直接取自上游导出;该服务由 Workspace browser 所在的上游客户端包
- * 提供。本插件只按 `Pick` 读取 `scope.get('uiWorkspace')`,不复制它的签名。该服务由注入
- * 列表声明,因此读取时它必然已经激活 —— 形状不符(上游改了方法名)时才告警一次并整体不安装。
+ * `openSession` 的类型直接取自上游导出，本插件只按 `Pick` 读取 `scope.get('uiWorkspace')`、
+ * 不复制签名。该服务由注入列表声明，读取时必然已激活；形状不符(上游改了方法名)时告警一次并
+ * 整体不安装。
  */
 export type SessionNavigation = Pick<UiWorkspace, 'openSession'>
 
@@ -151,10 +151,8 @@ const ARCHIVED_MARKER = 'aria-description'
 const UNGROUPED_KEY = ''
 
 /**
- * 两条会话切换行各自的池子与方向键读数。
- *
- * 两条行的物理键位只在修饰键集合上不同(有无 `Alt`),方向键是同一对,所以方向由命中的
- * `code` 决定,池子由命中的**行**决定。
+ * 两条会话切换行各自的池子与方向键读数：两行的物理键位只在修饰键集合上不同(有无 `Alt`)，
+ * 方向键是同一对，所以方向由命中的 `code` 决定、池子由命中的**行**决定。
  */
 const SESSION_CYCLE_ROWS: readonly {
   readonly id: ShortcutCommandId
@@ -165,10 +163,8 @@ const SESSION_CYCLE_ROWS: readonly {
 ]
 
 /**
- * 某一条挂载行自己的绑定为该次按键指明的方向。
- *
- * 按行是否拥有该按键判定,并读取命中的 binding 的 `code`;行未挂载或未命中则返回
- * undefined —— 与页面循环的 `pageStepFor` 同一条规则。
+ * 某一条挂载行自己的绑定为该次按键指明的方向：按行是否拥有该按键判定，并读取命中的 binding
+ * 的 `code`；行未挂载或未命中则返回 undefined —— 与页面循环的 `pageStepFor` 同一条规则。
  */
 export function sessionStepFor(
   rows: readonly ShortcutFixedCatalogEntry[],
@@ -191,10 +187,9 @@ export interface SessionCycleRequest {
 }
 
 /**
- * 本次按键命中的是哪一条行、往哪个方向走。
- *
- * 两条行都按「行是否拥有该按键」判定;一条都没命中(键位不对、行未挂载)时返回 undefined。
- * 两条行的绑定修饰键集合互斥(`primary` 对 `primary+alt`),所以至多命中一条。
+ * 本次按键命中的是哪一条行、往哪个方向走：两条行都按「行是否拥有该按键」判定，都未命中(键位
+ * 不对、行未挂载)时返回 undefined。两行的绑定修饰键集合互斥(`primary` 对 `primary+alt`)，
+ * 所以至多命中一条。
  */
 export function sessionCycleRequest(
   rows: readonly ShortcutFixedCatalogEntry[],
@@ -210,9 +205,9 @@ export function sessionCycleRequest(
 /**
  * 该次按键能否**切换会话**(动作口径;要不要消费另见 `sessionCycleDecision`)。
  *
- * 任何输入区域都接受(包括终端:落在 `.xterm` 内的按键由捕获路先拦下),已消费的按键
- * (`defaultPrevented`)也照常处理;只保留输入法组合中、自动重复与存在模态这三项排除 ——
- * 与页面循环同一条准入。三项里只有组字同时否决消费,长按与模态层仍消费这一按。
+ * 任何输入区域都接受(包括终端:落在 `.xterm` 内的按键由捕获路先拦下)，已消费的按键
+ * (`defaultPrevented`)也照常处理；只保留输入法组合中、自动重复与存在模态三项排除，与页面循环
+ * 同一条准入。三项里只有组字同时否决消费，长按与模态层仍消费这一按。
  */
 export function sessionCycleEligible(gesture: ShortcutGesture, context: ShortcutContext): boolean {
   return !gesture.repeat
@@ -227,11 +222,9 @@ function rowKeyOf(element: Element): string | undefined {
 }
 
 /**
- * 会话行所在的分组容器。
- *
- * 行的外面还包着一层 HoverCard 的 `<span>`(官方 `HoverCard` 的根),所以从行的父节点
- * 往上取「最近的 div 祖先」—— 那就是分组容器;行本身就是分组容器的直接子节点时
- * (上游去掉那层包装)取到的也是同一个容器。
+ * 会话行所在的分组容器：行外面还包着一层 HoverCard 的 `<span>`(官方 `HoverCard` 的根)，
+ * 所以从行的父节点往上取「最近的 div 祖先」；行本身就是分组容器直接子节点时(上游去掉那层
+ * 包装)取到的也是同一个容器。
  */
 function sectionOf(element: Element): Element | undefined {
   const wrapper = element.parentElement
@@ -242,10 +235,10 @@ function sectionOf(element: Element): Element | undefined {
 /**
  * 会话行所属的分组键:该行所在分组容器里**第一个**工作区行。
  *
- * 分组容器按「自己的分组行 → 嵌套子分组 → 自己名下的会话行」渲染,所以第一个工作区行
- * 一定是本容器自己的分组行,嵌套子分组里的行不会被误认;工作区树模式下父分组自己的
- * 会话行跟在自己的嵌套子分组之后,靠这一条仍归父分组。单列表模式下容器里根本没有
- * 工作区行,返回 undefined(这类行不进候选)。
+ * 分组容器按「自己的分组行 → 嵌套子分组 → 自己名下的会话行」渲染,所以第一个工作区行一定是
+ * 本容器自己的分组行,嵌套子分组里的行不会被误认;工作区树模式下父分组自己的会话行跟在嵌套
+ * 子分组之后,靠这一条仍归父分组。单列表模式下容器里没有工作区行,返回 undefined(这类行不
+ * 进候选)。
  */
 function owningGroupKey(element: Element): string | undefined {
   const section = sectionOf(element)
@@ -268,7 +261,7 @@ export interface DisplayedRow {
   readonly session: SessionId
   /**
    * 归档行。官方渲染器给归档行写上「已归档,不可打开」的 `aria-description`,而
-   * `guardedOpen` 打开它只弹提示、不切换 —— 这类行不算可切的目标。
+   * `guardedOpen` 打开它只弹提示、不切换,这类行不算可切的目标。
    */
   readonly archived: boolean
 }
@@ -282,13 +275,12 @@ export interface DisplayedSidebar {
 }
 
 /**
- * 读一次左侧栏此刻渲染出来的分组行与会话行,这就是「被展示出来」的唯一口径。
+ * 读一次左侧栏此刻渲染出来的分组行与会话行，这就是「被展示出来」的唯一口径。
  *
- * 只有工作区浏览器发布 `[data-row-key]` 这个行标记(轨迹视图、会话流、搜索框都不带),
- * 所以全文档扫一遍不会收到别处的行。由此天然跟随侧栏的真实状态:折叠的分组不渲染会话行;
- * 每个分组默认最多渲染 5 行,多出来的挡在「展开更多」行之后;搜索过滤生效时列表区换成
- * 搜索结果(没有行标记);窄/收起侧栏时整个列表区不渲染。分组按首次出现顺序、会话行按
- * DOM 顺序返回,与眼睛看到的顺序一致。
+ * 只有工作区浏览器发布 `[data-row-key]`(轨迹视图、会话流、搜索框都不带)，所以全文档扫一遍
+ * 不会收到别处的行；由此天然跟随侧栏的真实状态：折叠的分组不渲染会话行，每个分组默认最多
+ * 渲染 5 行、多出来的挡在「展开更多」行之后，搜索过滤时列表区换成搜索结果(没有行标记)，窄 /
+ * 收起侧栏时整个列表区不渲染。分组按首次出现顺序、会话行按 DOM 顺序返回。
  */
 export function displayedSidebar(): DisplayedSidebar {
   if (typeof document === 'undefined') return { groups: [], rows: [] }
@@ -320,10 +312,10 @@ export function displayedSidebar(): DisplayedSidebar {
 }
 
 /**
- * 前三个工作区里此刻显示出来的会话 id,按显示顺序。
+ * 前三个工作区里此刻显示出来的会话 id，按显示顺序。
  *
- * 「未分组」桶不是工作区,既不占前三个名额、也不贡献候选;没有会话行的分组照占名额
- * (它明明是被展示出来的一个工作区);归档行不可打开,不进候选。
+ * 「未分组」桶不是工作区，既不占前三个名额、也不贡献候选；没有会话行的分组照占名额(它明明是
+ * 被展示出来的一个工作区)；归档行不可打开，不进候选。
  */
 export function displayedSessionIds(): SessionId[] {
   const { groups, rows } = displayedSidebar()
@@ -334,12 +326,12 @@ export function displayedSessionIds(): SessionId[] {
 }
 
 /**
- * 一个候选会话是否活跃,即它的行上此刻有没有状态点。
+ * 一个候选会话是否活跃，即它的行上此刻有没有状态点。
  *
- * 三项状态事实任一成立即活跃:有待答交互(它正等着人)、已完成未读(绿点)、或正在运行
- * —— 状态表里的 `running` 是权威读数,还没建立读数时退回会话目录的 `running`(与
- * Workspace browser 的同一处判定同源)。回合出错结束时与正常完成一样走「运行变 false」,
- * 因此这类会话由 `completionUnread` 覆盖,不另设判定。
+ * 三项状态事实任一成立即活跃：有待答交互(它正等着人)、已完成未读(绿点)、或正在运行 —— 状态
+ * 表里的 `running` 是权威读数，还没建立读数时退回会话目录的 `running`(与 Workspace browser
+ * 同一处判定同源)。回合出错结束时与正常完成一样走「运行变 false」，因此这类会话由
+ * `completionUnread` 覆盖，不另设判定。
  */
 export function sessionActive(
   sessionId: SessionId,
@@ -374,9 +366,8 @@ export interface SessionCycleFacts {
 /**
  * 本次按键要循环的池子。
  *
- * `'all'` 是全部候选(`primary+↑` / `primary+↓` 那一条);`'active'` 只取活跃候选
- * (`primary+alt+↑` / `primary+alt+↓` 那一条),没有活跃候选时是空池 —— 空池不动作,不退回
- * 全部候选:常规导航本来就有自己的一条键。
+ * `'all'` 是全部候选(第一条行)；`'active'` 只取活跃候选(第二条行),没有活跃候选时是空池
+ * —— 空池不动作,也不退回全部候选:常规导航本来就有自己的一条键。
  */
 export function sessionPool(facts: SessionCycleFacts, pool: SessionPool): readonly SessionId[] {
   return pool === 'active' ? facts.active : facts.candidates
@@ -385,8 +376,8 @@ export function sessionPool(facts: SessionCycleFacts, pool: SessionPool): readon
 /**
  * 池中与当前会话相邻的一个会话。
  *
- * 环状步进:回头绕到末尾、到头绕回开头;当前会话不在池里(它在别的工作区,或正在切换)
- * 时,前进落池首、后退落池尾。只有一个成员时返回它自己,由调用处判为「没有可切的目标」。
+ * 环状步进：回头绕到末尾、到头绕回开头；当前会话不在池里(它在别的工作区，或正在切换)时，前进
+ * 落池首、后退落池尾。只有一个成员时返回它自己，由调用处判为「没有可切的目标」。
  */
 export function steppedSessionId(
   pool: readonly SessionId[],
@@ -403,8 +394,8 @@ export function steppedSessionId(
 /**
  * 一次按键要切换到的会话;没有可切的目标时返回 undefined。
  *
- * `undefined` 覆盖:没有候选、活跃池空、以及算出来的目标就是当前会话(池里只有一个成员,
- * 或那个活跃会话已在屏上)。
+ * `undefined` 覆盖：没有候选、活跃池空、以及算出来的目标就是当前会话(池里只有一个成员，或那个
+ * 活跃会话已在屏上)。
  */
 export function sessionCycleTarget(facts: SessionCycleFacts, request: SessionCycleRequest): SessionId | undefined {
   const next = steppedSessionId(sessionPool(facts, request.pool), facts.current, request.step)
@@ -415,8 +406,8 @@ export function sessionCycleTarget(facts: SessionCycleFacts, request: SessionCyc
 /**
  * 一次按键的处理结论:要切到哪个会话、以及要不要消费这一按。
  *
- * 两者分开:没有可切的目标时这一按照样消费(见模块头),所以调用处不能拿 `target` 的有无
- * 当作「这一按归不归本桥」的判据。
+ * 两者分开：没有可切的目标时这一按照样消费(见模块头)，所以调用处不能拿 `target` 的有无当作
+ * 「这一按归不归本桥」的判据。
  */
 export interface SessionCycleDecision {
   /** 要切换到的会话;没有可切的目标(含长按重复 / 模态层 / 没有候选)时 undefined。 */
@@ -434,9 +425,9 @@ const CONSUMED_ONLY: SessionCycleDecision = { target: undefined, consume: true }
 /**
  * 一次按键的全部结论:切到哪个会话、要不要消费,按当前状态解析。
  *
- * 消费口径是「归本行就消费」:命中本桥挂载的行(且不在组字中)即消费,与有没有可切的
- * 目标无关;动作口径是 `sessionCycleEligible` 加目标判定。两条投递路径(观察者与终端前的
- * 捕获拦截)共用本函数;两条 fixed 行也共用它,池子由命中的那一条行决定。
+ * 消费口径是「归本行就消费」:命中本桥挂载的行(且不在组字中)即消费,与有没有可切的目标无关
+ * (见模块头);动作口径是 `sessionCycleEligible` 加目标判定。两条投递路径与两条 fixed 行都
+ * 共用本函数,池子由命中的那一条行决定。
  */
 export function sessionCycleDecision(
   shortcuts: Shortcuts,
@@ -469,8 +460,8 @@ export function sessionCycleDecision(
  * 切到目标会话，再把侧栏的工作区区块顶回顶部（两条会话导航键共用）。
  *
  * **只滚，不写顺序**：这条键换的是主视图的会话，工作区排序仍归宿主与
- * `dsh-workspace-activity-sort` 的上浮口径。滚动与切换同一拍完成就够了：切换不改变侧栏的
- * 行数与高度，不需要等下一帧的提交（上浮插件要等，是因为它读的是重排之后的新顺序）。
+ * `dsh-workspace-activity-sort` 的上浮口径。滚动与切换同一拍完成：切换不改变侧栏的行数与
+ * 高度，不需要等下一帧提交（上浮插件要等，是因为它读的是重排之后的新顺序）。
  * @param navigation - 会话导航面。
  * @param target - 要切到的会话。
  */
@@ -480,18 +471,15 @@ function switchSession(navigation: SessionNavigation, target: SessionId): void {
 }
 
 /**
- * 桥接会话切换键(两条 fixed 行)。
+ * 桥接会话切换键(两条 fixed 行)：观察者与捕获阶段 window `keydown` 两条路径运行同一判定
+ * (`sessionCycleDecision`)与同一切换，一次按键只被处理一次；两条路都「归本行就消费」，所以
+ * 没有可切目标时这一按在终端里同样不会以转义序列的形式落到 shell。
  *
- * 通过两条路径投递按键:观察者处理 DOM 通道收到的按键;捕获阶段 window `keydown`
- * 监听处理落在 `.xterm` 内、通道收不到的按键。两条路径运行同一判定
- * (`sessionCycleDecision`)与同一切换,一次按键只被处理一次;两条路都「归本行就消费」,
- * 所以没有可切目标时这一按在终端里同样不会以转义序列的形式落到 shell。
- *
- * `uiWorkspace` 与其余三项一样声明在注入列表里,而不是在回调里直接 `get` 一次:
- * `ctx.get` 默认只认**已激活**的服务,而 Workspace browser 的客户端包依赖一长串服务
- * (`layout` / `remote.directoryPicker` 等),它的激活可能晚于本插件 —— 采样一次会把
- * 「还没激活」错当成「缺席」,整条桥就再也不安装了。声明成依赖后本 scope 会等到该服务
- * 真正可用再跑,服务缺席(没有 Workspace browser 的客户端)时同样退化为不安装。
+ * `uiWorkspace` 声明在注入列表里而不是回调里直接 `get`：`ctx.get` 默认只认**已激活**的服务，
+ * 而 Workspace browser 的客户端包依赖一长串服务(`layout` / `remote.directoryPicker` 等)，
+ * 激活可能晚于本插件 —— 采样一次会把「还没激活」错当成「缺席」，整条桥就再也不安装。声明成
+ * 依赖后本 scope 会等该服务真正可用再跑，服务缺席(没有 Workspace browser 的客户端)时同样
+ * 退化为不安装。
  */
 export function installSessionCycleBridge(ctx: Context): void {
   ctx.inject(['shortcuts', 'sessions', 'uiSession', 'uiSession.sessionStatus', 'uiWorkspace'], (scope) => {
@@ -521,9 +509,7 @@ export function installSessionCycleBridge(ctx: Context): void {
       if (!isKeydown(input)) return
       handleSessionCycleInput(shortcuts, sessions, uiSession, navigation, input)
     }), `${name}: session cycle keys`)
-    // 终端那一半:落在 `.xterm` 内的 keydown 到不了上面的 window 监听(终端在自己的
-    // textarea 处理器里停掉了它),本捕获监听早一个阶段看到它,且早于事件进入终端。
-    // 只处理终端本会占用的按键,并复用观察者使用的同一判定函数。
+    // 终端那一半:捕获监听早于事件进入终端,复用观察者使用的同一判定函数。
     scope.effect(() => {
       if (typeof window === 'undefined') return () => {}
       const onKeydown = (event: KeyboardEvent): void => {

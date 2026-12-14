@@ -233,8 +233,8 @@ export function requireDangerousApproval(approved: boolean, confirm: boolean, me
  * 把 StatementResult 转成 ResultSet。
  *
  * 截断标记只信驱动：`truncated` 表示单元格 / 字节预算真的被切掉，
- * `hasMore` 表示还有未读取的行。不再用 `rowCount >= maxRows` 猜测——
- * 恰好等于上限时会误报，字节上限命中时又会漏报。
+ * `hasMore` 表示还有未读取的行。用 `rowCount >= maxRows` 猜测会误报
+ * （恰好等于上限）或漏报（字节上限命中），因此不能用行数推断。
  */
 export function toResultSet(statement: StatementResult): ResultSet {
   const rows = statement.rows ?? []

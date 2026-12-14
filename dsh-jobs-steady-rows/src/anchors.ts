@@ -1,17 +1,9 @@
 /**
  * 上游锚点：会话面板的滚动口，以及「展开的活动行 → 它的展开内容」这一层结构。
  *
- * 0.3 起会话面板把「后台任务」「子智能体」等都改成 `sessionPanelActivities` 活动，用同一套活动行
- * 渲染（`@deepseek-ai/dsh-client-ui-session-panel`）。本插件不再复用任何人家的行组件，只认这些
- * `data-*` 标记，不碰 CSS Module 的哈希类名：
- *
- * | 锚点 | 元素 | 用途 |
- * | --- | --- | --- |
- * | `[data-session-panel]` | `<aside>` 会话面板 | 整块面板唯一的滚动口（`overflow-y: auto`）；只改它的 `scrollTop` |
- * | `[data-session-panel-activities]` | 一项活动的分栏根（值是活动 id） | 只为读懂结构：本插件自己的活动与上游活动各有一份 |
- * | `[data-activity-row]` | 一行的行身（值是活动项 id） | `data-expanded="true"` 表示这一行展开着 |
- * | `li` | 行身与展开内容的外框 | 从行身走到展开内容要经过它 |
- * | `[data-activity-content]` | 展开的内容块（`li` 的直接子元素） | 命令输出就在里面：要钉住位置的就是它 |
+ * 会话面板把「后台任务」「子智能体」等都当成 `sessionPanelActivities` 活动，用同一套活动行渲染
+ * （`@deepseek-ai/dsh-client-ui-session-panel`）。本插件不复用任何人家的行组件，只认 `data-*`
+ * 标记，不碰 CSS Module 的哈希类名；每个锚点对应哪个元素，见下面各个常量。
  *
  * 两个容易踩空的结构事实：
  *
@@ -22,7 +14,11 @@
  *    于是输出锚定对每个分栏都成立。
  */
 
-/** 会话面板根（`data-session-panel` 的取值是 `docked` / `overlay`，选择器不带值）。 */
+/**
+ * 会话面板根：整块面板唯一的滚动口（`overflow-y: auto`），本插件只改它的 `scrollTop`。
+ *
+ * `data-session-panel` 的取值是 `docked` / `overlay`，选择器不带值。
+ */
 export const PANEL_SELECTOR = '[data-session-panel]'
 
 /** 行身上携带活动项 id 的属性。 */

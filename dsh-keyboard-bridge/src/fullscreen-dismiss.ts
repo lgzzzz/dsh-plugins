@@ -6,7 +6,7 @@
  * 那里。本模块把裸 `Esc` 接过来，关掉这个盖在最上层的面板。
  *
  * 动作与面板自带的折叠按钮逐字相同（`sidebarRight.toggleExpanded()`）：展开即折叠，只
- * 折叠呈现、不重置记录的模式，所以再次展开仍回到全屏——与点那个按钮一样。
+ * 折叠呈现、不重置记录的模式，所以再次展开仍回到全屏。
  *
  * 投递路径只有一条：window 捕获阶段的 `keydown` 监听。它早于官方固定通道里的两条停止
  * 序列（官方 `response.stop` 与本插件的停止桥）与任何本地控件，因此全屏期间 `Esc` 归本桥
@@ -14,13 +14,11 @@
  * `preventDefault()` + `stopPropagation()` 再关栏，这一按不再传给浏览器或别的控件。两条
  * 序列在两端都由 DOM 固定通道驱动，所以 Web 与 Desktop 都安装本桥。
  *
- * 让位（不动作、不消费）：
- *   - 焦点落在终端 `.xterm` 内：`Esc` 属于终端（与停止桥、审批桥、提问桥同一条门槛）；
- *   - 焦点落在右栏自己的文本控件里（`[data-sidebar-right-session]` 内）：控件自带取消
- *     语义（终端页签的重命名输入框就用 `Esc` 取消重命名）；
- *   - 有模态层打开：`Esc` 先归模态（`captureContext` 的 `modal !== null`）；
- *   - 右栏已折叠、或 DOM 上没有全屏呈现的面板标记：没有可关的东西。两者不一致（例如
- *     面板正在卸载）时也不动，免得把 `toggleExpanded()` 的折叠语义翻成展开。
+ * 让位(不动作、不消费)：焦点在终端 `.xterm` 内(`Esc` 属于终端，与停止桥、审批桥、提问桥同一
+ * 条门槛)；在右栏自己的文本控件里(`[data-sidebar-right-session]` 内，控件自带取消语义 ——
+ * 终端页签的重命名输入框就用 `Esc` 取消)；有模态层打开(`captureContext` 的 `modal !==
+ * null`)；右栏已折叠、或 DOM 上没有全屏呈现的面板标记(两者不一致，例如面板正在卸载时也不动，
+ * 免得把 `toggleExpanded()` 的折叠语义翻成展开)。
  *
  * 不注册固定行：裸 `Esc` 已被上游 `response.stop` 与 `approval.reject` 两条固定行预约，
  * 本桥只在全屏这一状态下抢先用掉它，不改那份预约表。待答审批与提问卡片同样不在这一按上
@@ -28,7 +26,7 @@
  *
  * 关栏之后的宽限（{@link DISMISS_GRACE_MS}）：面板有折叠动画，用户常会再按一下，而这一下
  * 落在刚露出来的审批 / 提问卡片上就是「拒绝 / 取消」。所以关栏成功后的一小段时间内，裸
- * `Esc` 仍归这一次关栏所有：本桥继续吞掉它，审批 / 提问 / 停止序列各自的固定通道也读
+ * `Esc` 仍归这一次关栏所有：本桥继续吞掉它，审批 / 提问 / 停止序列各自读
  * {@link recentlyDismissedFullscreenSidebar} 让位。窗口之外的按键（`Enter`、组合键）不受影响。
  *
  * 机制见 docs/dsh-keyboard-bridge/03-fixed-input-and-pane-keys.md；
@@ -46,9 +44,9 @@ import type {} from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
 type Sidebar = Context['sidebarRight']
 
 /**
- * 关栏宽限（毫秒）：关掉全屏右栏后，同一按的重复投递或紧接着的第二按仍归这次关栏，
- * 不落到刚露出来的待答交互上。取与官方停止序列相同的 500ms 量级，够覆盖折叠动画
- * 期间再按一下的习惯，又不至于让 `Esc` 长时间失灵。
+ * 关栏宽限(毫秒)：关掉全屏右栏后，同一按的重复投递或紧接着的第二按仍归这次关栏，不落到刚
+ * 露出来的待答交互上。取与官方停止序列相同的 500ms 量级：够覆盖折叠动画期间再按一下的习惯，
+ * 又不至于让 `Esc` 长时间失灵。
  */
 export const DISMISS_GRACE_MS = 500
 
@@ -111,10 +109,8 @@ const HIDDEN_PANEL_SELECTOR = '[hidden], [aria-hidden="true"]'
 const SIDEBAR_SESSION_SELECTOR = '[data-sidebar-right-session]'
 
 /**
- * 面板是否位于隐藏的会话里。
- *
- * 每个会话各自渲染一份右栏面板；非当前会话的整棵视图带 `hidden`（有时是
- * `aria-hidden="true"`），面板标记仍留在 DOM 里。`closest` 从面板自身开始查，所以面板
+ * 面板是否位于隐藏的会话里：每个会话各自渲染一份右栏面板，非当前会话的整棵视图带 `hidden`
+ * (有时是 `aria-hidden="true"`)，面板标记仍留在 DOM 里。`closest` 从面板自身开始查，所以面板
  * 自己带隐藏标记时同样算隐藏。
  * @param panel - 匹配全屏标记的面板根节点。
  * @returns 可见时为 true；元素没有 `closest` 时按可见处理（极简测试 document）。
@@ -130,10 +126,10 @@ function panelVisible(panel: Element): boolean {
  * 两个标记读的是同一份布局状态：`data-sidebar-right-open` 只在展开时渲染，
  * `data-sidebar-right-panel="fullscreen"` 覆盖手动全屏与窄窗口下的自动全屏。
  *
- * 隐藏会话里的面板标记也会留在 DOM 里，所以不能只读第一个匹配（`querySelector`）：
- * 那样遗留面板会被当成当前浮层，让审批 / 提问桥白白让位、`Esc` 还可能关错侧栏。
- * 这里遍历全部匹配，逐个排除自身或祖先带隐藏标记的面板；至少一个可见才算数。
- * 极简测试 document 没有 `querySelectorAll` 时退回 `querySelector`。
+ * 隐藏会话里的面板标记也会留在 DOM 里，所以不能只读第一个匹配(`querySelector`)：那样遗留面板
+ * 会被当成当前浮层，让审批 / 提问桥白白让位、`Esc` 还可能关错侧栏。这里遍历全部匹配，逐个排除
+ * 自身或祖先带隐藏标记的面板，至少一个可见才算数；极简测试 document 没有 `querySelectorAll`
+ * 时退回 `querySelector`。
  * @returns 至少有一个可见面板时为 true；没有 document 或没有可见面板时返回 false。
  */
 export function fullscreenSidebarShown(): boolean {
@@ -146,7 +142,7 @@ export function fullscreenSidebarShown(): boolean {
 }
 
 /**
- * 目标是否落在右侧栏自己的标记内（面板根或它里面的面板）。
+ * 目标是否落在右侧栏自己的标记内(面板根或它里面的面板)。
  * @param target - 本次按键的目标元素。
  * @returns 落在右栏内时为 true。
  */

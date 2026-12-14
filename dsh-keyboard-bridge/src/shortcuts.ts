@@ -1,13 +1,12 @@
 /**
  * 官方命令目标表与固定键匹配。
  *
- * 为什么走固定行而不是可配置绑定：Web/Linux 的官方快捷键校验（`isWebBindingAllowed`）
- * 只放行极少数组合，`Ctrl+Alt+N` 这类组合会被标成 `unsupported-browser`，写不进官方
- * 可配置绑定。固定行（`registerFixed`）不做这层校验，因此这是在不改官方校验规则的前提下
- * 让这些组合可用的唯一公开入口。动作执行仍交给官方命令注册表（`registry.invoke`）。
+ * 为什么走固定行而不是可配置绑定：Web/Linux 的官方快捷键校验(`isWebBindingAllowed`)只放行
+ * 极少数组合，`Ctrl+Alt+N` 这类组合会被标成 `unsupported-browser`，写不进官方可配置绑定；
+ * 固定行(`registerFixed`)不做这层校验，是不改官方校验规则就让这些组合可用的唯一公开入口。
  *
- * 固定行只「占用」按键；真正的动作由 `src/fixed-keys.ts` 在固定输入 / 终端捕获里调用官方
- * 命令的 `resolve()` / `run()`，本模块不实现任何业务动作。
+ * 固定行只「占用」按键：真正的动作由 `src/fixed-keys.ts` 在固定输入 / 终端捕获里调用官方
+ * 命令的 `resolve()` / `run()`(`registry.invoke`)，本模块不实现任何业务动作。
  */
 
 import type {
@@ -33,7 +32,7 @@ function commandId(id: string): ShortcutCommandId {
   return id as ShortcutCommandId
 }
 
-/** 七条目标绑定；顺序与需求列表一致。 */
+/** 七条目标绑定。 */
 export const TARGETS: readonly TargetSpec[] = [
   {
     id: commandId('session.new'),

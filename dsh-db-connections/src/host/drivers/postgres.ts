@@ -1,11 +1,10 @@
 /**
  * PostgreSQL 适配器（pg + pg-cursor）。
  *
- * - 一个连接适配器按数据库懒建多个 `pg.Pool`，最多同时保留 {@link MAX_POOLS} 个库的池；
- * - 读语句（SELECT / SHOW / …）用 `pg-cursor` 的命名游标以 `rowMode: 'array'` 流式读取，
- *   取到 `maxRows + 1` 行就停止，不把整张表读进内存；
- * - 写语句走参数化的 `client.query({ text, values })`，结果只回报影响行数；
- * - 列类型来自行描述里的 `dataTypeID`，用本地 OID 表映射成类型名，未知类型显示为 `oid:<n>`。
+ * 每个库懒建一个 `pg.Pool`，最多同时保留 {@link MAX_POOLS} 个（超出的按 LRU 淘汰）。
+ * 读语句用 `pg-cursor` 命名游标以 `rowMode: 'array'` 流式读取，取到 `maxRows + 1` 行就停止，
+ * 不把整张表读进内存；写语句走参数化的 `client.query({ text, values })`，只回报影响行数。
+ * 列类型来自行描述里的 `dataTypeID`，用本地 OID 表映射成类型名，未知类型显示为 `oid:<n>`。
  */
 
 import type {
@@ -273,20 +272,12 @@ interface PgPoolEntry {
   onDrained?: () => void
 }
 
-/**
- * OID → 类型展示名。
- * @param oid 行描述里的 `dataTypeID`。
- * @returns 内置类型名、数组类型名（如 `int4[]`），未知类型返回 `oid:<n>`。
- */
+/** OID → 类型展示名：内置类型名或数组类型名（如 `int4[]`），未知类型返回 `oid:<n>`。 */
 export function pgTypeName(oid: number): string {
   return PG_TYPE_NAMES.get(oid) ?? `oid:${oid}`
 }
 
-/**
- * 把 pg 结果字段转成列元数据。
- * @param fields 游标 / 查询结果里的行描述字段数组。
- * @returns 列名与类型名；行描述不带可空信息，统一按可空处理。
- */
+/** 把 pg 结果字段转成列元数据；行描述不带可空信息，一律按可空处理。 */
 export function columnsFromPgFields(fields: unknown): ColumnMeta[] {
   if (!Array.isArray(fields)) return []
   return fields.map((field, index) => {
@@ -304,9 +295,8 @@ export function columnsFromPgFields(fields: unknown): ColumnMeta[] {
 }
 
 /**
- * 取模块的默认导出：ESM 互操作下 `pg` 的 `{ Pool }` 与 `pg-cursor` 的 Cursor 类都在 `default` 上。
- * @param loaded 动态导入得到的模块命名空间。
- * @returns 默认导出；没有默认导出时原样返回。
+ * 取模块的默认导出：ESM 互操作下 `pg` 的 `{ Pool }` 与 `pg-cursor` 的 Cursor 类都在 `default` 上；
+ * 没有默认导出时原样返回导入的命名空间。
  */
 function moduleDefault(loaded: unknown): unknown {
   if (typeof loaded === 'object' && loaded !== null) {
@@ -316,20 +306,12 @@ function moduleDefault(loaded: unknown): unknown {
   return loaded
 }
 
-/**
- * 把异常压成一行文本，作为 {@link DbError.detail}。
- * @param error 任意异常。
- * @returns 错误消息。
- */
+/** 把异常压成一行文本，作为 {@link DbError.detail}。 */
 function errorDetail(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
-/**
- * 是否为返回行的读语句。
- * @param sql 原始 SQL 文本（允许前导注释与空白）。
- * @returns 首关键字属于读语句集合时为 true。
- */
+/** 是否为返回行的读语句（SQL 可带前导注释与空白，按首关键字判断）。 */
 function isReadStatement(sql: string): boolean {
   return READ_KEYWORDS.has(firstKeyword(sql))
 }
@@ -346,11 +328,7 @@ function isAborted(signal: AbortSignal | undefined): boolean {
   return signal?.aborted === true
 }
 
-/**
- * 把列查询结果转成 {@link ColumnInfo} 列表。
- * @param rows 列查询返回的对象行（别名与 ColumnInfo 字段一致）。
- * @returns 列定义列表，按 `position`（即 attnum）顺序。
- */
+/** 把列查询结果（别名与 {@link ColumnInfo} 字段一致）转成列定义列表，按 `position`（即 attnum）顺序。 */
 function columnInfosOf(rows: readonly Record<string, unknown>[]): ColumnInfo[] {
   return rows.map((row, index) => {
     const rawPosition = row.position
@@ -367,11 +345,7 @@ function columnInfosOf(rows: readonly Record<string, unknown>[]): ColumnInfo[] {
   })
 }
 
-/**
- * 把索引查询结果按索引名聚合成 {@link IndexInfo} 列表。
- * @param rows 索引查询返回的对象行（同一索引的多列各占一行）。
- * @returns 索引定义列表。
- */
+/** 把索引查询结果按索引名聚合成 {@link IndexInfo} 列表（同一索引的多列各占一行）。 */
 function indexInfosOf(rows: readonly Record<string, unknown>[]): IndexInfo[] {
   const entries = new Map<string, IndexInfo>()
   for (const row of rows) {
@@ -393,8 +367,6 @@ function indexInfosOf(rows: readonly Record<string, unknown>[]): IndexInfo[] {
  *
  * `constraint_column_usage` 不带列序号，跨表 join 出的行数会互相叉乘，
  * 这里按出现顺序去重：单列外键精确，复合外键保留被引用列的集合。
- * @param rows 外键查询返回的对象行（同一约束的多列各占一行）。
- * @returns 外键定义列表。
  */
 function foreignKeyInfosOf(rows: readonly Record<string, unknown>[]): ForeignKeyInfo[] {
   const entries = new Map<string, ForeignKeyInfo>()
@@ -420,9 +392,7 @@ function foreignKeyInfosOf(rows: readonly Record<string, unknown>[]): ForeignKey
 
 /**
  * 创建 PostgreSQL 适配器。
- * @param record 连接记录（含明文密码，只在 host 内部流转）。
- * @param deps 驱动懒加载钩子与时钟，测试可注入假实现。
- * @returns 实现 {@link DriverAdapter} 的适配器。
+ * `record` 含明文密码，只在 host 内部流转；`deps` 的驱动懒加载钩子与时钟可注入假实现。
  */
 export function createPostgresAdapter(record: ConnectionRecord, deps: DriverDeps = {}): DriverAdapter {
   const endpoint = resolveNetworkEndpoint(record)
@@ -435,27 +405,16 @@ export function createPostgresAdapter(record: ConnectionRecord, deps: DriverDeps
   let cursorClassPromise: Promise<PgCursorConstructor> | undefined
   let closed = false
 
-  /**
-   * 解析目标库名。
-   * @param requested 调用方显式指定的库。
-   * @returns 显式库 → 连接记录里的库 → `postgres`。
-   */
+  /** 解析目标库名：显式库 → 连接记录里的库 → `postgres`。 */
   const databaseOf = (requested?: string): string => requested ?? endpoint.database ?? DEFAULT_DATABASE
 
-  /**
-   * sslMode → pg 的 ssl 选项。
-   * @param useTls 本次建池是否走 TLS（prefer 回落明文后为 false）。
-   * @returns disable / 回落明文时为 false；verify-full 校验证书（含主机名），其余只加密。
-   */
+  /** sslMode → pg 的 ssl 选项：disable / 回落明文时为 false，verify-full 校验证书（含主机名），其余只加密。 */
   const sslOptions = (useTls: boolean): false | { rejectUnauthorized: boolean } => {
     if (!useTls) return false
     return { rejectUnauthorized: endpoint.sslMode === 'verify-full' }
   }
 
-  /**
-   * 懒加载 pg 模块；失败转成 `DRIVER_UNAVAILABLE`，且不缓存失败结果。
-   * @returns 含 `Pool` 构造函数的模块对象。
-   */
+  /** 懒加载 pg 模块；失败转成 `DRIVER_UNAVAILABLE`，且不缓存失败结果（下次可重试）。 */
   const loadPg = async (): Promise<PgModuleLike> => {
     if (pgModulePromise === undefined) {
       pgModulePromise = (async () => {
@@ -477,10 +436,7 @@ export function createPostgresAdapter(record: ConnectionRecord, deps: DriverDeps
     return await pgModulePromise
   }
 
-  /**
-   * 懒加载 pg-cursor 的 Cursor 类；失败转成 `DRIVER_UNAVAILABLE`。
-   * @returns Cursor 构造函数（默认导出）。
-   */
+  /** 懒加载 pg-cursor 的 Cursor 类（默认导出）；失败转成 `DRIVER_UNAVAILABLE`。 */
   const loadCursor = async (): Promise<PgCursorConstructor> => {
     if (cursorClassPromise === undefined) {
       cursorClassPromise = (async () => {
@@ -511,12 +467,7 @@ export function createPostgresAdapter(record: ConnectionRecord, deps: DriverDeps
     }
   }
 
-  /**
-   * 摘除并退役一个池：在途任务归零后才结束，不打断正在执行的查询。
-   * @param database 库名。
-   * @param entry 池条目。
-   * @returns 池结束（或在途归零后结束）的 promise。
-   */
+  /** 摘除并退役一个池：在途任务归零后才结束，不打断正在执行的查询；返回池结束的 promise。 */
   const retireEntry = (database: string, entry: PgPoolEntry): Promise<void> => {
     if (pools.get(database) === entry) pools.delete(database)
     entry.draining = true
@@ -542,11 +493,7 @@ export function createPostgresAdapter(record: ConnectionRecord, deps: DriverDeps
     }
   }
 
-  /**
-   * 取（或懒建）目标库的连接池。
-   * @param database 目标库名。
-   * @returns pg.Pool 实例；已关闭或创建失败时抛 DbError。
-   */
+  /** 取（或懒建）目标库的连接池；已关闭或创建失败时抛 DbError。 */
   const getPool = async (database: string): Promise<PgPoolEntry> => {
     const cached = pools.get(database)
     if (cached !== undefined) {
@@ -604,8 +551,7 @@ export function createPostgresAdapter(record: ConnectionRecord, deps: DriverDeps
 
   /**
    * 从目标库的连接池借一条连接；prefer 遇到「服务器不支持 TLS」时回落明文一次。
-   * @param database 目标库名。
-   * @returns 连接与幂等的释放函数（`destroy` 时销毁连接，不回池）。
+   * 返回连接与幂等的释放函数（`destroy` 时销毁连接，不回池）。
    */
   const connectClient = async (
     database: string,
@@ -646,14 +592,7 @@ export function createPostgresAdapter(record: ConnectionRecord, deps: DriverDeps
     }
   }
 
-  /**
-   * 执行一条元数据查询，按对象行返回（SQL 别名即字段名）。
-   * @param database 目标库名。
-   * @param text 带 `$1…` 占位符的 SQL。
-   * @param values 占位符参数。
-   * @param signal 中止信号；中止时销毁连接。
-   * @returns 对象行数组。
-   */
+  /** 执行一条元数据查询，按对象行返回（SQL 别名即字段名，占位符用 `$1…`）；中止时销毁连接。 */
   const queryRows = async (
     database: string,
     text: string,
@@ -680,15 +619,7 @@ export function createPostgresAdapter(record: ConnectionRecord, deps: DriverDeps
     }
   }
 
-  /**
-   * 执行一条读语句：游标流式读到 `maxRows + 1` 行，超出的部分不再取。
-   * @param client 已借出的连接。
-   * @param statement 语句与参数。
-   * @param index 语句序号。
-   * @param maxRows 返回行数上限。
-   * @param started 起始时间戳（毫秒）。
-   * @returns 语句结果（含列、行与行数）。
-   */
+  /** 执行一条读语句：游标流式读到 `maxRows + 1` 行，超出的部分不再取。 */
   const runReadStatement = async (
     client: any,
     statement: { sql: string; params?: unknown[] },
@@ -743,14 +674,7 @@ export function createPostgresAdapter(record: ConnectionRecord, deps: DriverDeps
     }
   }
 
-  /**
-   * 执行一条写语句：只回报影响行数，不返回列。
-   * @param client 已借出的连接。
-   * @param statement 语句与参数。
-   * @param index 语句序号。
-   * @param started 起始时间戳（毫秒）。
-   * @returns 语句结果（含 affectedRows）。
-   */
+  /** 执行一条写语句：只回报影响行数，不返回列。 */
   const runWriteStatement = async (
     client: any,
     statement: { sql: string; params?: unknown[] },
@@ -767,11 +691,7 @@ export function createPostgresAdapter(record: ConnectionRecord, deps: DriverDeps
     }
   }
 
-  /**
-   * 依次执行语句：事务模式失败回滚、成功提交；结束时复位 `statement_timeout`。
-   * @param options 语句、事务 / 中止 / 行数 / 超时选项。
-   * @returns 每条语句的结果。
-   */
+  /** 依次执行语句：事务模式失败回滚、成功提交；结束时复位 `statement_timeout`。 */
   const runStatements = async (options: RunStatementsOptions): Promise<StatementResult[]> => {
     const database = databaseOf(options.database)
     const lease = await connectClient(database)

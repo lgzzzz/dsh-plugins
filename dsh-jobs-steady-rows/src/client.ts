@@ -2,10 +2,11 @@
  * 浏览器半部：把「后台任务」拆成两栏，并保证阅读不被打断。
  *
  * 事实（`facts-index.ts`）从每个会话的事件窗口得出每条任务是前台还是后台、真实终态如何；后台
- * 过滤（`roster.ts`）让共享 roster 只放行后台行，前台任务因此不再混进上游「后台任务」一栏；
+ * 过滤（`roster.ts`）让共享 roster 只放行后台行，前台任务因此不混进上游「后台任务」一栏；
  * 前台任务活动（`foreground-source.ts` / `foreground-activity.ts`）自己注册一个
- * `sessionPanelActivities` 活动，跑满 1 秒才出现、任务一结束就消失；输出锚定（`pin.ts`）让展开着
- * 的输出在行搬家 / 上方行增减时停在屏幕原处，对面板里任何一个活动的展开行都成立。
+ * `sessionPanelActivities` 活动，跑满 1 秒才出现、任务一结束就消失；点开它的一行时，内容槽
+ * （`foreground-output-slot.ts` / `foreground-output.tsx`）挂载输出面板并开观测流；输出锚定
+ * （`pin.ts`）让展开着的输出在行搬家 / 上方行增减时停在屏幕原处，对面板里任何一个活动的展开行都成立。
  *
  * 全部只作用于浏览器里这一份视图：不改上游产物、不改 profile、不碰模型的 job 语义。
  */

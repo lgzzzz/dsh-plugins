@@ -15,12 +15,8 @@ const TRUE_VALUES = new Set(['1', 'true', 'yes', 'on', 'required'])
 const FALSE_VALUES = new Set(['0', 'false', 'no', 'off', 'disabled'])
 
 /**
- * 从连接串 query 解析 sslMode。
- *
- * 支持 `sslmode=`（PostgreSQL 习惯）、`tls=` / `ssl=`（MySQL / MongoDB 习惯）。
- * 显式字段（`record.sslMode`）优先于本结果，本结果优先于默认值。
- * @param params URL 的 query。
- * @returns 解析出的模式；query 未给出有效值时返回 undefined。
+ * 从连接串 query 解析 sslMode：支持 `sslmode=`（PostgreSQL 习惯）、`tls=` / `ssl=`（MySQL / MongoDB 习惯）。
+ * 显式字段（`record.sslMode`）优先于本结果，本结果优先于默认值；query 未给出有效值时返回 undefined。
  */
 export function sslModeFromQuery(params: URLSearchParams): SslMode | undefined {
   const sslmode = (params.get('sslmode') ?? '').trim().toLowerCase()
@@ -94,8 +90,6 @@ function isAuthFailure(facts: { codes: string[]; names: string[]; messages: stri
  *
  * 认证与授权失败、证书校验失败都不算：那说明 TLS 已经建立或配置本身有问题，
  * 回落只会把真实错误藏起来。
- * @param error 连接 / 握手阶段抛出的异常。
- * @returns 可以尝试一次明文连接时为 true。
  */
 export function isTlsUnsupportedError(error: unknown): boolean {
   const facts = { codes: [] as string[], names: [] as string[], messages: [] as string[] }

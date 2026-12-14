@@ -2,7 +2,8 @@
  * 把每条被观察会话的**事件窗口**接成一份可查询的任务事实索引。
  *
  * 上游的客户端会话服务给每个会话一份连续的事件窗口（`ctx.sessions.binding(id).eventSource`），
- * 里面除聊天事件外还有本插件要的三条持久事件：`tool/call`、`job/registered`、`job/settled`。
+ * 里面除聊天事件外还有本插件要的持久事件：`tool/call`、`job/registered`、`job/settled` 与
+ * `tool/result`。
  * 这里按窗口给出的增量（`change`）吃事件，而不是每次重扫整个窗口——助手流式输出每帧都在往窗口
  * 里追加条目，全量重扫会白烧 CPU。
  *

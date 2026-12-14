@@ -21,5 +21,5 @@ export const MAX_BODY_BYTES = 256 * 1024
 /** HTTP 导入 / 脚本请求体上限。 */
 export const MAX_IMPORT_BODY_BYTES = 8 * 1024 * 1024
 
-/** 历史写入队列的批量上限（超出直接丢弃最旧）。 */
+/** 历史写盘的去抖间隔（毫秒）：多次 add 合并成一次落盘。 */
 export const HISTORY_WRITE_DEBOUNCE_MS = 200

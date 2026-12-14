@@ -1,21 +1,21 @@
 /**
  * 焦点落在右栏页面自身时的 PageUp/PageDown：翻右栏页面的内容，而不是正文。
  *
- * 背景：右栏把键盘交给页面时，焦点通常在 dockkit 的 pane 容器上（`[data-dockkit-pane]`
- * / `[data-dockkit-float]`；section 带 `tabIndex=-1`，右栏的指针观察者也会主动 focus 它）。
- * 页面自己的滚动口是 pane 的**后代**而非祖先，浏览器的原生 PageUp/PageDown 只滚「焦点
- * 元素的可滚祖先」，在 pane 上找不到，于是既不滚右栏；消息滚动口的捕获层反而把它当成
- * 正文焦点，去翻正文。本模块补上这一段：焦点在可见的右栏 pane 里、且不在任何内层滚动口
- * 时，找到 pane 的主要内容滚动口（可视面积最大的可滚容器），按它自己的可视高度翻页。
+ * 背景：右栏把键盘交给页面时，焦点通常在 dockkit 的 pane 容器上(`[data-dockkit-pane]` /
+ * `[data-dockkit-float]`；section 带 `tabIndex=-1`，右栏的指针观察者也会主动 focus 它)。
+ * 页面自己的滚动口是 pane 的**后代**而非祖先，原生 PageUp/PageDown 只滚「焦点元素的可滚
+ * 祖先」，在 pane 上找不到，于是既不滚右栏、又被消息滚动口当成正文焦点去翻正文。本模块补上
+ * 这一段：焦点在可见的右栏 pane 里、且不在任何内层滚动口时，找到 pane 的主要内容滚动口
+ * (可视面积最大的可滚容器)，按它自己的可视高度翻页。
  *
- * 只处理裸 PageUp/PageDown。Space 保持原来的路径（正文的 Space 屏蔽与分栏让位都不变）。
- * 终端页整页让回原生：`.xterm` 的滚动条与键盘语义由 xterm 自己管。找不到可滚内容、
- * 已在边界或面板收起时不消费按键 —— 但这一按仍归右栏，不再交回正文翻页。
+ * 只处理裸 PageUp/PageDown。Space 保持原来的路径(正文的 Space 屏蔽与分栏让位都不变)。终端页
+ * 整页让回原生：`.xterm` 的滚动条与键盘语义由 xterm 自己管。找不到可滚内容、已在边界或面板
+ * 收起时不消费按键 —— 但这一按仍归右栏，不再交回正文翻页。
  *
- * DOM 锚点是上游已发布的 `data-*`：`data-sidebar-right-session`（右栏所有权）、
- * `data-sidebar-right-open`（停靠面板展开）、`data-dockkit-pane` / `data-dockkit-float`
- * （页面容器）。它们由 `css-contract.json` 的四条契约兜住；改名后本模块退化为 no-op，
- * 最坏回到「焦点在右栏、翻的却是正文」，不会滚错页面。
+ * DOM 锚点是上游已发布的 `data-*`：`data-sidebar-right-session`(右栏所有权)、
+ * `data-sidebar-right-open`(停靠面板展开)、`data-dockkit-pane` / `data-dockkit-float`(页面
+ * 容器)。它们由 `css-contract.json` 的四条契约兜住；改名后本模块退化为 no-op，最坏回到
+ * 「焦点在右栏、翻的却是正文」，不会滚错页面。
  */
 import type { PagingKey } from './chat-paging.ts'
 

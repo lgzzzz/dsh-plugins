@@ -1,14 +1,10 @@
 /**
  * 启动期把上游「单文件紧凑卡」改成汇总形制的补丁逻辑。
  *
- * 上游 `@deepseek-ai/dsh-client-ui-deliverables` 的 `ChangedFiles` 用一行初始化
- * 分出两条渲染路径：
- *
- *   const singleFile = changes.total === 1 ? changes.files[0] : undefined
- *
- * 有值时走紧凑卡（标题 `已编辑 <文件名>`、无文件行），为空时走汇总卡
- * （标题 `已编辑 N 个文件`、一份文件行列表）。上游没有开关，本插件在宿主启动时
- * 把该初始化改成恒为 `void 0`，单文件于是也走汇总形制。
+ * 上游 `@deepseek-ai/dsh-client-ui-deliverables` 的 `ChangedFiles` 用一行初始化分出两条渲染
+ * 路径：`const singleFile = changes.total === 1 ? changes.files[0] : undefined` —— 有值时走紧凑卡
+ * （标题 `已编辑 <文件名>`、无文件行），为空时走汇总卡（标题 `已编辑 N 个文件`、一份文件行
+ * 列表）。上游没有开关，本插件在宿主启动时把该初始化改成恒为 `void 0`，单文件于是也走汇总形制。
  *
  * 必须写在启动期的原因与边界（`rebuilt()` 的必要性、标记幂等、失败只告警、
  * 卸载恢复）见 docs/dsh-changes-card-presentation.md。
@@ -18,7 +14,7 @@ import { readFileSync, writeFileSync } from 'node:fs'
 /** 上游包名，同时也是 `clientModules` 表里的 entry id。 */
 export const UPSTREAM_ID = '@deepseek-ai/dsh-client-ui-deliverables'
 
-/** 补丁标记：识别人工或本插件早期版本写过的状态，也用作诊断前缀。 */
+/** 补丁标记：已有标记即视为打过补丁（人工或本插件写下的都算），同时用作诊断前缀。 */
 export const MARKER = 'dsh-changes-single-card'
 
 /** 补丁后的初始化行；标记放在同一行，便于在产物里一眼认出。 */

@@ -14,14 +14,13 @@ export const CSS = `
    上游 FileMutationRow 把工具参数里正在流式生成或已经落定的正文(content / old_string /
    new_string)算成整数 KB,用 t('tool.preparing.content', {kilobytes}) 取文案后作为 summarySuffix
    交给 ToolRow:摘要那一列是文件路径,后缀就是紧随其后的「4KB」,同一行还可能再跟着 diff 统计
-   (+12 −3)。这些行只出现在过程组里,改的是工具行自身。
-   三个工具注册在同一个工具视图(FileMutationRow)上,ToolRow 根上带 data-tool(取值就是注册键
-   apply_patch / edit / write)与 data-state;data-tool 是工具行自身的稳定锚点。
-   体量后缀与 diff 统计共用 ToolRow 的 summarySuffix 局部类名,后者还额外带 diffStat 局部类名;
-   选择器在通配符上排除 diffStat,只压掉体量后缀、保留 +/− 统计。
-   这两个 span 上没有 data-* 属性,唯一抓手是 CSS Module 的局部类名:生成名是 [hash]_[local],
-   构建只换 [hash] 前缀、局部名不变就不影响 [class*="_summarySuffix"] / [class*="_diffStat"],
-   与侧栏时间戳的 _time、授权卡状态条的 _strip 是同一套写法。
+    (+12 −3)。这些行只出现在过程组里,改的是工具行自身。
+    三个工具注册在同一个工具视图(FileMutationRow)上,ToolRow 根上带 data-tool(取值就是注册键
+    apply_patch / edit / write)与 data-state;data-tool 是工具行自身的稳定锚点。体量后缀与 diff
+    统计共用 ToolRow 的 summarySuffix 局部类名,后者还额外带 diffStat 局部类名;选择器在通配符上
+    排除 diffStat,只压掉体量后缀、保留 +/− 统计。
+    这两个 span 上没有 data-* 属性,唯一抓手是 CSS Module 的局部类名:生成名是 [hash]_[local],
+    构建只换 [hash] 前缀、局部名不变就不影响 [class*="_summarySuffix"] / [class*="_diffStat"]。
    本规则特异性 (0,3,0),大于上游 .…_summarySuffix 与 TextShimmer 根 .…_root(display:
    inline-grid)的 (0,1,0),display 不依赖 <style> 的挂载顺序,因此不需要 !important。
    上游改掉工具行结构 / 局部类名 / 把体量后缀从 summarySuffix 挪走时规则整条落空、KB 重新出现,
@@ -39,9 +38,9 @@ export const CSS = `
    的内层滚动口；只有 grouped=false（「完全展开」，或详细模式下轮次仍打开 / 延迟收起）时才追加
    .…_expandedBody { scrollbar-gutter:auto; max-height:none; overflow:visible }。
    详细 / 标准 / 简洁模式的分组仍保留限高，展开过程组时内容超过 400px 就要滚内层。
-   这里把上游 expandedBody 的三条声明钉在组根的滚动体上；[data-step-process-body]
-   是组根的直接子元素，展开时可见，收起时由 hidden 属性隐藏。
-   特异性 (0,2,0) 大于上游 .…_body 的 (0,1,0)，不需要 !important。
+   这里把上游 expandedBody 的三条声明钉在组根的直接子元素 [data-step-process-body] 上
+   （展开时可见，收起时由 hidden 属性隐藏）。特异性 (0,2,0) 大于上游 .…_body 的 (0,1,0)，
+   不需要 !important。
    限高去掉后 body 不再垂直溢出，useProcessScroll 的 ResizeObserver 会把 edges 归零，
    fadeTop / fadeBottom 不再挂上；展开 / 收起动画期间上游 inline overflow/height 优先，
    本规则不干扰。
@@ -57,12 +56,11 @@ export const CSS = `
 
 /* 提问卡片(ask_user_question 的 composer 顶替卡片)的折叠热区:右侧 24px 箭头按钮 → 整条标题栏。
    上游 header 里只有箭头按钮(button[aria-expanded])自己绑了开合 onClick;eyebrow、标题与空白处
-   都是纯文本 / 空 flex 间隙,不响应点击。本规则只放大这个按钮的命中区,不改组件与状态:
-     - header 设为定位祖先,箭头按钮钉成 position:static(上游以后即使给它加 position,包含块仍是 header);
-     - 按钮的透明 ::after 绝对定位、inset:0,盖住 header 的 padding box;伪元素属于按钮本身,
-       命中即派发按钮自己的 click,React 的 setMinimized 照旧翻转;
-     - header 里的其余按钮(X 关闭、计时卡的「花点时间」)抬到 z-index:1,仍在伪元素之上,
-       关闭 / 继续等待先收到点击;没有交互的状态文字留在伪元素下面,点它同样开合。
+   都是纯文本 / 空 flex 间隙,不响应点击。本规则只放大这个按钮的命中区,不改组件与状态:header
+   设为定位祖先,箭头按钮钉成 position:static(上游以后即使给它加 position,包含块仍是 header);
+   按钮的透明 ::after 绝对定位、inset:0 盖住 header 的 padding box —— 伪元素属于按钮本身,命中即
+   派发按钮自己的 click,React 的 setMinimized 照旧翻转;header 里的其余按钮(X 关闭、计时卡的
+   「花点时间」)抬到 z-index:1,仍在伪元素之上,关闭 / 继续等待先收到点击。
    锚点:[data-question-key] 只属于这张提问卡片(plan-review 卡片是 data-plan-review-key,且没有
    折叠按钮,不在范围;已定局回复气泡的 toggle 本来就是整宽,也不受影响),section > header 是上游
    渲染结构,button[aria-expanded] 是折叠按钮的稳定语义属性。
@@ -70,9 +68,9 @@ export const CSS = `
    title 提示,这正好是「整条 header 即按钮」的反馈。计时卡上点 header 会让答案输入框失焦、倒计时
    恢复,与点箭头按钮完全一致。
    本组选择器特异性为 (0,1,2) 到 (0,2,4),均高于上游 .…_header 与 .…_iconButton 的
-   (0,1,0),不需要 !important。
-   上游改掉 data-question-key / header 结构 / aria-expanded 时规则整条落空,由 css-contract.json 的
-   question-key-attr / question-header-structure / question-collapse-expanded 三条契约在构建后报失效。
+    (0,1,0),不需要 !important。上游改掉 data-question-key / header 结构 / aria-expanded 时规则
+   整条落空,由 css-contract.json 的 question-key-attr / question-header-structure /
+   question-collapse-expanded 三条契约在构建后报失效。
    已知边界:若上游把 headerActions 或别的中间层改成定位元素,伪元素的包含块会缩小到那一层,
    热区随之变小;当前 header 与 headerActions 都没有定位,按钮自身由本规则显式钉成 static。 */
 [data-question-key] > section > header {
@@ -99,15 +97,14 @@ export const CSS = `
    最终回复,点击跳到该轮的用户消息。上游在轨道自己的宽度容器上挂了窄槽位隐藏:
    @container (width<48px){.…_frame{display:none}},主对话变体里另有
    @container (width<74px){.…_frame:is([data-conversation-variant=main] *){display:none}}。
-   容器是轨道外层 .…_slot 的内容盒,而 slot 的宽度就是正文两侧的那条空档
-   max(0px, (100% − var(--dsh-chat-content-width)) / 2):正文停在上面的限宽时空档 52px,
-   主对话变体仍落在 74px 以下,整条轨道就消失;这是它唯一的隐藏入口(轮次数 < 2 时组件
-   自己返回 null,与宽度无关)。
+   容器是轨道外层 .…_slot 的内容盒,而 slot 的宽度就是正文两侧那条空档
+   max(0px, (100% − var(--dsh-chat-content-width)) / 2):正文停在限宽时空档 52px,主对话变体
+   仍落在 74px 以下,整条轨道就消失;这是它唯一的隐藏入口(轮次数 < 2 时组件自己返回 null,
+   与宽度无关)。
    规则只把 frame 恢复成 display:block,宽度 / 位置 / 预览都不动:轨道仍在滚动口左缘
-   (left:12px、28px 宽),正文列左缘由上面的限宽规则固定在 32px 内边距 + 20px 居中余量
-   = 52px(右栏占轨时恒为 52px;左栏收起 / 窗口更宽时列居中,只会更靠右),20px 宽的
-   刻度线与正文之间总留出 12px 以上。容器变窄时预览卡跟着 min(300px, 100cqw − 120px)
-   收缩,不会把正文挤出窗口。
+   (left:12px、28px 宽),正文列左缘由限宽规则固定在 32px 内边距 + 20px 居中余量 = 52px
+   (右栏占轨时恒为 52px;左栏收起 / 窗口更宽时列居中,只会更靠右),20px 宽的刻度线与正文之间
+   总留出 12px 以上。容器变窄时预览卡跟着 min(300px, 100cqw − 120px) 收缩,不会把正文挤出窗口。
    锚点:nav 上只有 CSS Module 的局部类名 frame(生成名 [hash]_frame,构建只换 hash
    前缀),父元素是同一个模块的 slot([hash]_slot)。主选择器 [data-conversation-scroll]
    nav[class*="_frame"] 借会话滚动口限定(上游给 .…_slot 的 sticky 也用同一祖先);再补一条

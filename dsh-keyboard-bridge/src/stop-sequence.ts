@@ -1,14 +1,13 @@
 /**
  * 连按两次 Escape 停止当前回合。
  *
- * 打开自己的 fixed-input 观察者(在可配置分发之前运行，可消费按键)，不依赖 DOM
- * 焦点解析归属：从 `sessions.list` 取主视图 Session(`retainedBy.mainView` 计数即
- * `UiSession.isMain` 读的事实)，再调用该 Session scope 上的 `conversation.cancel()`。
+ * 打开自己的 fixed-input 观察者(在可配置分发之前运行，可消费按键)，不依赖 DOM 焦点解析归属：
+ * 从 `sessions.list` 取主视图 Session(`retainedBy.mainView` 计数即 `UiSession.isMain` 读的
+ * 事实)，再调用该 Session scope 上的 `conversation.cancel()`。不在快捷键目录中注册任何条目。
  *
- * 目标位于 `[data-conversation-session]` / `[data-conversation-region]` 内的按键归
- * 官方 fixed 序列所有，本桥不动作。刚用 `Esc` 关掉全屏右栏后的宽限期内也不起序列：
- * 那一按（及同一按的重复投递）归那次关栏，见 `fullscreen-dismiss.ts`。
- * 不在快捷键目录中注册任何条目。
+ * 目标位于 `[data-conversation-session]` / `[data-conversation-region]` 内的按键归官方 fixed
+ * 序列所有，本桥不动作。刚用 `Esc` 关掉全屏右栏后的宽限期内也不起序列：那一按(及同一按的
+ * 重复投递)归那次关栏，见 `fullscreen-dismiss.ts`。
  *
  * 机制与边界见 docs/dsh-keyboard-bridge/04-stop-sequence-bridge.md。
  */
@@ -113,9 +112,7 @@ interface StopCandidate {
   readonly binding: SessionBinding
 }
 
-/**
- * 桥接连按两次 Escape 停止回合。
- */
+/** 桥接连按两次 Escape 停止回合。 */
 export function installStopBridge(ctx: Context): void {
   ctx.inject(['shortcuts', 'sessions', 'uiSession', 'uiSession.sessionStatus'], (scope) => {
     const shortcuts: Shortcuts = scope.shortcuts

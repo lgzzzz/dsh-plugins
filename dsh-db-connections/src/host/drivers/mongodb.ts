@@ -91,10 +91,7 @@ function portOf(port: number): number {
   return Number.isInteger(port) && port > 0 ? port : DEFAULT_PORT
 }
 
-/**
- * 元数据查询的超时选项：`maxTimeMS` 限制服务端执行，`signal` 兜底网络挂起。
- * @returns 可直接展开进命令选项的对象。
- */
+/** 元数据查询的超时选项：`maxTimeMS` 限制服务端执行，`signal` 兜底网络挂起。 */
 function metadataOptions(): { maxTimeMS: number; signal: AbortSignal } {
   return { maxTimeMS: METADATA_TIMEOUT_MS, signal: AbortSignal.timeout(METADATA_TIMEOUT_MS) }
 }
@@ -124,10 +121,7 @@ function buildMongoUri(record: ConnectionRecord): string {
 
 /**
  * 在 URI 上覆盖 TLS 参数（保留其余 query）：delete 后再 set，保证显式 sslMode 生效。
- * @param uri MongoDB 连接串。
- * @param attempt `tls` 走加密，`plain` 走明文。
- * @param sslMode 生效的 SSL 模式。
- * @returns 新的连接串。
+ * `attempt` 为 `tls` 走加密、`plain` 走明文；返回新的连接串。
  */
 function applyMongoTls(uri: string, attempt: 'tls' | 'plain', sslMode: string): string {
   const hashIndex = uri.indexOf('#')
@@ -153,11 +147,7 @@ function applyMongoTls(uri: string, attempt: 'tls' | 'plain', sslMode: string): 
   return `${base}${query === '' ? '' : `?${query}`}${hash}`
 }
 
-/**
- * 生成按优先级尝试的连接串：prefer 先 TLS、服务器不支持时再明文，其余模式只试一次。
- * @param record 连接记录。
- * @returns 依次尝试的连接串与是否加密。
- */
+/** 生成按优先级尝试的连接串：prefer 先 TLS、服务器不支持时再明文，其余模式只试一次。 */
 function mongoUriAttempts(record: ConnectionRecord): Array<{ uri: string; tls: boolean }> {
   const endpoint = resolveNetworkEndpoint(record)
   const base = typeof record.url === 'string' && record.url !== '' ? record.url : buildMongoUri(record)

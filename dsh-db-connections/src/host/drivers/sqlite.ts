@@ -342,11 +342,7 @@ export function createSqliteAdapter(record: ConnectionRecord, deps: DriverDeps =
     }
   }
 
-  /**
-   * 申请适配器独占权；等待中的请求被取消时从队列摘除并抛 CANCELLED。
-   * @param signal 中止信号。
-   * @returns 幂等的释放函数。
-   */
+  /** 申请适配器独占权；等待中的请求被取消时从队列摘除并抛 CANCELLED，返回幂等的释放函数。 */
   const acquireLock = (signal?: AbortSignal): Promise<() => void> => {
     if (isAborted(signal)) return Promise.reject(new DbError('CANCELLED', '操作已取消'))
     if (!lockHeld) {

@@ -6,26 +6,24 @@
  * （并保留一段重叠），而用户实际能读的消息带只有 `clientHeight - composerHeight`。
  * 每按一次会多走 `composerHeight - 重叠量`，在 composer 较高或窗口较矮时尤其明显。
  *
- * 本模块在 window 捕获阶段接管落在消息滚动口内的 PageUp/PageDown，用可见消息带重算
- * 步长；Space 的原生翻页同样按整口高度，直接吞掉。输入框、按钮、终端、模态层与内层
- * 可滚动区（过程组 body、代码块、长草稿）保持原生，不抢它们的按键。
+ * 本模块在 window 捕获阶段接管落在消息滚动口内的 PageUp/PageDown，用可见消息带重算步长；
+ * Space 的原生翻页同样按整口高度，直接吞掉。输入框、按钮、终端、模态层与内层可滚动区(过程组
+ * body、代码块、长草稿)保持原生，不抢它们的按键。
  *
- * 焦点不在正文时按焦点归属：左栏会话列表、右栏页面（文件树 / 过程面板等）这些分栏
- * 各自的滚动口只要焦点落在里面，PageUp/PageDown 与 Space 都交回浏览器 —— 原生会滚
- * 焦点所在的那个滚动口，而不是正文。分栏滚动口没有可滚内容时仍回退到正文，保持
- * 「在短面板里也能翻消息」。
+ * 焦点不在正文时按焦点归属：左栏会话列表、右栏页面(文件树 / 过程面板等)这些分栏各自的滚动口
+ * 只要焦点落在里面，PageUp/PageDown 与 Space 都交回浏览器 —— 原生会滚焦点所在的那个滚动口，
+ * 而不是正文；分栏滚动口没有可滚内容时仍回退到正文，保持「在短面板里也能翻消息」。
  *
- * 右栏还多一层：把键盘交给页面时，焦点常常落在 dockkit 的 pane 容器本身（`tabIndex=-1`，
- * 右栏的指针观察者会主动 focus 它），而页面自己的滚动口是 pane 的**后代**。原生翻页只
- * 滚焦点元素的可滚祖先，于是既不滚右栏、又会被本模块当成正文焦点去翻正文。这一段由
- * `rightbar-paging.ts` 补上：焦点在可见的右栏 pane 里且不在任何滚动口时，翻 pane 自己
- * 的主要内容滚动口，绝不落到正文。
+ * 右栏还多一层：焦点常落在 dockkit 的 pane 容器本身(`tabIndex=-1`，右栏的指针观察者会主动
+ * focus 它)而不是滚动口，而页面自己的滚动口是 pane 的**后代**，原生翻页既不滚右栏、又会被本
+ * 模块当成正文焦点。这一段由 `rightbar-paging.ts` 补上：焦点在可见的右栏 pane 里且不在任何
+ * 滚动口时，翻 pane 的主要内容滚动口，绝不落到正文。
  *
  * 不注册固定行、不消费 fixed-input。命中时只 `preventDefault()`，不 `stopPropagation()`；
- * 另外在写 `scrollTop` 前向滚动口派发一次 `beforematch`：Chat 的 `onIntent` 只监听滚动
- * 口自身，焦点在 `<body>` 或 composer 时真实 keydown 到不了那一层，靠着它才能让 Chat
- * 把这一按当作读者手势、先打断跟随动画并释放历史页消费留下的锚点。翻页直接写
- * `scrollTop`，不做缓动动画；连按即在当前位置继续叠加一页。
+ * 另外在写 `scrollTop` 前向滚动口派发一次 `beforematch`(`releaseReaderAnchor`)：Chat 的
+ * `onIntent` 只监听滚动口自身，焦点在 `<body>` 或 composer 时真实 keydown 到不了那一层，
+ * 靠着它才能让 Chat 把这一按当作读者手势、先打断跟随动画并释放历史页消费留下的锚点。
+ * 翻页直接写 `scrollTop`，不做缓动动画；连按即在当前位置继续叠加一页。
  *
  * DOM 锚点 `[data-conversation-scroll]` / `[data-composer-seat]` 由
  * css-contract.json 的 conversation-scroll / composer-seat 两条契约兜住。分栏滚动口
@@ -287,11 +285,10 @@ function isTerminalTarget(target: Element | null): boolean {
 /**
  * 通知 Chat 滚动口这是一次读者滚动，先释放保留中的历史锚点与进行中的跟随动画。
  *
- * Chat 只在 keydown 经过 `[data-conversation-scroll]` 捕获层时才把它当作读者手势：
- * 焦点在 `<body>` 时事件不经过滚动口，焦点在 composer 时 Chat 又主动忽略该 keydown。
- * 历史页消费完留下的锚点于是会在每次写入之后把位置写回原位，看起来完全滚不动。
- * `beforematch` 是 Chat 阅读手势集合中的事件类型（上游 inspector 也在程序化滚动前
- * 用它释放锚点）；派发在滚动口自身且不冒泡，隐藏行自己的 reveal 监听不会被触发。
+ * Chat 只在 keydown 经过 `[data-conversation-scroll]` 捕获层时才把它当作读者手势，而这里
+ * 焦点可能根本不在滚动口上；历史页消费留下的锚点于是会在每次写入之后把位置写回原位，看起来
+ * 完全滚不动。`beforematch` 是 Chat 阅读手势集合中的事件类型(上游 inspector 也在程序化滚动
+ * 前用它释放锚点)；派发在滚动口自身且不冒泡，隐藏行自己的 reveal 监听不会被触发。
  * @param scroller - 本次翻页的消息滚动口。
  */
 function releaseReaderAnchor(scroller: HTMLElement): void {
@@ -303,11 +300,10 @@ function releaseReaderAnchor(scroller: HTMLElement): void {
  * 处理一次 keydown；命中时消费按键并直接写入翻页位置。
  *
  * 只在 window 捕获阶段调用。Space 命中且没有内层可滚动容器时吞掉按键但不滚动；
- * PageUp/PageDown 在到达顶部 / 底部时返回 pass，让浏览器自行处理边界与滚动链。
- * 焦点在其它分栏的滚动口里时整次按键交回原生，由浏览器滚动焦点所在的滚动口。
- * 焦点在右栏页面自身（pane 容器 / 页签 / 页面空白）时翻右栏内容，不落到正文。
- * 真正翻页前先派发阅读手势，释放 Chat 在历史页消费期间保留的锚点。
- * 其它按键不处理，也不拦截。
+ * PageUp/PageDown 在到达顶部 / 底部时返回 pass，让浏览器自行处理边界与滚动链。焦点在其它
+ * 分栏的滚动口里时整次按键交回原生，由浏览器滚动焦点所在的滚动口；焦点在右栏页面自身时翻右栏
+ * 内容，不落到正文。真正翻页前先派发阅读手势，释放历史页消费期间保留的锚点。其它按键不处理，
+ * 也不拦截。
  */
 export function handlePagingKeydown(event: KeyboardEvent): void {
   if (event.type !== 'keydown') return

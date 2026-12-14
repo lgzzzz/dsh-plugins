@@ -6,12 +6,7 @@
  * 最坏复杂度 O(模式长度 × 值长度)，不会指数爆炸。
  */
 
-/**
- * 在已统一大小写的文本上做 LIKE 匹配。
- * @param pattern 小写化后的模式。
- * @param value 小写化后的文本。
- * @returns 命中时为 true。
- */
+/** 在已统一大小写的文本上做 LIKE 匹配（`pattern` 与 `value` 都必须已是小写）。 */
 function matchLower(pattern: string, value: string): boolean {
   let patternIndex = 0
   let valueIndex = 0
@@ -43,10 +38,8 @@ function matchLower(pattern: string, value: string): boolean {
 }
 
 /**
- * 把一个 LIKE 模式编译成匹配函数。
- * @param pattern LIKE 模式（`%` / `_` 为通配符，其余字符按字面匹配）。
- * @param caseSensitive 是否区分大小写（默认不区分，与原实现一致）。
- * @returns 判断单个文本是否命中的函数。
+ * 把一个 LIKE 模式编译成匹配函数（`%` / `_` 为通配符，其余字符按字面匹配）。
+ * `caseSensitive` 默认 false，即不区分大小写。
  */
 export function createLikeMatcher(pattern: string, caseSensitive = false): (value: string) => boolean {
   if (caseSensitive) return (value: string) => matchLower(pattern, value)

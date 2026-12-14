@@ -1,28 +1,21 @@
 /**
  * 统计按钮的账本遮蔽逻辑：纯计算，不碰 DOM、React 与定时器。
  *
- * 上游 `@deepseek-ai/dsh-client-ui-chat` 在 `conversation.composer.dock` 槽里以
- * `id: "activity"` 注册输入框下方的性能统计按钮。本插件用 slots 的**遮蔽**规则接住它：
- * list 槽里同 id、**不同 priority** 的两项不冲突，`priority` 最小者渲染（上游的注册错误
- * 文案：「register at a different priority to shadow it (lowest renders)」，见
- * contract.json 的 shadow-rule）。于是不改上游产物、不写上游对象，只注册一个更低
- * priority 的同 id 项，把源项的 `component` 换成包装组件。
+ * 上游 `@deepseek-ai/dsh-client-ui-chat` 在 `conversation.composer.dock` 槽里以 `id: "activity"`
+ * 注册输入框下方的性能统计按钮。本插件用 slots 的**遮蔽**规则接住它：list 槽里同 id、**不同
+ * priority** 的两项不冲突，`priority` 最小者渲染（上游的注册错误文案：「register at a different
+ * priority to shadow it (lowest renders)」，见 contract.json 的 shadow-rule）。于是不改上游产物、
+ * 不写上游对象，只注册一个更低 priority 的同 id 项，把源项的 `component` 换成包装组件。
  *
- * 从源项抄什么、为什么不抄什么：
- *   - `inject` 必须抄：`hooks.performanceUsage`（详细/简洁偏好）只由 `options.inject()`
- *     交出来，而渲染器只调用胜者条目的 inject；
- *   - `locale` 必须抄：`t` 座位由渲染器按条目的 locale 命名空间合成，包装层要靠它拿到
- *     聊天字典里的 `stats.counts` 与两个时长单位；
- *   - `order` 抄来即保持控件原有的位置；
- *   - `priority` 取源项减一；
- *   - `label` 抄来只为让槽位检查界面显示同一个名字；
- *   - `children` 与 `store` **不抄**：ActivityPill 既不声明子槽也不声明存储座位，
- *     而抄 `children` 会撞上「子槽已被声明」的注册错误。
+ * 从源项抄 `inject`（`hooks.performanceUsage` 只由 `options.inject()` 交出，而渲染器只调用胜者
+ * 条目的 inject）、`locale`（`t` 座位按条目的命名空间合成，包装层要靠它拿聊天字典里的
+ * `stats.counts` 与两个时长单位）、`order`（保持控件原有位置）、`label`（槽位检查界面显示同一个
+ * 名字），`priority` 取源项减一；`children` 与 `store` **不抄**：ActivityPill 既不声明子槽也不声明
+ * 存储座位，抄 `children` 还会撞上「子槽已被声明」的注册错误。
  *
- * 胜负判定只按 `component` 的对象身份区分「我们的项」和「源项」：`register()` 把包装
- * 组件原样存成条目的 `component`，而包装组件在每次安装时都是新的闭包，因此它与上游的
- * ActivityPill 永不相等。源项从账本消失后，剩下的唯一同 id 项就是我们的项，于是不会
- * 再被误认为源项。
+ * 胜负判定只按 `component` 的对象身份区分「我们的项」和「源项」：`register()` 把包装组件原样存成
+ * 条目的 `component`，而包装组件每次安装都是新的闭包，与上游 ActivityPill 永不相等；源项从账本
+ * 消失后，剩下的唯一同 id 项就是我们的项，不会被误认为源项。
  *
  * 上游锚点、已知边界与验证方式见 docs/dsh-stats-ttft.md。
  */

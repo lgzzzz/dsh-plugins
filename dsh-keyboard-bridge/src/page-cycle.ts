@@ -11,19 +11,18 @@
  *     (「对话」/「轨迹」/ 插件注册的其它 View)，见 `view-cycle.ts`。闭合状态下的
  *     页签按钮就是用户点击的那一颗，所以点它与点标签是同一个上游动作。
  *
- * 落在 `.xterm` 内的按键不会到达 window 上的 fixed-input 监听(终端在自己的
- * textarea 处理器里 `stopPropagation()`)，因此另外安装捕获阶段的 window
- * `keydown` 监听，在事件进入终端前判定；两条路径共用 `pageCycleAction`，一次按键
- * 只被处理一次。
+ * 落在 `.xterm` 内的按键不会到达 window 上的 fixed-input 监听(终端在自己的 textarea 处理器
+ * 里 `stopPropagation()`)，因此另装捕获阶段的 window `keydown`，在事件进入终端前判定；两条
+ * 路径共用 `pageCycleAction`，一次按键只被处理一次。
  *
  * 同一观察者还带一项非消费任务：按键为 `sidebar.right.toggle` 的生效绑定时，
  * 在有界窗口内轮询右栏展开，展开后把键盘交给当前显示页。
  *
- * 本桥还负责右栏页签行的滚动补偿（`strip-scroll.ts`）：dockkit 只为当前选中的 tab 渲染
- * chip box，换页签必然是新元素、`scrollLeft` 从 0 开始，kit 的挂载修正又以 0 为起点，
- * 于是目标被顶到视野最右缘、来源被挤出视野（`scroll-behavior: smooth` 时还表现为先回到
- * 最左、再迅速滑过去）。补偿是一条作用域限定在右侧栏的样式规则，加上切页前后的窗口保持。
- * 补偿随本桥的注入作用域安装 / 卸载，不消费按键、不参与归属判定。
+ * 本桥还负责右栏页签行的滚动补偿(`strip-scroll.ts`)：dockkit 只为当前选中的 tab 渲染 chip
+ * box，换页签必然是新元素、`scrollLeft` 从 0 开始，kit 的挂载修正又以 0 为起点，于是目标被顶到
+ * 视野最右缘、来源被挤出视野(`scroll-behavior: smooth` 时还表现为先回到最左、再迅速滑过去)。
+ * 补偿是一条作用域限定在右侧栏的样式规则，加上切页前后的窗口保持，随本桥的注入作用域安装 /
+ * 卸载，不消费按键、不参与归属判定。
  *
  * 机制推导、逐行判定与上游锚点见
  * docs/dsh-keyboard-bridge/03-fixed-input-and-pane-keys.md。
@@ -53,10 +52,9 @@ type Sidebar = Context['sidebarRight']
 /**
  * 右栏页签 id。
  *
- * 上游把页签 id 品牌化（dockkit 的 `TabId`），`focus(tabId)` 不收裸 `string`；品牌只在
- * 类型层，运行期仍是同一个字符串。本插件不为它多拉一个 dockkit 类型
- * 依赖，改从 `focus` 的实参取，随上游签名自动跟随；`tabsIn` / `active()` 给出的记录 id
- * 就是这个类型，全程不需要断言。
+ * 上游把页签 id 品牌化(dockkit 的 `TabId`)，`focus(tabId)` 不收裸 `string`；品牌只在类型层，
+ * 运行期仍是同一个字符串。本插件不为它多拉一个 dockkit 类型依赖，改从 `focus` 的实参取、随
+ * 上游签名自动跟随；`tabsIn` / `active()` 给出的记录 id 就是这个类型，全程不需要断言。
  */
 type TabId = Parameters<Sidebar['focus']>[0]
 
@@ -145,13 +143,11 @@ export function steppedPageId<T extends string>(
 /**
  * 聚焦右边栏当前显示的页面；页面已自行取得键盘时不动它。
  *
- * 在相关 commit 之后运行：定位该 Session 的右栏根节点，选出可见 pane(优先 active
- * 标记，否则第一个可见 pane)并聚焦。pane 内部已有焦点则保持；仅 pane 元素自身
- * 持有焦点且页面有自己的输入面时，继续下探到该输入面。
- *
- * `handOffPageInput` 只给「聚焦右边栏」键用：焦点被页签 / 页内按钮这类控件占住、
- * 而这一页自己的输入面（终端）存在时，仍把键盘落到该输入面。页面循环键不传它，
- * 切页后保留页签上的焦点不变。
+ * 在相关 commit 之后运行：定位该 Session 的右栏根节点，选出可见 pane(优先 active 标记，
+ * 否则第一个可见 pane)并聚焦。pane 内部已有焦点则保持；仅 pane 自身持有焦点且页面有输入面时
+ * 继续下探。`handOffPageInput` 只给「聚焦右边栏」键用：焦点被页签 / 页内按钮占住、而这一页
+ * 自己的输入面(终端)存在时，仍把键盘落到该输入面；页面循环键不传它，切页后保留页签上的焦点
+ * 不变。
  *
  * @param sessionId - 要交棒的右栏所在 Session。
  * @param options - 交棒策略；默认只在 pane 自持焦点或焦点在外时下探输入面。
@@ -181,11 +177,10 @@ export function focusShownPage(sessionId: SessionId, options: FocusShownPageOpti
 /** {@link focusShownPage} 的交棒策略。 */
 export interface FocusShownPageOptions {
   /**
-   * 焦点已在 pane 内、但不在页面自己的输入面时，仍把键盘落到该输入面（终端）。
+   * 焦点已在 pane 内、但不在页面自己的输入面时，仍把键盘落到该输入面(终端)。
    *
-   * 只有「聚焦右边栏」键打开它：那一按的语义就是「把键盘交给右边栏」，
-   * 而终端只认自己的 `.xterm-helper-textarea`。页面循环键关闭它，切页后
-   * 不抢页签 / 页内控件上的焦点。
+   * 只有「聚焦右边栏」键打开它：那一按的语义就是「把键盘交给右边栏」，而终端只认自己的
+   * `.xterm-helper-textarea`；页面循环键关闭它，切页后不抢页签 / 页内控件上的焦点。
    */
   readonly handOffPageInput?: boolean
 }
@@ -252,8 +247,7 @@ function whenShown(run: () => void): void {
 /**
  * 一次按键切换页面所需的全部信息，按当前状态解析；返回 undefined 表示不动该按键。
  *
- * 两条投递路径(观察者与终端前的捕获拦截)共用本判定，结果包含要切换的 Session 与
- * 要聚焦的页。右栏折叠时没有"当前显示的页"，返回 undefined —— 那一档由
+ * 两条投递路径共用本判定；右栏折叠时没有"当前显示的页"，返回 undefined —— 那一档由
  * `pageCycleAction` 交给会话视图切换。
  */
 export function pageCycleTarget(
@@ -327,13 +321,9 @@ export function runPageCycleAction(sidebar: Sidebar, action: PageCycleAction): v
 }
 
 /**
- * 桥接页面切换键。
- *
- * 通过两条路径投递按键：观察者处理 DOM 通道收到的按键；捕获阶段 window
- * `keydown` 监听处理落在 `.xterm` 内、通道收不到的按键。两条路径运行同一判定
- * (`pageCycleAction`)与同一动作，一次按键只被处理一次。
- *
- * 观察者还带一项非消费任务：交付 `sidebar.right.toggle` 展开后所显示的页面的焦点。
+ * 桥接页面切换键：观察者与捕获阶段 window `keydown` 两条路径共用 `pageCycleAction`，一次
+ * 按键只被处理一次；观察者另带一项非消费任务 —— 交付 `sidebar.right.toggle` 展开后所显示
+ * 页面的焦点。
  */
 export function installPageCycleBridge(ctx: Context): void {
   ctx.inject(['shortcuts', 'sidebarRight'], (scope) => {
@@ -355,9 +345,7 @@ export function installPageCycleBridge(ctx: Context): void {
       // 两者不会同时成立，最多只有一个动作。
       handOverOnExpand(shortcuts, sidebar, input)
     }), `${name}: page cycle keys`)
-    // 终端那一半：落在 `.xterm` 内的 keydown 到不了上面的 window 监听(终端在自己的
-    // textarea 处理器里停掉了它)，本捕获监听早一个阶段看到它，且早于事件进入终端。
-    // 只处理终端本会占用的按键，并复用观察者使用的同一判定函数。
+    // 终端那一半：捕获监听早于事件进入终端，复用观察者使用的同一判定函数。
     scope.effect(() => {
       if (typeof window === 'undefined') return () => {}
       const onKeydown = (event: KeyboardEvent): void => {
@@ -392,10 +380,10 @@ function handlePageCycleInput(shortcuts: Shortcuts, sidebar: Sidebar, input: Key
 /**
  * 执行一次已解析的切换：聚焦目标页，再在显示该页的 commit 之后把键盘交给它。
  *
- * `sidebar.focus(nextId)` 与点击页签是同一操作，其 commit 由渲染器异步绘制，因此
- * pane 在下一动画帧才定位。换页签会把 chip box 连同它的滚动位置一起重建（dockkit 只为
- * 当前选中的 tab 渲染页签行），且 kit 的修正以 0 为起点、会把目标顶到视野最右缘，所以这里
- * 在 `focus` 之前记下旧窗口、在下一帧里先把它还回去（`strip-scroll.ts` 的窗口保持）。
+ * `sidebar.focus(nextId)` 与点击页签是同一操作，其 commit 由渲染器异步绘制，pane 在下一动画帧
+ * 才定位。换页签会把 chip box 连同滚动位置一起重建(dockkit 只为当前选中的 tab 渲染页签行)，
+ * 且 kit 的修正以 0 为起点、会把目标顶到视野最右缘，所以这里在 `focus` 之前记下旧窗口、在
+ * 下一帧里先还回去(`strip-scroll.ts` 的窗口保持)。
  */
 function switchPage(sidebar: Sidebar, target: PageStepTarget): void {
   const strip = captureStripScroll(target.sessionId, sidebar.active()?.id)

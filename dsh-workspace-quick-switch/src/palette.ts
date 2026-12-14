@@ -1,19 +1,16 @@
 /**
  * 快速切换浮层的纯状态层:候选切片、选中项的移动规则,以及浮层自己那份可变状态。
  *
- * 两条浮层(工作区 / 会话)共用这一份:状态只关心「候选数组 + 选中下标 + 页号」,
- * 候选元素的形状由渲染方决定(本插件里两张浮层都用 {@link PaletteRow}),`createPaletteStore`
- * 的泛型参数就是它。
+ * 两条浮层(工作区 / 会话)共用这一份:状态只关心「候选数组 + 选中下标 + 页号」,候选元素的形状由
+ * 渲染方决定(本插件里两张浮层都用 {@link PaletteRow}),`createPaletteStore` 的泛型参数就是它。
  *
- * 这里不碰 React、不碰 DOM、也不读任何上游服务 —— `client.ts` 把上游快照喂进来、
- * 把动作接出去,所以这一层的规则可以被测试直接驱动。
+ * 这里不碰 React(连类型也不 import)、不碰 DOM、也不读任何上游服务 —— `client.ts` 把上游快照
+ * 喂进来、把动作接出去,所以这一层可以在没有任何前端依赖的 Node 里被直接加载,测试直接驱动规则。
+ * 上游只以 `import type` 出现(擦除后不留下任何运行时依赖)。
  *
- * 候选顺序就是传进来的顺序:上游 Workspace 控制器的 `list` 快照已经是宿主的持久
- * 显示顺序(`follow()` 的 order 增量跟随它),也就是左侧栏 Workspace 分组的顺序;
- * 会话候选的顺序由 `sessions.ts` 自己按左侧栏的「单列表 + 最近更新 + 隐藏已归档」投影。
- *
- * 本文件不 import React(连类型也不):这样它在没有任何前端依赖的 Node 里也能被直接
- * 加载,测试可以只驱动规则本身。上游只以 `import type` 出现(擦除后不留下任何运行时依赖)。
+ * 候选顺序就是传进来的顺序:上游 Workspace 控制器的 `list` 快照已经是宿主的持久显示顺序
+ * (`follow()` 的 order 增量跟随它),也就是左侧栏 Workspace 分组的顺序;会话候选的顺序由
+ * `sessions.ts` 按左侧栏的「单列表 + 最近更新 + 隐藏已归档」投影。
  */
 import type { ShortcutBinding, ShortcutGesture, ShortcutPlatform } from '@deepseek-ai/dsh-client-shortcuts/client'
 import type { WorkspaceView } from '@deepseek-ai/dsh-api-workspace-controller/client'
@@ -94,10 +91,7 @@ export function bindingPress(
 }
 
 /**
- * 这次按键是否就是工作区浮层固定行在给定平台上占用的物理组合。
- *
- * macOS 上要 `meta+alt`、且不许同时按下另一侧的主修饰键(`control`);Windows/Linux 上
- * 要 `control+alt`、且不许 `meta`;两边都拒绝 `shift` 与别的键。
+ * 这次按键是否就是工作区浮层固定行在给定平台上占用的物理组合(`⌘⌥M` / `Ctrl+Alt+M`)。
  * @param platform - 接收输入的设备平台。
  * @param gesture - 按键事实。
  * @returns 完全匹配时为 true。

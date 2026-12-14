@@ -16,14 +16,13 @@
  *    `conversation.chat.flow` 槽位的 store handle 暴露的绑定动作：
  *    `setTurnProcessOpen(turn, answerStep, open)`。它绕过 `alwaysOpen`，运行中也能预写。
  *
- * 两者都不是公开 API。fiber 上的 `memoizedProps` / `return` 是 React 的内部结构（属性名
- * 不会被压缩器改写，`__reactFiber$…` 键在开发/生产构建里都有），因此这里只做**能力探测**：
- * 找不到就返回 null，由调用方降级；不抛错、不缓存跨元素的结果。
+ * 两者都不是公开 API。fiber 上的 `memoizedProps` / `return` 是 React 的内部结构（属性名不会被
+ * 压缩器改写，`__reactFiber$…` 键在开发/生产构建里都有），因此这里只做**能力探测**：找不到就
+ * 返回 null，由调用方降级；不抛错、不缓存跨元素的结果。
  *
  * 类型上：cordis 的 `Fiber` 是插件生命周期实例（没有 `memoizedProps` / `return`），不是
- * React fiber，所以 `FiberLike` 保留为本地接缝；fiber props 上读到的 `turnProcess` 与
- * store 动作则直接引用上游 `@deepseek-ai/dsh-client-ui-chat/client` 导出的
- * `TurnProcessSpec` / `TurnProcessOwnerProps` / `ChatStore` 类型。
+ * React fiber，所以 `FiberLike` 保留为本地接缝；fiber props 上读到的 `turnProcess` 与 store
+ * 动作则直接引用上游导出的 `TurnProcessSpec` / `TurnProcessOwnerProps` / `ChatStore` 类型。
  *
  * @see docs/dsh-turn-process-pin.md
  */

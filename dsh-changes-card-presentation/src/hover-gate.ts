@@ -8,23 +8,21 @@
  *
  * 这里不改上游产物,分两层处理:
  *
- * 1. **主路径(闸门)**:`HoverCard` 的打开逻辑挂在 `onPointerEnter` 上(命中后
- *    `setTimeout(..., openDelayMs)`),而 React 18+ 把 `onPointerEnter` 由冒泡的
- *    `pointerover` 合成、委派监听挂在应用根 `<div id="root">` 上。在 `document` 捕获
- *    阶段拦下落在卡片内的事件并 `stopPropagation()`,`#root` 上的合成派发便收不到该事件 ——
- *    浮层不打开,定时器不建立,对比也不会被读取。
+ * 1. **主路径(闸门)**:在 `document` 捕获阶段拦下落在卡片内的事件并 `stopPropagation()`。
+ *    `HoverCard` 的打开逻辑挂在 `onPointerEnter` 上(命中后 `setTimeout(..., openDelayMs)`),
+ *    React 18+ 由冒泡的 `pointerover` 合成它、委派监听挂在应用根 `<div id="root">` 上,
+ *    所以 `#root` 上的合成派发收不到该事件 —— 浮层不打开,定时器不建立,对比也不会被读取。
  * 2. **网兜(守卫)**:万一浮层仍被打开(闸门失效,或上游改走别的打开路径),`body` 上的
  *    `MutationObserver` 会在 portal 外壳进入 DOM 的那个微任务里把它置为 `display:none`;
- *    MutationObserver 回调早于绘制,所以它不会可见。网兜只隐藏、不删除 React 拥有的节点。
+ *    回调早于绘制,所以它不会可见;网兜只隐藏、不删除 React 拥有的节点。
  *
- * 作用域只按 `[data-changed-files]` 限定:该属性只有改动文件卡片在用,所以卡片外的
- * `HoverCard`(正文图片 / 文件链接的悬停缩略图)与右栏 review tab 完全不受影响。行的
- * hover 底色是纯 CSS `:hover`,点击行打开 review 走 `click`,两者都不经过这里。
+ * 作用域只按 `[data-changed-files]` 限定,该属性只有改动文件卡片在用:卡片外的 `HoverCard`
+ * (正文图片 / 文件链接的悬停缩略图)与右栏 review tab 完全不受影响,行的 hover 底色是纯 CSS
+ * `:hover`、点击行打开 review 走 `click`,两者都不经过这里。
  *
- * 装卸都在 `document.documentElement` 上留一个 `data-dsh-changes-card-presentation-hover` 标记,便于在
- * Elements 面板或 Console 一行确认本插件是否真的加载并生效。
- *
- * 上游锚点、已知边界与验证方式见 docs/dsh-changes-card-presentation.md。
+ * 装卸都在 `document.documentElement` 上留一个
+ * `data-dsh-changes-card-presentation-hover` 标记,便于在 Elements 面板或 Console 一行确认本插件
+ * 是否真的加载并生效;上游锚点、已知边界与验证方式见 docs/dsh-changes-card-presentation.md。
  */
 
 /** 改动文件卡片根元素上的稳定锚点;只有这张卡片用它。 */
@@ -45,7 +43,7 @@ export const PREVIEW_ATTRIBUTE = 'data-changes-hover-preview'
  */
 export const HOVER_GESTURES = ['pointerover', 'pointerenter', 'mouseover', 'mouseenter'] as const
 
-/** 本闸门拦下的手势类型；由本地常量 `HOVER_GESTURES` 派生，不是上游类型。 */
+/** 本闸门拦下的手势类型（由本地常量 `HOVER_GESTURES` 派生，不是上游类型）。 */
 export type HoverGesture = (typeof HOVER_GESTURES)[number]
 
 /** 可打标记的元素(生产环境是 `HTMLElement`；上游无公开类型，测试接缝)。 */

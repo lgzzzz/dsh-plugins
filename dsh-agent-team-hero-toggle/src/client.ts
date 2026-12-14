@@ -1,10 +1,8 @@
 /**
  * 浏览器半部：把「团队协作」开关挂到新会话行（hero）的「新建工作树」右侧。
  *
- * 装配顺序即依赖顺序：
- *   - 内核 `slots` / `locale` 启动即有，由 `inject` 声明；
- *   - `remote.agentTeams` 可能比本插件晚到位，经 `ctx.inject(['remote', 'remote.agentTeams'])`
- *     等链路，链路撤下时随子 fiber 自动撤回注册项。
+ * `remote.agentTeams` 可能比本插件晚到位，经 `ctx.inject(['remote', 'remote.agentTeams'])` 等待；
+ * 链路撤下时注册项随子 fiber 一并撤回。
  *
  * 本插件不遮蔽上游在模型菜单里的 `conversation.input.model.options#agent-team`：
  * hero 行是首轮前入口，会话中改设置仍走模型菜单。

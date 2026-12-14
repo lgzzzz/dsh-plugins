@@ -60,7 +60,7 @@ export function foregroundItemOf(row: JobRowView, options: ForegroundItemOptions
     text: row.label ?? row.kind ?? id,
     // 登记时刻：面板据此算运行时长，也据此在「进行中」组里倒序排。
     ...row.startedAt === undefined ? {} : { time: row.startedAt },
-    // 只有还在跑的行才给停止入口：已经结束的行按设计不进这一栏。
+    // 只在 `running` 时给停止入口：`stopping` 已经在停，结束的行按设计不进这一栏。
     ...row.status === 'running' ? { onStop: () => options.killJob(id) } : {},
     // 还在跑的行可以点开看实时输出：面板据此把行画成可开合，内容来自本插件注册的内容槽。
     ...LIVE_STATUSES.has(row.status) ? { action: { kind: 'expand' as const } } : {},

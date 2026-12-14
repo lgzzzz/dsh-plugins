@@ -1,12 +1,11 @@
 /**
  * 仿真：一条流量会命中哪条规则，前面的规则为什么被跳过或无法判定。
  *
- * 求值必须诚实 —— 判断不了的绝不假装匹配，也不假装不匹配。于是每条规则有四种结论：
- * `match`、`no-match`、`opaque`（依赖 geosite:/geoip:/ext: 这类本地没有的数据）、
- * `missing`（缺输入，比如没给域名）。`opaque` 与 `missing` 的规则继续往后看，
- * 因为「确定命中哪条」+「哪些可能抢先」才是对用户有用的答案。
+ * 求值必须诚实 —— 判断不了的绝不假装匹配，也不假装不匹配。因此每条规则有四种结论：`match`、
+ * `no-match`、`opaque`（依赖 geosite:/geoip:/ext: 这类本地没有的数据）、`missing`（缺输入，
+ * 如没给域名）；后两种继续往后看 ——「确定命中哪条」+「哪些可能抢先」才是有用的答案。
  *
- * 边界见 DESIGN.md §6.5：`domain` 比的是目的域名，`ip` 依赖 `domainStrategy`。
+ * 边界：`domain` 比的是目的域名，`ip` 依赖 `domainStrategy`（见 DESIGN.md §6.5）。
  */
 
 import type { Routing, Rule } from './ir.ts'

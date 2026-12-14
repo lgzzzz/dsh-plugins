@@ -94,11 +94,7 @@ function assertDirectoryAllowed(target: string, canonical: string): void {
   }
 }
 
-/**
- * 创建空 SQLite 文件；已存在时报错，不覆盖。
- * @param path 目标路径（支持 `~` 与相对路径）。
- * @param confirm 必须显式为 `true`。
- */
+/** 创建空 SQLite 文件（`path` 支持 `~` 与相对路径）；已存在时报错、不覆盖，`confirm` 必须显式为 `true`。 */
 export async function createSqliteFile(path: unknown, confirm: boolean): Promise<CreateSqliteResult> {
   try {
     if (typeof path !== 'string' || path.trim() === '') {

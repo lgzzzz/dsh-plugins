@@ -6,11 +6,11 @@
  * 参数与 `/proxy-api/*` 的请求体同构，所以「先校验再写」的两次调用输入一致。
  *
  * 工具分两组暴露（见 `src/activation.ts`）：状态与读取常驻，校验 / 解释 / 写入 / 订阅添加与移除
- * 只在 `proxy-routing` 技能加载后出现。两组的分界不是"读与写"，而是"schema 是否便宜"：
- * `check` 与 `write` 各带一份内联的整份规则 schema，两者合计约占全部工具 schema 的八成。
+ * 只在 `proxy-routing` 技能加载后出现。分界不是「读与写」而是「schema 是否便宜」：`check` 与
+ * `write` 各带一份内联的整份规则 schema，两者合计约占全部工具 schema 的八成。
  *
- * 参数 schema 手写而不是走 `defineTool` 的 DSL：规则结构需要内联进 `routing` / `upsert`
- * 的 items（不用 `$ref`，不同 provider 对 `$defs` 支持不一致），手写才能控制到字段级。
+ * schema 手写而不走 `defineTool` 的 DSL：规则结构必须内联进 `routing` / `upsert` 的 items，
+ * 不能用 `$ref`（不同 provider 对 `$defs` 支持不一致）。
  */
 
 import type { Context } from '@deepseek-ai/cordis'

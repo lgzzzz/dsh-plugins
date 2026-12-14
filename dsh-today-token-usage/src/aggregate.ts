@@ -1,19 +1,12 @@
 /**
  * 浏览器半部的纯计算：把宿主给的当天 / 当月读数摊成面板口径，并按「用量」按钮同一套规则格式化。
  *
- * Token 读数的口径与格式一致性是这一栏的重点，因此格式化不重写，而是照抄上游
- * `@deepseek-ai/dsh-client-ui-chat` 的 `src/client/chat/token-format.ts`：
- *
- *   - `formatCompactTokens`：`517 / 12.2K / 517K / 1.2M / 1,541M`，三位数以上取整、其余保留
- *     一位小数，数字部分加千位分隔符，单位键走 common 字典的 `number.thousand` / `number.million`；
- *   - `formatCacheHitPercent`：整数百分比，且**部分命中永远不会被四舍五入成 100%**（用多少位
- *     小数区分到 100 以下为止），这个二分与阈值算法原样搬自上游，避免两条读数各说各话。
- *
- * 请求数是本栏自己的读数，逐位显示（`formatFullCount`：`7 / 1,234 / 1,234,567`），不折成 K / M。
+ * 格式化不重写，照抄上游 `@deepseek-ai/dsh-client-ui-chat` 的 `src/client/chat/token-format.ts`：
+ * Token 读数与缓存命中比例必须与「用量」按钮同一口径，否则两条读数各说各话。请求数是本栏自己的
+ * 读数，逐位显示；费用由宿主逐笔算好，浏览器不重算单价。
  *
  * 当天与当月只差数据来源：{@link totalsOf} 读 `TodayUsagePayload`，{@link monthTotalsOf} 读同一
  * 载荷里的 `month`，两者折成同一个 {@link TodayTotals} 形状，因此面板只用一套行渲染。
- * 费用只做展示格式化（`formatCny`）：金额由宿主逐笔算好，浏览器不重算单价，避免两处价格表。
  *
  * 与上游的差别只在数据面：上游读单个会话的 `tokenUsage`（整段日志的累计），这里读宿主当天
  * 全部模型调用的合计——包括标题生成、压缩摘要等没有会话结算的调用。

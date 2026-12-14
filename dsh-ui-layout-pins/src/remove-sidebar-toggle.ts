@@ -3,18 +3,16 @@
  *
  * 这个命令由 `ui-layout` 在 `⌘B`（Desktop）/ `⌘⌥B`（Web macOS）/ `Ctrl+Alt+B`
  * （Web Windows、Linux）上注册。左栏只允许因窗口变窄自动收起（守卫在同包
- * `src/sidebar.ts`），键盘不能收起它，所以：
- *
- *   1. 本插件不为这条组合注册固定行，键盘不会再被本插件占用；
- *   2. 这里按官方设置页「清除快捷键」的同一操作 `edit({type:'set', binding:null})` 把
- *      官方绑定写成显式未绑定，快捷键目录里的键帽、按钮提示与设置页条目一起变空。
+ * `src/sidebar.ts`），键盘不能收起它，所以本插件不为这条组合注册固定行，并按官方设置页
+ * 「清除快捷键」的同一操作 `edit({type:'set', binding:null})` 把官方绑定写成显式未绑定 ——
+ * 快捷键目录里的键帽、按钮提示与设置页条目一起变空。
  *
  * 写入是持久的（`localStorage['dsh.keybindings.v1']` 的当前 runtime:platform 档），与用户在
  * 设置页手动清除等价；本插件卸载后不会自动恢复，需要到快捷键设置里重置。只在目录里该行
  * 仍有绑定时写一次，`stale` 用最新 revision 重试，其余失败只告警、不重试。
  *
- * 注意：清空绑定只影响可配置派发；若有别处直接调 `registry.invoke('sidebar.left.toggle')`，
- * 动作仍会执行——左栏的「不收起」由同包的布局守卫兜底，不依赖这里。
+ * 清空绑定只影响可配置派发：若有别处直接调 `registry.invoke('sidebar.left.toggle')`，动作
+ * 仍会执行——左栏的「不收起」由同包的布局守卫兜底，不依赖这里。
  */
 import type { Shortcuts } from '@deepseek-ai/dsh-client-shortcuts/client'
 import type { ShortcutCommandId } from '@deepseek-ai/dsh-client-shortcuts/protocol'

@@ -6,19 +6,18 @@
  * 或滚到半路的列表送回顶部，眼睛才能落到刚切到的会话上。所以本文件只认「怎么滚」，不认
  * 「谁该上浮」。
  *
- * 展开态侧栏有**两级滚动容器**，滚动位置由它们分摊：外层 viewport（`[data-sidebar-scrollport]`）
- * 先把导航滚走，外层到底之后内层区块（`[data-sidebar-list-area]`）才滚自己的行；反向滚动时
- * 内层先回顶，外层再回来。所以「把工作区顶到侧栏顶部」要同时动两级：内层归零，外层滚到自己的
- * 尽头（导航被它带走，工作区区块占满整条视口）。只归零内层时外层还停在半路，区块并不在顶部。
+ * 展开态侧栏有**两级滚动容器**，滚动位置由它们分摊：外层 viewport(`[data-sidebar-scrollport]`)
+ * 先把导航滚走，外层到底之后内层区块(`[data-sidebar-list-area]`)才滚自己的行；反向滚动时内层
+ * 先回顶，外层再回来。所以「把工作区顶到侧栏顶部」要同时动两级：内层归零，外层滚到自己的尽头
+ * (导航被它带走，工作区区块占满整条视口)；只归零内层时外层还停在半路，区块并不在顶部。
  *
  * 这条规则**无条件**：哪怕侧栏原本停在最上面、导航还露着，也把它滚走——与
  * `dsh-workspace-activity-sort` 的上浮口径一致（那边三个锚点写进 `css-contract.json`）：
  * 目标位置始终是「工作区区块贴在侧栏顶部」。
  *
- * DOM 面只有两个上游锚点，都是 TSX 里的 `data-*`（不是 CSS Modules 生成的类名）：
- *
- *   - `[data-sidebar-scrollport]`：侧栏自己的 viewport（`SidebarRoot` 的 `scrollArea`）；
- *   - `[data-sidebar-list-area]`：`WorkspaceBrowser` 的 `listArea`，展开态唯一可见的滚动条。
+ * DOM 面只有两个上游锚点，都是 TSX 里的 `data-*`(不是 CSS Modules 生成的类名)：
+ * `[data-sidebar-scrollport]`(侧栏自己的 viewport，`SidebarRoot` 的 `scrollArea`)与
+ * `[data-sidebar-list-area]`(`WorkspaceBrowser` 的 `listArea`，展开态唯一可见的滚动条)。
  *
  * 单列表视图（`groupBy: 'flat'`）、搜索结果替换列表、侧栏收起成 rail 时区块里没有工作区分组行，
  * 工作区顺序本来就不可见，此时不动滚动位置。两个锚点都可能被上游改名，改名后本文件退化成

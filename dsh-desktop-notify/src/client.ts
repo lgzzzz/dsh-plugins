@@ -1,12 +1,11 @@
 /**
  * 浏览器半部:页面不在前台时,把「回合结束 / 待审批 / 待回答 / 待确认计划」弹成系统通知。
  *
- * 装配顺序即依赖顺序:`createBrowserNotifyEnv` 读 Notification 能力与 localStorage,
- * `createNotifyStore` 持有权限与开关快照,`startNotifyRuntime` 订阅 uiSession 的状态变化并在
- * 命中策略时把通知交给 `createBrowserDelivery` 产出的投递器。设置行注册进
- * `settings.general.item` 槽,样式由 `ensureNotifySettingsStyles` 自己挂一张 `<style>`。
+ * 装配顺序即依赖顺序:环境适配(`createBrowserNotifyEnv`)→ 权限与开关快照
+ * (`createNotifyStore`)→ 订阅 uiSession 的 `sessionStatus`(`startNotifyRuntime`),命中策略后
+ * 交给 `createBrowserDelivery` 投递。设置行注册进 `settings.general.item` 槽,样式由
+ * `ensureNotifySettingsStyles` 自己挂一张 `<style>`。
  *
- * 可见文案(设置行与系统通知)走 Client locale;locale 服务缺席时退回简体中文。
  * 没有 window / document(非浏览器环境)时直接返回,不注册任何东西。
  */
 import type { Context } from '@deepseek-ai/cordis'

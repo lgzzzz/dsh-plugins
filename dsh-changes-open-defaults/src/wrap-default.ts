@@ -9,8 +9,8 @@
  *   作为身份；切走再切回时 React 会卸载 / 重挂标签页正文，但 store 记录还在，用户关掉的换行不会被
  *   重新打开。关闭标签页会同时结束 store 记录，重新打开得到新的占位 id，于是重新按默认开启。
  * - **不合成点击**：直接调用换行按钮在 fiber 上的 `onClick`，避免在 review store 还没 seed 完时
- *   让 `no review state for tab …` 穿过 React 事件派发；调用失败就下一帧再试，并保留手动开关。
- * - **失败收敛为“不换行”**：找不到按钮 / onClick、写入口连续抛错，都只告警并放手，不改 DOM 布局。
+ *   让 `no review state for tab …` 穿过 React 事件派发；找不到按钮 / onClick 或写入口抛错就下一帧
+ *   再试，用尽后收敛为「不换行」，只告警并放手，不改 DOM 布局、保留手动开关。
  *
  * 上游锚点与已知边界见 docs/dsh-changes-open-defaults.md。
  */

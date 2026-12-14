@@ -228,7 +228,7 @@ export function describeError(caught: unknown): string {
  * @param path - 以 `/` 开头的子路径。
  * @param body - 省略则发 GET，否则把这个值 JSON 序列化后 POST。
  * @returns 解析后的响应体。
- * @throws 网络失败、非 2xx 或响应不是 JSON 时抛出。
+ * @throws 网络失败、非 2xx 或响应不是 JSON。
  */
 export async function api<T>(path: string, body?: unknown): Promise<T> {
   const response = await fetch(`/proxy-api${path}`, {

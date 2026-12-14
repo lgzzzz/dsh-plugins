@@ -12,7 +12,8 @@
  *
  * 动作事实（新建会话 / 选择工作区 / fork）：动作本身就要求上浮，与是否真的建出新会话对象无关；
  * 目标工作区不在第一位时由浏览器自己写回顺序，已在第一位时只滚；创建失败、拖拽静默窗口与载体
- * 失联各自的取舍也在这里固定；卸载还原被包的导航入口。
+ * 失联各自的取舍也在这里固定；插件重载的窗口里控制器暂时解析不到时动作照常走完；卸载还原被包的
+ * 导航入口。
  *
  * 运行：`node test/client-apply.test.mjs`。
  */
@@ -68,7 +69,7 @@ function scenario(
     },
   })
   const env = installFrameEnvironment(withDocument ? dom.document : undefined)
-  const { ctx, dispose } = createClientContext(workspaces, {
+  const { ctx, dispose, drop } = createClientContext(workspaces, {
     ...sessions === undefined ? {} : { sessions },
     ...uiSession === undefined ? {} : { uiSession },
     ...uiWorkspace === undefined ? {} : { uiWorkspace: uiWorkspace.navigation },
@@ -80,6 +81,7 @@ function scenario(
       env,
       ctx,
       dispose,
+      drop,
       sessions,
       uiSession,
       uiWorkspace,
@@ -583,6 +585,21 @@ scenario(
     void uiWorkspace.navigation.openWorkspace('b')
     assert.equal(env.pending(), 0, '卸载后动作不再排帧')
     assert.deepEqual(workspaces.moves(), [], '卸载后不再写顺序')
+  },
+)
+
+// 插件重载的窗口：工作区控制器暂时解析不到时，动作不抛错，原入口照常执行
+
+scenario(
+  { order: ['a', 'b'], uiWorkspace: createUiWorkspace() },
+  ({ ctx, uiWorkspace, drop, env }) => {
+    apply(ctx)
+    // 上一代已卸载、新一代还没就位：服务这一刻解析不到
+    drop('workspaces')
+    const opened = uiWorkspace.navigation.openWorkspace('b')
+    assert.equal(uiWorkspace.last('openWorkspace')?.workspaceId, 'b', '原入口照常被调用')
+    assert.equal(env.pending(), 0, '没有控制器可读，排不进帧')
+    assert.equal(typeof opened.then, 'function', '返回值照常透传')
   },
 )
 

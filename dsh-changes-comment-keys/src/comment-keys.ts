@@ -1,5 +1,5 @@
 /**
- * 「本地变更」行内评论框的键盘约定：Enter 添加到输入框、Shift+Enter 换行、Esc 取消。
+ * 「本地变更」行内评论框的键盘约定。
  *
  * 上游 forge 包的行内评论框（`ReviewComposer`）是一个普通 `<textarea>` 加一排按钮：取消、
  * 添加到输入框、待审 / 发布，以及插件经 `forge.diff.comment.actions` 加进来的按钮。它没有
@@ -22,7 +22,7 @@
  * （`actions.quoteCopy?.add ?? 'review.addToInput'`），再由它的 `t` 翻出来，所以切语言、
  * 改按钮顺序都不影响。
  *
- * 输入法：`isComposing` / `keyCode === 229` 一律放行——中文输入法里回车选词不会把评论交出去。
+ * 输入法：`isComposing` / `keyCode === 229` 一律放行——中文输入法里回车选词不会把评论交出去；
  * 长按重复（`repeat`）也放行：按住 Enter 不该连续往输入框里塞同一段评论。
  *
  * 作用域：只认 `[data-forge-comment]` 里的 `<textarea>`。这个属性只由行内评论框输出，

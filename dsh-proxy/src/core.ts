@@ -148,9 +148,8 @@ export class CoreManager {
   /**
    * 用户主动停止的次数。
    *
-   * 看门狗重启要好几秒（`-test` + spawn + 等端口），期间用户可能已经点了「停止」。
-   * 动手前记下这个数、动手后再比一次：变了就说明用户反悔了，必须把刚起来的进程
-   * 停回去，否则「停止」按了却看到内核又活了。
+   * 看门狗重启要好几秒（`-test` + spawn + 等端口），期间用户可能已经点了「停止」。动手前
+   * 记下这个数、动手后再比一次：变了就说明用户反悔了，必须把刚起来的进程停回去。
    */
   get stopEpoch(): number {
     return this.stopCount
@@ -290,10 +289,10 @@ export class CoreManager {
   /**
    * 清掉上一轮内核留下的 Unix socket 文件。
    *
-   * 内核被 SIGKILL（或崩溃）时不会自己删这个文件，而 xray 在 `bind` 一个已存在的
-   * socket 路径时直接失败退出（`listen unix …: bind: address already in use`）。
-   * 不先清掉，看门狗每次重启都会撞上同一个文件，变成「永远起不来」的死循环。
-   * 只有当进程真的不在时才删，所以不会抢走另一份内核正在用的 socket。
+   * 内核被 SIGKILL（或崩溃）时不会自己删这个文件，而 xray 在 `bind` 一个已存在的 socket
+   * 路径时直接失败退出（`listen unix …: bind: address already in use`）；不先清掉，看门狗
+   * 每次重启都会撞上同一个文件，变成「永远起不来」的死循环。只有当进程真的不在时才删，
+   * 所以不会抢走另一份内核正在用的 socket。
    */
   private clearStaleStatsSocket(): void {
     const path = this.config.statsSocketPath
@@ -389,9 +388,8 @@ export class CoreManager {
   /**
    * 观察进程退出：非主动停止时转入 error。
    *
-   * 这里**不**自己重启 —— 重启由 `CoreWatchdog` 统一负责（每 3 秒一轮），
-   * 这样「进程退出」与「进程还在但端口不开」两种死法只有一个处置点，
-   * 也不会在一个事件里递归拉起内核。
+   * 这里**不**自己重启 —— 重启由 `CoreWatchdog` 统一负责（每 3 秒一轮），这样「进程退出」
+   * 与「进程还在但端口不开」两种死法只有一个处置点，也不会在一个事件里递归拉起内核。
    */
   private async observe(handle: SubprocessHandle): Promise<void> {
     try {
@@ -441,8 +439,8 @@ export class CoreManager {
   /**
    * 存活探测：内核到底还能不能用。给看门狗用，不改变任何状态。
    *
-   * 两条判据分开报：「进程没了」是确定结论，当轮就能重启；「进程还在但端口连不上」
-   * 可能只是这一瞬间忙，交给看门狗连续两轮确认。
+   * 两条判据分开报：「进程没了」是确定结论，当轮就能重启；「进程还在但端口连不上」可能只是
+   * 这一瞬间忙，交给看门狗连续两轮确认。
    * @returns 探测结论与人话原因。
    */
   async probe(): Promise<CoreProbe> {

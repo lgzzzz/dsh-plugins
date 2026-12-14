@@ -2,9 +2,9 @@
  * 「前台任务」活动：注册到会话面板的 `sessionPanelActivities`，和上游的「后台任务」「子智能体」一样
  * 由面板统一渲染成活动行。
  *
- * 为什么是活动而不是自建分区：0.3 起会话面板只把 `conversation.session.panel.section` 当作静态分区
- * （环境、改动请求这类），运行中的工作在 `sessionPanelActivities` 里报，面板统一负责排序、折叠、
- * 悬停卡片与展开。自建 section 拿不到这套渲染，上游也不再导出可复用的行组件。
+ * 用活动而不是自建分区：会话面板只把 `conversation.session.panel.section` 当作静态分区（环境、
+ * 改动请求这类），运行中的工作在 `sessionPanelActivities` 里报，面板统一负责排序、折叠、悬停卡片
+ * 与展开。自建 section 拿不到这套渲染，上游也不导出可复用的行组件。
  *
  * 两条边界：
  * 1. **自己不渲染行**：行上的字全部由活动项给（见 `activity-items.ts`），这里只交出活动本身。

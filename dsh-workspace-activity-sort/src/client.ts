@@ -1,38 +1,27 @@
 /**
  * 浏览器半部：一次上浮请求落在某个工作区时，把侧栏的工作区列表送回最上面。
  *
- * 上浮请求有三种可见形态：
+ * 上浮请求有三种可见形态：宿主把某工作区排到第一位时，浏览器经控制器的 `follow()` 跟随顺序，
+ * `frontArrival` 判定第一名换成了一个本来就在列表里的工作区；工作区本来就在第一位时宿主不写顺序
+ * （`frontMove` 返回 undefined），浏览器改用自己也能读到的同一批活动事实——用户消息、回合结束、
+ * 开始等用户（见 `src/activity.ts`）；「新建会话」「选择工作区」「fork」本身就是一次上浮请求，与
+ * 是否真的建出新会话对象无关——DSH 的「新建会话」会复用已有空白会话，那次宿主看不到任何事件，
+ * 只能由浏览器在导航入口上记（见 `src/actions.ts`）。动作落在不是第一位的工作区时，先把顺序写回
+ * 最前（控制器自己的 `insertBefore`），再排一帧滚动。
  *
- *   - **顺序增量**：宿主把某个工作区排到了第一位，浏览器经工作区控制器的 `follow()` 跟随这份
- *     顺序，`frontArrival` 判定第一名换成了一个本来就在列表里的工作区；
- *   - **活动事实**：工作区本来就在第一位时宿主不写顺序（`frontMove` 返回 undefined），顺序里
- *     没有增量可看。浏览器改用自己也能读到的同一批事实——用户消息、回合结束、开始等用户——
- *     只要活动落在某个工作区里，就当作一次上浮请求（见 `src/activity.ts`）；
- *   - **动作**：「新建会话」「选择工作区」「fork」本身就是一次上浮请求，与是否真的建出了一个新
- *     会话对象无关——DSH 的「新建会话」会复用已有的空白会话，那时宿主看不到任何事件，只能由
- *     浏览器在导航入口上记（见 `src/actions.ts`）。动作落在不是第一位的工作区时，先把顺序写回
- *     最前（客户端控制器自己的 `insertBefore`），再排一帧滚动。
+ * 三类变化不动滚动位置：断线恢复后的第一份顺序与目录的第一份完整投影都只是新基线；本地工作区
+ * 拖拽期间与结束后 `DRAG_GRACE_MS` 内不滚（拖拽会带侧栏边缘自动滚动，松手后跳回顶部会把刚放下的
+ * 行甩出视野）；单列表视图、搜索中、侧栏收起成 rail 时没有分组行，顺序不可见，由 `scroll.ts`
+ * 的判断跳过。
  *
- * 三类变化不动滚动位置：
+ * 这里只负责订阅、取出 id、按帧合并一次滚动写入；判定与 DOM 触点在 `scroll.ts` / `activity.ts`，
+ * 「动作 → 哪一次 `insertBefore`」复用 `bump.ts` 的 `frontMove`。写入排到下一帧：顺序增量先到、
+ * React 提交在后，隔一帧看到的才是新顺序下的 DOM（分组是否还在、行是否已挂载）。
  *
- *   - **断线恢复的基线**：控制器在载体失联时把 `state` 置为 `loading`（随后可能 `error`），
- *     恢复后整份投影被替换。恢复后的第一份顺序因此只是新基线——断线期间另一边造成的第一名
- *     换人不是一次可观察的上浮；会话目录的第一份完整投影同理，只当基线；
- *   - **本地工作区拖拽**：拖拽期间与结束后的一小段窗口（`DRAG_GRACE_MS`）不滚。拖拽会把
- *     侧栏边缘自动滚动，把第一名往下拖时松手后再跳回顶部，刚放下的行会被甩出视野；
- *   - **工作区分组不可见**：单列表视图、搜索中、侧栏收起成 rail 时没有分组行，顺序不可见，
- *     由 `scroll.ts` 的判断跳过。
- *
- * 判定（`frontArrival`、`activitySessions`、`arrivedInteractions`）与 DOM 触点（两个上游
- * `data-*` 锚点）都在 `scroll.ts` 与 `activity.ts`；「动作 → 哪一次 `insertBefore`」复用宿主
- * 半部的 `frontMove`（`bump.ts`）。这里只负责订阅、取出 id、按帧合并一次滚动写入。写入排到
- * 下一帧：顺序增量先到、React 提交在后，隔一帧看到的才是新顺序下的 DOM（分组是否还在、行是否
- * 已挂载）。
- *
- * 工作区控制器缺席时本插件整体不挂载（`inject`）；会话目录、待答交互表、导航服务缺席时只少掉
- * 各自那条路（活动事实 / 动作），顺序这条照常。
- *
- * 触发条件与已知边界见 docs/dsh-workspace-activity-sort.md。
+ * 工作区控制器缺席时本插件整体不挂载（`inject`）；会话目录、待答交互表、导航服务缺席时只少掉各自
+ * 那条路（活动事实 / 动作），顺序这条照常。插件重载的窗口里控制器可能**暂时**取不到：那时每次读它
+ * 都按「没有」处理并直接返回，绝不把 `ctx.workspaces` 的取值异常抛进点击链路。触发条件与已知边界
+ * 见 docs/dsh-workspace-activity-sort.md。
  */
 import type { Context } from '@deepseek-ai/cordis'
 // 空类型导入：加载工作区控制器的 Context 合并（`ctx.workspaces`），不引入运行时导入。
@@ -54,9 +43,10 @@ import {
   scrollWorkspaceSectionToTop,
   workspaceRowOf,
 } from './scroll.ts'
+import { name, warn } from './runtime.ts'
 
 /** 插件标识（浏览器里的日志名，与包名一致）。 */
-export const name = 'dsh-workspace-activity-sort'
+export { name }
 
 /** 依赖的客户端服务：工作区控制器就绪前不挂载。 */
 export const inject = ['workspaces']
@@ -102,14 +92,23 @@ function pendingInteractions(scope: Context): PendingInteractionTable | undefine
 export function apply(ctx: Context): void {
   const doc = typeof document === 'undefined' ? undefined : document
 
+  /**
+   * 工作区控制器；插件重载 / 依赖重注入的窗口里会暂时解析不到。
+   *
+   * 一律非严格取值：`ctx.workspaces` 在服务缺席时同步抛错（`cannot get required service
+   * "workspaces" in inactive context`），而这里读它只是「记一次上浮请求」的旁路，抛错会把整次
+   * 点击打断。取不到就当没有。
+   */
+  const workspaces = (): Context['workspaces'] | undefined => ctx.get('workspaces')
+
   /** 宿主权威顺序的字符串投影。 */
   const order = (): string[] =>
-    ctx.workspaces.list.getSnapshot().items.map((workspace) => String(workspace.workspaceId))
+    workspaces()?.list.getSnapshot().items.map((workspace) => String(workspace.workspaceId)) ?? []
 
   // 挂载时先记下当前顺序，之后第一条通知也有得比较。
   let previous = order()
   // 控制器还没拿到第一份投影（page load / 断线）时，下一次「顺序」其实是整份替换，只更新基线。
-  let resyncing = ctx.workspaces.list.getSnapshot().state !== 'idle'
+  let resyncing = workspaces()?.list.getSnapshot().state !== 'idle'
   /** 已排上的滚动帧；同一帧里来多少条信号都只滚一次。 */
   let frame: number | undefined
   /** 本地工作区拖拽进行中。 */
@@ -137,7 +136,9 @@ export function apply(ctx: Context): void {
 
   /** 这个会话属于哪个工作区；不属于任何工作区（含 subagent）时为 undefined。 */
   const workspaceOf = (sessionId: string): string | undefined => {
-    for (const workspace of ctx.workspaces.list.getSnapshot().items) {
+    const controller = workspaces()
+    if (controller === undefined) return undefined
+    for (const workspace of controller.list.getSnapshot().items) {
       if (workspace.sessionIds.some((id) => String(id) === sessionId)) return String(workspace.workspaceId)
     }
     return undefined
@@ -160,7 +161,9 @@ export function apply(ctx: Context): void {
    * 工作区不在投影里（刚被删掉）时什么都不做；已经在最前、或载体不在 `idle` 时只滚不写。
    */
   const requestFront = (workspaceId: string): void => {
-    const snapshot = ctx.workspaces.list.getSnapshot()
+    const controller = workspaces()
+    if (controller === undefined) return
+    const snapshot = controller.list.getSnapshot()
     const items = snapshot.items
     if (!items.some((workspace) => String(workspace.workspaceId) === workspaceId)) return
     scheduleScroll()
@@ -170,14 +173,15 @@ export function apply(ctx: Context): void {
     const target = items.find((workspace) => String(workspace.workspaceId) === move.id)
     const anchor = items.find((workspace) => String(workspace.workspaceId) === move.beforeId)
     if (target === undefined || anchor === undefined) return
-    void ctx.workspaces.insertBefore(target.workspaceId, anchor.workspaceId).catch((error: unknown) => {
+    void controller.insertBefore(target.workspaceId, anchor.workspaceId).catch((error: unknown) => {
       warn(`把工作区 ${move.id} 写回最前失败`, error)
     })
   }
 
   // 顺序增量：第一名换成一个本来就在列表里的工作区。
-  const unsubscribe = ctx.workspaces.list.subscribe(() => {
-    const snapshot = ctx.workspaces.list.getSnapshot()
+  const unsubscribe = workspaces()?.list.subscribe(() => {
+    const snapshot = workspaces()?.list.getSnapshot()
+    if (snapshot === undefined) return
     const next = snapshot.items.map((workspace) => String(workspace.workspaceId))
     if (snapshot.state !== 'idle') {
       // 载体失联：顺序停留在断线前的样子，等恢复后的整份替换。
@@ -195,7 +199,7 @@ export function apply(ctx: Context): void {
     previous = next
     if (arrived === undefined) return
     scheduleScroll()
-  })
+  }) ?? (() => {})
 
   // 活动事实：工作区本来就在第一位时宿主不写顺序，只看顺序会漏掉这一次上浮请求。
   ctx.inject(['sessions'], (scope) => {
@@ -284,10 +288,4 @@ export function apply(ctx: Context): void {
     },
     `${name}.client`,
   )
-}
-
-/** 一条客户端告警，带包名前缀（浏览器控制台里看得出是谁）。 */
-function warn(message: string, detail?: unknown): void {
-  if (detail === undefined) console.warn(`[${name}] ${message}`)
-  else console.warn(`[${name}] ${message}`, detail)
 }

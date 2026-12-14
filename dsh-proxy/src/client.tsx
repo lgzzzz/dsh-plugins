@@ -5,14 +5,8 @@
  * 与会话面板的分区（`conversation.session.panel.section`，id `proxy-speed`）。
  * 取数全部走 `/proxy-api/*`（同源 cookie），状态每 2 秒轮询一次，页面隐藏时暂停。
  *
- * 代码分层见 `src/ui/`：
- *
- * - `Panel.tsx` 面板骨架与状态条，`RulesTab` / `NodesTab` / `TrafficTab` / `UsageTab` / `LogsTab`
- *   五个页签；
- * - `SpeedSection.tsx` 会话面板里的今日累计流量与当前速率；
- * - `use-proxy-panel.ts` 数据与副作用（轮询、草稿、写操作），页面组件只做渲染；
- * - `Controls.tsx` + `Controls.module.css` 面板自有控件，`Panel.module.css` 骨架与列表布局；
- * - `locale.ts` 中英词条，`locale-context.tsx` 把 `ctx.locale` 接成 React 上下文。
+ * 页面组件只做渲染；数据与副作用（轮询、草稿、写操作）在 `src/ui/use-*.ts`，控件在
+ * `src/ui/Controls.tsx`，中英词条在 `src/ui/locale.ts`。
  *
  * 样式走 CSS Modules：构建期换成哈希类名并在物化时自注入 `<style data-plugin>`，
  * 因此本文件不手工创建 `<style>` 标签。

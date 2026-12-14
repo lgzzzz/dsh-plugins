@@ -1,14 +1,14 @@
 /**
  * 随插件分发的第二个技能：按真实请求的首字节耗时挑出口节点。
  *
- * 正文只有 `assets/ttft-node-selection.md` 一处来源，`get()` 每次按调用方的 signal
- * 重读磁盘；脚本放在 `assets/ttft-node-selection/scripts/`，`resourceBase` 指向该目录，
- * 因此正文里的 `scripts/ttft.mjs` 按相对路径解析。
+ * 正文只有 `assets/ttft-node-selection.md` 一处来源，`get()` 每次按调用方的 signal 重读磁盘；
+ * 脚本放在 `assets/ttft-node-selection/scripts/`，`resourceBase` 指向该目录，因此正文里的
+ * `scripts/ttft.mjs` 按相对路径解析。
  *
- * 候选记为 bundled、rank 取 `BUNDLED_SKILL_RANK`：这是兜底档，`.agents/skills/`
- * 或 `$DSH_HOME/skills` 下存在同名技能（工程 100/200、用户 400/500）时由那一份胜出。
- * 调用面只给用户（`modelInvocable: false`）：测量会起独立内核、发真实 API 请求并改分流规则，
- * 该由用户发起；这份长正文也不必进入每个会话的模型目录。
+ * 候选记为 bundled、rank 取 `BUNDLED_SKILL_RANK`：这是兜底档，`.agents/skills/` 或
+ * `$DSH_HOME/skills` 下存在同名技能（工程 100/200、用户 400/500）时由那一份胜出。调用面只给
+ * 用户（`modelInvocable: false`）：测量会起独立内核、发真实 API 请求并改分流规则，该由用户
+ * 发起；这份长正文也不必进入每个会话的模型目录。
  */
 import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'

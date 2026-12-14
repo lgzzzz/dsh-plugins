@@ -131,6 +131,10 @@ export function createClientContext(workspaces, services = {}) {
     dispose: () => {
       for (const dispose of disposers.splice(0)) dispose()
     },
+    /** 让某个服务在这个假上下文里「解析不到」（`ctx.get` 返回 undefined），复刻插件重载的窗口。 */
+    drop: (service) => {
+      delete entries[service]
+    },
   }
 }
 

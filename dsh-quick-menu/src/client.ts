@@ -1,45 +1,29 @@
 /**
  * 浏览器半部：一条固定键 + 一张快捷菜单 + 注册进设置页的列表编辑器。
  *
- *   - **快捷菜单**：`primary+alt+U`（macOS `⌘⌥U`，Windows / Linux `Ctrl+Alt+U`）弹出。顶部两行是
- *     作用于**当前主视图会话**的「新建工作树」「团队协作」开关（`remote.forgePanel` /
- *     `remote.agentTeams`，成功也不关浮层）；接着是**左侧栏的全部入口**（`sidebar.panellist` 的
- *     注册项：插件、自动化任务、代码评审、分流路由、反向代理……随已装插件自动出现），
- *     `Enter` / 点击一行把中央栏切到那个面板（`layout.selectPanel`）；最后是本插件设置里保存
- *     的模型列表，`Enter` / 点击一行切换当前会话使用的模型（`session.selectModel`），成功后
- *     关闭浮层，失败则把 Host 的错误留在浮层底部。
- *   - **筛选**：浮层打开后焦点就在顶部的输入框里，直接打字（中文或英文）按模糊匹配
- *     留下命中的行，候选顺序不变；`Esc` 先清筛选，再退回 / 关闭。查询词状态与匹配规则在
- *     `search.ts`。
- *   - **设置页**：注册进 `settings.section`（「快捷菜单」）。列表从 Host 模型目录里按提供方
- *     浏览、添加，也能删除；写入走 `ctx.configForms.get('dsh-quick-menu')` 的
- *     `mutate({ op: 'set', path: ['models'] })`，整份列表原子替换。
+ * `primary+alt+U`（macOS `⌘⌥U`，Windows / Linux `Ctrl+Alt+U`）弹出浮层，行序固定为快捷操作
+ * （`remote.forgePanel` / `remote.agentTeams`，成功也不关浮层）→ 左侧栏全部入口
+ * （`sidebar.panellist`，`Enter` / 点击走 `layout.selectPanel` 切面板）→ 设置里保存的模型
+ * （`session.selectModel` 切换当前会话，成功关浮层、失败把 Host 的错误留在浮层底部）；顶部输入框
+ * 直接打字筛选、候选顺序不变，`Esc` 先清筛选再退回 / 关闭。设置页注册进 `settings.section`，
+ * 写入走 `ctx.configForms.get('dsh-quick-menu')` 的 `mutate({ op: 'set', path: ['models'] })`
+ * 整份原子替换。
  *
  * 浮层交互与 `dsh-workspace-quick-switch` 同一套（一屏 10 行、窗口连续滑动、滚轮一格一行、
- * `←` / `→` 滑一整屏、两端绕回），状态规则在 `palette.ts`，候选投影在 `model.ts`，两行快捷
- * 操作的事实收窄与文案在 `actions.ts`。浮层关掉（`Esc` 关闭或切换成功）后把键盘交还当前
- * 会话的输入框：浮层打开时它占着焦点，关掉后不交还，焦点就落到 `body` 上了。
+ * `←` / `→` 滑一整屏、两端绕回），状态规则在 `palette.ts`、候选投影在 `model.ts`、快捷操作事实
+ * 在 `actions.ts`；关掉浮层后把键盘交还当前会话的输入框，否则焦点落在 `body` 上。
  *
- * 四条通路：
+ * 固定行注册在快捷键服务里（group `application`）占住组合键，按键经 `observeFixedInput` 的固定
+ * 通道送达、命中时立刻 `consume()`（就是 `preventDefault`）—— 固定行只占住组合键，上游不会替它
+ * 消费；另挂一条 window 捕获 keydown 兜底 composer、设置页与终端（终端会 `stopPropagation`，
+ * 固定通道的 window 冒泡收不到），捕获先跑并 `stopPropagation`，固定通道收不到同一按，所以不会
+ * 开两次。浮层内的按键（Esc / Enter / ↑ / ↓ / ← / →）也由本插件在 document 捕获阶段取走。
  *
- *   - **固定行**注册在快捷键服务里（group `application`），占据 `primary+alt+U`，存在本身就是
- *     占用；按键经 `observeFixedInput` 的固定通道送达，命中时立刻 `consume()`（适配器就是
- *     `preventDefault`）—— 固定行只占住组合键，上游不会替它消费。
- *   - **浮层**注册进 `shell.overlay`；业务 props（浮层状态、数据快照、文案）只由 `options.inject`
- *     交出来。
- *   - **左侧栏入口**从槽位表读（`sidebar.panellist` 的 `id` / `order` / `label`），导航走
- *     `layout.selectPanel`；`layout` 比本插件晚到位也能补上，缺席时入口行整族不出现。
- *   - **浮层内的按键**由本插件在 document 捕获阶段取走（Esc / Enter / ↑ / ↓ / ← / →）。
- *   - **打字**直接落进浮层顶部的输入框，输入框内容一变就重投影（见 `search.ts`）；
- *     浮层内没有别的输入框，所以不需要区分「正在输入 / 正在导航」两种模式。
- *   - **打开键的捕获兜底**：另挂一条 window 捕获阶段 keydown，命中就吞掉这一按并开浮层。
- *     它覆盖 composer、设置页与终端（终端会 stopPropagation，固定通道的 window 冒泡收不到），
- *     捕获先跑，所以固定通道不会收到同一按、不会开两次。
- *
- * 内核所需的 `slots` / `shortcuts` 是启动即有；`configForms`、`sessions`、`remote.session`、
- * `remote.forgePanel`、`remote.agentTeams` 各经等待子 fiber 接上（设置文档、会话目录、远程链路
- * 都可能比本插件晚到位）。服务缺席时浮层照常能开，只是没有候选 / 工作树行隐藏 / 团队行写明
- * 不可用 / 执行时给出可读错误。
+ * 内核所需的 `slots` / `shortcuts` 启动即有；`configForms`、`sessions` 与各个 `remote.*` 命名空间
+ * 各经等待子 fiber 接上（设置文档、会话目录、远程链路都可能比本插件晚到位，而生成的命名空间
+ * 访问器不在 fiber 的 inject 里声明就直接读会抛错）。服务缺席时浮层照常能开，只是没有候选 /
+ * 工作树行隐藏 / 团队行写明不可用 / 执行时给出可读错误；服务面与数据契约全部直接用上游包导出
+ * 的类型名。
  */
 import {
   EMPTY_TEAM_FACTS,
@@ -122,9 +106,9 @@ import type { SlotRegistry } from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type { ConfigForm, ConfigForms, ConfigFormSnapshot } from '@deepseek-ai/dsh-client-ui-settings/client'
 import type { SettingsPathOpView } from '@deepseek-ai/dsh-settings/types'
 // 空类型导入：只为加载上游包的模块增强，不产生任何运行时导入 —— `Context.remote` 与
-// `remote.models` / `remote.session` / `remote.forgePanel` / `remote.agentTeams` 四个命名空间、
-// ui-layout 声明的 `shell.overlay` 槽位键、`retainedBy.mainView` 计数、`agentTeam` 投影键。
-// （`settings.section` 键、`modelSelection` 投影键随上面同包的命名导入生效。）
+// `remote.models` / `remote.session` / `remote.forgePanel` / `remote.agentTeams`、ui-layout
+// 声明的 `shell.overlay` 槽位键、`retainedBy.mainView` 计数、`agentTeam` 投影键都靠它；
+// `settings.section` 键与 `modelSelection` 投影键随上面同包的命名导入生效。
 import type {} from '@deepseek-ai/dsh-api-gateway/client'
 import type {} from '@deepseek-ai/dsh-api-session-controller/remote'
 import type {} from '@deepseek-ai/dsh-api-settings-controller/remote'
@@ -138,7 +122,7 @@ import type {} from '@deepseek-ai/dsh-client-locale/client'
 export { name }
 export { paletteAction } from './palette.ts'
 
-/** 浮层依赖的三个客户端服务；slots / shortcuts 任一缺席就整体不安装，locale 缺席时退回简体中文。 */
+/** 浮层依赖的三个客户端服务；任一缺席就整体不安装（locale 形状不符时退回简体中文）。 */
 export const inject = ['slots', 'shortcuts', 'locale']
 
 /** 设置页的分区 id（也用于图标寻址）。 */
@@ -420,7 +404,7 @@ export function apply(ctx: Context): void {
     const platform: QuickSwitchPlatform = shortcuts.platform ?? 'windows'
 
     // 可见文案走 Client locale；字典登记在 scope 上，随插件 fiber 卸载一起撤回。
-    // locale 服务缺席（受限环境 / 测试桩）时退回简体中文字典。
+    // locale 形状不符（受限环境 / 测试桩）时退回简体中文字典。
     const locale = readLocale(scope)
     if (locale !== undefined) {
       scope.effect(() => locale.register(NS, { zh, en }), `${name}: dictionaries`)

@@ -2,7 +2,7 @@
  * 规则模型：形状校验、语义检查、按 id 增量打补丁。
  *
  * 规则是纯数据，所以每条诊断都指向一个 JSON 路径（`routing.rules[2].match.network`），
- * 不指向文本行列 —— 这正是放弃 RoutingA 换来的东西。
+ * 而不是文本行列。
  */
 
 import { deepClone, isIpOrCidr, isPlainObject, parsePortRange } from './util.ts'

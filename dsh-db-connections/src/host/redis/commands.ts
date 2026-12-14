@@ -213,8 +213,6 @@ export function parseCommandLine(text: string): string[] {
 /**
  * 是否为会改变连接状态的命令（事务 / 订阅 / 认证 / 监控等）。
  * 这类命令执行后共享客户端可能停在事务、订阅或切换后的身份上，必须丢弃重建。
- * @param tokens 命令 token 数组。
- * @returns 需要丢弃客户端时为 true。
  */
 export function isConnectionStateCommand(tokens: readonly string[]): boolean {
   if (tokens.length === 0) return false

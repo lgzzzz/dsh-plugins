@@ -62,9 +62,7 @@ export const CSS = `
    与上游 .…_sessionRow.…_selected、.…_searchResultRow.…_selected、.…_sessionRow:hover 同属性
    竞争时靠 (0,3,0) 对 (0,2,0) 取胜，所以悬停在当前行上也不会退回那层淡淡的悬停底。
    只改背景色：不声明 border / padding / 尺寸 / 字重，行的几何形状与文字都保持上游原样。
-   底色是品牌色与 --dsw-specific-sidebar-fill 的实色混合，不是半透明色：macOS 桌面端左栏是
-   vibrancy 半透明 tint、其它平台铺不透明的 sidebar-fill，半透明底会在两种底座上合成出两个颜色；
-   混进左栏底色后，计算色只由调色板令牌决定，三端一致。 */
+   混合比例与「为什么混左栏底色」见本文件头。 */
 ${SESSION_ROW_SELECTOR},
 ${SEARCH_RESULT_ROW_SELECTOR} {
   background-color: color-mix(in srgb, var(--dsw-alias-state-business-primary) 24%, var(--dsw-specific-sidebar-fill));

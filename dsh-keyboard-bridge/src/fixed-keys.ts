@@ -2,25 +2,24 @@
  * 固定键组：把七条快捷键注册成官方快捷键服务的固定行，按键命中后调用官方命令
  * 注册表的 `invoke()`，由官方命令自己的 `resolve()` / `run()` 执行对应功能。
  *
- * 为什么不写官方可配置绑定：Web/Linux 的官方校验 `isWebBindingAllowed()` 只放行
- * 极少数组合，`Ctrl+Alt+N` 这类组合会被标成 `unsupported-browser`，既不能保存也不能
- * 执行。固定行（`registerFixed`）不走那层校验，是保留这些组合的公开入口。
+ * 为什么不写官方可配置绑定：Web/Linux 的官方校验 `isWebBindingAllowed()` 只放行极少数组合，
+ * `Ctrl+Alt+N` 这类组合会被标成 `unsupported-browser`，既不能保存也不能执行。固定行
+ * (`registerFixed`)不走那层校验，是保留这些组合的公开入口。
  *
  * 各层职责：
  *
  *   - `registerFixed()`：在官方快捷键目录里占住组合，显示为只读固定行；
  *   - `observeFixedInput()`：官方适配器把本地按键交给固定行观察者；
- *   - `registry.invoke()`：按官方命令 id 执行官方命令的 resolver/run，本插件不复制
- *     任何业务动作；
+ *   - `registry.invoke()`：按官方命令 id 执行官方命令的 resolver/run，本插件不复制业务动作；
  *   - window 捕获阶段的 `.xterm` 监听：终端会截断冒泡，命中时先吞掉按键再走同一个
- *     `invoke()`，路径与页面焦点完全相同；
- *   - macOS Web 的 `⌘⌥N` 捕获：Option+N 是死键，官方固定输入会把它标成组字中；
- *     捕获阶段直接调 `session.new`，补上固定通道让位的那一按；
- *   - 全屏 / 关页免聚焦回退：焦点不在右栏时用 `commandTarget()` 解析活动 dock 面板，
- *     消费按键后直接执行官方命令的同一个动词。
+ *     `invoke()`，与页面焦点走同一条路径；
+ *   - macOS Web 的 `⌘⌥N` 捕获：Option+N 是死键，官方固定输入会把它标成组字中，捕获阶段
+ *     直接调 `session.new`，补上固定通道让位的那一按；
+ *   - 全屏 / 关页免聚焦回退：焦点不在右栏时用 `commandTarget()` 解析活动 dock 面板，消费
+ *     按键后直接执行官方命令的同一个动词。
  *
- * 官方服务没有公开的「按 id 调命令」API；`registry` 是服务实例上的内部字段。插件
- * 对它做结构检查，缺席时告警并不安装固定行，而不是退回自己执行动作。
+ * 官方服务没有公开的「按 id 调命令」API，`registry` 是服务实例上的内部字段。插件对它做结构
+ * 检查，缺席时告警并不安装固定行，而不是退回自己执行动作。
  */
 import { captureContext, isComposingEvent } from './capture.ts'
 import { name, warn } from './runtime.ts'
@@ -62,8 +61,8 @@ export type FullscreenBridge = FocusFreeBridge
 /**
  * 官方命令注册表里本插件唯一要用的动词。
  *
- * 官方服务把注册表放在实例的 private `registry` 字段上，公开的 `Shortcuts` 面没有它；
- * 这里只按结构读取该字段的 `invoke` 签名，参数与返回类型都取上游 `ShortcutContext` /
+ * 官方服务把注册表放在实例的 private `registry` 字段上，公开的 `Shortcuts` 面没有它；这里只
+ * 按结构读取该字段的 `invoke` 签名，参数与返回类型都取上游 `ShortcutContext` /
  * `ShortcutCommandId`，不复制注册表本身的类型。
  */
 export interface RegistryFace {
@@ -84,8 +83,8 @@ function registryOf(shortcuts: Shortcuts): RegistryFace | undefined {
  * 固定键分组：挂七条固定行、接固定输入、补终端捕获。
  *
  * 面板全屏与关闭当前页面在 Web 上另有免聚焦回退：焦点不在右栏时用
- * `sidebarRight.commandTarget()` 解析活动 dock 面板，消费按键后执行与官方命令相同的
- * 动作；解析不出目标时仍交回官方命令。
+ * `sidebarRight.commandTarget()` 解析活动 dock 面板，消费按键后执行与官方命令相同的动作；
+ * 解析不出目标时仍交回官方命令。
  */
 export function installFixedKeyBridge(ctx: Context): void {
   ctx.inject(['shortcuts'], (scope) => {
@@ -179,7 +178,7 @@ function officialLabel(shortcuts: Shortcuts, id: string): string {
  * `sidebar.commandTarget(element)`：面板已聚焦时仍优先，未聚焦时回退到当前 Session 的
  * 活动 dock 面板，然后执行与官方命令同一个 `toggleFullscreen()`。
  *
- * 只在 Web 运行时安装：Desktop 上这些键由原生键盘桥接另外派发，DOM 侧再执行一次会切换两次。
+ * 只在 Web 运行时安装：Desktop 上这些键由原生键盘桥接另行派发，DOM 侧再执行一次会切换两次。
  */
 export function createFullscreenBridge(sidebar: Sidebar): FullscreenBridge {
   return {
@@ -269,14 +268,13 @@ export function handleFixedInput(
 /**
  * macOS Web 上 `⌘⌥N` 的捕获阶段补偿。
  *
- * Option+N 在 macOS 是死键（tilde）。官方适配器把这一按的 `key` 读成 `"Dead"`，固定
- * 输入观察者收到的 `gesture.composing` 因此是 `true`，`handleFixedInput()` 会让位；
- * 而官方可配置的 `session.new` 默认键又被本插件的固定行压成冲突态，于是两条路都不
- * 动作，快捷键看起来完全失效。官方可配置派发对 `web + macos + ⌘⌥N` 有同样的死键
- * 特判，这里补上固定通道缺的那一半。
+ * Option+N 在 macOS 是死键(tilde)：官方适配器把这一按的 `key` 读成 `"Dead"`，固定输入观察者
+ * 收到的 `gesture.composing` 因此是 `true`，`handleFixedInput()` 会让位；而官方可配置的
+ * `session.new` 默认键又被本插件的固定行压成冲突态，于是两条路都不动作、快捷键看起来完全失效。
+ * 官方可配置派发对 `web + macos + ⌘⌥N` 有同样的死键特判，这里补上固定通道缺的那一半。
  *
- * 只在 Web 安装：Desktop 的原生键盘桥接自己处理可配置命令，DOM 侧再执行会重复。
- * 落点在 `.xterm` 内时让给终端捕获（终端捕获只读 `isComposing`，不受死键影响）。
+ * 只在 Web 安装：Desktop 的原生键盘桥接自己处理可配置命令，DOM 侧再执行会重复。落点在
+ * `.xterm` 内时让给终端捕获(终端捕获只读 `isComposing`，不受死键影响)。
  */
 export function installMacosDeadKeyCapture(
   registry: RegistryFace,
@@ -305,8 +303,8 @@ export function installMacosDeadKeyCapture(
 /**
  * 终端内的捕获阶段拦截：xterm 会先于固定通道停掉按键，必须在这里拦下。
  *
- * 只认落点在 `.xterm` 内的事件；命中时 `preventDefault()` + `stopPropagation()`，
- * 既不让终端收到这一按，也不让固定通道再执行一次。执行仍走官方的 `registry.invoke()`。
+ * 只认落点在 `.xterm` 内的事件；命中时 `preventDefault()` + `stopPropagation()`，既不让终端
+ * 收到这一按，也不让固定通道再执行一次；执行仍走官方的 `registry.invoke()`。
  */
 export function installTerminalCapture(
   registry: RegistryFace,
@@ -380,9 +378,9 @@ function composedElement(event: KeyboardEvent): Element | null {
  * 终端捕获路径的模态读数。
  *
  * 官方适配器用 `dsh-client-ui-primitives` 的 `modalSelector`；这里只覆盖带
- * `data-shortcut-modal` 的设置 / 快捷键面板、标准 `aria-modal` 对话框，以及菜单浮层的
- * 两个标记(`[data-menu-popup]`：组合型菜单只带它、没有 `role="menu"`)。
- * 终端通常不会在模态层下获得焦点，读不到时按无模态处理。
+ * `data-shortcut-modal` 的设置 / 快捷键面板、标准 `aria-modal` 对话框，以及菜单浮层的两个标记
+ * (`[data-menu-popup]`：组合型菜单只带它、没有 `role="menu"`)。终端通常不会在模态层下获得
+ * 焦点，读不到时按无模态处理。
  */
 function currentModal(): string | null {
   if (typeof document === 'undefined') return null

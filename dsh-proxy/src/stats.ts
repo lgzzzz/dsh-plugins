@@ -1,15 +1,14 @@
 /**
  * 内核吞吐：从 xray 的 StatsService 读入站累计字节，做差分得到当前速率。
  *
- * 数据面仍然是内核，插件只是读计数：
+ * 数据面仍然是内核，插件只是读计数。xray 只有在配置了 `api` + `stats` +
+ * `policy.system.statsInbound*` 之后才会累加 `inbound>>>socks>>>traffic>>>uplink|downlink`
+ * 这类计数器；计数器是**单调累计**的字节数，所以速率 = 两次采样的差 / 时间差，插件不做采样
+ * 计时以外的任何推测；内核重启会让计数归零，此时只丢这一轮，不给出负速率。
  *
- * - xray 只有在配置了 `api` + `stats` + `policy.system.statsInbound*` 之后才会累加
- *   `inbound>>>socks>>>traffic>>>uplink|downlink` 这类计数器；
- * - 计数器是**单调累计**的字节数，所以速率 = 两次采样的差 / 时间差，插件不做轮询计时以外的
- *   任何推测（内核重启会让计数归零，此时只丢这一轮，不给出负速率）；
- * - 采样通道是同目录下的 Unix domain socket，只在本机可见，不占 TCP 端口，也不出现在
- *   任何监听列表里。协议是 gRPC，但只需要一个固定请求，所以这里手写最小 protobuf 编解码
- *   （见 {@link encodeQueryStats}），不引入 grpc / protobuf 依赖。
+ * 采样通道是同目录下的 Unix domain socket，只在本机可见，不占 TCP 端口，也不出现在任何
+ * 监听列表里。协议是 gRPC，但只需要一个固定请求，所以手写最小 protobuf 编解码
+ * （见 {@link encodeQueryStats}），不引入 grpc / protobuf 依赖。
  *
  * 边界：只统计经本插件入站的流量；内核没在跑时没有计数器，速率一律为 `null`。
  */
@@ -184,8 +183,6 @@ export class TrafficMeter {
     }
   }
 }
-
-/* --------------------------------------------------------------- gRPC / protobuf */
 
 /**
  * 把无符号整数编成 protobuf varint。

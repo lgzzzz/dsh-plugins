@@ -1,16 +1,9 @@
 /**
- * 上游锚点：会话面板的滚动口、活动分栏里那条「活动行 → 展开按钮 → 输出详情」结构。
+ * 上游锚点：会话面板的滚动口，以及「活动行 → 展开按钮 → 输出详情」这层结构。
  *
  * 全部取自上游构建产物里的稳定 `data-*` 标记，不碰 CSS Module 的哈希类名（类名每次构建都变，
  * 而 `data-*` 是上游自己写死、插件也照用的契约，见 docs/dsh-css-architecture/01-mechanisms-and-
- * registration.md）：
- *
- * | 锚点 | 元素 | 用途 |
- * | --- | --- | --- |
- * | `[data-session-panel]` | `<aside>` 会话面板 | 整块面板唯一的滚动口（`overflow-y: auto`）；只改它的 `scrollTop` |
- * | `[data-activity-row]` | `<div>` 一行活动（后台任务一行就是它） | 被点的那一行：从它往上认面板、往 `<li>` 里认详情 |
- * | `button[aria-expanded]` | 行里的开合按钮 | 只有它带 `aria-expanded`（停止按钮、复制按钮都不带），点它是开关详情的唯一入口 |
- * | `[data-activity-content]` | 展开后的内容容器 | 详情标记：只在展开时挂载，滚动目标是它 |
+ * registration.md）。各选择器对应哪个元素、用途是什么，见下方常量。
  *
  * 两个容易踩空的结构事实：
  *
@@ -23,7 +16,10 @@
  * `aria-expanded` 认展开状态，不读文案、不读类名。
  */
 
-/** 会话面板根（`data-session-panel` 的取值是 `docked` / `overlay`，选择器不带值）。 */
+/**
+ * 会话面板根（`data-session-panel` 的取值是 `docked` / `overlay`，选择器不带值）：整块面板唯一的
+ * 滚动口（`overflow-y: auto`），只改它的 `scrollTop`。
+ */
 export const PANEL_SELECTOR = '[data-session-panel]'
 
 /** 一行活动（含开合按钮的那个 `div`）。 */

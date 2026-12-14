@@ -313,14 +313,7 @@ export function parseMonthSummary(text: string): MonthSummary | undefined {
   }
 }
 
-/**
- * 汇总里的 checkpoint：重启对账的前提。
- *
- * 只有「checkpoint 就是今天」时才拿它做差额；checkpoint 更早、缺失或落在别的月份都说明汇总与
- * 今天的日文件之间还隔着别的日子，差额法补不回来，调用方要回退为扫日文件重建。
- * @param summary - 落盘的月度汇总。
- * @returns checkpoint；不可用时 undefined。
- */
+/** 汇总里的 checkpoint：哪一天、那天在汇总里的读数。 */
 export interface MonthCheckpoint {
   /** checkpoint 是哪一天。 */
   readonly day: string
@@ -330,6 +323,9 @@ export interface MonthCheckpoint {
 
 /**
  * 读出汇总里可用的 checkpoint。
+ *
+ * 重启对账的前提：只有「checkpoint 就是今天」时才拿它做差额；checkpoint 更早、缺失或落在别的
+ * 月份都说明汇总与今天的日文件之间还隔着别的日子，差额法补不回来，调用方要回退为扫日文件重建。
  * @param summary - 落盘的月度汇总。
  * @returns checkpoint；没有、或它落在别的月份时 undefined。
  */

@@ -1,36 +1,35 @@
 /**
- * 快捷键分组：`⌘⌥K`（macOS）/ `Ctrl+Alt+K`（Windows、Linux）**聚焦右边栏** —— 把键盘
- * 交给右栏当前显示的那一页。
+ * 快捷键分组：`⌘⌥K`(macOS)/ `Ctrl+Alt+K`(Windows、Linux)**聚焦右边栏**，把键盘交给右栏当前
+ * 显示的那一页。
  *
- * 交棒分两段：先把焦点放到右栏的 pane 容器（页签、页面空白、区域快捷键都从这一层
- * 开始），页面自己带输入面时再下探到它 —— 终端即 `.xterm-helper-textarea`。所以
- * 「右边栏是终端」时这一按的落点仍是终端输入框，旧用法原样保留；右边栏是文件树 /
- * 过程面板 / 轨迹 / 改动页时，焦点停在 pane 容器上，接着按 PageUp/PageDown 翻的是
- * 右边栏自己的内容（见 `dsh-keyboard-scroll-paging`）。
+ * 交棒分两段：先把焦点放到右栏的 pane 容器(页签、页面空白、区域快捷键都从这一层开始)，页面
+ * 自己带输入面时再下探到它 —— 终端即 `.xterm-helper-textarea`。所以「右边栏是终端」时这一按的
+ * 落点仍是终端输入框；右边栏是文件树 / 过程面板 / 轨迹 / 改动页时焦点停在 pane 容器，接着按
+ * PageUp/PageDown 翻的是右边栏自己的内容(见 `dsh-keyboard-scroll-paging`)。
  *
- * 与页面切换键（`page-cycle.ts` 的 `⌘⌥←/→`）的关系：那一对是"换一页、再交还键盘"，
- * 本键不换页，只聚焦**眼下的**这一页；两者共用同一条交棒判定（`focusShownPage`）。
- * 本键额外打开 `handOffPageInput`：焦点被页签 / 页内按钮占住时也把键盘落回页面自己的
- * 输入面；页面自己的输入面已经持有键盘时仍不动它。
+ * 与页面切换键(`page-cycle.ts` 的 `⌘⌥←/→`)的关系：那一对是"换一页、再交还键盘"，本键不换页、
+ * 只聚焦**眼下的**这一页；两者共用同一条交棒判定(`focusShownPage`)。本键额外打开
+ * `handOffPageInput`：焦点被页签 / 页内按钮占住时也把键盘落回页面自己的输入面；输入面已持有
+ * 键盘时仍不动它。
  *
- * 固定行声明的是逻辑组合 `primary+alt`，注册表在 macOS 上展开成 `meta+alt`（⌘⌥）、在
- * Windows/Linux 上展开成 `control+alt`（Ctrl+Alt）。本插件自己注册固定行
- * `dsh-keyboard-bridge.focus-page`（group `application`），固定行的存在本身就是占用：
+ * 固定行声明的是逻辑组合 `primary+alt`(macOS 展开成 `meta+alt`，Windows/Linux 展开成
+ * `control+alt`)。本插件注册固定行 `dsh-keyboard-bridge.focus-page`(group `application`)，
+ * 固定行的存在本身就是占用：
  *
  *   - **键位与内置的撞车**：Web 上 `session.search`（会话搜索）的默认键位正是
  *     `primary+alt+K`，本固定行会把它挤成「冲突」——搜索项在快捷键设置里亮红、按键不再
  *     打开搜索，需要用户自行给搜索改绑；连带地，上游把「恢复全部默认」的校验也建立在这份
  *     冲突表上（`edit({type:'reset-all'})` 对任何带冲突的行都判 `conflict`），用户改动过
  *     快捷键时点它会以冲突失败。这是有意的取舍：终端里那一格只有固定行够得着。
- *   - **右栏折叠时不动作、也不消费**：折叠态下没有"当前显示的页"（浮动面板同样不在本键
- *     范围内，与页面切换键的边界一致）；不消费时该按由快捷键服务按冲突处理（吞掉、不弹错）。
- *   - **落在 `.xterm` 内的按键**不会到达 window 上的 fixed-input 监听（终端在自己的
- *     textarea 处理器里 `stopPropagation()`），因此与页面循环 / 会话导航两桥一样另装捕获
- *     阶段的 window `keydown`，在事件进入终端前判定：命中即吞掉这一按（此时交棒是
- *     无操作——键盘本来就在终端里），既不误动作也不把它当终端输入送进 shell。
+ *   - **右栏折叠时不动作、也不消费**：折叠态下没有"当前显示的页"(浮动面板同样不在本键范围内，
+ *     与页面切换键的边界一致)；不消费时该按由快捷键服务按冲突处理(吞掉、不弹错)。
+ *   - **落在 `.xterm` 内的按键**不会到达 window 上的 fixed-input 监听(终端在自己的 textarea
+ *     处理器里 `stopPropagation()`)，因此另装捕获阶段的 window `keydown`，在事件进入终端前
+ *     判定：命中即吞掉这一按(此时交棒是无操作 —— 键盘本来就在终端里)，既不误动作也不把它当
+ *     终端输入送进 shell。
  *
- * 逐行机制见 docs/dsh-keyboard-bridge/03-fixed-input-and-pane-keys.md；
- * 与内置命令的冲突与代价见 docs/dsh-keyboard-bridge/06-boundaries-and-contracts.md。
+ * 逐行机制见 docs/dsh-keyboard-bridge/03-fixed-input-and-pane-keys.md；与内置命令的冲突与代价
+ * 见 docs/dsh-keyboard-bridge/06-boundaries-and-contracts.md。
  */
 import {
   captureContext,
@@ -146,8 +145,7 @@ export function installFocusPageBridge(ctx: Context): void {
       if (!isKeydown(input)) return
       handleFocusPageInput(shortcuts, sidebar, input)
     }), `${name}: focus page key`)
-    // 终端那一半：落在 `.xterm` 内的 keydown 到不了上面的 window 监听（终端在自己的
-    // textarea 处理器里停掉了它），本捕获监听早一个阶段看到它，并复用同一份判定。
+    // 终端那一半：捕获监听早于终端自己的 textarea 处理器，复用同一份判定。
     scope.effect(() => {
       if (typeof window === 'undefined') return () => {}
       const onKeydown = (event: KeyboardEvent): void => {

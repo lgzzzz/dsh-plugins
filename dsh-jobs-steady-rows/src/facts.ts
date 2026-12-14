@@ -1,14 +1,9 @@
 /**
- * 「这条任务是前台还是后台」的判定，完全靠三条持久会话事件 join：
+ * 「这条任务是前台还是后台」的判定，完全靠事件窗口里的持久会话事件 join：`tool/call` 给出调用名与
+ * `run_in_background`，`job/registered` 把 `jobId` 接回创建它的调用，`job/settled` 给出真实终态；
+ * 「超时转后台」另用 `tool/result`。字段级依据见 docs/dsh-jobs-steady-rows.md「为什么能分开」。
  *
- * | 事件 | 本条给出 |
- * | --- | --- |
- * | `tool/call` | `callId` → 工具名与参数（`run_in_background`） |
- * | `job/registered` | `jobId` → 创建它的 `toolCall.callId`、标签、种类、登记时刻 |
- * | `job/settled` | `jobId` → 真实终态（`status` / `detail` / `exitCode` / `finishedAt`） |
- * | `tool/result` | `message.toolCallId` → 调用已返回（用于识别超时转后台） |
- *
- * 判定规则（依据见 docs/dsh-jobs-steady-rows.md「为什么能分开」）：
+ * 判定规则：
  * - 只有 `bash` / `pwsh` 会在前台调用时登记 job 并在 settle 后把记录删掉；
  * - `workflow` / `terminal` 的 job 只在 `run_in_background: true` 时才登记；
  * - 于是：`name ∈ {bash, pwsh}` 且 `run_in_background !== true` → 前台，其余 → 后台；

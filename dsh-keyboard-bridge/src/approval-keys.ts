@@ -198,8 +198,7 @@ function handleApprovalInput(
   const rows = shortcuts.fixedCatalog.getSnapshot()
   const outcome: ApprovalDecision | undefined = approvalOutcomeFor(rows, gesture, APPROVAL_COMMAND_IDS)
   if (outcome === undefined) return
-  // 刚用 `Esc` 关掉全屏右栏：这一按（同一按的重复投递或紧接着的第二按）仍归那次关栏，
-  // 拒绝一个刚露出来、用户还没看清的审批等于替用户作答；`Enter`（允许）不受影响。
+  // 与捕获路径同一条门槛：关栏宽限内的 `Esc` 不拒绝刚露出的审批（`Enter` 不受影响）。
   if (outcome === 'rejected' && recentlyDismissedFullscreenSidebar()) return
   // 落在面板内的按键归面板：它要么已自行作答，要么把 Enter 留给面板内聚焦的按钮。
   if (approvalPanelOwnsTarget(context.target)) return

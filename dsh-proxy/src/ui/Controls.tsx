@@ -1,9 +1,9 @@
 /**
  * 面板自有的基础控件。
  *
- * 按 Harness 的插件规范，插件不 import `dsh-client-ui-primitives`（它随版本变动，且不要
- * 通过模块表去取）；这里照着宿主控件的样子自己写一份，只消费 `--dsw-alias-*` 令牌，
- * 状态用 `data-*` 表达，类名走 CSS Modules 加哈希 —— 详见 docs/dsh-css-architecture/03-scope-and-tokens.md。
+ * 按 Harness 的插件规范，插件不 import `dsh-client-ui-primitives`（它随版本变动，也不要通过
+ * 模块表去取）；这里照着宿主控件的样子自己写一份，只消费 `--dsw-alias-*` 令牌，状态用 `data-*`
+ * 表达，类名走 CSS Modules 加哈希 —— 详见 docs/dsh-css-architecture/03-scope-and-tokens.md。
  */
 
 import type {

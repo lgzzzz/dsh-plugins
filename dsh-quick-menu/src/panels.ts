@@ -1,11 +1,10 @@
 /**
  * 左侧栏入口的纯投影层：把 `sidebar.panellist` 的注册项投影成快捷菜单里的可确认行。
  *
- * 左侧栏的每一枚面板按钮都来自槽位 `sidebar.panellist` 的一个注册项（`id` 与 `main` 槽的
- * key 同名、`order` 是行序、`label` 可能是按当前语言现算的 thunk）。快捷菜单把这些入口排成
- * 普通的 {@link PaletteRow}：`key` 用 `panel:` 前缀，和快捷操作行（`action:`）与模型行
- * （JSON 数组）不会撞车；确认一行就是把中央栏切到那个面板（`layout.selectPanel`），与点
- * 左侧栏那枚按钮等价。
+ * 每枚面板按钮都来自一个注册项（`id` 与 `main` 槽的 key 同名、`order` 是行序、`label` 可能是
+ * 按当前语言现算的 thunk），快捷菜单把它排成普通的 {@link PaletteRow}：`key` 用 `panel:` 前缀，
+ * 和快捷操作行（`action:`）与模型行（JSON 数组）不会撞车；确认一行就是 `layout.selectPanel`
+ * 把中央栏切到那个面板，与点左侧栏那枚按钮等价。
  *
  * 本文件不 import React、不碰 DOM，也不读任何上游服务：入口列表由 `client.ts` 从槽位表读
  * 出来交进来，测试可以直接驱动这些规则。

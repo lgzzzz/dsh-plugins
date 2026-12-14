@@ -5,7 +5,7 @@
  * 变化(会话活动上浮、拖拽排序、置顶、分组展开、搜索过滤)前后各读一次
  * `getBoundingClientRect()`,再用 Web Animations API 给行跑一段 200ms 的 FLIP 位移
  * (`translate(dx, dy)` → `translate(0, 0)`)与进入 / 退出的 100ms 透明度过渡;被移除的行会
- * 被克隆到列表旁的 `[class*="_exits"]` 浮层里淡出。用户看到的就是「工作区排序时的动画」。
+ * 被克隆到列表旁的 `[class*="_exits"]` 浮层里淡出。
  *
  * 上游只在 `prefers-reduced-motion: reduce` 时整段跳过,而 CSS 改不到 JS 里的
  * `element.animate(...)`。这里只包一层 `Element.prototype.animate`:目标是左栏槽位

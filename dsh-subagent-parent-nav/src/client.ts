@@ -1,19 +1,18 @@
 /**
  * 浏览器半部：在会话面板里注册「主智能体」与「同级智能体」两栏。
  *
- * 面板的分区槽由 `@deepseek-ai/dsh-client-ui-session-panel` 声明，可能在页面加载后
- * 才就位；`ctx.slots.inject` 负责等它，声明撤下时注册项随之收回。
- * 「切到某个会话」走 `ctx.uiWorkspace.openSession(sessionId)`：与点「子智能体」一行、
- * 点标题栏血缘面包屑是同一条主视图导航。
+ * 面板的分区槽由 `@deepseek-ai/dsh-client-ui-session-panel` 声明，可能在页面加载后才就位；
+ * `ctx.slots.inject` 负责等它，声明撤下时注册项随之收回。「切到某个会话」走
+ * `ctx.uiWorkspace.openSession(sessionId)`：与点「子智能体」一行、点标题栏血缘面包屑是同一条
+ * 主视图导航。
  *
- * 「同级智能体」还需要父会话的 `subagentCatalog` 投影：页面重开后直接落在子会话里时，
- * 这个 Client 可能还没读过它。那一栏会通过注入面回调 `ctx.sessions.refreshProjections`
- * 补一次读取；读完由会话列表快照带着新投影重新渲染。这个服务按需取（`ctx.get`），
- * 缺席时只是补读不了，两栏照常显示。
+ * 「同级智能体」还需要父会话的 `subagentCatalog` 投影：页面重开后直接落在子会话里时，这个 Client
+ * 可能还没读过它。那一栏会通过注入面回调 `ctx.sessions.refreshProjections` 补一次读取，读完由
+ * 会话列表快照带着新投影重新渲染。这个服务按需取（`ctx.get`），缺席时只是补读不了，两栏照常显示。
  *
- * 会话状态表（`uiSession.sessionStatus`）是硬依赖：同级栏的运行中判定与父会话面板
- * 「子智能体」一栏同源，两处的排序分档才不会分叉。上游 `ui-subagent` 也把它列在
- * `inject` 里，所以它在任何装了会话面板的 web profile 里都在。
+ * 会话状态表（`uiSession.sessionStatus`）是硬依赖：同级栏的运行中判定必须与父会话面板「子智能体」
+ * 一栏同源，排序分档才不会分叉。上游 `ui-subagent` 也把它列在 `inject` 里，所以它在任何装了会话
+ * 面板的 web profile 里都在。
  */
 import type { Context } from '@deepseek-ai/cordis'
 // 空类型导入(不引入任何名字):加载 cordis 对 `sessions` / `slots` / `locale` /

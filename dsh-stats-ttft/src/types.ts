@@ -1,19 +1,13 @@
 /**
  * 本插件用到的上游类型，以及一条无法用上游静态类型表达的读取面。
  *
- * 直接使用上游命名导出：
- *   - 槽注册表 `SlotRegistry`（@deepseek-ai/dsh-client-ui-renderer/client）；
- *   - 账本条目 `StoredEntry`、translate 座位 `Translate`（@deepseek-ai/dsh-client-ui-slots）；
- *   - Chat 窗口快照 `ChatSnapshot`、Chat 选择器座位 `UseChat`、聊天节点
- *     `ConversationNode`（@deepseek-ai/dsh-client-ui-chat/client）；
- *   - projection 读取座位 `UseProjection`（@deepseek-ai/dsh-api-session-controller/client）；
- *   - 会话统计投影 `SessionStatsProjection`（@deepseek-ai/dsh-session-stats/client，
- *     `sessionStats` 键的权威声明也随该包的类型一起加载）。
+ * 上游类型直接命名导出（槽注册表、账本条目、`Translate`、聊天窗口快照与节点、`UseProjection`、
+ * `SessionStatsProjection`），由各自的包提供，这里只做转出。
  *
- * 仍留在本地的只有一条读取面：`ShadowSlots`——`conversation.composer.dock` 的槽键由
- * ui-conversation 声明，可直接用上游 `entries` / `inject` / `subscribe`；只有
- * `register()` 要原样转发源条目的 `locale` / `inject`（运行时任意命名空间与任意参数表），
- * 无法通过 `SlotMap` 的静态注册表签名表达，因此只把 `register` 放宽成动态键视图。
+ * 仍留在本地的只有 `ShadowSlots`：`conversation.composer.dock` 的槽键由 ui-conversation 声明，
+ * 可直接用上游 `entries` / `inject` / `subscribe`；只有 `register()` 要原样转发源条目的 `locale`
+ * / `inject`（运行时任意命名空间与任意参数表），无法通过 `SlotMap` 的静态注册表签名表达，因此只
+ * 把 `register` 放宽成动态键视图。
  */
 import type { ChatSnapshot } from '@deepseek-ai/dsh-client-ui-chat/client'
 import type { SlotRegistry } from '@deepseek-ai/dsh-client-ui-renderer/client'

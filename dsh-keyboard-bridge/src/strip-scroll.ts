@@ -10,15 +10,15 @@
  *
  * 本模块做两件事：
  *
- * 1. 注入一条作用域限定在右侧栏的规则，把 `scroll-behavior` 从 `smooth` 改回 `auto`，
- *    使 kit 的修正与下面第 2 步的写入都在首帧绘制之前瞬时完成；
- * 2. 在切页前后记住并还原观察窗口（`captureStripScroll` / `restoreStripScroll`）：新 chip
- *    box 挂载后先把旧窗口放回去，只有目标 chip 不在窗口里时才做最小推移，所以相邻来回切时
- *    整行完全不动、长距离跳转也只移动最小距离。
+ * 1. 注入一条作用域限定在右侧栏的规则，把 `scroll-behavior` 改回 `auto`，使 kit 的修正与
+ *    第 2 步的写入都在首帧绘制之前瞬时完成；
+ * 2. 在切页前后记住并还原观察窗口(`captureStripScroll` / `restoreStripScroll`)：新 chip box
+ *    挂载后先把旧窗口放回去，只有目标 chip 不在窗口里时才做最小推移 —— 相邻来回切时整行完全
+ *    不动、长距离跳转也只移动最小距离。
  *
- * 第 2 步复刻了 kit 的「最小可见」口径（含 24px 边缘余量）。这是本模块唯一一处复刻上游几何
- * 的地方：上游那条规则以 0 为起点，本模块要的语义是以旧窗口为起点。上游改渐隐带宽度时，
- * 最坏情形是目标 chip 与边缘的间距观感不同，不误动作。
+ * 第 2 步复刻了 kit 的「最小可见」口径(含 24px 边缘余量)，是本模块唯一一处复刻上游几何的地
+ * 方：上游那条规则以 0 为起点，本模块要的语义是以旧窗口为起点。上游改渐隐带宽度时，最坏情形
+ * 是目标 chip 与边缘的间距观感不同，不误动作。
  *
  * 不消费按键、不参与任何归属判定。样式标签按持有者计数共享一个 `<style>`：同一文档里已有
  * 同一份规则（dev / HMR 下旧实例留下的标签）就复用它，且不由本实例摘除；本实例自己插入的
@@ -100,9 +100,9 @@ function acquire(): () => void {
 }
 
 /**
- * 安装右栏页签行的滚动补偿：瞬时到位（注入规则）+ 跨切换保持观察窗口（切页前后的采集 / 还原）。
- * 由页面切换桥在自己的注入作用域里调用一次，随该作用域卸载；没有可承载标签的 `document`
- * （无 document / 极简 DOM）时只登记一个空释放函数，不插入任何东西。
+ * 安装右栏页签行的滚动补偿(瞬时到位 + 跨切换保持观察窗口)，由页面切换桥在自己的注入作用域里
+ * 调用一次、随该作用域卸载；没有可承载标签的 `document`(无 document / 极简 DOM)时只登记空
+ * 释放函数、不插入任何东西。
  */
 export function installInstantStripScroll(ctx: Pick<Context, 'effect'>): void {
   ctx.effect(() => acquire(), `${name}: instant strip scroll`)
@@ -119,9 +119,9 @@ export interface StripScrollPosition {
 /**
  * 某个会话里此刻渲染出来的页面芯片。
  *
- * 与 `pageCycle.ts` 的 `sidebarRoot` 同一条纪律：id 不拼进选择器，取回候选后按属性值比较；
- * 同时要求芯片的最近会话根就是本会话（页面 id 由各面自己铸造，不跨面比较）。浮动 pane 的
- * 标题、尚未挂载的页面都没有这个芯片，返回 undefined。
+ * 与 `pageCycle.ts` 的 `sidebarRoot` 同一条纪律：id 不拼进选择器，取回候选后按属性值比较，且
+ * 芯片的最近会话根必须就是本会话(页面 id 由各面自己铸造，不跨面比较)。浮动 pane 的标题、
+ * 尚未挂载的页面都没有这个芯片，返回 undefined。
  */
 function renderedChip(sessionId: SessionId, tabId: string): Element | undefined {
   if (typeof document === 'undefined') return undefined
@@ -138,8 +138,8 @@ function chipBox(chip: Element): HTMLElement | undefined {
 /**
  * 记下当前活动页面所在 chip box 的滚动位置。
  *
- * 必须在 `sidebar.focus()` **之前**调用（那之后当前页就换人了）。找不到该芯片的条带
- * （浮动 pane、页面尚未挂载、没有 document）时返回 undefined，调用方照常切页。
+ * 必须在 `sidebar.focus()` **之前**调用(那之后当前页就换人了)。找不到该芯片的条带(浮动 pane、
+ * 页面尚未挂载、没有 document)时返回 undefined，调用方照常切页。
  */
 export function captureStripScroll(sessionId: SessionId, tabId: string | undefined): StripScrollPosition | undefined {
   if (tabId === undefined) return undefined
@@ -152,14 +152,12 @@ export function captureStripScroll(sessionId: SessionId, tabId: string | undefin
 }
 
 /**
- * 换页签后（下一次绘制之前）把观察窗口还回去。
+ * 换页签后(下一次绘制之前)把观察窗口还回去。
  *
- * 新 chip box 从 `scrollLeft = 0` 开始，kit 的修正又只在"目标不可见"时从 **0** 出发推移，
- * 所以这里改成以**旧窗口**为起点：先把位置放回去，只有目标芯片不在窗口里时才做最小推移
- * （留 24px 边缘余量）。写入与 kit 的那次修正一样落在首帧之前，中间态不会被画出来。
- *
- * 跨 pane（浮动 pane 与 dock 没有共同的条带）、目标芯片尚未渲染、没有记下窗口时都不动作，
- * 交给 kit 原来的规则。
+ * 新 chip box 从 `scrollLeft = 0` 开始，kit 的修正又只在"目标不可见"时从 **0** 出发推移，所以
+ * 这里改成以**旧窗口**为起点：先把位置放回去，只有目标芯片不在窗口里时才做最小推移(留 24px
+ * 边缘余量)。写入与 kit 那次修正一样落在首帧之前，中间态不会被画出来。跨 pane(浮动 pane 与
+ * dock 没有共同条带)、目标芯片尚未渲染、没有记下窗口时都不动作，交给 kit 原来的规则。
  */
 export function restoreStripScroll(
   position: StripScrollPosition | undefined,

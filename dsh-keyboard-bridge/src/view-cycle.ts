@@ -3,19 +3,17 @@
  * 在**会话视图**标签(「对话」/「轨迹」/ 插件注册的其它 `conversation.view`)之间环状切换。
  *
  * 为什么按 DOM 读、按 DOM 点：上游把 View 选择保存在每个 Session 的 Conversation store 里
- * (`actions.setView` / `navigation.selectView`)，那是 Slot 座位内部的 React 面，本插件
- * 拿不到；唯一的公开入口就是标签行里的那颗 `role="tab"` 按钮 —— 点它与用户点页签是同一次
- * `selectView`，持久化偏好、激活 target、宽预算折叠都由上游自己处理。所以这里只做两件事：
- * 读出「此刻真的画出来的」标签，把方向换算成下一颗按钮，然后 `click()` 它。
+ * (`actions.setView` / `navigation.selectView`)，那是 Slot 座位内部的 React 面，本插件拿不到；
+ * 唯一的公开入口就是标签行里的那颗 `role="tab"` 按钮 —— 点它与用户点页签是同一次
+ * `selectView`，持久化偏好、激活 target、宽预算折叠都由上游处理。所以这里只读出「此刻真的
+ * 画出来的」标签，把方向换算成下一颗按钮，然后 `click()` 它。
  *
- * 候选口径与页面循环(`page-cycle.ts`)一致，只取**眼睛看得见的**标签：宽度预算把某个 View
- * 折进「更多会话视图」菜单后，它的按钮不在行里，也就不进候选 —— 切不到看不见的页签，
- * 与点击页签的可用集合相同。右栏里没有会话视图标签行，但为防将来嵌进右栏(或别的
- * 内嵌 occurrence)时误认，右侧栏会话根之下的标签行一律跳过。
- *
- * DOM 锚点 `[data-conversation-tabs]`（以及行内的 `[role="tab"]` / `aria-selected`）由
- * `css-contract.json` 的 conversation-view-tabs 一条契约兜住；上游改名时这里退化成
- * 空候选(不动作、不消费)，而不是猜。
+ * 候选口径与页面循环(`page-cycle.ts`)一致，只取**眼睛看得见的**标签：宽度预算把某个 View 折进
+ * 「更多会话视图」菜单后，它的按钮不在行里，也就不进候选 —— 切不到看不见的页签，与点击页签的
+ * 可用集合相同。右栏里没有会话视图标签行，但为防将来嵌进右栏(或别的内嵌 occurrence)时误认，
+ * 右侧栏会话根之下的标签行一律跳过。DOM 锚点 `[data-conversation-tabs]`(以及行内的
+ * `[role="tab"]` / `aria-selected`)由 `css-contract.json` 的 conversation-view-tabs 契约兜住；
+ * 上游改名时这里退化成空候选(不动作、不消费)，而不是猜。
  *
  * 机制与边界见 docs/dsh-keyboard-bridge/03-fixed-input-and-pane-keys.md。
  */

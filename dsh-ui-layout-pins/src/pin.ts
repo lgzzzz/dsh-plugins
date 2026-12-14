@@ -10,12 +10,11 @@
  *
  * 剩下的只有一种情况:升级前用户手动关过面板,存储里已经是 `false`。此时面板在
  * `pinned = false` 下恒为 `hidden`,开关又已经看不见,页面上没有恢复入口。这里做两件事:
- *
- * 1. 启动时把存储里的偏好补写成 `true` —— 下一次加载起面板一定按 `pinned = true` 判定;
- * 2. 当前页面里如果面板还关着,等它挂载、且放得下停靠面板时点一次开关。判定「放得下」
- *    读主对话停靠探针的实测宽度(>= 1px,与上游 ResizeObserver 量的是同一个尺寸):放得下时
- *    一次点击只会把 `pinned` 从 `false` 翻成 `true`、面板 docked;放不下时保持上游的
- *    hidden,绝不用点击打开浮层。点完看到探针带上 `data-session-panel-reserve` 就停。
+ * 启动时把偏好补写成 `true`(下一次加载起面板一定按 `pinned = true` 判定);当前页面里如果面板
+ * 还关着,等它挂载、且放得下停靠面板时点一次开关 —— 判定「放得下」读主对话停靠探针的实测宽度
+ * (>= 1px,与上游 ResizeObserver 量的是同一个尺寸)。放得下时一次点击只会把 `pinned` 从
+ * `false` 翻成 `true`、面板 docked;放不下时保持上游的 hidden,绝不用点击打开浮层。点完看到
+ * 探针带上 `data-session-panel-reserve` 就停。
  *
  * 开关找不到(不在 Chat 视图)、处于禁用态(该会话没有 Chat View)或已经展开(浮层)时,
  * 这一轮不点。判断只读 `aria-expanded` / `aria-disabled` 与探针上的 `data-*`,不碰 React

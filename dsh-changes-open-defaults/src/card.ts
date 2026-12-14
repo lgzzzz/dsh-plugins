@@ -2,20 +2,16 @@
  * 改动文件卡片的点击改写：标题 → 本地变更。
  *
  * 上游 `@deepseek-ai/dsh-client-ui-deliverables` 把每个完成轮次的改动渲染成一张卡片
- * （`[data-changed-files]`）：
- *
- *   - 多文件卡片的标题按钮调用 `openReview(0)`，打开本轮审查标签页并定位到第 1 个文件；
- *   - 每个文件行调用 `openReview(index)`，打开同一标签页并定位到该文件；
- *   - 「展开全部文件」按钮带 `aria-expanded`，只改列表高度；
- *   - 单文件卡片没有列表，标题就是那唯一一行。
+ * （`[data-changed-files]`）：多文件卡片的标题按钮调用 `openReview(0)`，打开本轮审查标签页并
+ * 定位到第 1 个文件；每个文件行调用 `openReview(index)`，打开同一标签页并定位到该文件；
+ * 「展开全部文件」按钮带 `aria-expanded`，只改列表高度；单文件卡片没有列表，
+ * 标题就是那唯一一行。
  *
  * 本插件在 `document` 捕获阶段（React 18 的合成事件监听挂在应用根容器上，捕获早于它）：
- *
- *   1. **左键点标题**（卡片内、不在 `li` 里、不带 `aria-expanded` 的按钮）→ 调用
- *      `sidebarRight.openResource('dsh-resource://forge-changes/<session>/local')` 打开
- *      「本地变更」标签页，右栏原本是推挤呈现时再 `toggleFullscreen()` 切成全屏，
- *      最后 `stopPropagation()` 阻止上游打开本轮审查页；
- *   2. **左键点文件行**（`li` 里的按钮）→ 不处理，保持上游的「本轮文件 diff」。
+ * 左键点标题（卡片内、不在 `li` 里、不带 `aria-expanded` 的按钮）→ 调用
+ * `sidebarRight.openResource('dsh-resource://forge-changes/<session>/local')` 打开「本地变更」
+ * 标签页，右栏原本是推挤呈现时再 `toggleFullscreen()` 切成全屏，最后 `stopPropagation()`
+ * 阻止上游打开本轮审查页；左键点文件行（`li` 里的按钮）不处理，保持上游的「本轮文件 diff」。
  *
  * 标题点击不区分修饰键：`⌘` / `Ctrl` / `Alt` / `Shift` + 左键与普通左键一样打开本地变更。
  * 卡片标题与文件行上的右键不接管，保留浏览器原生菜单。

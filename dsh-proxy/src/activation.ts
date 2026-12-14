@@ -2,24 +2,21 @@
  * 改写类工具的按需暴露。
  *
  * 五个只读工具常驻；另外五个（`check` / `explain` / `write` / 订阅添加 / 订阅移除）只在
- * `proxy-routing` 技能成功加载之后才进入工具列表。这样做是因为前四项合计承担了
- * 全部 10 个工具 schema 里约 2.4k token 的大头，而它们的结论只有读完技能才解释得清：
- * `uncertain` / `opaque` / `missing` 的区别、`patch` 的语义、什么时候会回滚。
+ * `proxy-routing` 技能成功加载之后才进入工具列表：前四项合计承担了全部 10 个工具 schema 里
+ * 约 2.4k token 的大头，而它们的结论只有读完技能才解释得清（`uncertain` / `opaque` /
+ * `missing` 的区别、`patch` 的语义、什么时候会回滚）。
  *
- * 两个解锁来源，覆盖模型和用户两条入口：
- *   1. 模型调用 `skill` 且结果成功 —— 监听 `tools/result`；
- *   2. 用户以 `/proxy-routing …` 显式调用技能 —— 监听 `session/event` 里的 `user/message`。
+ * 两个解锁来源，覆盖模型和用户两条入口：模型调用 `skill` 且结果成功（监听 `tools/result`），
+ * 或用户以 `/proxy-routing …` 显式调用技能（监听 `session/event` 里的 `user/message`）。
  *
- * 条件注册落在按 Agent 的注册表上：受控工具先注册进一个私有 `AgentToolRegistry`，
- * 用 `ctx.tools.include()` 挂进调用方作用域，再在解锁事件发生时用 `set(agent, names)`
- * 写入该 Agent 可见的名字集合。
+ * 条件注册落在按 Agent 的注册表上：受控工具先注册进私有 `AgentToolRegistry`，用
+ * `ctx.tools.include()` 挂进调用方作用域，解锁时再用 `set(agent, names)` 写入该 Agent 可见的名字集合。
  *
  * 恢复与分叉：新建的 Agent 没有内存标记，所以再读一次 `session.requestHeader().tools`。
  * native 模式下工具声明随 header 落进日志，resume / fork 之后仍然看得见；PTC 的 header
- * 只有 `run_code`，因此分叉或恢复后需要重新加载技能 —— 技能正文里写明了这一点。
+ * 只有 `run_code`，因此分叉或恢复后必须重新加载技能（技能正文里写明了这一点）。
  *
- * 标记按 Agent 存放，`agent/disposed` 时清掉。命中过一次 header 后也记进标记，
- * 于是每个 Agent 最多付一次 header 折叠的代价。
+ * 标记按 Agent 存放，`agent/disposed` 时清掉；命中过一次 header 后也记进标记，于是每个 Agent 最多付一次 header 折叠的代价。
  */
 
 import { AgentToolRegistry } from '@deepseek-ai/dsh-tools/pipeline'

@@ -2,12 +2,10 @@
  * 抑制刚被夺走按键的控件的焦点环。
  *
  * 应用只在 `:focus-visible` 时画焦点环，并在指针持有焦点时让其不可见：`ui-theme` 的
- * `focus.css` 在 `html[data-input-modality='pointer'] body :focus-visible:not(:read-write)`
- * 下把环色设为透明，`ui-primitives` 的输入模态跟踪器在非组合导航键（或其后焦点落到
- * 其他控件）出现前一直发布 `pointer`。
- *
- * 本模块给元素加上 `data-dsh-automatic-focus`：主题在该标记存在期间把 outline 设为
- * none，标记在 blur 或导航键时释放，恢复正常键盘样式。释放规则在此复刻而不导入，
+ * `focus.css` 在 `html[data-input-modality='pointer'] body :focus-visible:not(:read-write)` 下把
+ * 环色设为透明，`ui-primitives` 的输入模态跟踪器在非组合导航键(或其后焦点落到其他控件)出现前
+ * 一直发布 `pointer`。本模块给元素加上 `data-dsh-automatic-focus`：主题在该标记存在期间把
+ * outline 设为 none，标记在 blur 或导航键时释放，恢复正常键盘样式。释放规则在此复刻而不导入，
  * 因此打包产物对 primitives 包没有运行时依赖。
  *
  * 两块拼图的同源事实见 docs/dsh-keyboard-bridge/06-boundaries-and-contracts.md。

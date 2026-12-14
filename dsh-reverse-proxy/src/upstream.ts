@@ -1,12 +1,10 @@
 /**
  * 上游连接：把 {@link ResolvedConfig} 里的协议与校验方式翻成 Node 的连接选项。
  *
- * 三种校验模式的区别只在「握手阶段怎么判断对端可信」：
- *
- * - `ca`：把信任锚交给 `node:tls`，链与主机名都由它验证；
- * - `fingerprint`：不做 PKI 验证（自签证书本来就链不到公共根），握手后把叶子证书的
- *   SHA-256 与期望值比对，不一致就销毁连接；
- * - `insecure`：不校验，只用于本机回环等「链路本来就不可伪造」的场景。
+ * 三种校验模式（`ca` / `fingerprint` / `insecure`）的语义见 `config.ts` 的 `TargetVerifyMode`，这里只落实
+ * 握手阶段：`ca` 把信任锚交给 `node:tls`，链与主机名都由它验证；`fingerprint` 不做 PKI 验证
+ * （自签证书本来就链不到公共根），握手后把叶子证书的 SHA-256 与期望值比对，不一致就销毁连接；
+ * `insecure` 不校验。
  *
  * 普通请求与 WebSocket Upgrade 共用同一段握手代码：HTTP 走 {@link createUpstreamAgent}，
  * Upgrade 走 {@link connectUpstream}，两条路都在拿到 socket 之前就完成校验。

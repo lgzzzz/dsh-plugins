@@ -1,22 +1,20 @@
 /**
  * 左栏「宽窗口常开、窄窗口可开关」的手动开关守卫。
  *
- * 左栏是否收起由 `AppFrame` 的渲染条件决定:
- *   - `viewport < SIDEBAR_AUTO_COLLAPSE(1024)` 时看 `layoutInfo.narrowExpanded`,默认 false ——
- *     窗口变窄时自动收起,收起后可以再展开,展开后也可以再收起;
- *   - 宽窗口看 `layoutInfo.sidebar === 0`,只有 `toggleSidebar` 会把它写成 0。
+ * 左栏是否收起由 `AppFrame` 的渲染条件决定:窄窗口(`viewport < SIDEBAR_AUTO_COLLAPSE(1024)`)
+ * 看 `layoutInfo.narrowExpanded`,默认 false —— 窗口变窄时自动收起,收起后可以再展开,展开后
+ * 也可以再收起;宽窗口看 `layoutInfo.sidebar === 0`,只有 `toggleSidebar` 会把它写成 0。
  *
  * 宽窗口下的手动开关只有一个入口：公开的 `ctx.layout.toggleSidebar`（收起按钮与
  * `sidebar.left.toggle` 命令都落到它）。这里只把控制器上的这个公开方法包一层:
  *   - 宽窗口且已展开:吞掉 —— 宽窗口左栏常开,按钮 / 快捷键都关不掉;
- *   - 窄窗口(<1024)或已收起:原样放行 —— 窄窗口的图标轨道与抽屉两个方向都能开关,
- *     已收起时这一按只会展开,与窗口宽窄无关。
+ *   - 窄窗口(<1024)或已收起:原样放行 —— 窄窗口的图标轨道与抽屉两个方向都能开关。
  *
  * 窗口宽度取 `document.defaultView.innerWidth`:本插件只跑在 Web 端,帧即视口,与上游
  * `AppFrame` 的 ResizeObserver 测量、CSS 里 `@media (width < 1024px)` 的断点一致。
  * 收起状态读的是帧上的 `data-sidebar-collapsed`(上游只在 `sidebarCollapsed` 时输出),不碰
  * React 内部,也不碰 `LayoutController` 的私有动作表。抽屉遮罩与 Esc 只在窄窗口出现,那时
- * 守卫本来就放行,不需要拦截它们绕过控制器的直接调用。
+ * 守卫本来就放行。
  *
  * 卸载时把方法还原;`ctx.inject(['layout'])` 在布局服务被替换后会重新执行本守卫。
  */

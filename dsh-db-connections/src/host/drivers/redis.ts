@@ -228,9 +228,7 @@ export function createRedisAdapter(record: ConnectionRecord, deps: DriverDeps = 
 
   /**
    * 按库编号创建客户端：连接串优先，否则用 host / port 等字段。
-   * @param database 目标库编号。
-   * @param useTls 是否建立 TLS 连接（prefer 回落明文时为 false）。
-   * @returns ioredis 客户端（lazyConnect，尚未连接）。
+   * 返回 lazyConnect、尚未连接的客户端；`useTls` 为 false 表示 prefer 回落明文。
    */
   const createClient = async (database: number, useTls: boolean): Promise<any> => {
     const Redis = await loadRedisCtor()
@@ -390,15 +388,7 @@ export function createRedisAdapter(record: ConnectionRecord, deps: DriverDeps = 
     return entry.client
   }
 
-  /**
-   * 给一条已在执行的命令加超时 / 取消竞速。
-   * @param database 库编号。
-   * @param client 命令使用的客户端。
-   * @param execution 已启动的命令 promise。
-   * @param timeoutMs 超时毫秒数。
-   * @param signal 中止信号。
-   * @returns 命令结果；超时或取消时断开客户端并抛 DbError。
-   */
+  /** 给一条已在执行的命令加超时 / 取消竞速；超时或取消时断开客户端并抛 DbError。 */
   const raceCommand = async <T>(
     database: number,
     client: any,
@@ -459,14 +449,7 @@ export function createRedisAdapter(record: ConnectionRecord, deps: DriverDeps = 
     'Redis 连接不支持该操作，请使用键空间浏览或命令台',
   )
 
-  /**
-   * 按类型读取一个键的值（调用方负责超时 / 错误包装）。
-   * @param client 已连接的客户端。
-   * @param key 键名。
-   * @param cursor SCAN 系列命令的游标。
-   * @param itemLimit 单次展示的元素上限。
-   * @returns 归一化的键值；模块类型只返回元数据。
-   */
+  /** 按类型读取一个键的值（调用方负责超时 / 错误包装）；未知 / 模块类型只返回键元数据。 */
   const readValue = async (client: any, key: string, cursor: string, itemLimit: number): Promise<RedisValue> => {
     const type = String(await client.type(key))
     const ttlMs = numberOr(await client.pttl(key), -1)

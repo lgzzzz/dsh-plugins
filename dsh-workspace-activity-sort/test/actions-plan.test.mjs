@@ -4,7 +4,8 @@
  * 覆盖：两个入口都被包住；`openWorkspace` 的参数与 `this` 原样转发、返回值原样透传，请求发生在
  * 调用原方法之前（创建失败也算一次触发）；`forkSession` 按源会话的归属记，没有归属时不记；原
  * 方法同步抛错时不吞异常；卸载还原（自有属性与原型方法两种情形）；期间被别的补丁包住时保留外层；
- * 入口不成形时是空操作。
+ * 重装不叠层（复用链顶那一层、只换 sink，先装的那一代卸载时不拆后装的）；卸载时被压住的那一层
+ * 变哑（不再记请求但照常转发）；记请求本身抛错只告警、不打断主操作；入口不成形时是空操作。
  *
  * 运行：`node test/actions-plan.test.mjs`。
  */
@@ -152,6 +153,85 @@ function recorder(workspaces = {}) {
   navigation.openWorkspace = outer
   restore()
   assert.equal(navigation.openWorkspace, outer, '外层补丁保留')
+}
+
+// 重装（插件重载 / 依赖重注入）：链顶还是自己那一层就不叠层，只换这次记给谁
+
+{
+  const first = recorder()
+  const second = recorder()
+  const navigation = {
+    openWorkspace() {
+      return 'base'
+    },
+  }
+  const original = navigation.openWorkspace
+  const restoreFirst = installActionRequests(navigation, first.sink)
+  const wrapped = navigation.openWorkspace
+  const restoreSecond = installActionRequests(navigation, second.sink)
+  assert.equal(navigation.openWorkspace, wrapped, '复用链顶那一层，再包一层会把同一个动作记两遍')
+
+  await navigation.openWorkspace('w-2')
+  assert.deepEqual(first.events, [], '旧的那次安装不再收到请求')
+  assert.deepEqual(second.events, ['request:w-2'], '请求记给后一次安装')
+
+  restoreFirst()
+  assert.equal(navigation.openWorkspace, wrapped, '先装的那一代卸载时不拆后装的这一代')
+  await navigation.openWorkspace('w-3')
+  assert.deepEqual(second.events, ['request:w-2', 'request:w-3'], '后一次安装继续有效')
+
+  restoreSecond()
+  assert.equal(navigation.openWorkspace, original, '最后一次卸载还原成原函数')
+}
+
+// 卸载时被外部补丁压住：自己那一层变哑（不再记请求），但照常转发
+
+{
+  const { events, sink } = recorder()
+  const navigation = {
+    openWorkspace() {
+      return 'base'
+    },
+  }
+  const restore = installActionRequests(navigation, sink)
+  const mine = navigation.openWorkspace
+  navigation.openWorkspace = (...args) => mine(...args)
+  restore()
+  assert.equal(await navigation.openWorkspace('w-1'), 'base', '残留的那一层照常转发')
+  assert.deepEqual(events, [], '残留的那一层不再记请求（已卸载）')
+}
+
+// 记请求本身抛错（上一代上下文已失效）：只告警，原方法照常执行
+
+{
+  const navigation = {
+    openWorkspace() {
+      return 'still-opened'
+    },
+    forkSession() {
+      return 'still-forked'
+    },
+  }
+  const screenshot = []
+  const originalWarn = console.warn
+  console.warn = (...args) => screenshot.push(args.join(' '))
+  try {
+    const restore = installActionRequests(navigation, {
+      request: () => {
+        throw new Error('cannot get required service "workspaces" in inactive context')
+      },
+      workspaceOf: () => {
+        throw new Error('cannot get required service "workspaces" in inactive context')
+      },
+    })
+    assert.equal(await navigation.openWorkspace('w-1'), 'still-opened', '记请求抛错不打断新建会话')
+    assert.equal(await navigation.forkSession('s-1'), 'still-forked', '记请求抛错不打断 fork')
+    restore()
+  } finally {
+    console.warn = originalWarn
+  }
+  assert.equal(screenshot.length, 2, '两次失败各记一条告警')
+  assert.match(screenshot[0], /记上浮请求失败/, '告警说清是哪一步失败')
 }
 
 // 入口不成形：空操作，不抛错

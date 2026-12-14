@@ -1,25 +1,21 @@
 /**
  * `Ctrl+Alt+U` 浮层顶部的快捷操作：新建工作树与团队协作。
  *
- * 这些行不是模型，但和模型共用同一套浮层交互（`↑` / `↓` 选行、`Enter` 执行、`Esc` 关闭），
- * 所以作为普通的 {@link PaletteRow} 投影进来，排在模型行前面。它们作用于**当前主视图会话**：
- *
- *   - **新建工作树**：读同一次会话 forge 面板流（`remote.forgePanel.follow`）里的
- *     `worktree.request` / `worktree.created`，把「请求 / 取消」写成 forge 面板的
- *     `requestWorktree` / `cancelWorktree`。和空白会话行上的同名勾选框一样，请求在发送首条
- *     消息时才真正创建工作树。副标题只报「已开启 / 已关闭」；会话的工作区不是 Git 仓库
- *     （forge 面板的 `checkout.state` 是 `none`）时这一行**整行隐藏**。
- *   - **团队协作**：读 `agentTeam` 投影，写 `remote.agentTeams.setEnabled`；与 hero 行上的开关
- *     行为一致，不做停用确认（首轮前的入口）。
+ * 两行都作用于**当前主视图会话**，作为普通的 {@link PaletteRow} 投影进来排在模型行前面，因此
+ * 沿用浮层同一套交互（`↑` / `↓` 选行、`Enter` 执行、`Esc` 关闭）：工作树读同一次会话 forge
+ * 面板流（`remote.forgePanel.follow`）里的 `worktree.request` / `worktree.created`，把「请求 /
+ * 取消」写成 `requestWorktree` / `cancelWorktree`，与空白会话行上的同名勾选框一样在发送首条消息
+ * 时才真正创建工作树，会话工作区不是 Git 仓库（`checkout.state` 是 `none`）时整行隐藏；团队协作
+ * 读 `agentTeam` 投影、写 `remote.agentTeams.setEnabled`，与 hero 行上的开关一致，不做停用确认
+ * （首轮前的入口）。
  *
  * 工作树不能读 `forgeWorktree` 投影：它的客户端视图只保留已创建的工作树
  * （`ForgeSessionWorktree | null`），看不到仍处于「请求中」的状态；面板流才是与 hero 勾选框
  * 同源的完整读数。
  *
  * 本文件不 import React、不碰 DOM，也不读上游服务：投影形状在这里收窄成两种事实，`client.ts`
- * 只负责把事实喂进来、把动作接出去，测试可以直接驱动这些规则。Git 检查结果与团队投影的
- * 公开类型直接取上游包（`dsh-experimental-client-ui-forge/types`、`dsh-agent-team/types`），
- * 这里不再各自重写一份字段表。
+ * 只负责把事实喂进来、把动作接出去，测试可以直接驱动这些规则；Git 检查结果与团队投影的公开
+ * 类型直接取上游包（`dsh-experimental-client-ui-forge/types`、`dsh-agent-team/types`）。
  */
 import type { ForgeCheckoutState } from '@deepseek-ai/dsh-experimental-client-ui-forge/types'
 import type { TeamProjection } from '@deepseek-ai/dsh-agent-team/types'

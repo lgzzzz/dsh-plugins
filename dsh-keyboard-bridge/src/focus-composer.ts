@@ -1,17 +1,15 @@
 /**
- * `⌘⌥J`（macOS）/ `Ctrl+Alt+J`（Windows、Linux）把键盘焦点跳回输入框。
+ * `⌘⌥J`(macOS)/ `Ctrl+Alt+J`(Windows、Linux)把键盘焦点跳回输入框。
  *
- * 固定行声明的是逻辑组合 `primary+alt`：注册表在 macOS 上展开成 `meta+alt`（⌘⌥）、
- * 在 Windows/Linux 上展开成 `control+alt`（Ctrl+Alt），所以同一份声明在两端各是各的键。
- * 本插件自己注册固定行 `dsh-keyboard-bridge.focus-composer`（group `input`）；
- * 固定行的存在本身就是占用，按键能否路由由 `fixedRowOwns` 判断。有模态层或主视图
- * Session 不唯一时不动作。动作经 `SessionInputResolver.for(actx)` 取到的 facade 的
- * `focus()` 完成，以恢复上次的选区。
+ * 固定行声明的是逻辑组合 `primary+alt`：注册表在 macOS 上展开成 `meta+alt`(⌘⌥)、在
+ * Windows/Linux 上展开成 `control+alt`(Ctrl+Alt)，所以同一份声明在两端各是各的键。本插件注册
+ * 固定行 `dsh-keyboard-bridge.focus-composer`(group `input`)；固定行的存在本身就是占用，按键
+ * 能否路由由 `fixedRowOwns` 判断。有模态层或主视图 Session 不唯一时不动作。动作经
+ * `SessionInputResolver.for(actx)` 取到的 facade 的 `focus()` 完成，以恢复上次的选区。
  *
- * 落在 `.xterm` 内的按键到不了 window 上的 fixed-input 监听（终端在自己的 textarea
- * 处理器里 `stopPropagation()`），因此与页面循环 / 会话导航两桥一样另装捕获阶段的
- * window `keydown`，在事件进入终端前判定。这条路径正是为终端准备的，所以放行
- * `terminal` 目标；冒泡通道仍按 `focusComposerEligible` 让位给终端，两条路径互斥。
+ * 落在 `.xterm` 内的按键到不了 window 上的 fixed-input 监听(终端在自己的 textarea 处理器里
+ * `stopPropagation()`)，因此另装捕获阶段的 window `keydown`。这条路径正是为终端准备的，所以
+ * 放行 `terminal` 目标；冒泡通道仍按 `focusComposerEligible` 让位给终端，两条路径互斥。
  *
  * 契约与依赖见 docs/dsh-keyboard-bridge/06-boundaries-and-contracts.md。
  */
@@ -94,9 +92,8 @@ export function installFocusComposerBridge(ctx: Context): void {
       if (!isKeydown(input)) return
       handleFocusComposerInput(shortcuts, sessions, input)
     }), `${name}: focus composer key`)
-    // 终端那一半：落在 `.xterm` 内的 keydown 到不了上面的 window 监听（终端在自己的
-    // textarea 处理器里停掉了它），本捕获监听早一个阶段看到它，并复用同一份判定把键盘
-    // 交还输入框 —— 这正是"焦点在终端里按 ⌘⌥J / Ctrl+Alt+J"要成立的那条路。
+    // 终端那一半：捕获监听早于终端自己的 textarea 处理器，复用同一份判定把键盘交还输入框
+    // —— 这正是"焦点在终端里按 ⌘⌥J / Ctrl+Alt+J"要成立的那条路。
     scope.effect(() => {
       if (typeof window === 'undefined') return () => {}
       const onKeydown = (event: KeyboardEvent): void => {
@@ -134,8 +131,8 @@ function handleFocusComposerInput(shortcuts: Shortcuts, sessions: ISessions, inp
 /**
  * 一次按键要聚焦的输入面 facade；任何条件不成立时返回 undefined。
  *
- * 两条投递路径（观察者与终端前的捕获拦截）共用本判定：固定行仍占用这一按、主视图
- * Session 唯一且输入框 facade 可达。准入（模态 / 长按 / 组字 / 区域）由各自的调用处判。
+ * 两条投递路径(观察者与终端前的捕获拦截)共用本判定：固定行仍占用这一按、主视图 Session
+ * 唯一且输入框 facade 可达。准入(模态 / 长按 / 组字 / 区域)由各自的调用处判。
  */
 export function focusComposerTarget(
   shortcuts: Shortcuts,
