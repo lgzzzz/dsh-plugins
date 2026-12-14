@@ -1,0 +1,490 @@
+{
+  "format": 1,
+  "tool": "dsh-config-sync",
+  "createdAt": "2026-12-14T11:37:56.804Z",
+  "source": {
+    "hostname": "lz.local",
+    "platform": "darwin",
+    "arch": "arm64",
+    "release": "25.5.0",
+    "node": "v24.22.3",
+    "home": "/Users/lz",
+    "dshHome": "/Users/lz/.dsh",
+    "workspace": "/Users/lz/dsh-plugins",
+    "dshInstall": "/opt/homebrew/lib/node_modules/@deepseek-ai/dsh",
+    "dshVersion": "0.3.0-rc.1"
+  },
+  "tokens": [
+    "DSH_INSTALL",
+    "WORKSPACE",
+    "DSH_HOME",
+    "HOME"
+  ],
+  "profiles": [
+    "desktop",
+    "web"
+  ],
+  "files": [
+    {
+      "path": "home/AGENTS.md",
+      "from": "AGENTS.md",
+      "tokenized": false,
+      "mode": 384,
+      "bytes": 779,
+      "sha256": "8377fd343ba4499bebf0315e9dfc90378ca30228ee0e47c3398387736ebc4f37"
+    },
+    {
+      "path": "home/skills/scheduled-job-cancellation/references/export-apis.md",
+      "from": "skills/scheduled-job-cancellation/references/export-apis.md",
+      "tokenized": false,
+      "mode": 420,
+      "bytes": 8212,
+      "sha256": "550eef7008e1013a3e13d458b5299ddeb286db42edd9ddf34179987f7579ccc3"
+    },
+    {
+      "path": "home/skills/scheduled-job-cancellation/references/integration-points.md",
+      "from": "skills/scheduled-job-cancellation/references/integration-points.md",
+      "tokenized": false,
+      "mode": 420,
+      "bytes": 20093,
+      "sha256": "8c39aae09f87fc6c9711ae1f263fe79f9e408987206be858cefbc856a77a7089"
+    },
+    {
+      "path": "home/skills/scheduled-job-cancellation/references/job-runner.go.txt",
+      "from": "skills/scheduled-job-cancellation/references/job-runner.go.txt",
+      "tokenized": false,
+      "mode": 420,
+      "bytes": 3073,
+      "sha256": "efc35247a3af1894016dc2e76d516e553c29be3a8f340c1c8ea1da595f30f0b4"
+    },
+    {
+      "path": "home/skills/scheduled-job-cancellation/references/repo-contract.go.txt",
+      "from": "skills/scheduled-job-cancellation/references/repo-contract.go.txt",
+      "tokenized": false,
+      "mode": 420,
+      "bytes": 2555,
+      "sha256": "e731c7a930c6e7e945cdecf88ef488a9bcfb8f2e8a013a3b0b841a1adf990408"
+    },
+    {
+      "path": "home/skills/scheduled-job-cancellation/references/runner_test.go.txt",
+      "from": "skills/scheduled-job-cancellation/references/runner_test.go.txt",
+      "tokenized": false,
+      "mode": 420,
+      "bytes": 6354,
+      "sha256": "e91edf7f02d57e6c0cdfc2c0fa75a116db83022516a8d2605fc49ca9a9bb9095"
+    },
+    {
+      "path": "home/skills/scheduled-job-cancellation/SKILL.md",
+      "from": "skills/scheduled-job-cancellation/SKILL.md",
+      "tokenized": false,
+      "mode": 420,
+      "bytes": 15434,
+      "sha256": "9d2f3cab4b26ae6000a4051f1bf0ad335be7a99434ab0c676c681746ebdaf72b"
+    },
+    {
+      "path": "home/profiles/desktop/package.json",
+      "from": "profiles/desktop/package.json",
+      "tokenized": true,
+      "mode": 420,
+      "bytes": 252,
+      "sha256": "be6372093d0b3cd5dbeb1d6c9dd2c8cb2d2209f3ccfa5e32ecc6c38b8aa2ec7c"
+    },
+    {
+      "path": "home/profiles/desktop/cordis.patch.yml",
+      "from": "profiles/desktop/cordis.patch.yml",
+      "tokenized": true,
+      "mode": 384,
+      "bytes": 801,
+      "sha256": "cac4cdc7b2b64968576b063d781c2fbaf460156f8c5aa84a4ab5c7551fe4d231"
+    },
+    {
+      "path": "home/profiles/desktop/cordis.yml",
+      "from": "profiles/desktop/cordis.yml",
+      "tokenized": true,
+      "mode": 420,
+      "bytes": 223,
+      "sha256": "c300dcf2ebc5f02062d6591268d29d3db6fe45e0cb138f5467276fe2ba06076e"
+    },
+    {
+      "path": "home/profiles/desktop/pnpm-workspace.yaml",
+      "from": "profiles/desktop/pnpm-workspace.yaml",
+      "tokenized": true,
+      "mode": 420,
+      "bytes": 61,
+      "sha256": "ae7c5b68e2f157528e62885804e69e88583897b775e03c86fcbe52feaf498aba"
+    },
+    {
+      "path": "home/profiles/web/package.json",
+      "from": "profiles/web/package.json",
+      "tokenized": true,
+      "mode": 384,
+      "bytes": 5760,
+      "sha256": "a89d5ee2aea23bd220f2a06711635892848069260ea3ee6ce0af836fa2547b29"
+    },
+    {
+      "path": "home/profiles/web/cordis.patch.yml",
+      "from": "profiles/web/cordis.patch.yml",
+      "tokenized": true,
+      "mode": 384,
+      "bytes": 7844,
+      "sha256": "f952209b94dbf5b6361359632b65f83bfc152706ea49b934124d4a5513228123"
+    },
+    {
+      "path": "home/profiles/web/cordis.yml",
+      "from": "profiles/web/cordis.yml",
+      "tokenized": true,
+      "mode": 420,
+      "bytes": 223,
+      "sha256": "c300dcf2ebc5f02062d6591268d29d3db6fe45e0cb138f5467276fe2ba06076e"
+    },
+    {
+      "path": "home/profiles/web/pnpm-workspace.yaml",
+      "from": "profiles/web/pnpm-workspace.yaml",
+      "tokenized": true,
+      "mode": 420,
+      "bytes": 61,
+      "sha256": "ae7c5b68e2f157528e62885804e69e88583897b775e03c86fcbe52feaf498aba"
+    }
+  ],
+  "localPlugins": [
+    {
+      "name": "@deepseek-ai/dsh-tools",
+      "version": "0.3.0-rc.1",
+      "path": "/opt/homebrew/lib/node_modules/@deepseek-ai/dsh/node_modules/@deepseek-ai/dsh-tools"
+    },
+    {
+      "name": "@deepseek-ai/dsh-workspace",
+      "version": "0.3.0-rc.1",
+      "path": "/opt/homebrew/lib/node_modules/@deepseek-ai/dsh/node_modules/@deepseek-ai/dsh-workspace"
+    },
+    {
+      "name": "dsh-agent-team-hero-toggle",
+      "version": "1.0.0",
+      "path": "/Users/lz/dsh-plugins/dsh-agent-team-hero-toggle",
+      "workspaceRelative": "dsh-agent-team-hero-toggle"
+    },
+    {
+      "name": "dsh-approval-reject-stops-turn",
+      "version": "1.0.0",
+      "path": "/Users/lz/dsh-plugins/dsh-approval-reject-stops-turn",
+      "workspaceRelative": "dsh-approval-reject-stops-turn"
+    },
+    {
+      "name": "dsh-auto-resume-card-off",
+      "version": "1.0.0",
+      "path": "/Users/lz/dsh-plugins/dsh-auto-resume-card-off",
+      "workspaceRelative": "dsh-auto-resume-card-off"
+    },
+    {
+      "name": "dsh-changes-card-presentation",
+      "version": "1.0.0",
+      "path": "/Users/lz/dsh-plugins/dsh-changes-card-presentation",
+      "workspaceRelative": "dsh-changes-card-presentation"
+    },
+    {
+      "name": "dsh-changes-comment-keys",
+      "version": "1.0.0",
+      "path": "/Users/lz/dsh-plugins/dsh-changes-comment-keys",
+      "workspaceRelative": "dsh-changes-comment-keys"
+    },
+    {
+      "name": "dsh-changes-open-defaults",
+      "version": "1.0.0",
+      "path": "/Users/lz/dsh-plugins/dsh-changes-open-defaults",
+      "workspaceRelative": "dsh-changes-open-defaults"
+    },
+    {
+      "name": "dsh-composer-focus-after-answer",
+      "version": "1.0.0",
+      "path": "/Users/lz/dsh-plugins/dsh-composer-focus-after-answer",
+      "workspaceRelative": "dsh-composer-focus-after-answer"
+    },
+    {
+      "name": "dsh-db-connections",
+      "version": "0.3.0",
+      "path": "/Users/lz/dsh-plugins/dsh-db-connections",
+      "workspaceRelative": "dsh-db-connections"
+    },
+    {
+      "name": "dsh-desktop-notify",
+      "version": "1.0.0",
+      "path": "/Users/lz/dsh-plugins/dsh-desktop-notify",
+      "workspaceRelative": "dsh-desktop-notify"
+    },
+    {
+      "name": "dsh-directory-picker-browse",
+      "version": "1.1.0",
+      "path": "/Users/lz/dsh-plugins/dsh-directory-picker-browse",
+      "workspaceRelative": "dsh-directory-picker-browse"
+    },
+    {
+      "name": "dsh-file-read-guard",
+      "version": "0.1.0",
+      "path": "/Users/lz/dsh-plugins/dsh-file-read-guard",
+      "workspaceRelative": "dsh-file-read-guard"
+    },
+    {
+      "name": "dsh-git-guard",
+      "version": "2.5.0",
+      "path": "/Users/lz/dsh-plugins/dsh-git-guard",
+      "workspaceRelative": "dsh-git-guard"
+    },
+    {
+      "name": "dsh-jobs-detail-reveal",
+      "version": "1.2.0",
+      "path": "/Users/lz/dsh-plugins/dsh-jobs-detail-reveal",
+      "workspaceRelative": "dsh-jobs-detail-reveal"
+    },
+    {
+      "name": "dsh-jobs-steady-rows",
+      "version": "1.0.0",
+      "path": "/Users/lz/dsh-plugins/dsh-jobs-steady-rows",
+      "workspaceRelative": "dsh-jobs-steady-rows"
+    },
+    {
+      "name": "dsh-keyboard-bridge",
+      "version": "1.0.0",
+      "path": "/Users/lz/dsh-plugins/dsh-keyboard-bridge",
+      "workspaceRelative": "dsh-keyboard-bridge"
+    },
+    {
+      "name": "dsh-keyboard-scroll-paging",
+      "version": "1.0.0",
+      "path": "/Users/lz/dsh-plugins/dsh-keyboard-scroll-paging",
+      "workspaceRelative": "dsh-keyboard-scroll-paging"
+    },
+    {
+      "name": "dsh-models-page-hide-deepseek-api",
+      "version": "1.0.0",
+      "path": "/Users/lz/dsh-plugins/dsh-models-page-hide-deepseek-api",
+      "workspaceRelative": "dsh-models-page-hide-deepseek-api"
+    },
+    {
+      "name": "dsh-plugin-manager-auto-approve",
+      "version": "1.0.0",
+      "path": "/Users/lz/dsh-plugins/dsh-plugin-manager-auto-approve",
+      "workspaceRelative": "dsh-plugin-manager-auto-approve"
+    },
+    {
+      "name": "dsh-proxy",
+      "version": "0.1.0",
+      "path": "/Users/lz/dsh-plugins/dsh-proxy",
+      "workspaceRelative": "dsh-proxy"
+    },
+    {
+      "name": "dsh-question-skip-stops-turn",
+      "version": "1.0.0",
+      "path": "/Users/lz/dsh-plugins/dsh-question-skip-stops-turn",
+      "workspaceRelative": "dsh-question-skip-stops-turn"
+    },
+    {
+      "name": "dsh-quick-menu",
+      "version": "1.0.0",
+      "path": "/Users/lz/dsh-plugins/dsh-quick-menu",
+      "workspaceRelative": "dsh-quick-menu"
+    },
+    {
+      "name": "dsh-restart",
+      "version": "1.0.0",
+      "path": "/Users/lz/dsh-plugins/dsh-restart",
+      "workspaceRelative": "dsh-restart"
+    },
+    {
+      "name": "dsh-reverse-proxy",
+      "version": "0.1.0",
+      "path": "/Users/lz/dsh-plugins/dsh-reverse-proxy",
+      "workspaceRelative": "dsh-reverse-proxy"
+    },
+    {
+      "name": "dsh-session-create-timeout",
+      "version": "1.0.0",
+      "path": "/Users/lz/dsh-plugins/dsh-session-create-timeout",
+      "workspaceRelative": "dsh-session-create-timeout"
+    },
+    {
+      "name": "dsh-session-query-any",
+      "version": "1.0.0",
+      "path": "/Users/lz/dsh-plugins/dsh-session-query-any",
+      "workspaceRelative": "dsh-session-query-any"
+    },
+    {
+      "name": "dsh-sidebar-session-highlight",
+      "version": "1.0.0",
+      "path": "/Users/lz/dsh-plugins/dsh-sidebar-session-highlight",
+      "workspaceRelative": "dsh-sidebar-session-highlight"
+    },
+    {
+      "name": "dsh-skill-list-model-first",
+      "version": "1.0.0",
+      "path": "/Users/lz/dsh-plugins/dsh-skill-list-model-first",
+      "workspaceRelative": "dsh-skill-list-model-first"
+    },
+    {
+      "name": "dsh-skill-technical-doc-writing",
+      "version": "1.0.0",
+      "path": "/Users/lz/dsh-plugins/dsh-skill-technical-doc-writing",
+      "workspaceRelative": "dsh-skill-technical-doc-writing"
+    },
+    {
+      "name": "dsh-stats-ttft",
+      "version": "1.0.0",
+      "path": "/Users/lz/dsh-plugins/dsh-stats-ttft",
+      "workspaceRelative": "dsh-stats-ttft"
+    },
+    {
+      "name": "dsh-subagent-forge-panel",
+      "version": "1.0.0",
+      "path": "/Users/lz/dsh-plugins/dsh-subagent-forge-panel",
+      "workspaceRelative": "dsh-subagent-forge-panel"
+    },
+    {
+      "name": "dsh-subagent-parent-nav",
+      "version": "1.0.0",
+      "path": "/Users/lz/dsh-plugins/dsh-subagent-parent-nav",
+      "workspaceRelative": "dsh-subagent-parent-nav"
+    },
+    {
+      "name": "dsh-today-token-usage",
+      "version": "1.0.0",
+      "path": "/Users/lz/dsh-plugins/dsh-today-token-usage",
+      "workspaceRelative": "dsh-today-token-usage"
+    },
+    {
+      "name": "dsh-trajectory-composer-off",
+      "version": "1.0.0",
+      "path": "/Users/lz/dsh-plugins/dsh-trajectory-composer-off",
+      "workspaceRelative": "dsh-trajectory-composer-off"
+    },
+    {
+      "name": "dsh-trajectory-labels-center",
+      "version": "1.0.0",
+      "path": "/Users/lz/dsh-plugins/dsh-trajectory-labels-center",
+      "workspaceRelative": "dsh-trajectory-labels-center"
+    },
+    {
+      "name": "dsh-trigger-fuzzy-search",
+      "version": "1.0.0",
+      "path": "/Users/lz/dsh-plugins/dsh-trigger-fuzzy-search",
+      "workspaceRelative": "dsh-trigger-fuzzy-search"
+    },
+    {
+      "name": "dsh-turn-process-collapse",
+      "version": "1.0.0",
+      "path": "/Users/lz/dsh-plugins/dsh-turn-process-collapse",
+      "workspaceRelative": "dsh-turn-process-collapse"
+    },
+    {
+      "name": "dsh-turn-process-pin",
+      "version": "1.0.0",
+      "path": "/Users/lz/dsh-plugins/dsh-turn-process-pin",
+      "workspaceRelative": "dsh-turn-process-pin"
+    },
+    {
+      "name": "dsh-ui-conversation-reading",
+      "version": "1.0.0",
+      "path": "/Users/lz/dsh-plugins/dsh-ui-conversation-reading",
+      "workspaceRelative": "dsh-ui-conversation-reading"
+    },
+    {
+      "name": "dsh-ui-layout-pins",
+      "version": "1.0.0",
+      "path": "/Users/lz/dsh-plugins/dsh-ui-layout-pins",
+      "workspaceRelative": "dsh-ui-layout-pins"
+    },
+    {
+      "name": "dsh-ui-motion-off",
+      "version": "1.0.0",
+      "path": "/Users/lz/dsh-plugins/dsh-ui-motion-off",
+      "workspaceRelative": "dsh-ui-motion-off"
+    },
+    {
+      "name": "dsh-ui-typography",
+      "version": "1.0.0",
+      "path": "/Users/lz/dsh-plugins/dsh-ui-typography",
+      "workspaceRelative": "dsh-ui-typography"
+    },
+    {
+      "name": "dsh-workspace-activity-sort",
+      "version": "1.0.0",
+      "path": "/Users/lz/dsh-plugins/dsh-workspace-activity-sort",
+      "workspaceRelative": "dsh-workspace-activity-sort"
+    },
+    {
+      "name": "dsh-workspace-drag-off",
+      "version": "1.0.0",
+      "path": "/Users/lz/dsh-plugins/dsh-workspace-drag-off",
+      "workspaceRelative": "dsh-workspace-drag-off"
+    },
+    {
+      "name": "dsh-workspace-quick-switch",
+      "version": "1.0.0",
+      "path": "/Users/lz/dsh-plugins/dsh-workspace-quick-switch",
+      "workspaceRelative": "dsh-workspace-quick-switch"
+    },
+    {
+      "name": "dsh-workspace-recency-order",
+      "version": "1.0.0",
+      "path": "/Users/lz/dsh-plugins/dsh-workspace-recency-order",
+      "workspaceRelative": "dsh-workspace-recency-order"
+    }
+  ],
+  "envKeys": [],
+  "excluded": [
+    {
+      "path": ".credentials.yaml",
+      "reason": "凭据存储，含密钥；默认不同步（需要时加 --include-credentials）"
+    },
+    {
+      "path": ".env",
+      "reason": "环境变量，可能含 API key；默认不同步（需要时加 --include-env）"
+    },
+    {
+      "path": "sessions",
+      "reason": "会话记录，按主机与会话存档，不属于配置"
+    },
+    {
+      "path": "storages",
+      "reason": "插件运行期数据（代理节点、数据库连接、定时任务等）"
+    },
+    {
+      "path": "state",
+      "reason": "插件运行期状态"
+    },
+    {
+      "path": "cache",
+      "reason": "缓存"
+    },
+    {
+      "path": "attachments",
+      "reason": "附件"
+    },
+    {
+      "path": "proxy",
+      "reason": "代理内核运行期产物"
+    },
+    {
+      "path": "llm-deepseek",
+      "reason": "账号与附件索引"
+    },
+    {
+      "path": "dsh-runtimes",
+      "reason": "运行时下载物"
+    },
+    {
+      "path": "profiles/web/node_modules",
+      "reason": "依赖安装产物，导入后由 pnpm 重建"
+    },
+    {
+      "path": "profiles/web/pnpm-lock.yaml",
+      "reason": "锁文件含主机绝对路径，导入后由 pnpm 重建"
+    },
+    {
+      "path": "profiles/web/.plugin-manager",
+      "reason": "插件管理器的本机状态"
+    }
+  ],
+  "foreignPaths": [
+    "/private/tmp"
+  ],
+  "warnings": []
+}

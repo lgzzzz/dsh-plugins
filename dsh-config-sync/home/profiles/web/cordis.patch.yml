@@ -1,0 +1,210 @@
+# Your patch layer for this dsh profile, applied after every bundle layer:
+# a top-level YAML array of loader patch entries (id-targeted config
+# overrides, disables, and insert lists; `!!js` expressions allowed).
+- id: ui-settings-general
+  name: "@deepseek-ai/dsh-client-ui-settings-general"
+  config:
+    welcomeNoticeVersion: 2026-09-28.1
+- id: ui-chat
+  name: "@deepseek-ai/dsh-client-ui-chat"
+  config:
+    transcriptView: detailed
+    collapseTiming: next-input
+- id: llm-pi-ai
+  name: "@deepseek-ai/dsh-llm-pi-ai"
+  config:
+    providers:
+      opencode-go:
+        models:
+          - id: deepseek-v4.1-flash
+            name: o-DeepSeek V4.1 Flash
+            contextWindow: 1000000
+            maxTokens: 384000
+            input:
+              - text
+              - image
+            compat:
+              allowEmptySignature: true
+        apiKeyEnv: OPENCODE_GO_API_KEY
+        api: anthropic-messages
+        baseURL: https://opencode.ai/inference/go/anthropic
+        retryPolicy:
+          mode: always
+      command-code:
+        displayName: command-code
+        apiKeyEnv: COMMAND_CODE_API_KEY
+        api: anthropic-messages
+        baseURL: https://api.commandcode.ai/provider
+        models:
+          - id: deepseek/deepseek-v4.1-flash
+            name: c-DeepSeek V4.1 Flash
+            contextWindow: 1000000
+            maxTokens: 256000
+            input:
+              - text
+              - image
+            reasoningEfforts:
+              low: low
+              high: high
+              max: max
+            compat:
+              allowEmptySignature: true
+        retryPolicy:
+          mode: always
+# 0.2.2 起本 entry 不再接受 models：账号 /models 列表即目录，单个模型的差异
+# 改由 modelOverrides.<model id> 表达（字段与旧 models 条目相同）。
+- id: llm-deepseek-account
+  name: "@deepseek-ai/dsh-llm-deepseek-account"
+  config:
+    modelOverrides:
+      deepseek-flash:
+        name: DeepSeek-V41-Flash
+        contextWindow: 1000000
+        inputModalities:
+          - text
+          - image
+        systemPromptUpdate: in-history
+        toolUpdate: addition-only
+- id: ui-conversation
+  name: "@deepseek-ai/dsh-client-ui-conversation"
+  config:
+    busyEnter: steer
+# 「随对话更新的标题」插件的默认 maxOutputTokens: 64 对本路由的推理模型
+# (deepseek-v4.1-flash) 必然失败: 思考 token 计入输出上限, 64 个 token 全被
+# 思考用尽, 模型不产出任何标题文本, 于是每次生成都保留旧标题。patch 是整体
+# 替换 config, 故五个必填项须全部重写。
+- id: optional-session-title-all-prompts
+  config:
+    targetWords: 5
+    targetCjkCharacters: 10
+    maxInputBytes: 4096
+    maxOutputTokens: 4096
+    timeoutMs: 60000
+- id: ui-theme
+  name: "@deepseek-ai/dsh-client-ui-theme"
+  config:
+    preference: dark
+- id: locale
+  name: "@deepseek-ai/dsh-client-locale"
+  config:
+    preference: zh
+# 本地使用：把浏览器会话 cookie 的有效期从默认 30 天延长到浏览器上限（Chrome 约 400 天）。
+# patch 会整体替换该行的 config，因此 trustedHosts 必须原样重述，否则会丢掉
+# --trusted-host 启动参数带来的授权。
+- id: connection
+  config:
+    trustedHosts: !!js ctx.webStartup.trustedHosts
+    cookieMaxAgeDays: 400
+- id: dsh-quick-menu
+  name: dsh-quick-menu
+  config:
+    models:
+      - provider: opencode-go
+        model: deepseek-v4.1-flash
+      - provider: command-code
+        model: deepseek/deepseek-v4.1-flash
+- id: agent-default-model
+  name: "@deepseek-ai/dsh-agent-default-model"
+  config:
+    provider: opencode-go
+    model: deepseek-v4.1-flash
+    reasoningEffort: max
+- id: web
+  name: "@deepseek-ai/dsh-web"
+  config:
+    searchProvider: deepseek-search-api
+    fetchProvider: deepseek-fetch-api
+- id: web-deepseek-api
+  name: "@deepseek-ai/dsh-web-deepseek-api"
+  config:
+    count: 20
+- id: subagent-model-selection-settings
+  name: "@deepseek-ai/dsh-tool-subagent/model-selection-settings"
+  config:
+    enabled: false
+    allowedModels: []
+- id: action-cards
+  name: "@deepseek-ai/dsh-action-cards"
+  config:
+    enabled: true
+- id: llm-deepseek
+  name: "@deepseek-ai/dsh-llm-deepseek-api-key"
+  config:
+    retryPolicy:
+      mode: always
+- id: dsh-agent-team-hero-toggle
+  name: dsh-agent-team-hero-toggle
+  config:
+    defaultEnabled: true
+  disabled: false
+# 让会话内的 npm/pnpm 能写自己的缓存目录，避免 npm 把沙箱的 EPERM 误报成
+# 「cache 里有 root 属主文件」而反复执行无用的 sudo chown。
+# patch 整体替换 config，故 mode 与 workspaceRoot 必须原样重述。
+# 另加 /private/tmp（macOS 上 /tmp 是指向它的符号链接，而这里只接受真实的物理
+# 绝对目录，写 /tmp 会被拒绝），让会话可以直接使用系统临时目录。
+# 桌面 lgz 文件夹按用户要求免授权读写：纳入额外可写根后，写操作不再触发提权。
+- id: sandbox-policy
+  name: "@deepseek-ai/dsh-sandbox-policy"
+  config:
+    mode: !!js process.env.DSH_PERMISSION_MODE ?? 'workspace-write'
+    workspaceRoot: !!js process.cwd()
+    additionalWritableRoots:
+      - {{HOME}}/.npm
+      - /private/tmp
+      - {{HOME}}/Desktop/lgz
+      # Go 相关目录全部可写：GOCACHE、GOPATH（含 GOMODCACHE、GOBIN）、GOENV 与遥测。
+      # GOROOT 只读（go build 不写它），故不纳入；GOTMPDIR 走 TMPDIR，已实测可写。
+      - {{HOME}}/go
+      - {{HOME}}/Library/Caches/go-build
+      - {{HOME}}/Library/Application Support/go
+
+# 文件读取保护（dsh-file-read-guard）：lz-code 下任意层级的 tmp 目录整棵子树受保护。
+# listing: allow 表示目录结构可列（ls / find / glob 看得到有哪些文件），只拒绝读文件内容；
+# 写 / 改 / 删一并拒绝；grepAncestor: allow 表示祖先目录的 grep 照常放行——lz-code 根的
+# .gitignore 里加了 tmp/ 与 .tmp/，ripgrep 默认跳过它们，祖先 grep 读不到 tmp 内容。
+# 另有一个空的 worktree {{HOME}}/.trae-cn/worktrees/lz-code，需要时照样加一行。
+- id: dsh-file-read-guard
+  name: dsh-file-read-guard
+  config:
+    folders:
+      - root: {{HOME}}/IdeaProjects/lz-code
+        names: [ tmp, .tmp ]
+        listing: allow
+    protectMutations: true
+    grepAncestor: allow
+  disabled: false
+- id: ui-sidebar-documentpreview
+  name: "@deepseek-ai/dsh-client-ui-sidebar-documentpreview"
+  config:
+    newFilePreview: true
+
+# 跨会话消息：允许本 profile 的 Agent 按 session id 向另一个普通会话发送文本消息。
+- id: tool-session-control
+  disabled: false
+
+# 会话列表工具：list_workspace / list_session。web bundle 没有这一行，故显式插入。
+# 授予本 profile 全部 Workspace 与 Session 的只读元数据（id、标题、时间），不激活 Agent。
+- insert:
+    - id: tool-session-list
+      name: "@deepseek-ai/dsh-tool-session-list"
+
+# 会话全文搜索：默认组合把索引放在 ':memory:'，每次搜索前要把全部历史重建成
+# 内存 FTS（本机 1086 个会话 / 解压后 1.19 GB，实测建库 35 s 以上），而工具默认
+# 30 s 就中止，事务回滚后进度清零，于是永远超时。这里改为落盘索引 + 放宽首次
+# 建库上限：第一次搜索花一两分钟建好，之后只对账增量。
+# patch 会整体替换该组的 config，故两个子条目须原样重述，只改 path 与超时。
+- id: optional-session-search
+  name: cordis:group
+  group: true
+  isolate:
+    sessionQuery: true
+  config:
+    - id: optional-session-query-sqlite
+      name: "@deepseek-ai/dsh-session-query-sqlite"
+      config:
+        path: {{DSH_HOME}}/storages/session-search.db
+        openAt: first-search
+    - id: optional-tool-session-query
+      name: "@deepseek-ai/dsh-tool-session-query"
+      config:
+        searchTimeoutMs: 300000
