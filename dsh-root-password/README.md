@@ -1,0 +1,116 @@
+# Root 密码输入框（dsh-root-password）
+
+当模型在**本机**或当前选中的 **DSH 远程执行主机**上需要 root / sudo 权限时，由 DSH 在 Web 页面弹出一张显示**完整命令**的模态卡片：需要密码就输入密码，已免密 / 已是 root 就确认一次。只有用户提交或确认之后命令才会真正执行；密码只用于这一次 sudo 验证，不进入模型上下文、会话日志、命令参数或浏览器存储。
+
+## 功能
+
+- **`sudo_bash` 工具**：需要 root 的命令入口。参数：
+  - `description`（必填）：给 UI 看的简短说明；
+  - `command`（必填）：实际执行的 bash 命令（**不要**在里面写 `sudo`）；
+  - `workdir`（可选）：工作目录，省略时用当前会话目录（远程时用会话选中的主机目录）；
+  - `timeoutMs`（可选）：命令超时，**从用户提交 / 确认后开始计**；沿用 shell 执行器的默认值与上限。
+- **模态卡片**（`shell.overlay` → `document.body` portal）：显示目标（本机 / 远程主机名）、解析后的工作目录、模型给出的用途说明、**逐字显示的完整命令**、当前用户；密码卡片带遮罩输入框、显示 / 隐藏切换、剩余等待时间、尝试次数和上一次 sudo 的错误摘要；确认卡片没有密码框。卡片通过 `useDocumentPortal` 挂到 body，层级高于 DSH Modal 和移动端抽屉；打开期间阻止与下层页面交互，`Enter` 提交当前表单、`Escape` 取消，`Tab` 在卡片内循环（document 捕获阶段监听，焦点暂时落到 body 或下层 modal 打开时仍有效）；关闭后把焦点还给之前的元素（通常是会话输入框）。
+- **免密 / root 分支**：当前 uid 为 0，或 `sudo -n true` 成功时，弹无密码确认卡片（`confirmWithoutPassword: false` 可关掉）。确认卡片会注明是「已是 root」还是「sudo 无需密码」。
+- **错误密码重试**：密码错误时 sudo 不会启动命令；卡片自动换成下一次尝试（默认最多 3 次），并显示 sudo 返回的错误。次数耗尽、取消、等待超时、工具调用被取消都不会执行命令。
+- **`bash` 拦截**：`tools/pre-execute` 守卫扫描 `bash` / `bash_persistent` 的命令文本，发现直接调用 `sudo`（含 `env` / `command` / `exec` / `timeout` / `nice` / `xargs` 等包装、`bash -c` / `sh -c` / `eval` / `su -c` 嵌套、`$(…)` / 反引号、`echo … | sh` 与 `find -exec`）就拒绝，并提示模型改用 `sudo_bash`。`echo sudo`、`grep sudo file`、注释、here-doc 正文不会误拦。可用 `redirectBashSudo: false` 关闭。
+- **系统提示**：说明需要 root 时用 `sudo_bash`、不要向用户索要密码、不要把密码写进命令；`bash` 拦截之外，也引导把内部调用 sudo 的脚本整段交给 `sudo_bash`。
+
+## 使用流程
+
+1. 模型调用 `sudo_bash({ command: "apt-get install -y nginx", description: "Install nginx" })`。
+2. 宿主先做一次只读探测：目标平台、工作目录是否存在、当前 uid / 用户、`sudo` 是否存在、`sudo -n true` 是否成功。探测不输入密码、不执行用户命令。
+3. 根据探测结果：
+   - 已是 root：确认卡片 → 直接以 bash 执行；
+   - sudo 免密 / 凭据在缓存：确认卡片 → `sudo -n` 执行；
+   - 需要密码：密码卡片 → `sudo -S` 执行。
+4. 用户在卡片上输入 / 确认。Host 在收到提交后才启动命令；命令执行期间卡片已经消失。
+5. 密码错误：新建下一张密码卡片（带尝试次数与 sudo 错误摘要）；成功启动的命令以非零退出只是普通命令结果，**不会**被当成密码错误重新询问。
+6. 命令输出按 bash 工具风格返回：stdout、`[stderr]` 段、截断提示、`[timed out after …ms]`、`[killed by signal: …]`、`[exit code: N]`。
+
+## 安全边界
+
+- **卡片即授权**：命令、目录和目标在提示创建时快照，用户点按钮执行的就是卡片里完整显示的那条命令；模型无法用聊天消息伪造这张卡片，也无法看到 / 回答它。
+- **密码不落盘、不进日志**：密码只存在于内存里的提示回答、等待中的 Promise、一次 sudo 标准输入和浏览器的一次 POST 请求体里；不写配置、凭据存储、会话日志、localStorage / sessionStorage / IndexedDB，也不提供「记住密码」。停止卡片、提交或超时后浏览器会清空输入状态。
+- **密码不进入命令参数**：本地通过 `ctx.shell` 的 `stdin` 传入；远程只在 `host.exec()` 的 `input` 中传入，不进入 argv、命令文本或环境变量。wrapper 先执行 `exec </dev/null`，用户命令的 stdin 是空设备，读不到密码。
+- **输出兜底擦除**：返回给模型前会把偶然出现在 stdout / stderr 里的精确密码（长度 ≥ 4）替换为 `[redacted]`；发生擦除时不再给出可能保留原始内容的 spill 文件路径。
+- **root 命令不受工作区沙箱限制**：执行 root 命令时向 shell 执行器显式传入 `danger-full-access` 策略（远程执行主机也按同样方式运行）。卡片固定提示用户先核对完整命令。
+- **HTTP 约束**：`/root-password-api` 的两个精确路由都依赖 DSH 的会话认证，默认 `auth: 'required'`；处理函数再检查 `peer.principal.kind === 'owner'`，LiveShare 等非 owner 视角一律 403，也看不到待处理命令；另拒绝 `Sec-Fetch-Site` 不是 `same-origin` / `none` 的跨站请求。响应 `cache-control: no-store`、`x-content-type-options: nosniff`；答案请求体上限 16 KiB、读取超时 10 秒。
+- **明文 HTTP 警告**：页面经非本机 `http:` 访问时，密码卡片会显示警告；密码会明文过网，建议 HTTPS 或本机地址。
+- **明确不防的事**：同一 OS 用户下的其他进程可以读取 DSH 的凭据 / 签名材料，提示通道不是对恶意本机进程的隔离；root 命令本身有读取宿主内存等系统权限；sudo 自己可能缓存时间戳（后续调用可能不再询问密码），但每次 `sudo_bash` 仍会弹确认卡片。
+
+## 支持范围与限制
+
+- 只覆盖 **sudo / root 密码**：本机与 DSH 远程执行主机（`ctx.execHosts`）。**不覆盖** SSH 登录密码、在 bash 里直接运行 `ssh` 的密码 / 私钥口令、`su` / `doas`。
+- 目标必须是 POSIX 系统，有 `/usr/bin/env`、`bash` 与 `sudo`；Windows 执行主机在探测阶段直接拒绝。
+- sudo 必须接受从标准输入读取一行密码（`sudo -S`）。需要键盘交互、Touch ID / 生物识别、OTP / MFA 或 `requiretty` 的 sudo 配置无法完成，会明确报错且不重试密码。
+- 不支持交互式命令、后台任务、root 交互 shell / TTY；用户命令的 stdin 固定为空设备。
+- `bash` 拦截是**静态尽力而为**：变量拼出的命令、脚本文件内部调用的 sudo、无法解码的载荷、`sudoedit` 等不会命中。系统提示会引导模型把这类脚本整段交给 `sudo_bash`。
+- 没有 `webServer` 时插件不激活（`inject = ['tools', 'webServer']`），避免出现注册了工具却没有密码输入通道的死路。没有本地 `shell` 服务时远程模式仍可用，本地调用会报错。
+- 提示只存在内存；Host 重启或插件卸载时等待中的提示会失败，命令不执行。提示超时（默认 3 分钟）后卡片从页面消失，工具返回超时错误。
+- 多个会话同时请求时会依次显示最早的提示，卡片底部提示还有几个等待；多个浏览器 / 标签页都能看到同一提示，先回答者生效，其余标签页收到 404 后安静撤下卡片。
+
+## 配置
+
+在 profile 的 `cordis.patch.yml` 里给 `dsh-root-password` 行配置：
+
+```yaml
+- id: dsh-root-password
+  name: dsh-root-password
+  config:
+    promptTimeoutMs: 180000        # 等待用户输入的最长时间（1000–3600000）
+    maxPasswordAttempts: 3         # 错误密码最多重试次数（1–10）
+    confirmWithoutPassword: true   # root / sudo 免密时仍弹确认卡片
+    redirectBashSudo: true         # 拦截 bash 工具里直接调用的 sudo
+```
+
+省略项取默认值；非法的范围 / 类型会让插件加载时报错。
+
+## 安装与生效
+
+本插件属于 `dsh-plugins` 仓库；Host 半部由 Node 直接加载 `index.ts`，浏览器半部需要先构建：
+
+```bash
+pnpm install
+pnpm --dir dsh-root-password build   # 产出 lib/client.js
+```
+
+然后在 **设置 → 插件** 里添加本目录（或用 `plugin_manager { action: "install_bundle", target: "/Users/lz/dsh-plugins/dsh-root-password" }`）。安装后在 **设置 → 插件** 可见「Root 密码输入框」卡片；已打开的页面由客户端 HMR 接收新的 `lib/client.js`（`dsh web` 的 dev watcher 需在运行，否则刷新一次页面）。
+
+卸载 / 关闭插件后，`sudo_bash` 工具、`/root-password-api` 路由与 bash 守卫一并撤回；会话日志不受影响。
+
+## 文件结构
+
+| 文件 | 作用 |
+| --- | --- |
+| `index.ts` | Host 入口：配置、提示表、执行器、工具、HTTP 路由、守卫与系统提示 |
+| `src/protocol.ts` | 宿主 / 浏览器共用的提示视图与 API 常量 |
+| `src/host/config.ts` | 配置 schema 与默认值 |
+| `src/host/prompts.ts` | 内存提示表：等待、回答、校验、超时、取消、卸载 |
+| `src/host/http.ts` | `/root-password-api/pending` 与 `/answer`（owner-only、同源、no-store） |
+| `src/host/executor.ts` | 本地 `ctx.shell` 与远程 `ctx.execHosts` 适配、wrapper、防密码泄漏 |
+| `src/host/tool.ts` | `sudo_bash` 工具与确认 / 密码重试流程 |
+| `src/host/guard.ts`、`src/host/shell-scan.ts` | bash sudo 拦截与轻量 shell 词法扫描 |
+| `src/client/index.ts` | 注册字典、样式与 `shell.overlay` 卡片 |
+| `src/client/PromptCard.tsx` | 轮询与模态卡片、焦点 / 键盘 / 倒计时行为 |
+| `src/client/model.ts` | 浏览器纯逻辑（排序、剩余时间、回答体、明文判定） |
+| `src/client/style.ts`、`src/client/locale.ts` | 主题令牌样式与 zh / en 文案 |
+| `test/` | 单元测试：提示表、HTTP、扫描器、执行适配、工具流程、客户端纯逻辑、装配与产物 |
+
+## 测试
+
+```bash
+pnpm --dir dsh-root-password test      # 需要先构建 lib/client.js（plugin 装配测试会读它）
+pnpm --dir dsh-root-password typecheck
+pnpm --dir dsh-root-password check
+```
+
+测试不使用真实 sudo 或真实密码：执行器用假实现驱动提示表，HTTP 用本机临时端口，wrapper 测试在临时子进程里运行真实 bash（无 root 权限）。
+
+## 需要用户本人验证的部分
+
+自动化测试覆盖不了真实 sudo 密码的输入体验与真实远程执行主机。安装后请在 Web 页面：
+
+1. 让模型用 `sudo_bash` 执行一条需要密码的命令（例如 `id -u`），确认卡片出现、完整显示命令 / 目录 / 目标，错误密码能重试，正确密码后输出正常；在会话记录里搜索密码应找不到。
+2. 让模型用 `bash` 执行 `sudo id`，确认被拦截并引导到 `sudo_bash`。
+3. 选一个已配置的 SSH 执行主机重复一次，确认卡片显示远程主机名与目录。
+4. 验证取消、等待超时（临时调小 `promptTimeoutMs`）、多标签页同时提交与 root / 免密确认卡片。
