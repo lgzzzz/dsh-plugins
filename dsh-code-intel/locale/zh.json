@@ -1,7 +1,0 @@
-{
-  "meta": {
-    "title": "代码智能",
-    "description": "在右栏用 CodeMirror 只读查看 Go、Rust、JavaScript、TypeScript 与 Python 文件：可跳转定义、查找引用、查看悬停提示，以及打开大纲和问题面板。语言服务在 Host 运行；代码保持只读，诊断只覆盖已打开的文件。",
-    "detail": "docs/DETAIL.zh.md"
-  }
-}
