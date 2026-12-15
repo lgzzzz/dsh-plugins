@@ -10,13 +10,13 @@ import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
 
 const here = dirname(fileURLToPath(import.meta.url))
-const ORDER = [['hover-gate.test.mjs', 'single-card.test.mjs']]
+const ORDER = [['hover-gate.test.mjs', 'single-card.test.mjs', 'upstream.test.mjs']]
 
 const filters = process.argv.slice(2)
 const all = readdirSync(here).filter((name) => name.endsWith('.test.mjs'))
 const ordered = [
-  ...ORDER.filter((name) => all.includes(name)),
-  ...all.filter((name) => !ORDER.includes(name)).sort(),
+  ...ORDER.flat().filter((name) => all.includes(name)),
+  ...all.filter((name) => !ORDER.flat().includes(name)).sort(),
 ]
 const files = filters.length === 0 ? ordered : ordered.filter((name) => filters.some((filter) => name.includes(filter)))
 

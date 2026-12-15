@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Code intelligence",
+    "description": "Read Go, Rust, JavaScript, TypeScript, and Python files in the right sidebar with CodeMirror. Go to definitions, find references, inspect hover details, and open the outline and problems panels. Language servers run on the Host; code stays read-only and diagnostics cover open files.",
+    "detail": "docs/DETAIL.md"
+  }
+}

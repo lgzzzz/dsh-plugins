@@ -20,6 +20,7 @@
   },
   "scripts": {
     "check": "node --check index.ts",
+    "check:upstream": "node --test test/upstream.test.mjs",
     "test": "node test/run-all.mjs"
   }
 }

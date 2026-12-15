@@ -1,0 +1,60 @@
+/**
+ * 真实上游校验：从本机安装的 DSH 解析改动卡片客户端产物，在干净、已打补丁、旧版补丁
+ * 三种状态下验证锚点仍能匹配。找不到 DSH 安装目录时跳过。
+ *
+ *   node test/upstream.test.mjs
+ */
+import assert from 'node:assert/strict'
+import { existsSync, readFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { join } from 'node:path'
+import test from 'node:test'
+import { resolveDshRoot } from '../../scripts/dsh-root.mjs'
+import {
+  LEGACY_MARKER,
+  MARKER,
+  UPSTREAM_ID,
+  backupPathFor,
+  patchBundleText,
+  validatePatchedText,
+} from '../src/single-card.ts'
+
+const dshRoot = resolveDshRoot()
+
+test(
+  '真实上游改动卡片产物仍能命中补丁锚点',
+  { skip: dshRoot === null ? '找不到 DSH 安装目录，跳过真实上游校验' : false },
+  () => {
+    const require = createRequire(join(dshRoot, 'package.json'))
+    let path
+    try {
+      path = require.resolve(`${UPSTREAM_ID}/client`)
+    } catch {
+      return
+    }
+    const source = readFileSync(path, 'utf8')
+
+    if (source.includes(`/*${MARKER}*/`)) {
+      assert.equal(validatePatchedText(source), undefined)
+      const backup = backupPathFor(path)
+      if (existsSync(backup)) {
+        const replay = patchBundleText(readFileSync(backup, 'utf8'))
+        assert.equal(replay.status, 'patched')
+        assert.equal(replay.text, source, '原文备份重打后应与当前产物一致')
+      }
+      return
+    }
+
+    if (source.includes(`/*${LEGACY_MARKER}*/`)) {
+      const upgraded = patchBundleText(source)
+      assert.equal(upgraded.status, 'patched')
+      assert.equal(upgraded.legacyUpgraded, true)
+      assert.equal(validatePatchedText(upgraded.text), undefined)
+      return
+    }
+
+    const result = patchBundleText(source)
+    assert.equal(result.status, 'patched', result.issue)
+    assert.equal(validatePatchedText(result.text), undefined)
+  },
+)

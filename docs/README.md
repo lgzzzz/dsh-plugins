@@ -33,7 +33,7 @@
 | `dsh-turn-process-pin` | 把已结束轮次的中间过程锁定为展开（详细模式下新消息 / 自动收起不再折叠整轮），锁定后标题右侧的展开箭头随之隐藏 | [说明](dsh-turn-process-pin.md) |
 | `dsh-turn-process-collapse` | `⌘⌥.` / `Ctrl+Alt+.` 折叠当前会话已展开的工作步骤（锁定轮次除外），把所有仍在平铺的过程组封口成历史轮次的组头形态，并按阅读线保持阅读位置；同一份折叠实现以客户端服务 `turnProcessCollapse` 暴露给其它插件（手机端轮次按钮的「折叠中间步骤」直接调用它） | [说明](dsh-turn-process-collapse.md) |
 | `dsh-changes-open-defaults` | 改动视图默认呈现：改动卡片标题与会话面板那行「本地变更」打开 changes 页面时默认全屏，其余任何打开右栏的入口默认非全屏；审查标签页按呈现方式默认分栏并默认换行 | [说明](dsh-changes-open-defaults.md) |
-| `dsh-changes-card-presentation` | 改动卡片呈现：关掉卡片 500ms 悬停浮层；宿主启动时给上游产物打一行补丁，让单文件改动卡片也按「已编辑 1 个文件 + 文件行」的汇总形制渲染 | [说明](dsh-changes-card-presentation.md) |
+| `dsh-changes-card-presentation` | 改动卡片呈现：关掉卡片 500ms 悬停浮层；宿主启动时给上游产物打一行带版本标记的补丁，让单文件改动卡片也按「已编辑 1 个文件 + 文件行」的汇总形制渲染；干净首次打补丁写原文备份，重启后卸载仍可恢复 | [说明](dsh-changes-card-presentation.md) |
 | `dsh-changes-comment-keys` | 行内评论框键盘：Enter 添加到输入框、Shift+Enter 换行、Esc 取消；输入法组合中与空文本放行 | [说明](dsh-changes-comment-keys.md) |
 | `dsh-keyboard-bridge` | 键盘接管：七条官方命令固定行（`Ctrl+Alt+N` 新会话、`Ctrl+Alt+P` 在本地打开、`Ctrl+Alt+O` 右侧栏、`Ctrl+Alt+\` 工作区文件、`Ctrl+Alt+L` 新建终端、`Ctrl+Alt+Enter` 面板全屏、`Ctrl+Alt+,` 关闭当前页面／窗口，面板全屏与关页在 Web 上焦点不在右栏时回退到活动面板）；免聚焦桥接（`Esc Esc` 停止、审批 `Enter`/`Esc`、提问 `Esc`、全屏右栏 `Esc` 关栏、`⌘⌥J` 聚焦输入框、`⌘⌥K` 聚焦右边栏、`⌘⌥←/→` 切页、`⌘↑/↓` 与 `⌘⌥↑/↓` 导航会话、`⌘\` 分屏），终端 `.xterm` 内同样生效；两条会话导航键切换后都把侧栏工作区区块顶到顶部（只滚，不改顺序） | [说明](dsh-keyboard-bridge.md) |
 | `dsh-composer-focus-after-answer` | 作答后把焦点交回输入框：订阅待答交互表，审批「允许 / 拒绝」、提问卡片提交或取消、计划确认（鼠标与键盘作答都算）之后，把键盘与上次的选区还给该会话的输入框；同一回合紧接着的下一个请求不抢，别家插件的浮层收尾也不抢；提问卡片在多个客户端呈现时各管各的 | [说明](dsh-composer-focus-after-answer.md) |
@@ -57,10 +57,11 @@
 | `dsh-approval-reject-stops-turn` | 授权卡上点「拒绝」后立即停止当前回合（`turn/end: aborted(user)`，与点「停止」同一条通路）：被拒工具的结果留在历史里，会话保持打开，你下一条提示词作为新回合执行；`approval: 'never'` 的自动拒绝不停回合。宿主半部只挂 `approval/request`（只观察）与 `session/event` 的 `approval/decided`，无客户端半部 | [说明](dsh-approval-reject-stops-turn.md) |
 | `dsh-question-skip-stops-turn` | 提问卡上把整批问题都点「跳过」再提交、或直接关掉提问卡之后，立即停止当前回合（`turn/end: aborted(user)`，与授权卡点「拒绝」一致）：跳过结果留在历史里，会话保持打开，你下一条提示词作为新回合执行；定时提问超时后的迟到答案整批跳过同样停回合。宿主半部只挂 `session/event`，无客户端半部 | [说明](dsh-question-skip-stops-turn.md) |
 | `dsh-reverse-proxy` | 反向代理：监听 `0.0.0.0:8080` 并转发到 `127.0.0.1:3080`；左侧栏入口顶部显示运行状态与最近错误，下面列出本机 / 局域网地址、打开与复制，并可直接修改监听 / 目标端口；保留 DSH 启动令牌登录 | — |
-| `dsh-session-query-any` | 会话搜索跨工作区：宿主启动时给上游 `@deepseek-ai/dsh-tool-session-query` 的编译产物打补丁，删掉跨会话搜索里无条件的 `cwd` 过滤、`filterSessions()` 的 `cwd` 子句与 `headerAuthorized()` 的 cwd 相等判定，并改掉工具描述与系统提示词里「caller workspace / workspace-scoped」的说法；`session_search` / `session_event_*` / `session_trace` 因此能覆盖全部工作区的会话。补丁幂等、按标记识别，锚点缺失时整份放弃不写半套；卸载时文件仍是本插件写下的才恢复。写的是磁盘产物，首次打上后需再启动一次才生效 | [说明](dsh-session-query-any.md) |
+| `dsh-session-query-any` | 会话搜索跨工作区：宿主启动时给上游 `@deepseek-ai/dsh-tool-session-query` 的编译产物打补丁，删掉跨会话搜索里无条件的 `cwd` 过滤、`filterSessions()` 的 `cwd` 子句、`headerAuthorized()` 的 cwd 相等判定与三处 `cwd === void 0` 守卫，并改掉工具描述与系统提示词里的范围说法；`session_search` / `session_event_*` / `session_trace` 因此能覆盖全部会话。补丁带版本标记，必选锚点必须命中预期次数、写前再校验结构，不符整份放弃；干净首次打补丁写原文备份，重启后卸载仍可恢复。写的是磁盘产物，首次打上或旧版升级后需再启动一次才生效 | [说明](dsh-session-query-any.md) |
 | `dsh-proxy` | 分流路由：规则是结构化 JSON，模型经 `proxy_routing_check` / `proxy_route_explain` / `proxy_routing_write` 校验与落盘，交给上游 Xray-core 执行（`xray -test` 通过才重启，失败回滚）；面板五个页签看流量统计、规则、节点、访问日志与内核日志；宿主另在 `<dataDir>/stats.sock` 上读内核计数器，把当前上下行速率与今日累计显示在会话面板的「流量」一栏，并按天累计最近 30 天供「流量统计」页签查看；随插件分发 `proxy-routing` 与仅用户的 `/ttft-node-selection` 技能（后者实测两个 API 订阅的逐出口首字节耗时，再把结果写进分流规则） | — |
 | `dsh-db-connections` | 左侧栏「数据库连接」：MySQL / PostgreSQL / SQLite / MongoDB / Redis 工作台——连接与测试、库表 / schema / 集合 / Redis 键空间浏览、只读 SQL 与脚本、表数据分页 / 排序 / 筛选 / 行内编辑 / 增删行、CSV / JSON 导入与 CSV / JSON / SQL 导出、MongoDB 文档读写、Redis 命令台；密码只写入不回显，写操作默认关闭，模型打开写开关 / 删除连接 / 危险 SQL / 命令 / 批量 Mongo 写需审批，历史脱敏；19 个 `db_*` 工具与同源 `/db-connections-api` 共用同一套服务 | [说明](../dsh-db-connections/README.md) |
 | `dsh-root-password` | 需要 root / sudo 权限时的密码输入框：`sudo_bash` 工具先只读探测（是否 root、sudo 是否免密），再在 `shell.overlay` 模态卡片里显示目标、目录与**完整命令**，由用户确认或输入 sudo 密码后才执行；密码只走 `sudo -S` 标准输入（本地经 `ctx.shell`，远程经 `ctx.execHosts` 的 `host.exec` input），不进模型上下文 / 会话日志 / 命令参数 / 浏览器存储；密码错误最多重试 3 次，取消 / 超时 / 调用中止都不执行；`tools/pre-execute` 拦截 `bash` 里直接写出的 `sudo`（含包装命令、`bash -c` / `eval` / 命令替换 / `echo \| sh` / `find -exec`），同源 owner-only 的 `/root-password-api` 负责待处理提示与回答 | [说明](../dsh-root-password/README.md) |
+| `dsh-code-intel` | 右栏代码页：Go / Rust / JavaScript / TypeScript / Python 文件自动用 CodeMirror 只读打开；Host 管理语言服务，提供转到定义（Cmd/Ctrl+Click 或按钮，多目标选择）、查找引用、悬停、大纲与已打开文件的诊断；可从更多菜单切回普通预览。语言服务未安装或崩溃时仍可阅读代码 | [说明](dsh-code-intel.md) |
 
 > `dsh-jobs-optimize` 已退役并从仓库移除：0.2.2-rc.2 起上游后台任务控件原生实现悬停 150ms 展开、离开 120ms 折叠与点击钉住，插件不再必要。
 
@@ -128,6 +129,10 @@
 | `dsh-auto-resume-card-off` | [`css-contract.json`](../dsh-auto-resume-card-off/css-contract.json) | `shell.overlay` 槽声明成 list 并渲染 + 上游恢复卡片的 id 与「不显式设 priority」+ slots 的默认 priority / 升序排列 / 同 id 只取首条 —— 遮蔽卡片所依赖的全部事实（共 7 条） |
 | `dsh-proxy` | [`css-contract.json`](../dsh-proxy/css-contract.json) | `sidebar.panellist` / `main` / `conversation.session.panel.section` 三个槽的声明与渲染 + 会话面板行标记 `data-session-panel-row` 与六个 `data-row-part` 取值 + 12 个 `--dsw-alias-*` 令牌（共 25 条） |
 | `dsh-reverse-proxy` | [`css-contract.json`](../dsh-reverse-proxy/css-contract.json) | `sidebar.panellist` / `main` 两个槽的声明与渲染 + 12 个 `--dsw-alias-*` 令牌（共 16 条） |
+
+两个启动期补丁插件另有 `pnpm check:upstream`：直接对本机 DSH 安装目录里的产物跑
+`patchBundleText()`（已打补丁时用原文备份重放），把锚点漂移纳入校验；
+对应 `test/upstream.test.mjs`，找不到 DSH 安装目录时跳过。
 
 根目录 `pnpm check` 跑各插件产物的 lib 语法检查，`pnpm check:css` 跑上面 38 份契约清单
 （`pnpm -r --no-bail`：某个插件失败也照样跑完其余插件）。单个插件内也可 `pnpm check:css` 只跑契约。

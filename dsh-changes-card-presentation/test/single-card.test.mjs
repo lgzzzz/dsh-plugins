@@ -1,24 +1,30 @@
 /**
- * 启动期单文件卡片补丁的测试：文本三态（打上 / 已打 / 锚点缺失）、幂等、
- * 写后只 `rebuilt` 一次、卸载恢复，以及各条失败路径只告警不抛错。
+ * 启动期单文件卡片补丁的测试：四态（打上 / 已打 / 锚点缺失 / 结构无效）、旧版升级、
+ * 写后只 `rebuilt` 一次、原文备份、跨「重启」卸载恢复，以及各条失败路径只告警不抛错。
  *
  * 运行：`node test/single-card.test.mjs`（或 pnpm test 跑全部）。
  */
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import {
+  LEGACY_MARKER,
   MARKER,
   PATCHED,
   UPSTREAM_ID,
+  backupPathFor,
   installSingleCardPatch,
   patchBundleText,
+  validatePatchedText,
 } from '../src/single-card.ts'
 import { check, checkTrue, finish } from './card-helpers.mjs'
 
 /** 与上游 packed bundle 同形的一小段文本。 */
 const BUNDLE = '/* upstream */;const singleFile=changes.total===1?changes.files[0]:void 0;const foldable=changes.files.length>4;\n'
+
+/** 旧版补丁产物：无版本标记。 */
+const LEGACY_BUNDLE = `/* upstream */;const singleFile=void 0;/*${LEGACY_MARKER}*/const foldable=changes.files.length>4;\n`
 
 /** 临时目录里放一份 bundle；测试结束由调用方清理。 */
 const dir = mkdtempSync(join(tmpdir(), 'dsh-single-card-'))
@@ -27,7 +33,7 @@ let serial = 0
 /**
  * 新建一个「磁盘上的产物 + 假 clientModules」组合。
  * @param {string} source - 初始全文。
- * @returns {{ path: string, modules: object, calls: unknown[][] }} 组合。
+ * @returns {{ path: string, backup: string, modules: object, calls: unknown[][] }} 组合。
  */
 function fixture(source) {
   const path = join(dir, `client-${serial += 1}.js`)
@@ -35,6 +41,7 @@ function fixture(source) {
   const calls = []
   return {
     path,
+    backup: backupPathFor(path),
     calls,
     modules: {
       clientPath(id) {
@@ -59,47 +66,94 @@ function diagnostics() {
   }
 }
 
-// ---- 纯文本三态 ----
+/** 某个方法被调用了几次。 */
+function countCalls(calls, name) {
+  return calls.filter(([method]) => method === name).length
+}
+
+// ---- 纯文本四态 ----
 
 const patchedResult = patchBundleText(BUNDLE)
 check('锚点在时判为 patched', patchedResult.status, 'patched')
-checkTrue('补丁文本带插件标记', patchedResult.text?.includes(MARKER) === true)
+checkTrue('补丁文本带当前版本标记', patchedResult.text?.includes(`/*${MARKER}*/`) === true)
 checkTrue('补丁文本不再含单文件分支', patchedResult.text?.includes('changes.total===1') === false)
 checkTrue('补丁行与常量一致', patchedResult.text?.includes(PATCHED) === true)
+check('打完后结构校验通过', validatePatchedText(patchedResult.text), undefined)
 
 const alreadyResult = patchBundleText(patchedResult.text ?? '')
 check('已打过的文本判为 already', alreadyResult.status, 'already')
+
+const legacyResult = patchBundleText(LEGACY_BUNDLE)
+check('旧版补丁判为可升级 patched', legacyResult.status, 'patched')
+check('旧版补丁标记为 legacyUpgraded', legacyResult.legacyUpgraded, true)
+checkTrue('旧版升级后换成当前版本标记', legacyResult.text?.includes(`/*${MARKER}*/`) === true)
+check('旧版升级同时还原干净原文', legacyResult.original, BUNDLE)
 
 check('陌生文本判为 missing', patchBundleText('const x=1;\n').status, 'missing')
 
 const spaced = 'const singleFile = changes.total === 1 ? changes.files[0] : undefined;'
 check('容忍空白差异与 undefined', patchBundleText(spaced).status, 'patched')
 
+const brokenMarker = `const singleFile=changes.total===1?changes.files[0]:void 0;/*${MARKER}*/`
+check('标记存在但结构不完整判为 invalid', patchBundleText(brokenMarker).status, 'invalid')
+
 // ---- 写入 / rebuilt / 卸载恢复 ----
 
 {
-  const { path, calls, modules } = fixture(BUNDLE)
+  const { path, backup, calls, modules } = fixture(BUNDLE)
   const log = diagnostics()
   const dispose = installSingleCardPatch(modules, log)
-  check('首次安装写入补丁', readFileSync(path, 'utf8').includes(MARKER), true)
+  check('首次安装写入补丁', readFileSync(path, 'utf8').includes(`/*${MARKER}*/`), true)
+  check('首次安装写入原文备份', readFileSync(backup, 'utf8'), BUNDLE)
   check('只 rebuilt 一次且带上游 id', calls.filter(([name]) => name === 'rebuilt'), [['rebuilt', UPSTREAM_ID]])
   check('记录一条 info', log.lines.info.length, 1)
   check('没有 warn', log.lines.warn.length, 0)
   dispose()
   check('卸载后恢复原文', readFileSync(path, 'utf8'), BUNDLE)
+  check('卸载后清掉备份', existsSync(backup), false)
+  check('卸载后 rebuilt 一次', countCalls(calls, 'rebuilt'), 2)
 }
 
-// ---- 幂等：已经打过就不写、不 rebuilt ----
+// ---- 幂等：已经打过且备份存在，卸载仍能恢复 ----
 
 {
-  const { path, calls, modules } = fixture(patchedResult.text ?? '')
+  const { path, backup, calls, modules } = fixture(patchedResult.text ?? '')
+  writeFileSync(backup, BUNDLE)
   const log = diagnostics()
   const dispose = installSingleCardPatch(modules, log)
   check('已打过时文件不变', readFileSync(path, 'utf8'), patchedResult.text)
-  check('已打过时不 rebuilt', calls.filter(([name]) => name === 'rebuilt').length, 0)
+  check('已打过时不 rebuilt', countCalls(calls, 'rebuilt'), 0)
   check('已打过时记录 info', log.lines.info.length, 1)
   dispose()
-  check('已打过时卸载不动文件', readFileSync(path, 'utf8'), patchedResult.text)
+  check('已打过卸载时凭备份恢复原文', readFileSync(path, 'utf8'), BUNDLE)
+  check('已打过卸载时清掉备份', existsSync(backup), false)
+}
+
+// ---- 已打过但没有备份：只告警，不误写 ----
+
+{
+  const { path, modules } = fixture(patchedResult.text ?? '')
+  const log = diagnostics()
+  const dispose = installSingleCardPatch(modules, log)
+  check('无备份时文件不变', readFileSync(path, 'utf8'), patchedResult.text)
+  check('无备份时记录 warn', log.lines.warn.length, 1)
+  dispose()
+  check('无备份时卸载不动文件', readFileSync(path, 'utf8'), patchedResult.text)
+}
+
+// ---- 旧版补丁升级：写回新标记，同时还原干净原文备份 ----
+
+{
+  const { path, backup, modules } = fixture(LEGACY_BUNDLE)
+  const log = diagnostics()
+  const dispose = installSingleCardPatch(modules, log)
+  const text = readFileSync(path, 'utf8')
+  checkTrue('旧版升级后换成当前标记', text.includes(`/*${MARKER}*/`))
+  check('旧版升级后写入还原原文备份', readFileSync(backup, 'utf8'), BUNDLE)
+  check('旧版升级没有恢复告警', log.lines.warn.length, 0)
+  dispose()
+  check('旧版升级后卸载恢复原文', readFileSync(path, 'utf8'), BUNDLE)
+  check('旧版升级后卸载清掉备份', existsSync(backup), false)
 }
 
 // ---- 锚点缺失：只告警 ----
@@ -110,8 +164,19 @@ check('容忍空白差异与 undefined', patchBundleText(spaced).status, 'patche
   const log = diagnostics()
   const dispose = installSingleCardPatch(modules, log)
   check('锚点缺失时文件不变', readFileSync(path, 'utf8'), original)
-  check('锚点缺失时不 rebuilt', calls.filter(([name]) => name === 'rebuilt').length, 0)
+  check('锚点缺失时不 rebuilt', countCalls(calls, 'rebuilt'), 0)
   check('锚点缺失时记录 warn', log.lines.warn.length, 1)
+  dispose()
+}
+
+// ---- 结构无效：只告警 ----
+
+{
+  const { path, modules } = fixture(brokenMarker)
+  const log = diagnostics()
+  const dispose = installSingleCardPatch(modules, log)
+  check('结构无效时文件不变', readFileSync(path, 'utf8'), brokenMarker)
+  check('结构无效时记录 warn', log.lines.warn.length, 1)
   dispose()
 }
 
@@ -146,7 +211,7 @@ check('容忍空白差异与 undefined', patchBundleText(spaced).status, 'patche
 // ---- 产物登记有延迟：轮询到就绪再打 ----
 
 {
-  const { path } = fixture(BUNDLE)
+  const { path, backup } = fixture(BUNDLE)
   let calls = 0
   const modules = {
     clientPath() {
@@ -158,7 +223,8 @@ check('容忍空白差异与 undefined', patchBundleText(spaced).status, 'patche
   const log = diagnostics()
   const dispose = installSingleCardPatch(modules, log, { retryMs: 5, timeoutMs: 500 })
   await new Promise(resolve => setTimeout(resolve, 60))
-  check('轮询后写入补丁', readFileSync(path, 'utf8').includes(MARKER), true)
+  check('轮询后写入补丁', readFileSync(path, 'utf8').includes(`/*${MARKER}*/`), true)
+  check('轮询后写入备份', existsSync(backup), true)
   check('轮询期间没有 warn', log.lines.warn.length, 0)
   check('登记前访问了几次', calls >= 3, true)
   dispose()

@@ -1,0 +1,91 @@
+{
+  "name": "dsh-code-intel",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "右栏 CodeMirror 只读预览与 LSP：定义、引用、悬停、大纲和诊断。",
+  "engines": {
+    "dsh": ">=0.3.0-rc.1 <0.3.1-0"
+  },
+  "main": "index.ts",
+  "exports": {
+    ".": {
+      "default": "./index.ts"
+    },
+    "./client": "./lib/client.js",
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.ts",
+    "src",
+    "lib/client.js",
+    "lib/client.js.map",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg",
+    "README.md",
+    "docs"
+  ],
+  "dsh": {
+    "client": {
+      "platform": "web",
+      "immediately": true
+    },
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "scripts": {
+    "build": "tsdown",
+    "typecheck": "tsc --noEmit",
+    "check": "node --check lib/client.js && node --check index.ts",
+    "test": "node --test 'test/host/**/*.test.mjs' 'test/client/**/*.test.mjs'",
+    "test:e2e": "node --test 'test/e2e/**/*.test.mjs'",
+    "test:integrity": "node --test 'test/integrity/**/*.test.mjs'"
+  },
+  "dependencies": {
+    "@deepseek-ai/schemastery": "~3.20.0",
+    "pyright": "1.1.414",
+    "typescript": "5.9.3",
+    "typescript-language-server": "6.1.0",
+    "vscode-jsonrpc": "^10.0.2",
+    "ws": "^8.23.2"
+  },
+  "devDependencies": {
+    "@codemirror/commands": "^6.11.1",
+    "@codemirror/lang-go": "^6.0.1",
+    "@codemirror/lang-javascript": "^6.2.5",
+    "@codemirror/lang-python": "^6.2.1",
+    "@codemirror/lang-rust": "^6.0.2",
+    "@codemirror/language": "^6.13.1",
+    "@codemirror/lint": "^6.9.8",
+    "@codemirror/search": "^6.7.2",
+    "@codemirror/state": "^6.7.6",
+    "@codemirror/view": "^6.43.15",
+    "@deepseek-ai/cordis": "~4.2.0",
+    "@deepseek-ai/dsh-api-workspace-files": "0.3.0-rc.1",
+    "@deepseek-ai/dsh-client-locale": "0.3.0-rc.1",
+    "@deepseek-ai/dsh-client-ui-context-menu": "0.3.0-rc.1",
+    "@deepseek-ai/dsh-client-ui-renderer": "0.3.0-rc.1",
+    "@deepseek-ai/dsh-client-ui-session": "0.3.0-rc.1",
+    "@deepseek-ai/dsh-client-ui-sidebar-files": "0.3.0-rc.1",
+    "@deepseek-ai/dsh-client-ui-sidebar-right": "0.3.0-rc.1",
+    "@deepseek-ai/dsh-client-ui-slots": "0.3.0-rc.1",
+    "@deepseek-ai/dsh-client-ui-theme": "0.3.0-rc.1",
+    "@deepseek-ai/dsh-host-webserver": "0.3.0-rc.1",
+    "@deepseek-ai/dsh-session": "0.3.0-rc.1",
+    "@deepseek-ai/dsh-subprocess": "0.3.0-rc.1",
+    "@deepseek-ai/dsh-util-workspace-path": "0.3.0-rc.1",
+    "@lezer/highlight": "^1.2.5",
+    "@types/node": "^24.19.2",
+    "@types/react": "~19.3",
+    "@types/ws": "^8.18.1",
+    "dompurify": "^3.5.1",
+    "marked": "^18.4.2",
+    "react": "^19.3.1",
+    "tsdown": "^0.23.5",
+    "vscode-languageserver-protocol": "^3.18.7"
+  }
+}
