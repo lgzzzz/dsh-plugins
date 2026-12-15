@@ -510,7 +510,12 @@ export function ConnectionForm(props: ConnectionFormProps): React.ReactElement {
         ) : null}
 
         {fields.ssl ? (
-          <Field label={t('sslMode')} htmlFor="dbc-conn-ssl" error={fieldErrors.sslMode ?? null}>
+          <Field
+            label={t('sslMode')}
+            htmlFor="dbc-conn-ssl"
+            error={fieldErrors.sslMode ?? null}
+            hint={form.type === 'redis' ? t('redisSslHint') : undefined}
+          >
             <Select
               id="dbc-conn-ssl"
               value={form.sslMode}

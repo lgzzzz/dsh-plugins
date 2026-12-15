@@ -8,6 +8,8 @@
  * 四种模式在驱动里的落地方式：
  * - `disable`：不加密；
  * - `prefer`：先试 TLS，服务器不支持 TLS 时只回落一次明文（认证 / 证书类错误不回落）；
+ *   Redis 例外：prefer 跟随 URL scheme（`redis://` 明文、`rediss://` TLS，未填 URL 视为明文），
+ *   避免明文 Redis 对 TLS ClientHello 不回应导致连接挂起到超时；
  * - `require`：加密但不校验证书；
  * - `verify-full`：加密并校验证书链与主机名。
  */

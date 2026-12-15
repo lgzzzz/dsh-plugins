@@ -1532,12 +1532,20 @@ test('Redis（假驱动，未实测）：连接参数、TLS 选项与 already-co
   assert.equal('password' in anonymous.instances[0].options, false)
   await anonymousAdapter.close()
 
-  // TLS 对象：verify-full 才校验证书。
-  for (const [sslMode, rejectUnauthorized] of [['require', false], ['prefer', false], ['verify-full', true]]) {
+  // TLS 对象：verify-full 才校验证书；prefer 对 Redis 跟随 URL scheme。
+  for (const [sslMode, url, expected] of [
+    ['require', undefined, { rejectUnauthorized: false }],
+    ['prefer', 'rediss://127.0.0.1:6379/0', { rejectUnauthorized: false }],
+    ['prefer', undefined, false],
+    ['verify-full', undefined, { rejectUnauthorized: true }],
+  ]) {
     const fake = fakeRedisFactory()
-    const adapter = redisAdapterOf(fake.module, { sslMode })
+    const adapter = redisAdapterOf(fake.module, {
+      sslMode,
+      ...(url === undefined ? {} : { url }),
+    })
     await adapter.test()
-    assert.deepEqual(fake.instances[0].options.tls, { rejectUnauthorized }, sslMode)
+    assert.deepEqual(fake.instances[0].options.tls, expected, `${sslMode} ${url ?? ''}`)
     await adapter.close()
   }
 

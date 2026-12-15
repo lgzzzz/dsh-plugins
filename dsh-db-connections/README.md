@@ -23,12 +23,14 @@
 | `username` / `password` | 认证信息；Redis 为 ACL 用户名 |
 | `database` | MySQL / PostgreSQL 默认库；MongoDB 认证库；Redis 库编号 0–15 |
 | `schema` | 仅 PostgreSQL，默认 `public` |
-| `sslMode` | `disable` / `prefer` / `require` / `verify-full`。URL query 里认 `sslmode` / `ssl-mode` / `ssl_mode` / `sslMode`（大小写不敏感，`_` 视同 `-`），取值 `DISABLED` / `PREFERRED` / `REQUIRED` / `VERIFY_CA` / `VERIFY_IDENTITY`；`VERIFY_CA` 按更严格的 `verify-full` 处理（额外校验证书主机名）。**无法识别的取值在新建 / 修改连接时报 `INVALID_INPUT`（400）**，不再静默回落 `prefer`；历史记录加载仍宽松，但带未知取值的旧记录在下次编辑保存时会被拒绝。`prefer` 先试 TLS，仅在服务器明确不支持 TLS 时回落一次明文（认证 / 证书错误不回落）；`require` 加密但不校验证书；`verify-full` 校验证书链与主机名。无自定义 CA |
+| `sslMode` | `disable` / `prefer` / `require` / `verify-full`。URL query 里认 `sslmode` / `ssl-mode` / `ssl_mode` / `sslMode`（大小写不敏感，`_` 视同 `-`），取值 `DISABLED` / `PREFERRED` / `REQUIRED` / `VERIFY_CA` / `VERIFY_IDENTITY`；`VERIFY_CA` 按更严格的 `verify-full` 处理（额外校验证书主机名）。**无法识别的取值在新建 / 修改连接时报 `INVALID_INPUT`（400）**，不再静默回落 `prefer`；历史记录加载仍宽松，但带未知取值的旧记录在下次编辑保存时会被拒绝。`prefer` 先试 TLS，仅在服务器明确不支持 TLS 时回落一次明文（认证 / 证书错误不回落）；**Redis 的 `prefer` 例外：跟随 URL 协议**（`redis://` 与未填 URL 视为明文、`rediss://` 才启用 TLS；需要强制 TLS 时选 `require` / `verify-full`）；`require` 加密但不校验证书；`verify-full` 校验证书链与主机名。无自定义 CA |
 | `url` | 连接 URL，优先于 host / port：`mysql://`、`postgres://`、`mongodb://`、`redis://` / `rediss://`。query 里的 `schema` / `sslmode`（或 `ssl-mode` / `ssl_mode` / `tls` / `ssl`）/ `authSource` 会并入连接参数，显式字段优先；视图里的 userinfo 与敏感 query 参数（`password`、`token`、`secret` 等）都替换成 `***`。密码段含**未编码**的 `#` / `?` / `@` 等特殊字符时也能正确脱敏（先按 `scheme://` 后最后一个 `@` 定位 userinfo，而不是交给 `URL` 解析） |
 | `allowWrites` | 是否允许写操作，默认 `false`；SQLite 在关闭时以只读模式打开。模型经工具打开这个开关需要用户批准；用户在面板里可直接切换 |
 | `color` | 侧栏颜色标记：default / blue / green / amber / red / purple |
 
 修改 `host` / `url` / `type` 时，如果没有同时显式给出新密码，旧密码会被清空（避免把凭据发往新主机）；需要重新输入。
+
+**Redis TLS 升级提示**：旧版本的 `prefer` 对所有连接先试 TLS，所以已有「Redis + `prefer` + host/port（或 `redis://`）」连 TLS 实例的记录可能依赖先试 TLS。新版本 `prefer` 对 Redis 跟随 URL 协议（无 URL / `redis://` 走明文），这类记录升级后会转明文并连接失败；请把这些连接的 `sslMode` 改成 `require` / `verify-full`，或改用 `rediss://`。注意：面板新建 / 编辑连接时总会显式保存 `sslMode`（默认 `prefer`），显式字段始终优先于 URL query，所以对已有记录只改 URL 的 `?tls=true` / `?ssl=true` 不会生效（仅当记录没有显式 `sslMode` 时，URL query 才等价于 `require` / `disable`）。明文实例无需改动。
 
 ## 工具（19 个）
 
@@ -155,8 +157,8 @@ pnpm check && pnpm check:css && pnpm check:shape  # check 已包含 check:bundle
 
 ### 未验证项
 
-- **MySQL 已用真实实例验证；PostgreSQL / MongoDB / Redis 仍未实测。** MySQL 26.10.0（`127.0.0.1:33306`）上用一次性脚本跑了 36 项断言：列类型可读名、`database` 参数与切库还原、AbortSignal 中断（`SELECT SLEEP` 约 306ms 返回且服务端无残留）、`maxRows` 流式中断与 20 万行表的 RSS、用户变量 / 命名锁不跨请求泄漏、`MULTI_ROW_AFFECTED` 超限回滚后库内计数不变、对象列表；结论与逐项证据见 `FIXLOG.md` 第 10 节。PG / Mongo / Redis 仍只有假驱动注入、驱动源码与官方文档核对，需要时用「开发」里的 `test:live` 自备实例复核；仓库自带的 `test/live` 冒烟用例已与本实现契约一致（`bigNumberStrings` 下按数值比较）。
-- URL query 参数合并（`schema` / `sslmode` / `authSource` / Redis `db`）、`sslMode: prefer` 的 TLS → 明文回落，以及 `require` / `verify-full` 的证书链与主机名校验，都需要真实服务器复核。
+- **MySQL 与 Redis 已用真实实例验证；PostgreSQL / MongoDB 仍未实测。** MySQL 26.10.0（`127.0.0.1:33306`）上用一次性脚本跑了 36 项断言：列类型可读名、`database` 参数与切库还原、AbortSignal 中断（`SELECT SLEEP` 约 306ms 返回且服务端无残留）、`maxRows` 流式中断与 20 万行表的 RSS、用户变量 / 命名锁不跨请求泄漏、`MULTI_ROW_AFFECTED` 超限回滚后库内计数不变、对象列表；结论与逐项证据见 `FIXLOG.md` 第 10 节。Redis 8.12.2（`127.0.0.1:16390`）上验证了默认 `prefer` + `redis://` 连通、错误密码快速返回 `AUTH_FAILED`、SCAN / TYPE / TTL、按类型取值、`SELECT` 切库、写门禁与危险命令拒绝；结论与修复见 `FIXLOG.md` 第 12 节。PG / Mongo 仍只有假驱动注入、驱动源码与官方文档核对，需要时用「开发」里的 `test:live` 自备实例复核；仓库自带的 `test/live` 冒烟用例已与本实现契约一致（`bigNumberStrings` 下按数值比较）。
+- URL query 参数合并（`schema` / `sslmode` / `authSource` / Redis `db`）、SQL 驱动 `sslMode: prefer` 的 TLS → 明文回落，以及 `require` / `verify-full` 的证书链与主机名校验，都需要真实服务器复核（Redis 的 `prefer` 跟随 scheme 已用真实明文实例验证；`rediss://` / `require` / `verify-full` 尚未用真实 TLS Redis 复核）。
 - SQL 分类是词法规则而不是数据库语义：已知的副作用函数（`dblink*`、`pg_read_file`、`pg_terminate_backend`、`pg_advisory*`、`LOAD_FILE`、`load_extension` 等）已列入黑名单，但无法穷举所有扩展函数与自定义函数；PostgreSQL / MySQL 的只读事务与 SQLite 的 `query_only` 是 DML 层面的额外兜底，**MySQL 的 READ ONLY 事务不阻止 DDL**，不能把只读事务当成「分类器被绕过也安全」的保证。
 - **MySQL 无法从 SQL 文本区分内置函数与存储函数**：`CALL` 已判为危险并要求审批，但含写语句的脚本里 `SELECT func()` 或 `UPDATE … SET n = func()` 会被分类成 read / write，函数体里的 DML 会照常执行且不额外弹审批。MySQL 的 `READ ONLY` 事务能挡住只读查询里的这类 DML，但含写脚本不用只读事务。不要把带副作用的存储函数写进 SQL，或在执行前自行确认函数体。
 - MySQL 会话级 `sql_mode`（`ANSI_QUOTES` / `NO_BACKSLASH_ESCAPES`）会与词法器产生语义分歧，无法从 SQL 文本判断；靠 `multipleStatements: false`、PostgreSQL 侧的多命令预检与只读事务兜底。含 `SET` / `USE` / `LOCK` / 临时表的脚本会把该连接销毁而不是归还池（避免会话状态泄漏），代价是多关一条物理连接。

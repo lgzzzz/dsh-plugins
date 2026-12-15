@@ -2,7 +2,7 @@
 
 本文件记录 2026-12-11 这一轮修复的**过程、判断与证据**，供后续审核对照。审核发现全文见 [REVIEW.md](./REVIEW.md)（由 6 名审核员的只读审核报告汇总而来），本文件中的问题编号（P0-x / P1-#编号 / P2/P3）均沿用该报告。
 
-轮次与当时的门禁数字：第 1 轮 2026-12-11（本节，124/124）→ 独立复核轮（130/130）→ 第 9 节安全审计轮（235/235）→ 第 10 节真实 MySQL 验证轮（298/298）→ 第 11 节三轮审核后修复轮（见该节）。数字属于各自轮次，不代表 HEAD 当前值。
+轮次与当时的门禁数字：第 1 轮 2026-12-11（本节，124/124）→ 独立复核轮（130/130）→ 第 9 节安全审计轮（235/235）→ 第 10 节真实 MySQL 验证轮（298/298）→ 第 11 节三轮审核后修复轮（见该节）→ 第 12 节真实 Redis 实测修复轮（624/624）。数字属于各自轮次，不代表 HEAD 当前值。
 
 - 修复前基线：`2d27e4a feat(dsh-db-connections): 改造为五种数据库的工作台`
 - 修复后版本：`package.json` 0.3.0
@@ -420,3 +420,43 @@ node ../scripts/check-css.mjs                # 29/29
 | `node --test test/review-script-semantics.test.mjs test/review-where-blocks.test.mjs test/review-driver-session.test.mjs test/review-client-contract.test.mjs` | 72/72 pass（A-1～A-4、B-1～B-7 的定向回归） |
 | `node --test test/http-tools.test.mjs test/coverage-http-tools.test.mjs` | 21/21 pass（含工具描述与执行映射契约） |
 | `node --test test/data-write-guards.test.mjs test/mysql-live-fixes.test.mjs` | 22/22 pass（SQLite failedCount 回归与 MySQL `useTransaction:false` 新契约） |
+
+---
+
+## 12. 2026-12-15 真实 Redis 实测修复轮
+
+依据「临时Redis实例测试插件」会话对真实 Redis 8.12.2（`127.0.0.1:16390`，requirepass `dsh-test-pass`）出具的 `/private/tmp/dsh-redis-test/report.md`：插件自带单测 621/621 全绿，但唯一功能性缺陷（P1）是默认 `sslMode=prefer` 连普通 `redis://` 必然 10 秒超时。
+
+### 12.1 问题与修复
+
+| 编号 | 问题 | 根因 | 修复 |
+|---|---|---|---|
+| P1 | 普通 `redis://` 明文实例在默认 `sslMode=prefer` 下永远连不上；错误密码等真实错误也被 10 秒 `TIMEOUT` 掩盖 | `redis.ts` 用 `sslMode !== 'disable'` 决定是否 TLS，忽略 URL scheme。明文 Redis 收到 TLS ClientHello 后既不回应也不关闭连接，握手挂起到 `CONNECT_TIMEOUT_MS`，`isTlsUnsupportedError` 的回落分支等不到显式报错，永不触发 | `redis.ts` 新增 `resolveUseTls`：Redis 的 `prefer` 跟随 URL scheme（`redis://` 或未填 URL 视为明文，`rediss://` 才启用 TLS）；`disable` 强制明文，`require` / `verify-full` 强制 TLS。`rediss://` + `prefer` 在服务器明确不支持 TLS 时仍回落一次明文。表单在 Redis 类型下补充 SSL 提示，README / `ssl.ts` 注释同步说明 |
+| P1-b（复核发现） | `rediss://…?tls=false`（及 `?tls=0`、`?ssl=false`）即使解析成 `disable` 仍尝试 TLS 并挂起 10 秒 | `new Redis(url, options)` 的 `parseOptions` 先把 URL query 解析进选项、再用 lodash `defaults` 合并：URL 的 `tls=false` 以字符串 `"false"` 抢在显式 `tls: false` 前面（字符串是真值 → `secureConnect`），显式选项根本盖不住 | `redis.ts` 新增 `withoutSslQuery`：交给 ioredis 前去掉已由 sslMode 解析消费的 query 参数（`tls` / `ssl` / `sslmode` / `ssl-mode` / `ssl_mode` / `sslMode`，大小写不敏感）；显式 `sslMode` 字段仍优先于 URL query |
+
+升级兼容性：旧版本 Redis 的 `prefer` 一律先试 TLS；新版本改为跟随 URL 协议。已有「Redis + `prefer` + host/port（或 `redis://`）」连 TLS 实例的记录升级后会转明文失败，需改用 `require` / `verify-full` 或 `rediss://`（README 连接字段一节已写明）。明文实例无需改动。
+
+未改动（报告第 4 节次要观察，属设计取舍或已知限制）：Redis 字符串按 ioredis 默认 UTF-8 解码，非法字节显示为 U+FFFD（有损但不崩）；`db_list_databases` 对 Redis 返回静态 0–15；只有 `db_redis_command` 记查询历史。
+
+### 12.2 测试与证据
+
+- 单测：`node --test test/*.test.mjs` **624/624 pass**（新增 3 例：`prefer` 跟随 scheme；`prefer` + `redis://` 下认证错误直接 `AUTH_FAILED` 不回落；URL 的 `tls` / `ssl` query 不交给 ioredis 覆盖显式 `tls`，覆盖 6 个组合）。`test/drivers-fixes.test.mjs` 补充 `prefer` + `redis://` / 无 URL → `tls:false` 且只建 1 个客户端、`prefer` + `rediss://` → TLS 对象、`disable` + `rediss://` → 明文、`rediss://` 不支持 TLS 仍回落一次；`test/coverage-drivers-nosql.test.mjs` 更正原先按 SQL 语义写的 `prefer` 假绿断言。
+- 真实实例（默认参数，不传 `sslMode`）：`DSH_DB_REDIS_URL='redis://:dsh-test-pass@127.0.0.1:16390/0' node --test test/live/adapters.live.test.mjs` → Redis 用例 **pass**（58ms），其余 3 个未配置真实库的用例 skip。
+- 驱动实测（`/private/tmp/dsh-redis-fix/probe.mjs`，修复后源码）：默认 `prefer` + `redis://` 40ms 通过；默认 `prefer` + host/port 3ms 通过；ACL 用户 URL 3ms 通过；错误密码 + 默认 `prefer` **3ms → `AUTH_FAILED`**（修复前为 10s `TIMEOUT`）；`rediss://` + 显式 `disable` 2ms 以明文通过；`require` + `redis://` 10.0s `TIMEOUT`（确认 `require` 仍强制 TLS）。
+- P1-b 实测（`/private/tmp/dsh-redis-fix/probe-tls-query2.mjs`）：`rediss://…?tls=false` 37ms 通过、`redis://…?tls=0` 3ms 通过、`redis://…?ssl=false` 3ms 通过、`rediss://…?sslmode=disable` 2ms 通过、`rediss://…?tls=false` + 显式 `disable` 3ms 通过（修复前 `?tls=false` 为 10.0s `TIMEOUT`）。
+- 门禁：`tsc --noEmit` 0 错误；`node --check lib/client.js`、`scripts/check-bundle.mjs` 通过（客户端产物已重建）；HTTP 面板 `/db-connections-api/test` 在重启 dsh web 后复核，见 12.3。
+
+### 12.3 复核
+
+- 重启：`ds restart` 于 10:01 完成（旧 PID 76838 → 新 PID 8977），P1 宿主代码生效；P1-b 完成后于 10:13 再次 `ds restart`（PID 8977 → 16229），全量修复在运行中的 dsh web 生效。
+- HTTP 面板层（重启后，默认参数即不传 `sslMode`）：
+  - `POST /db-connections-api/test`（host/port + 密码）→ **200 / 61ms**，`Redis 8.12.2`（修复前 504 / 10.0s）；
+  - 错误密码 + 默认参数 → **502 / 29ms**，`AUTH_FAILED` + `WRONGPASS …`（修复前 504 / 10s 超时）；
+  - `url: redis://…` + 默认参数 → **200 / 22ms**；
+  - 已存连接 `c_1f50jsuqkl`（`sslMode=disable`）→ 200；`GET /db-connections-api/redis/keys` 返回 DB0 全部 12 键与类型 / TTL。
+- 复跑门禁：`tsc --noEmit` 0 错误；`node --test test/*.test.mjs` 624/624；`test/live` Redis 用例 pass（59ms）；`check-bundle` 通过。
+- 独立复核（目标会话「临时Redis实例测试插件」，结论见 `/private/tmp/dsh-redis-test/report.md` 第 7 节）：**P1 与 P1-b 均已修复，原有 TLS 语义未被破坏**。复核矩阵 14 组（真实实例）全部符合预期：默认 `prefer` 10ms / `redis://` 3ms / 错误密码 `AUTH_FAILED` 4–8ms / ACL 7ms / `rediss?tls=false` 9ms / `?db=3&tls=false` 保留 `db` 剥离 `tls` / `?TLS=FALSE`、`?tls=maybe`、`?foo=1` 仅剥离 SSL 参数；强制 TLS 的 `rediss://`、`require`、`verify-full`、`?tls=true` 对明文服务 10s TIMEOUT 属预期。复核时 `ttl:60` 自然过期使 `/redis/keys` 为 11 键，已重新 seed（TTL 600s）恢复 12 键——DB0 为「12 键，含 1 个 10 分钟 TTL 键」。
+- 复核非阻塞意见与处置：① 已加升级兼容性说明（README 与本节）；② `12 键` 表述已注明含 TTL 键；③ 未做浏览器可视验证（提示文案随 bundle 重建、按 `form.type === 'redis'` 门控，但未在浏览器实际打开）；④ `prefer` + `rediss://` 的回落分支只有假驱动单测覆盖（明文服务对 TLS ClientHello 不报错），属已知限制；⑤ README 升级提示已按复核意见写清「面板总会显式保存 `sslMode`，显式字段优先于 URL query，已有记录改 URL query 不生效」。
+- 10:13 重启后 HTTP 复验（PID 16229，`POST /db-connections-api/test`）：
+  - `rediss://…?tls=false` → **200 / 44ms**（修复前 504 / 10s）；`redis://…?tls=0` → 200 / 17ms；`redis://…?ssl=false` → 200 / 5ms；
+  - 默认 host/port → 200 / 5ms；错误密码 → 502 `AUTH_FAILED` / 6ms；`redis://` URL → 200 / 8ms；已存连接 `c_1f50jsuqkl` → 200；`/redis/keys` 返回 12 键（含 10 分钟 TTL 的 `ttl:60`）。

@@ -975,6 +975,9 @@ test('Redis：URL 里的库号同样校验', async () => {
 test('Redis：sslMode 覆盖 URL 的 TLS 设置', async () => {
   const cases = [
     ['disable', 'redis://127.0.0.1:6379/0', false],
+    ['disable', 'rediss://127.0.0.1:6379/0', false],
+    ['prefer', 'redis://127.0.0.1:6379/0', false],
+    ['prefer', 'rediss://127.0.0.1:6379/0', { rejectUnauthorized: false }],
     ['require', 'redis://127.0.0.1:6379/0', { rejectUnauthorized: false }],
     ['verify-full', 'rediss://127.0.0.1:6379/0', { rejectUnauthorized: true }],
   ]
@@ -991,7 +994,78 @@ test('Redis：sslMode 覆盖 URL 的 TLS 设置', async () => {
   }
 })
 
-test('Redis：prefer 在服务器不支持 TLS 时回落明文一次', async () => {
+test('Redis：prefer 跟随 URL scheme，redis:// 与未填 URL 默认明文且不尝试 TLS', async () => {
+  const cases = [
+    ['redis://127.0.0.1:6379/0', false],
+    [undefined, false],
+  ]
+  for (const [url, expected] of cases) {
+    const fake = fakeRedisModule()
+    const adapter = redisAdapter(fake.module, {
+      sslMode: 'prefer',
+      ...(url === undefined ? {} : { url }),
+      database: url === undefined ? '0' : undefined,
+    })
+    try {
+      const info = await adapter.test()
+      assert.equal(info.serverVersion, 'Redis 7.2.0')
+      assert.equal(fake.instances.length, 1, `不应先试 TLS 再回落：${url ?? '无 URL'}`)
+      assert.equal(fake.instances[0].options.tls, expected, `url=${url ?? '无 URL'}`)
+    } finally {
+      await adapter.close()
+    }
+  }
+})
+
+test('Redis：prefer + redis:// 下真实认证错误直接上抛，不回落、不超时', async () => {
+  const fake = fakeRedisModule({
+    connect: async () => {
+      const error = new Error('WRONGPASS invalid username-password pair or user is disabled.')
+      error.name = 'ReplyError'
+      throw error
+    },
+  })
+  const adapter = redisAdapter(fake.module, {
+    sslMode: 'prefer',
+    url: 'redis://127.0.0.1:6379/0',
+    database: undefined,
+  })
+  try {
+    await rejectsCode(() => adapter.test(), 'AUTH_FAILED')
+    assert.equal(fake.instances.length, 1)
+    assert.equal(fake.instances[0].options.tls, false)
+  } finally {
+    await adapter.close()
+  }
+})
+
+test('Redis：URL 的 tls / ssl query 只用于解析 sslMode，不交给 ioredis 覆盖显式 tls', async () => {
+  const cases = [
+    [undefined, 'rediss://127.0.0.1:6379/0?tls=false', false],
+    [undefined, 'redis://127.0.0.1:6379/0?tls=0', false],
+    [undefined, 'redis://127.0.0.1:6379/0?ssl=false', false],
+    [undefined, 'rediss://127.0.0.1:6379/0?sslmode=disable', false],
+    [undefined, 'redis://127.0.0.1:6379/0?tls=true', { rejectUnauthorized: false }],
+    // 显式字段优先于 URL query：disable 盖过 tls=true。
+    ['disable', 'redis://127.0.0.1:6379/0?tls=true', false],
+  ]
+  for (const [sslMode, url, expected] of cases) {
+    const fake = fakeRedisModule()
+    const adapter = redisAdapter(fake.module, { sslMode, url, database: undefined })
+    try {
+      const info = await adapter.test()
+      assert.equal(info.serverVersion, 'Redis 7.2.0')
+      assert.equal(fake.instances.length, 1, `${sslMode} ${url}`)
+      assert.deepEqual(fake.instances[0].options.tls, expected, `${sslMode} ${url}`)
+      // TLS 相关 query 已从交给 ioredis 的连接串里去掉。
+      assert.equal(/[?&](?:tls|ssl|ssl[-_]?mode)=/i.test(String(fake.instances[0].arg)), false, `${sslMode} ${url}`)
+    } finally {
+      await adapter.close()
+    }
+  }
+})
+
+test('Redis：prefer 在 rediss:// 服务器不支持 TLS 时回落明文一次', async () => {
   const fake = fakeRedisModule({
     connect: async client => {
       if (client.options.tls !== false) {
@@ -1001,7 +1075,11 @@ test('Redis：prefer 在服务器不支持 TLS 时回落明文一次', async () 
       }
     },
   })
-  const adapter = redisAdapter(fake.module, { sslMode: 'prefer', database: '0' })
+  const adapter = redisAdapter(fake.module, {
+    sslMode: 'prefer',
+    url: 'rediss://127.0.0.1:6379/0',
+    database: undefined,
+  })
   try {
     const info = await adapter.test()
     assert.equal(info.serverVersion, 'Redis 7.2.0')

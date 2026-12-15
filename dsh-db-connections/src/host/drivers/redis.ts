@@ -16,6 +16,7 @@ import type {
   RedisScanResult,
   RedisValue,
   SchemaInfo,
+  SslMode,
   StatementResult,
   TableDescription,
   TableInfo,
@@ -64,6 +65,33 @@ const TEST_TIMEOUT_MS = CONNECT_TIMEOUT_MS
 /** 空实现：用于吞掉无需处理的错误。 */
 function noop(): void {
   // 忽略。
+}
+
+/** 连接串里已由 sslMode 解析消费的 query 参数名。 */
+const SSL_QUERY_KEY = /^(?:ssl[-_]?mode|tls|ssl)$/i
+
+/**
+ * 去掉连接串里已解析成 sslMode 的 query 参数。
+ *
+ * ioredis 的 `new Redis(url, options)` 先把 URL query 解析成选项、再用 `defaults` 合并，
+ * URL 里的 `tls=false` 会以字符串 `"false"` 盖过我们显式传的 `tls: false`（字符串在
+ * `options.tls ? "secureConnect" : "connect"` 里是真值），结果仍然尝试 TLS 并挂起；
+ * `tls=0` 同理。这些参数的含义已经由 endpoint 解析并显式传给驱动，只留在 URL 里会冲突。
+ */
+function withoutSslQuery(url: string): string {
+  try {
+    const parsed = new URL(url)
+    let removed = false
+    for (const key of [...parsed.searchParams.keys()]) {
+      if (!SSL_QUERY_KEY.test(key)) continue
+      parsed.searchParams.delete(key)
+      removed = true
+    }
+    return removed ? parsed.toString() : url
+  } catch {
+    // 解析不了的连接串原样交给 ioredis，由它报错。
+    return url
+  }
 }
 
 /** 解析库编号：只接受 0–15 的整数，越界 / 非数字一律报 INVALID_INPUT（不静默截断）。 */
@@ -228,8 +256,24 @@ export function createRedisAdapter(record: ConnectionRecord, deps: DriverDeps = 
   }
 
   /**
+   * 是否对该连接启用 TLS。
+   *
+   * Redis 的 TLS 惯例由 URL scheme 决定：`redis://` 明文、`rediss://` 加密。
+   * `prefer` 对 Redis 解释为「跟随 scheme」（未填 URL / `redis://` 走明文，`rediss://` 走 TLS），
+   * 不能像 SQL 驱动那样先试 TLS：明文 Redis 收到 TLS ClientHello 后既不回应也不关闭连接，
+   * 握手会挂起到连接超时（10 秒），既连不上，也会把错误密码等真实错误掩盖成 TIMEOUT。
+   * `require` / `verify-full` 仍强制 TLS，`disable` 强制明文。
+   */
+  const resolveUseTls = (sslMode: SslMode, scheme: string | undefined): boolean => {
+    if (sslMode === 'disable') return false
+    if (sslMode === 'require' || sslMode === 'verify-full') return true
+    return scheme === 'rediss'
+  }
+
+  /**
    * 按库编号创建客户端：连接串优先，否则用 host / port 等字段。
-   * 返回 lazyConnect、尚未连接的客户端；`useTls` 为 false 表示 prefer 回落明文。
+   * 返回 lazyConnect、尚未连接的客户端；`useTls` 由 {@link resolveUseTls} 决定
+   * （prefer 跟随 URL scheme，rediss:// 不支持 TLS 时回落明文）。
    */
   const createClient = async (database: number, useTls: boolean): Promise<any> => {
     const Redis = await loadRedisCtor()
@@ -256,7 +300,8 @@ export function createRedisAdapter(record: ConnectionRecord, deps: DriverDeps = 
     try {
       if (typeof endpoint.url === 'string' && endpoint.url !== '') {
         // URL 自带地址与认证；TLS 由上面的 tls 选项按 sslMode 覆盖。
-        client = new Redis(endpoint.url, options)
+        // sslMode 相关的 query 参数已解析并显式传给驱动，必须从 URL 里去掉（见 withoutSslQuery）。
+        client = new Redis(withoutSslQuery(endpoint.url), options)
       } else {
         client = new Redis(options)
       }
@@ -328,7 +373,7 @@ export function createRedisAdapter(record: ConnectionRecord, deps: DriverDeps = 
     if (inFlight !== undefined) return await inFlight
     const creation = (async (): Promise<ClientEntry> => {
       evictClients(MAX_CLIENTS - 1)
-      let useTls = endpoint.sslMode !== 'disable'
+      let useTls = resolveUseTls(endpoint.sslMode, endpoint.scheme)
       const client = await createClient(database, useTls)
       if (closed) {
         try {
@@ -345,7 +390,7 @@ export function createRedisAdapter(record: ConnectionRecord, deps: DriverDeps = 
           return
         } catch (error) {
           const original = rootError(client, error)
-          // prefer：只有「服务器不支持 TLS」才回落一次明文；认证 / 证书错误直接上抛。
+          // prefer + rediss://：只有「服务器不支持 TLS」才回落一次明文；认证 / 证书错误直接上抛。
           if (!(endpoint.sslMode === 'prefer' && useTls && isTlsUnsupportedError(original))) {
             dropClient(database, client)
             throw wrapDriverError(original)
@@ -806,7 +851,7 @@ export function createRedisAdapter(record: ConnectionRecord, deps: DriverDeps = 
 /** 按库编号缓存的客户端条目。 */
 interface ClientEntry {
   client: any
-  /** 当前客户端是否走 TLS（prefer 回落明文后为 false）。 */
+  /** 当前客户端是否走 TLS（prefer + rediss:// 回落明文后为 false）。 */
   tls: boolean
   /** 连接（以及 URL 分支的切库）完成的 promise。 */
   ready: Promise<void>
