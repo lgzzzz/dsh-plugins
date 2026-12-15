@@ -75,7 +75,7 @@ plugin_manager { action: "install_bundle", target: "<仓库根>/<目录名>" }
 bash(command: "ds restart", sandbox_permissions: "danger-full-access", justification: "激活插件")
 ```
 
-`dsh-session-query-any` 与 `dsh-changes-card-presentation` 在宿主启动时给上游产物打补丁，
+`dsh-changes-card-presentation` 在宿主启动时给上游产物打补丁，
 不重启不生效。重启会断开并结束本轮调用（预期行为），重启后由用户继续；安装过程中不要提前重启。
 
 ## 结果怎么算成功
