@@ -7,6 +7,7 @@
 
 import { createHash } from 'node:crypto'
 import { connect } from 'node:net'
+import { abortError } from './util.ts'
 
 /** 支持的协议。 */
 export type NodeProtocol = 'shadowsocks' | 'vmess' | 'vless' | 'trojan'
@@ -478,18 +479,28 @@ export function redactNode(node: ProxyNode): {
  * 对一个节点做 TCP 握手测延迟。只测「连得上、多久」，不验证代理是否真的能出网。
  * @param node - 目标节点。
  * @param timeoutMs - 超时；默认 5 秒。
+ * @param signal - 外部取消信号；中止时立刻销毁连接并以取消原因拒绝。
  */
-export function measureLatency(node: ProxyNode, timeoutMs = 5000): Promise<LatencyResult> {
-  return new Promise((resolve) => {
+export function measureLatency(node: ProxyNode, timeoutMs = 5000, signal?: AbortSignal): Promise<LatencyResult> {
+  if (signal?.aborted === true) return Promise.reject(abortError(signal))
+  return new Promise((resolve, reject) => {
     const startedAt = Date.now()
     const socket = connect({ host: node.server, port: node.port })
     let settled = false
-    const finish = (result: LatencyResult) => {
+    const onAbort = () => {
       if (settled) return
       settled = true
       socket.destroy()
+      reject(abortError(signal!))
+    }
+    const finish = (result: LatencyResult) => {
+      if (settled) return
+      settled = true
+      signal?.removeEventListener('abort', onAbort)
+      socket.destroy()
       resolve(result)
     }
+    signal?.addEventListener('abort', onAbort, { once: true })
     const name = nodeLabel(node)
     socket.setTimeout(timeoutMs)
     socket.once('connect', () => {

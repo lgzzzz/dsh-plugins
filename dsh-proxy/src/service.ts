@@ -37,7 +37,7 @@ import {
 import { TrafficMeter, type TrafficRate } from './stats.ts'
 import type { ProxyStore, SubscriptionRecord } from './store.ts'
 import { TrafficLedger, USAGE_WINDOW_DAYS, type TrafficDay } from './usage.ts'
-import { clip, deepClone, isPlainObject } from './util.ts'
+import { abortError, clip, deepClone, isPlainObject, throwIfAborted } from './util.ts'
 import { CoreWatchdog, type WatchdogStatus } from './watchdog.ts'
 
 /** 一次规则写入请求；工具参数与 `/proxy-api/routing` 的请求体同构。 */
@@ -408,8 +408,10 @@ export class ProxyService {
   /**
    * 按请求算出候选规则集 → 校验 → （可选）应用。
    * @param request - 与工具参数同构的请求。
+   * @param signal - 取消信号；中止时停止在途的内核校验 / 重启并回滚规则。
    */
-  async write(request: RoutingWriteRequest): Promise<RoutingWriteResult> {
+  async write(request: RoutingWriteRequest, signal?: AbortSignal): Promise<RoutingWriteResult> {
+    throwIfAborted(signal)
     const current = this.store.routing()
     const built = this.candidateFor(request)
     if (built.error !== undefined) {
@@ -477,45 +479,58 @@ export class ProxyService {
       }
     }
 
-    const binary = await this.core.resolveBinary()
-    if (binary.path === null) {
+    let restored = false
+    const restore = async (reason: string): Promise<void> => {
+      if (restored) return
+      restored = true
+      await this.store.setRouting(current)
+      this.log.push('error', `应用失败，规则已回滚：${reason}`)
+    }
+    try {
+      const binary = await this.core.resolveBinary(false, signal)
+      throwIfAborted(signal)
+      if (binary.path === null) {
+        return {
+          saved: true,
+          applied: false,
+          changes,
+          diagnostics: check.diagnostics,
+          core: null,
+          message: `规则已保存；${binary.error ?? '没有可用的 xray 可执行文件'}，所以没有应用到内核`,
+          routing: candidate,
+        }
+      }
+
+      const config = this.buildConfig(candidate)
+      const outcome = await this.core.apply(config.config, config.proxyLabel, signal)
+      if (outcome.applied) {
+        this.log.push('action', '新规则已应用到内核')
+        return {
+          saved: true,
+          applied: true,
+          changes,
+          diagnostics: check.diagnostics,
+          core: outcome,
+          message: '规则已保存并应用，内核重启完成',
+          routing: candidate,
+        }
+      }
+
+      // 应用失败：把规则回滚到应用前的样子，内核侧由 CoreManager 自己回滚。
+      await restore(outcome.error ?? '未知原因')
+      throwIfAborted(signal)
       return {
-        saved: true,
+        saved: false,
         applied: false,
         changes,
         diagnostics: check.diagnostics,
-        core: null,
-        message: `规则已保存；${binary.error ?? '没有可用的 xray 可执行文件'}，所以没有应用到内核`,
-        routing: candidate,
-      }
-    }
-
-    const config = this.buildConfig(candidate)
-    const outcome = await this.core.apply(config.config, config.proxyLabel)
-    if (outcome.applied) {
-      this.log.push('action', '新规则已应用到内核')
-      return {
-        saved: true,
-        applied: true,
-        changes,
-        diagnostics: check.diagnostics,
         core: outcome,
-        message: '规则已保存并应用，内核重启完成',
-        routing: candidate,
+        message: `规则已回滚：${clip(outcome.error ?? '内核拒绝启动', 600)}`,
+        routing: current,
       }
-    }
-
-    // 应用失败：把规则回滚到应用前的样子，内核侧由 CoreManager 自己回滚。
-    await this.store.setRouting(current)
-    this.log.push('error', `应用失败，规则已回滚：${outcome.error ?? '未知原因'}`)
-    return {
-      saved: false,
-      applied: false,
-      changes,
-      diagnostics: check.diagnostics,
-      core: outcome,
-      message: `规则已回滚：${clip(outcome.error ?? '内核拒绝启动', 600)}`,
-      routing: current,
+    } catch (error) {
+      await restore((error as Error).message)
+      throw error
     }
   }
 
@@ -535,8 +550,11 @@ export class ProxyService {
   /**
    * 导入一个订阅：给 URL 就取一次，给文本就直接解析。
    * URL 用完即弃，只把脱敏后的来源写进记录。
+   * @param input - URL 或订阅原文与可选名字。
+   * @param signal - 取消信号；中止时中断正在进行的下载并抛取消原因。
    */
-  async addSubscription(input: { url?: string; text?: string; name?: string }): Promise<SubscriptionResult> {
+  async addSubscription(input: { url?: string; text?: string; name?: string }, signal?: AbortSignal): Promise<SubscriptionResult> {
+    throwIfAborted(signal)
     let body = input.text ?? ''
     let source = '粘贴的文本'
     let name = input.name ?? ''
@@ -544,13 +562,15 @@ export class ProxyService {
       source = redactUrl(input.url)
       if (name === '') name = hostOf(input.url)
       try {
+        const timeout = AbortSignal.timeout(20_000)
         const response = await fetch(input.url, {
-          signal: AbortSignal.timeout(20_000),
+          signal: signal === undefined ? timeout : AbortSignal.any([signal, timeout]),
           headers: { 'user-agent': 'dsh-proxy/0.1' },
         })
         if (!response.ok) throw new Error(`HTTP ${response.status}`)
         body = await response.text()
       } catch (error) {
+        if (signal?.aborted === true) throw abortError(signal)
         return {
           added: 0,
           updated: 0,
@@ -565,6 +585,7 @@ export class ProxyService {
     if (body.trim() === '') {
       return { added: 0, updated: 0, skipped: 0, errors: [], subscription: null, sample: [], message: '没有可解析的内容：请给 url 或 text' }
     }
+    throwIfAborted(signal)
 
     const parsed = parseSubscription(body)
     if (parsed.nodes.length === 0) {
@@ -629,8 +650,11 @@ export class ProxyService {
    * 之后改好出口再逐条启用。
    *
    * 内核不会自动重启：删除只改库，内核仍是删除前的配置；重启后才生效。
+   * @param input - 订阅 id / 名字与 keepNodes / force 选项。
+   * @param signal - 取消信号；开始改库前检查，已取消则什么都不改。
    */
-  async removeSubscription(input: SubscriptionRemovalRequest): Promise<SubscriptionRemovalResult> {
+  async removeSubscription(input: SubscriptionRemovalRequest, signal?: AbortSignal): Promise<SubscriptionRemovalResult> {
+    throwIfAborted(signal)
     const key = typeof input.id === 'string' ? input.id.trim() : ''
     const subscriptions = this.store.subscriptions()
     const record =
@@ -730,6 +754,7 @@ export class ProxyService {
       nextRouting = routed
     }
 
+    throwIfAborted(signal)
     if (nextRouting !== current) await this.store.setRouting(nextRouting)
     for (const node of owned) {
       if (keepNodes) {
@@ -790,8 +815,13 @@ export class ProxyService {
     }
   }
 
-  /** 测延迟；不给 id 就测全部节点。`ids` 里可以写节点 id、出口名或名字。 */
-  async latency(ids?: string[]): Promise<{ results: LatencyResult[]; message: string }> {
+  /**
+   * 测延迟；不给 id 就测全部节点。`ids` 里可以写节点 id、出口名或名字。
+   * @param ids - 只测这些节点；省略或为空表示全部。
+   * @param signal - 取消信号；中止时立刻销毁在途的 TCP 探测。
+   */
+  async latency(ids?: string[], signal?: AbortSignal): Promise<{ results: LatencyResult[]; message: string }> {
+    throwIfAborted(signal)
     const nodes = this.store.nodes()
     const targets =
       ids === undefined || ids.length === 0
@@ -800,7 +830,8 @@ export class ProxyService {
     if (targets.length === 0) return { results: [], message: nodes.length === 0 ? '还没有节点' : '没有匹配的节点' }
     const results: LatencyResult[] = []
     for (const node of targets.slice(0, 50)) {
-      results.push(await measureLatency(node))
+      throwIfAborted(signal)
+      results.push(await measureLatency(node, undefined, signal))
     }
     const ok = results.filter((result) => result.ok).length
     return { results, message: `${results.length} 个节点：${ok} 个 TCP 握手成功` }

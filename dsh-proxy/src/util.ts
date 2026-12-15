@@ -88,3 +88,18 @@ export function clip(text: string, limit = 400): string {
   const value = String(text ?? '')
   return value.length <= limit ? value : `${value.slice(0, limit)}…`
 }
+
+/** 取消信号已中止时该抛出的错误：优先保留 reason 里的 Error 身份（DSH 据此归类取消）。 */
+export function abortError(signal: AbortSignal): Error {
+  return signal.reason instanceof Error ? signal.reason : new Error('操作已取消')
+}
+
+/** 取消信号是否已中止。用函数包装，避免跨 await 的检查被 TS 当成恒假。 */
+export function isAborted(signal?: AbortSignal): boolean {
+  return signal?.aborted === true
+}
+
+/** 已取消就抛出取消原因；未取消时什么也不做。 */
+export function throwIfAborted(signal?: AbortSignal): void {
+  if (isAborted(signal)) throw abortError(signal!)
+}

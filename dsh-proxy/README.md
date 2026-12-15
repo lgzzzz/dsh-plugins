@@ -113,6 +113,12 @@ in context.
 | `proxy_subscription_add` | after `proxy-routing` | Import a subscription URI list, once or updated |
 | `proxy_subscription_remove` | after `proxy-routing` | Remove a subscription and its nodes; `force` when rules still use them |
 
+Every tool declares a 30-second cooperative timeout. When it expires, DSH
+aborts the tool's signal and the plugin stops the in-flight work — subscription
+downloads, TCP latency probes, `xray -test`, or a kernel restart — so the call
+returns a timeout instead of waiting indefinitely. A rule write cancelled while
+applying rolls the saved rules back to the previous set.
+
 `proxy_route_explain` predicts; `proxy_traffic_read` reports what the kernel
 did. The access log only covers connections through the plugin's SOCKS/HTTP
 ports, reveals no HTTPS path, and records only an IP when the client resolves

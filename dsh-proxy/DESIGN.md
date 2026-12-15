@@ -298,6 +298,7 @@ type Match = {
 - **订阅增删对称**：`add` 与 `remove` 都只改库、不重启内核，重启后生效。`remove` 先查规则：还有规则或 `default` 指向将被删除的出口时不静默丢出口 —— 默认拒绝并报出受影响的规则，`force: true` 才把这些规则禁用、出口改到 `proxy`（没有节点时 `direct`），`default` 同样改写。
 - 工具名统一 `proxy_` 前缀，避免和未来内置工具撞名。
 - `proxy_routing_check` 与 `proxy_routing_write` 参数同构（`routing` 或 `upsert`/`delete`），只是不落盘；这样"先校验再写"两次调用的输入完全一致，模型不用换形状。
+- **工具超时**：每个工具声明 `timeoutMs: 30000`，由 DSH 的超时策略在超时后中止 `exec.signal`；订阅下载、TCP 延迟探测、`xray -test` 与内核启动都把信号传到底层并尽早收尾。规则写入若在应用阶段被取消，回滚已保存的规则并停掉/回滚内核操作。
 
 ### 7.2 `proxy_routing_write` 的参数
 

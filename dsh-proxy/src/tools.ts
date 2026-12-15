@@ -11,6 +11,9 @@
  *
  * schema 手写而不走 `defineTool` 的 DSL：规则结构必须内联进 `routing` / `upsert` 的 items，
  * 不能用 `$ref`（不同 provider 对 `$defs` 支持不一致）。
+ *
+ * 每个工具都声明 `TOOL_TIMEOUT_MS` 的协作式超时：超时后 DSH 中止 `exec.signal`，
+ * 耗时操作据此停止，避免一次工具调用无限等待。
  */
 
 import type { Context } from '@deepseek-ai/cordis'
@@ -21,6 +24,9 @@ import type { Flow } from './explain.ts'
 import { ID_PATTERN, MATCH_KEYS, NETWORK_VALUES, PROTOCOL_VALUES } from './ir.ts'
 import { MatchKeysHint, RuleSchemaHint } from './skill.ts'
 import type { ProxyService } from './service.ts'
+
+/** 工具调用的协作式超时预算（毫秒）；不传给模型，只用于 DSH 的取消策略。 */
+export const TOOL_TIMEOUT_MS = 30_000
 
 /** 一直可用的工具：状态与现状读取，schema 很小，而且最先被问到。 */
 export const ALWAYS_ON_TOOLS = ['proxy_status', 'proxy_routing_read', 'proxy_nodes_list', 'proxy_latency_test', 'proxy_traffic_read'] as const
@@ -174,6 +180,7 @@ export function registerTools(ctx: Context, service: ProxyService, gate?: SkillG
       + '最后一条错误。只读。',
     parameters: { type: 'object', additionalProperties: false, properties: {} },
     output,
+    timeoutMs: TOOL_TIMEOUT_MS,
     isConcurrencySafe: () => true,
     async execute() {
       return { ...service.status(), nodes: service.nodesView() }
@@ -186,6 +193,7 @@ export function registerTools(ctx: Context, service: ProxyService, gate?: SkillG
       '读当前分流规则：{ default, rules }、可用出口名、编译后的规则条数，以及语义检查的诊断。改规则前先读它。只读。',
     parameters: { type: 'object', additionalProperties: false, properties: {} },
     output,
+    timeoutMs: TOOL_TIMEOUT_MS,
     isConcurrencySafe: () => true,
     async execute() {
       return service.read()
@@ -198,6 +206,7 @@ export function registerTools(ctx: Context, service: ProxyService, gate?: SkillG
       '只校验、不落盘：检查一份候选规则（形状、语义、能否编译），返回带 JSON 路径的诊断。参数与 proxy_routing_write 完全一致，所以把同样的参数先喂给这里、再喂给 write 即可。只读。',
     parameters: writeParameters({}),
     output,
+    timeoutMs: TOOL_TIMEOUT_MS,
     isConcurrencySafe: () => true,
     async execute(args) {
       const candidate = service.candidateFor(args as Parameters<ProxyService['candidateFor']>[0])
@@ -232,6 +241,7 @@ export function registerTools(ctx: Context, service: ProxyService, gate?: SkillG
       },
     },
     output,
+    timeoutMs: TOOL_TIMEOUT_MS,
     isConcurrencySafe: () => true,
     async execute(args) {
       return service.explain(args as Flow)
@@ -247,8 +257,9 @@ export function registerTools(ctx: Context, service: ProxyService, gate?: SkillG
       reason: { type: 'string', description: '一句话说明这次改动的意图，会写进日志。' },
     }),
     output,
-    async execute(args) {
-      return service.write(args as Parameters<ProxyService['write']>[0])
+    timeoutMs: TOOL_TIMEOUT_MS,
+    async execute(args, exec) {
+      return service.write(args as Parameters<ProxyService['write']>[0], exec?.signal)
     },
   }
 
@@ -258,6 +269,7 @@ export function registerTools(ctx: Context, service: ProxyService, gate?: SkillG
       '列出已导入的出口节点（凭据已脱敏）、订阅来源和当前选中的节点。规则里的 out 只能写这里出现过的出口名。只读。',
     parameters: { type: 'object', additionalProperties: false, properties: {} },
     output,
+    timeoutMs: TOOL_TIMEOUT_MS,
     isConcurrencySafe: () => true,
     async execute() {
       return {
@@ -283,8 +295,9 @@ export function registerTools(ctx: Context, service: ProxyService, gate?: SkillG
       },
     },
     output,
-    async execute(args) {
-      return service.addSubscription(args as { url?: string; text?: string; name?: string })
+    timeoutMs: TOOL_TIMEOUT_MS,
+    async execute(args, exec) {
+      return service.addSubscription(args as { url?: string; text?: string; name?: string }, exec?.signal)
     },
   }
 
@@ -311,8 +324,9 @@ export function registerTools(ctx: Context, service: ProxyService, gate?: SkillG
       },
     },
     output,
-    async execute(args) {
-      return service.removeSubscription(args as Parameters<ProxyService['removeSubscription']>[0])
+    timeoutMs: TOOL_TIMEOUT_MS,
+    async execute(args, exec) {
+      return service.removeSubscription(args as Parameters<ProxyService['removeSubscription']>[0], exec?.signal)
     },
   }
 
@@ -332,10 +346,11 @@ export function registerTools(ctx: Context, service: ProxyService, gate?: SkillG
       },
     },
     output,
+    timeoutMs: TOOL_TIMEOUT_MS,
     isConcurrencySafe: () => true,
-    async execute(args) {
+    async execute(args, exec) {
       const input = args as { nodes?: string[] }
-      return service.latency(input.nodes)
+      return service.latency(input.nodes, exec?.signal)
     },
   }
 
@@ -368,6 +383,7 @@ export function registerTools(ctx: Context, service: ProxyService, gate?: SkillG
       },
     },
     output,
+    timeoutMs: TOOL_TIMEOUT_MS,
     isConcurrencySafe: () => true,
     async execute(args) {
       return service.traffic(args as TrafficQuery)

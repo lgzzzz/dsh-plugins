@@ -14,6 +14,7 @@ import type { AccessLog } from './access.ts'
 import type { ResolvedConfig } from './config.ts'
 import type { RingLog } from './log.ts'
 import type { TrafficMeter } from './stats.ts'
+import { abortError, isAborted, throwIfAborted } from './util.ts'
 
 /** 内核状态。 */
 export type CoreState = 'stopped' | 'starting' | 'running' | 'error'
@@ -60,23 +61,41 @@ const GRACE_MS = 3000
 const TEST_TIMEOUT_MS = 20_000
 const COLLECT_BYTES = 64 * 1024
 
-function sleep(ms: number): Promise<void> {
+function sleep(ms: number, signal?: AbortSignal): Promise<void> {
   return new Promise((resolve) => {
-    setTimeout(resolve, ms)
+    if (signal?.aborted === true) {
+      resolve()
+      return
+    }
+    let timer: ReturnType<typeof setTimeout>
+    const onAbort = () => {
+      clearTimeout(timer)
+      resolve()
+    }
+    timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort)
+      resolve()
+    }, ms)
+    signal?.addEventListener('abort', onAbort, { once: true })
   })
 }
 
 /** 探测某个回环端口是否已经可以连上。 */
-export function probePort(port: number, timeoutMs = 400): Promise<boolean> {
+export function probePort(port: number, timeoutMs = 400, signal?: AbortSignal): Promise<boolean> {
+  if (signal?.aborted === true) return Promise.resolve(false)
   return new Promise((resolve) => {
     const socket = connect({ host: '127.0.0.1', port })
     let settled = false
+    let onAbort: (() => void) | undefined
     const finish = (ok: boolean) => {
       if (settled) return
       settled = true
+      if (onAbort !== undefined) signal?.removeEventListener('abort', onAbort)
       socket.destroy()
       resolve(ok)
     }
+    onAbort = () => finish(false)
+    signal?.addEventListener('abort', onAbort, { once: true })
     socket.setTimeout(timeoutMs)
     socket.once('connect', () => finish(true))
     socket.once('timeout', () => finish(false))
@@ -174,8 +193,11 @@ export class CoreManager {
   /**
    * 定位 xray 可执行文件：先看配置，再在 PATH 上找。找不到不抛错 —— 规则引擎与
    * 仿真不依赖内核，只有启停才需要它。
+   * @param force - 忽略缓存重新定位。
+   * @param signal - 取消信号；中止时抛取消原因。
    */
-  async resolveBinary(force = false): Promise<{ path: string | null; source: BinarySource; error?: string }> {
+  async resolveBinary(force = false, signal?: AbortSignal): Promise<{ path: string | null; source: BinarySource; error?: string }> {
+    throwIfAborted(signal)
     if (!force && this.binary !== null) return { path: this.binary, source: this.binarySource }
     const runtime = this.ctx.subprocess
     if (runtime === undefined) {
@@ -186,16 +208,20 @@ export class CoreManager {
     if (configured !== '') {
       this.binary = configured
       this.binarySource = 'config'
-      this.version = await this.readVersion(configured)
+      this.version = await this.readVersion(configured, signal)
+      throwIfAborted(signal)
       return { path: configured, source: 'config', ...(this.version === null ? { error: `配置的 coreBinary (${configured}) 无法执行` } : {}) }
     }
     try {
-      const resolved = await runtime.resolveExecutable('xray')
+      const resolved = await runtime.resolveExecutable('xray', undefined, signal)
+      throwIfAborted(signal)
       this.binary = resolved
       this.binarySource = 'path'
-      this.version = await this.readVersion(resolved)
+      this.version = await this.readVersion(resolved, signal)
+      throwIfAborted(signal)
       return { path: resolved, source: 'path' }
-    } catch {
+    } catch (error) {
+      if (signal?.aborted === true) throw abortError(signal)
       this.binary = null
       this.binarySource = 'missing'
       return {
@@ -206,14 +232,15 @@ export class CoreManager {
     }
   }
 
-  private async readVersion(binary: string): Promise<string | null> {
+  private async readVersion(binary: string, signal?: AbortSignal): Promise<string | null> {
     try {
+      const budget = AbortSignal.timeout(TEST_TIMEOUT_MS)
       const handle = this.ctx.subprocess.spawn({
         argv: [binary, 'version'],
         cwd: this.config.dataDir,
         stdio: { stdin: 'ignore', stdout: { maxBytes: COLLECT_BYTES }, stderr: { maxBytes: COLLECT_BYTES } },
         graceMs: GRACE_MS,
-        signal: AbortSignal.timeout(TEST_TIMEOUT_MS),
+        signal: signal === undefined ? budget : AbortSignal.any([signal, budget]),
       })
       await handle.done
       const text = `${handle.collected.stdout?.readFrom(0).text ?? ''}`
@@ -259,9 +286,18 @@ export class CoreManager {
   /**
    * 用 `xray -test -config` 校验一份配置。写盘的是临时目标（就是正式文件），
    * 因为 xray 只接受文件路径。
+   * @param body - 完整的内核配置。
+   * @param signal - 取消信号；中止时终止 `xray -test` 进程。
    */
-  async test(body: Record<string, unknown>): Promise<CoreTestResult> {
-    const resolved = await this.resolveBinary()
+  async test(body: Record<string, unknown>, signal?: AbortSignal): Promise<CoreTestResult> {
+    if (signal?.aborted === true) return { ok: false, output: '已取消' }
+    let resolved: { path: string | null; error?: string }
+    try {
+      resolved = await this.resolveBinary(false, signal)
+    } catch (error) {
+      if (isAborted(signal)) return { ok: false, output: '已取消' }
+      return { ok: false, output: `定位 xray 失败：${(error as Error).message}` }
+    }
     if (resolved.path === null) return { ok: false, output: resolved.error ?? '没有可用的 xray 可执行文件' }
     try {
       this.writeConfigFile(body)
@@ -270,18 +306,21 @@ export class CoreManager {
     }
     const env = this.assetEnvironment()
     try {
+      const budget = AbortSignal.timeout(TEST_TIMEOUT_MS)
       const handle = this.ctx.subprocess.spawn({
         argv: [resolved.path, '-test', '-config', this.configPath],
         cwd: this.config.dataDir,
         stdio: { stdin: 'ignore', stdout: { maxBytes: COLLECT_BYTES }, stderr: { maxBytes: COLLECT_BYTES } },
         graceMs: GRACE_MS,
-        signal: AbortSignal.timeout(TEST_TIMEOUT_MS),
+        signal: signal === undefined ? budget : AbortSignal.any([signal, budget]),
         ...(env === undefined ? {} : { env }),
       })
       const outcome = await handle.done
+      if (isAborted(signal)) return { ok: false, output: '已取消' }
       const output = `${handle.collected.stdout?.readFrom(0).text ?? ''}${handle.collected.stderr?.readFrom(0).text ?? ''}`.trim()
       return { ok: outcome.exitCode === 0, output }
     } catch (error) {
+      if (isAborted(signal)) return { ok: false, output: '已取消' }
       return { ok: false, output: `调用 xray 失败：${(error as Error).message}` }
     }
   }
@@ -310,12 +349,15 @@ export class CoreManager {
    * 启动内核；已在运行时直接返回。
    * @param body - 完整的内核配置。
    * @param proxyLabel - `proxy` 出口当前绑定的节点展示名，写进访问日志的展示字段。
+   * @param signal - 取消信号；中止时停掉刚拉起的进程并抛取消原因。
    */
-  async start(body: Record<string, unknown>, proxyLabel: string | null = null): Promise<void> {
+  async start(body: Record<string, unknown>, proxyLabel: string | null = null, signal?: AbortSignal): Promise<void> {
     if (this.state === 'running') return
+    throwIfAborted(signal)
     // 崩溃重启的第一道坎：上一轮进程没来得及删的 socket 会让新进程绑不上。
     this.clearStaleStatsSocket()
-    const resolved = await this.resolveBinary()
+    const resolved = await this.resolveBinary(false, signal)
+    throwIfAborted(signal)
     if (resolved.path === null) {
       this.state = 'error'
       this.lastError = resolved.error ?? '没有可用的 xray 可执行文件'
@@ -323,7 +365,8 @@ export class CoreManager {
     }
     // 入站端口被占用时 xray 绑不上。先查一次，否则「新进程立刻退出、旧进程还在监听」
     // 会被 waitForPorts 误判成启动成功。
-    const busy = await this.busyInboundPorts()
+    const busy = await this.busyInboundPorts(signal)
+    throwIfAborted(signal)
     if (busy.length > 0) {
       this.state = 'error'
       this.lastError = `端口已被占用：${busy.join('、')}。可能是上一次运行的内核没有退出，或者本机已有代理在监听。`
@@ -360,19 +403,28 @@ export class CoreManager {
     }
 
     const ready = await Promise.race([
-      this.waitForPorts(),
+      this.waitForPorts(signal),
       // 进程先退出（二进制不可执行、配置被拒）时立刻失败，而不是等满端口超时。
       handle.done.then(() => false, () => false),
     ])
     if (!ready) {
+      const aborted = isAborted(signal)
       const tail = this.log.tailText(8)
       this.state = 'error'
-      this.lastError = tail === '' ? '端口在超时前没有就绪' : `端口在超时前没有就绪：${tail}`
-      this.log.push('error', this.lastError)
+      this.lastError = aborted ? '启动已取消' : tail === '' ? '端口在超时前没有就绪' : `端口在超时前没有就绪：${tail}`
+      if (!aborted) this.log.push('error', this.lastError)
       // internal：这是启动失败的自清理，不是用户要停内核，不能撤销 desired。
       await this.stop('internal')
       this.state = 'error'
+      if (aborted) throw abortError(signal!)
       throw new Error(this.lastError)
+    }
+    if (isAborted(signal)) {
+      this.state = 'error'
+      this.lastError = '启动已取消'
+      await this.stop('internal')
+      this.state = 'error'
+      throw abortError(signal!)
     }
     this.state = 'running'
     this.startedAt = Date.now()
@@ -418,20 +470,22 @@ export class CoreManager {
   }
 
   /** 入站端口里已被别人占用的那些，给启动失败的提示用。 */
-  private async busyInboundPorts(): Promise<string[]> {
+  private async busyInboundPorts(signal?: AbortSignal): Promise<string[]> {
     const busy: string[] = []
-    if (await probePort(this.config.socksPort)) busy.push(`socks ${this.config.socksPort}`)
-    if (await probePort(this.config.httpPort)) busy.push(`http ${this.config.httpPort}`)
+    if (await probePort(this.config.socksPort, 400, signal)) busy.push(`socks ${this.config.socksPort}`)
+    if (await probePort(this.config.httpPort, 400, signal)) busy.push(`http ${this.config.httpPort}`)
     return busy
   }
 
-  private async waitForPorts(): Promise<boolean> {
+  private async waitForPorts(signal?: AbortSignal): Promise<boolean> {
     for (let attempt = 0; attempt < 24; attempt += 1) {
-      const socks = await probePort(this.config.socksPort)
-      const http = socks ? await probePort(this.config.httpPort) : false
+      if (isAborted(signal)) return false
+      const socks = await probePort(this.config.socksPort, 400, signal)
+      if (isAborted(signal)) return false
+      const http = socks ? await probePort(this.config.httpPort, 400, signal) : false
       if (socks && http) return true
       if (this.state === 'error') return false
-      await sleep(250)
+      await sleep(250, signal)
     }
     return false
   }
@@ -500,20 +554,25 @@ export class CoreManager {
    * 再起一次，并把失败原因返回给调用方。
    * @param body - 完整的内核配置。
    * @param proxyLabel - `proxy` 出口当前绑定的节点展示名。
+   * @param signal - 取消信号；中止时停掉在途的校验 / 启动并回滚到上一份配置。
    */
   async apply(
     body: Record<string, unknown>,
     proxyLabel: string | null = null,
+    signal?: AbortSignal,
   ): Promise<{ applied: boolean; tested: boolean; error?: string; rolledBack?: boolean }> {
-    const testResult = await this.test(body)
+    if (isAborted(signal)) return { applied: false, tested: false, error: '已取消' }
+    const testResult = await this.test(body, signal)
     if (!testResult.ok) {
       return { applied: false, tested: false, error: testResult.output === '' ? '配置校验失败（xray -test 退出码非 0）' : testResult.output }
     }
+    if (isAborted(signal)) return { applied: false, tested: true, error: '已取消' }
     const previous = existsSync(this.lastGoodPath) ? readFileSync(this.lastGoodPath, 'utf8') : null
     const wasRunning = this.state === 'running' || this.state === 'starting'
     try {
       if (wasRunning) await this.stop('internal')
-      await this.start(body, proxyLabel)
+      throwIfAborted(signal)
+      await this.start(body, proxyLabel, signal)
       return { applied: true, tested: true }
     } catch (error) {
       const reason = (error as Error).message

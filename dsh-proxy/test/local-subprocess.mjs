@@ -111,6 +111,17 @@ export function localSubprocess() {
           })
         },
       }
+      if (spec.signal !== undefined) {
+        if (spec.signal.aborted === true) handle.terminate()
+        else {
+          const onAbort = () => handle.terminate()
+          spec.signal.addEventListener('abort', onAbort, { once: true })
+          void done.then(
+            () => spec.signal?.removeEventListener('abort', onAbort),
+            () => spec.signal?.removeEventListener('abort', onAbort),
+          )
+        }
+      }
       return handle
     },
 

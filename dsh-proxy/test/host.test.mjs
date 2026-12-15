@@ -34,6 +34,7 @@ checkEqual(
   ['proxy_latency_test', 'proxy_nodes_list', 'proxy_route_explain', 'proxy_routing_check', 'proxy_routing_read', 'proxy_routing_write', 'proxy_status', 'proxy_subscription_add', 'proxy_subscription_remove', 'proxy_traffic_read'],
   '工具名齐全',
 )
+check([...tools.values()].every((tool) => tool.timeoutMs === 30_000), '每个工具都声明 30 秒协作式超时')
 checkEqual(included.length, 1, '改写类工具通过一个按 Agent 的注册表挂进 ctx.tools')
 checkEqual(skills.length, 1, '注册了一个技能')
 checkEqual(skills[0].name, 'proxy-routing', '技能名')
