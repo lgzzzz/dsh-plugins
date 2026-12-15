@@ -1,0 +1,827 @@
+/**
+ * 邮箱主面板：账户引导 / 设置、三栏邮箱（文件夹、列表、阅读）与写邮件视图的编排。
+ *
+ * 所有数据都经同源 `/email-api/*` 取；本文件只持有状态、发请求并把结果分发给子组件。
+ * 取数用递增序号丢弃过期响应；页面没有轮询，唯一的定时器是提示条自动收起与附件
+ * 下载后回收 Blob URL，二者都会在卸载时清理。
+ */
+
+import { useCallback, useEffect, useRef, useState } from 'react'
+import {
+  DEFAULT_PAGE_SIZE,
+  INBOX_PATH,
+  MAX_ATTACHMENTS,
+  MAX_ATTACHMENT_BYTES,
+  MAX_TOTAL_ATTACHMENT_BYTES,
+} from '../protocol.ts'
+import type {
+  AccountSummary,
+  AttachmentMeta,
+  DraftSaveResult,
+  FolderInfo,
+  MessageDetail,
+  MessageListResult,
+  MessageSummary,
+  ReplyMode,
+  SendResult,
+} from '../protocol.ts'
+import * as api from './api.ts'
+import { AccountSettings } from './AccountSettings.tsx'
+import { Composer } from './Composer.tsx'
+import { attachmentInputToComposer, emptyComposerInitial } from './compose.ts'
+import type { ComposerAttachment, ComposerInitial, ComposerKind } from './compose.ts'
+import { errorText } from './error-text.ts'
+import { readFileAsBase64 } from './files.ts'
+import { folderLabel as labelFolder, sortFolders } from './format.ts'
+import { fill } from './locale.ts'
+import { useTranslate, useUiLocale } from './locale-context.tsx'
+import { FolderNav } from './FolderNav.tsx'
+import { MessageList } from './MessageList.tsx'
+import { MessageReader } from './MessageReader.tsx'
+import type { ReaderUpdateAction } from './MessageReader.tsx'
+import { Banner, Button, ErrorState, Icon, Loading } from './ui.tsx'
+import css from './Panel.module.css'
+
+/** 当前显示的页面。 */
+type Screen = 'mailbox' | 'settings' | 'onboarding'
+
+/** 提示条种类。 */
+type NoticeKind = 'success' | 'warn' | 'error' | 'info'
+
+/** 顶部提示条。 */
+interface Notice {
+  kind: NoticeKind
+  text: string
+}
+
+/** 打开中的写邮件视图。 */
+interface ComposerState {
+  /** 每次打开换 key，确保新邮件不继承上一封的本地状态。 */
+  key: number
+  kind: ComposerKind
+  initial: ComposerInitial
+}
+
+/** 列表查询参数；变更时会重新取当前文件夹的一页。 */
+interface ListParams {
+  folder: string | null
+  offset: number
+  query: string
+  unreadOnly: boolean
+}
+
+const INITIAL_PARAMS: ListParams = { folder: null, offset: 0, query: '', unreadOnly: false }
+
+/** 账户来源的词条键。 */
+function sourceKey(source: AccountSummary['source']): 'account.source.credentials' | 'account.source.environment' | 'account.source.none' {
+  if (source === 'credentials') return 'account.source.credentials'
+  if (source === 'environment') return 'account.source.environment'
+  return 'account.source.none'
+}
+
+/**
+ * 渲染邮箱面板。
+ * @returns 面板根元素。
+ */
+export function MailPanel() {
+  const t = useTranslate()
+  const locale = useUiLocale()
+
+  const [screen, setScreen] = useState<Screen>('mailbox')
+  const [account, setAccount] = useState<AccountSummary | null>(null)
+  const [accountPhase, setAccountPhase] = useState<'loading' | 'ready' | 'error'>('loading')
+  const [accountError, setAccountError] = useState<string | null>(null)
+  const [notice, setNotice] = useState<Notice | null>(null)
+
+  const [folders, setFolders] = useState<FolderInfo[] | null>(null)
+  const [foldersLoading, setFoldersLoading] = useState(false)
+  const [foldersError, setFoldersError] = useState<string | null>(null)
+  const [listParams, setListParams] = useState<ListParams>(INITIAL_PARAMS)
+  const [list, setList] = useState<MessageListResult | null>(null)
+  const [listLoading, setListLoading] = useState(false)
+  const [listError, setListError] = useState<string | null>(null)
+  const [reloadToken, setReloadToken] = useState(0)
+  const [searchInput, setSearchInput] = useState('')
+
+  const [selectedUid, setSelectedUid] = useState<number | null>(null)
+  const [detail, setDetail] = useState<MessageDetail | null>(null)
+  const [readerLoading, setReaderLoading] = useState(false)
+  const [readerLoadingLabel, setReaderLoadingLabel] = useState('')
+  const [readerError, setReaderError] = useState<string | null>(null)
+  const [readerBusy, setReaderBusy] = useState<string | null>(null)
+  const [downloadingIndex, setDownloadingIndex] = useState<number | null>(null)
+  const [composer, setComposer] = useState<ComposerState | null>(null)
+
+  const paramsRef = useRef<ListParams>(listParams)
+  paramsRef.current = listParams
+  const foldersSeq = useRef(0)
+  const listSeq = useRef(0)
+  const readerSeq = useRef(0)
+  const composerKey = useRef(0)
+  const lastSummaryRef = useRef<MessageSummary | null>(null)
+  const downloadTimersRef = useRef<Map<ReturnType<typeof setTimeout>, string>>(new Map())
+
+  // 提示条自动收起：成功 / 提示 6 秒后收起；警告与错误保留到用户手动关闭，
+  // 避免「部分收件人被拒绝」「副本未写入已发送」等关键提示一闪而过。
+  useEffect(() => {
+    if (notice === null) return
+    if (notice.kind === 'warn' || notice.kind === 'error') return
+    const timer = setTimeout(() => { setNotice(null) }, 6_000)
+    return () => { clearTimeout(timer) }
+  }, [notice])
+
+  // 卸载时回收还没到期的 Blob URL。
+  useEffect(() => () => {
+    const timers = downloadTimersRef.current
+    for (const [timer, url] of timers) {
+      clearTimeout(timer)
+      URL.revokeObjectURL(url)
+    }
+    timers.clear()
+  }, [])
+
+  const loadAccount = useCallback(async (): Promise<void> => {
+    setAccountPhase('loading')
+    setAccountError(null)
+    try {
+      const summary = await api.fetchAccount()
+      setAccount(summary)
+      setScreen(summary.configured ? 'mailbox' : 'onboarding')
+      setAccountPhase('ready')
+    } catch (caught) {
+      setAccountError(errorText(caught, t))
+      setAccountPhase('error')
+    }
+  }, [t])
+
+  useEffect(() => {
+    void loadAccount()
+  }, [loadAccount])
+
+  /** 清空邮箱相关本地状态（清除账户后使用）。 */
+  const resetMailboxState = useCallback((): void => {
+    foldersSeq.current += 1
+    listSeq.current += 1
+    readerSeq.current += 1
+    setFolders(null)
+    setFoldersError(null)
+    setFoldersLoading(false)
+    setListParams(INITIAL_PARAMS)
+    setList(null)
+    setListError(null)
+    setListLoading(false)
+    setSearchInput('')
+    setSelectedUid(null)
+    setDetail(null)
+    setReaderLoading(false)
+    setReaderError(null)
+    setReaderBusy(null)
+    setDownloadingIndex(null)
+    setComposer(null)
+    lastSummaryRef.current = null
+  }, [])
+
+  const loadFolders = useCallback(async (keepFolder = true): Promise<void> => {
+    const seq = ++foldersSeq.current
+    setFoldersLoading(true)
+    setFoldersError(null)
+    try {
+      const fetched = sortFolders(await api.fetchFolders())
+      if (foldersSeq.current !== seq) return
+      setFolders(fetched)
+      const previous = paramsRef.current.folder
+      const keep = keepFolder && previous !== null && fetched.some(folder => folder.path === previous)
+      const target = keep
+        ? previous
+        : fetched.find(folder => folder.role === 'inbox')?.path
+          ?? fetched.find(folder => folder.path === INBOX_PATH)?.path
+          ?? fetched[0]?.path
+          ?? null
+      if (target !== previous) {
+        readerSeq.current += 1
+        lastSummaryRef.current = null
+        setSelectedUid(null)
+        setDetail(null)
+        setReaderError(null)
+        setReaderLoading(false)
+        setReaderBusy(null)
+        setDownloadingIndex(null)
+        setSearchInput('')
+        setListParams({ folder: target, offset: 0, query: '', unreadOnly: false })
+      }
+    } catch (caught) {
+      if (foldersSeq.current !== seq) return
+      setFoldersError(errorText(caught, t))
+    } finally {
+      if (foldersSeq.current === seq) setFoldersLoading(false)
+    }
+  }, [t])
+
+  // 进入邮箱（或从设置返回、账户变更）时加载文件夹；列表由下面的参数 / token 变更驱动。
+  useEffect(() => {
+    if (screen !== 'mailbox' || account === null || !account.configured) return
+    void loadFolders(true)
+  }, [screen, account, loadFolders])
+
+  const lastListKeyRef = useRef('')
+  useEffect(() => {
+    const params = listParams
+    if (params.folder === null) {
+      listSeq.current += 1
+      lastListKeyRef.current = ''
+      setList(null)
+      setListError(null)
+      setListLoading(false)
+      return
+    }
+    const seq = ++listSeq.current
+    const key = JSON.stringify([params.folder, params.offset, params.query, params.unreadOnly])
+    if (lastListKeyRef.current !== key) {
+      lastListKeyRef.current = key
+      setList(null)
+      setListError(null)
+    }
+    setListLoading(true)
+    api.fetchMessages({
+      folder: params.folder,
+      limit: DEFAULT_PAGE_SIZE,
+      offset: params.offset,
+      unreadOnly: params.unreadOnly,
+      query: params.query === '' ? undefined : params.query,
+    }).then(result => {
+      if (listSeq.current !== seq) return
+      setList(result)
+      setListError(null)
+    }).catch((caught: unknown) => {
+      if (listSeq.current !== seq) return
+      setListError(errorText(caught, t))
+    }).finally(() => {
+      if (listSeq.current === seq) setListLoading(false)
+    })
+  }, [listParams, reloadToken, t])
+
+  const currentFolder = folders?.find(folder => folder.path === listParams.folder) ?? null
+  const currentRole = currentFolder?.role ?? null
+
+  const refreshMailbox = useCallback((): void => {
+    if (account === null || !account.configured) return
+    void loadFolders(true)
+    setReloadToken(token => token + 1)
+  }, [account, loadFolders])
+
+  const selectFolder = (path: string): void => {
+    readerSeq.current += 1
+    lastSummaryRef.current = null
+    setSelectedUid(null)
+    setDetail(null)
+    setReaderError(null)
+    setReaderLoading(false)
+    setReaderBusy(null)
+    setDownloadingIndex(null)
+    setSearchInput('')
+    setListParams({ folder: path, offset: 0, query: '', unreadOnly: false })
+  }
+
+  const clearReaderSelection = (): void => {
+    readerSeq.current += 1
+    lastSummaryRef.current = null
+    setSelectedUid(null)
+    setDetail(null)
+    setReaderError(null)
+    setReaderLoading(false)
+  }
+
+  const applySearch = (): void => {
+    clearReaderSelection()
+    const query = searchInput.trim()
+    setListParams(previous => ({ ...previous, offset: 0, query }))
+  }
+
+  /** 输入框被清空时立即撤销已应用的搜索，避免列表看起来「凭空变少」。 */
+  const changeSearchInput = (value: string): void => {
+    setSearchInput(value)
+    if (value.trim() !== '' || paramsRef.current.query === '') return
+    clearReaderSelection()
+    setListParams(previous => ({ ...previous, offset: 0, query: '' }))
+  }
+
+  const clearSearch = (): void => {
+    setSearchInput('')
+    if (paramsRef.current.query === '') return
+    clearReaderSelection()
+    setListParams(previous => ({ ...previous, offset: 0, query: '' }))
+  }
+
+  const toggleUnreadOnly = (): void => {
+    setListParams(previous => ({ ...previous, offset: 0, unreadOnly: !previous.unreadOnly }))
+  }
+
+  const goPage = (direction: -1 | 1): void => {
+    clearReaderSelection()
+    setListParams(previous => ({
+      ...previous,
+      offset: Math.max(0, previous.offset + direction * DEFAULT_PAGE_SIZE),
+    }))
+  }
+
+  /** 局部更新列表里的一封邮件（已读 / 星标）。 */
+  const patchListMessage = (uid: number, patch: Partial<MessageSummary>): void => {
+    setList(previous => previous === null
+      ? previous
+      : { ...previous, messages: previous.messages.map(message => message.uid === uid ? { ...message, ...patch } : message) })
+  }
+
+  /** 局部调整文件夹未读数（标记已读 / 未读）。 */
+  const adjustUnread = (path: string, delta: number): void => {
+    setFolders(previous => previous === null
+      ? previous
+      : previous.map(folder => folder.path === path ? { ...folder, unread: Math.max(0, folder.unread + delta) } : folder))
+  }
+
+  const openDraft = async (summary: MessageSummary, folderPath: string): Promise<void> => {
+    const seq = ++readerSeq.current
+    setSelectedUid(summary.uid)
+    setDetail(null)
+    setReaderError(null)
+    setReaderBusy(null)
+    setDownloadingIndex(null)
+    setReaderLoadingLabel(t('reader.draftOpening'))
+    setReaderLoading(true)
+    try {
+      const draft = await api.readDraft({ folder: folderPath, uid: summary.uid })
+      if (readerSeq.current !== seq) return
+      setReaderLoading(false)
+      setSelectedUid(null)
+      lastSummaryRef.current = null
+      setComposer({
+        key: ++composerKey.current,
+        kind: 'draft',
+        initial: {
+          to: draft.to,
+          cc: draft.cc ?? '',
+          bcc: draft.bcc ?? '',
+          subject: draft.subject ?? '',
+          text: draft.text,
+          attachments: draft.attachments.map(attachmentInputToComposer),
+          inReplyTo: draft.inReplyTo,
+          references: draft.references,
+          draftUid: draft.draftUid,
+          draftFolder: folderPath,
+        },
+      })
+    } catch (caught) {
+      if (readerSeq.current !== seq) return
+      setReaderError(errorText(caught, t))
+    } finally {
+      if (readerSeq.current === seq) setReaderLoading(false)
+    }
+  }
+
+  const openMessage = async (summary: MessageSummary): Promise<void> => {
+    const folderPath = paramsRef.current.folder ?? summary.folder
+    if (folderPath === '') return
+    lastSummaryRef.current = summary
+    const role = folders?.find(folder => folder.path === folderPath)?.role ?? null
+    if (role === 'drafts') {
+      await openDraft(summary, folderPath)
+      return
+    }
+    const seq = ++readerSeq.current
+    setSelectedUid(summary.uid)
+    setDetail(null)
+    setReaderError(null)
+    setReaderBusy(null)
+    setDownloadingIndex(null)
+    setReaderLoadingLabel(t('reader.loading'))
+    setReaderLoading(true)
+    try {
+      const message = await api.readMessage({ folder: folderPath, uid: summary.uid, markSeen: true })
+      if (readerSeq.current !== seq) return
+      setDetail(message)
+      setSelectedUid(message.uid)
+      if (!summary.seen && message.seen) {
+        patchListMessage(summary.uid, { seen: true })
+        adjustUnread(folderPath, -1)
+        // 「仅未读」筛选下，读完的邮件不再匹配当前列表：重新拉取以移除它并更新总数。
+        if (paramsRef.current.unreadOnly) setReloadToken(token => token + 1)
+      }
+    } catch (caught) {
+      if (readerSeq.current !== seq) return
+      setReaderError(errorText(caught, t))
+    } finally {
+      if (readerSeq.current === seq) setReaderLoading(false)
+    }
+  }
+
+  const handleUpdate = async (action: ReaderUpdateAction): Promise<void> => {
+    if (detail === null || readerBusy !== null) return
+    const seq = readerSeq.current
+    const target = detail
+    setReaderBusy(action)
+    setReaderError(null)
+    try {
+      const result = await api.updateMessage({ folder: target.folder, uid: target.uid, action })
+      if (readerSeq.current !== seq) return
+      if (action === 'delete') {
+        setDetail(null)
+        setSelectedUid(null)
+        lastSummaryRef.current = null
+        const movedFolder = result.movedTo === null
+          ? null
+          : folders?.find(folder => folder.path === result.movedTo) ?? null
+        const text = result.deleted
+          ? t('reader.notice.deleted')
+          : result.movedTo !== null
+            ? fill(t('reader.notice.moved'), {
+              folder: movedFolder !== null ? labelFolder(movedFolder, t) : result.movedTo,
+            })
+            : t('reader.notice.deleted')
+        setNotice({ kind: 'success', text })
+        const currentList = list
+        if (currentList !== null && currentList.messages.length === 1 && currentList.offset > 0) {
+          setListParams(previous => ({ ...previous, offset: Math.max(0, previous.offset - DEFAULT_PAGE_SIZE) }))
+        } else {
+          setReloadToken(token => token + 1)
+        }
+        void loadFolders(true)
+      } else if (action === 'markRead') {
+        if (!target.seen) adjustUnread(target.folder, -1)
+        setDetail(previous => previous !== null && previous.uid === target.uid ? { ...previous, seen: true } : previous)
+        patchListMessage(target.uid, { seen: true })
+        // 「仅未读」筛选下，标为已读的邮件不再匹配当前列表，重新拉取以移除它并更新总数。
+        if (paramsRef.current.unreadOnly) {
+          const currentList = list
+          if (currentList !== null && currentList.messages.length === 1 && currentList.offset > 0) {
+            setListParams(previous => ({ ...previous, offset: Math.max(0, previous.offset - DEFAULT_PAGE_SIZE) }))
+          } else {
+            setReloadToken(token => token + 1)
+          }
+        }
+        setNotice({ kind: 'success', text: t('reader.notice.read') })
+      } else if (action === 'markUnread') {
+        if (target.seen) adjustUnread(target.folder, 1)
+        setDetail(previous => previous !== null && previous.uid === target.uid ? { ...previous, seen: false } : previous)
+        patchListMessage(target.uid, { seen: false })
+        // 「仅未读」筛选下，标回未读的邮件应重新出现在列表里。
+        if (paramsRef.current.unreadOnly) setReloadToken(token => token + 1)
+        setNotice({ kind: 'success', text: t('reader.notice.unread') })
+      } else if (action === 'flag') {
+        setDetail(previous => previous !== null && previous.uid === target.uid ? { ...previous, flagged: true } : previous)
+        patchListMessage(target.uid, { flagged: true })
+        setNotice({ kind: 'success', text: t('reader.notice.flagged') })
+      } else {
+        setDetail(previous => previous !== null && previous.uid === target.uid ? { ...previous, flagged: false } : previous)
+        patchListMessage(target.uid, { flagged: false })
+        setNotice({ kind: 'success', text: t('reader.notice.unflagged') })
+      }
+    } catch (caught) {
+      if (readerSeq.current === seq) setReaderError(errorText(caught, t))
+    } finally {
+      if (readerSeq.current === seq) setReaderBusy(null)
+    }
+  }
+
+  const handleReply = async (mode: ReplyMode): Promise<void> => {
+    if (detail === null || readerBusy !== null) return
+    const seq = readerSeq.current
+    const target = detail
+    setReaderBusy(mode)
+    setReaderError(null)
+    try {
+      const prepared = await api.prepareReply({ folder: target.folder, uid: target.uid, mode, locale })
+      if (readerSeq.current !== seq) return
+      // 转发时自动带上原邮件的非内联附件（受与发信相同的数量 / 大小上限约束）；
+      // 超限或读取失败的附件不阻塞转发，改为提示用户手动添加。
+      const forwardedAttachments: ComposerAttachment[] = []
+      if (mode === 'forward') {
+        let total = 0
+        let skipped = false
+        for (const attachment of target.attachments) {
+          if (attachment.inline) continue
+          if (
+            forwardedAttachments.length >= MAX_ATTACHMENTS
+            || attachment.size > MAX_ATTACHMENT_BYTES
+            || total + attachment.size > MAX_TOTAL_ATTACHMENT_BYTES
+          ) {
+            skipped = true
+            continue
+          }
+          try {
+            const { blob, filename } = await api.downloadAttachment(
+              { folder: target.folder, uid: target.uid, index: attachment.index },
+              attachment.filename,
+            )
+            if (blob.size > MAX_ATTACHMENT_BYTES || total + blob.size > MAX_TOTAL_ATTACHMENT_BYTES) {
+              skipped = true
+              continue
+            }
+            const dataBase64 = await readFileAsBase64(blob)
+            forwardedAttachments.push({
+              filename: filename !== '' ? filename : attachment.filename,
+              contentType: attachment.contentType !== ''
+                ? attachment.contentType
+                : (blob.type !== '' ? blob.type : 'application/octet-stream'),
+              dataBase64,
+              size: blob.size,
+            })
+            total += blob.size
+          } catch {
+            skipped = true
+          }
+        }
+        if (skipped) setNotice({ kind: 'warn', text: t('compose.forwardAttachmentNotice') })
+      }
+      if (readerSeq.current !== seq) return
+      setComposer({
+        key: ++composerKey.current,
+        kind: mode,
+        initial: {
+          to: prepared.to,
+          cc: prepared.cc ?? '',
+          bcc: prepared.bcc ?? '',
+          subject: prepared.subject ?? '',
+          text: prepared.text,
+          attachments: forwardedAttachments,
+          inReplyTo: prepared.inReplyTo,
+          references: prepared.references,
+        },
+      })
+    } catch (caught) {
+      if (readerSeq.current === seq) setReaderError(errorText(caught, t))
+    } finally {
+      if (readerSeq.current === seq) setReaderBusy(null)
+    }
+  }
+
+  const handleDownload = async (attachment: AttachmentMeta): Promise<void> => {
+    if (detail === null || downloadingIndex !== null) return
+    const seq = readerSeq.current
+    const target = detail
+    setDownloadingIndex(attachment.index)
+    setReaderError(null)
+    try {
+      const { blob, filename } = await api.downloadAttachment(
+        { folder: target.folder, uid: target.uid, index: attachment.index },
+        attachment.filename,
+      )
+      const url = URL.createObjectURL(blob)
+      const anchor = document.createElement('a')
+      anchor.href = url
+      anchor.download = filename !== '' ? filename : attachment.filename
+      anchor.rel = 'noopener'
+      anchor.style.display = 'none'
+      anchor.click()
+      const timer = setTimeout(() => {
+        downloadTimersRef.current.delete(timer)
+        URL.revokeObjectURL(url)
+      }, 30_000)
+      downloadTimersRef.current.set(timer, url)
+    } catch (caught) {
+      if (readerSeq.current === seq) setReaderError(errorText(caught, t))
+    } finally {
+      if (readerSeq.current === seq) setDownloadingIndex(null)
+    }
+  }
+
+  const openCompose = (): void => {
+    setComposer({ key: ++composerKey.current, kind: 'new', initial: emptyComposerInitial() })
+  }
+
+  const handleSent = (result: SendResult, sentFromDraft: boolean): void => {
+    setComposer(null)
+    const warnings: string[] = []
+    if (result.rejected.length > 0) {
+      warnings.push(fill(t('compose.sendRejected'), { list: result.rejected.join(', ') }))
+    }
+    if (!result.savedToSent) warnings.push(t('compose.notSavedToSent'))
+    if (sentFromDraft && !result.draftDeleted) warnings.push(t('compose.draftNotDeleted'))
+    for (const warning of result.warnings) if (warning !== '') warnings.push(warning)
+    const unique = warnings.filter((item, index) => warnings.indexOf(item) === index)
+    setNotice(unique.length === 0
+      ? { kind: 'success', text: t('compose.sendSuccess') }
+      : { kind: 'warn', text: `${t('compose.sendSuccess')}\n${unique.join('\n')}` })
+    // 刷新文件夹计数（已发送 / 草稿箱）与当前列表；如果正在草稿箱里，旧草稿会消失。
+    void loadFolders(true)
+    setReloadToken(token => token + 1)
+  }
+
+  const handleDraftSaved = (result: DraftSaveResult): void => {
+    const warnings = result.warnings.filter(warning => warning !== '')
+    setNotice(warnings.length === 0
+      ? { kind: 'success', text: t('compose.draftSaved') }
+      : { kind: 'warn', text: `${t('compose.draftSaved')}\n${warnings.join('\n')}` })
+    void loadFolders(true)
+    if (paramsRef.current.folder === result.folder) setReloadToken(token => token + 1)
+  }
+
+  const handleDraftDeleted = (): void => {
+    setComposer(null)
+    setNotice({ kind: 'success', text: t('compose.draftDeleted') })
+    void loadFolders(true)
+    setReloadToken(token => token + 1)
+  }
+
+  const handleAccountChange = (summary: AccountSummary): void => {
+    if (account === null || account.address !== summary.address) resetMailboxState()
+    setAccount(summary)
+  }
+
+  const enterMailbox = (): void => {
+    setNotice(null)
+    setScreen('mailbox')
+    setReloadToken(token => token + 1)
+  }
+
+  const handleCleared = (summary: AccountSummary): void => {
+    setAccount(summary)
+    resetMailboxState()
+    if (!summary.configured) {
+      setScreen('onboarding')
+      setNotice({ kind: 'success', text: t('settings.cleared') })
+    }
+  }
+
+  const openSettings = (): void => {
+    setNotice(null)
+    setScreen('settings')
+  }
+
+  const accountReady = accountPhase === 'ready' && account !== null
+  const listPanelError = listError ?? (currentFolder === null ? foldersError : null)
+  // 切换文件夹的同一帧里 list 还是旧文件夹的结果：按文件夹路径过滤掉，避免把旧邮件显示在新文件夹标题下。
+  const listForDisplay = list !== null && listParams.folder !== null && list.folder === listParams.folder
+    ? list
+    : null
+
+  return (
+    <div className={css['root']}>
+      <header className={css['topbar']}>
+        <h1 className={css['title']}>{t('panel')}</h1>
+        <div className={css['accountInfo']}>
+          {account !== null && account.configured ? (
+            <>
+              <span className={css['accountAddress']} title={account.address}>
+                {account.displayName !== '' ? `${account.displayName} · ${account.address}` : account.address}
+              </span>
+              <span className={css['sourceBadge']} data-source={account.source}>
+                {t(sourceKey(account.source))}
+              </span>
+            </>
+          ) : (
+            <span className={css['sourceBadge']}>{t('account.notConfigured')}</span>
+          )}
+        </div>
+        <div className={css['topbarActions']}>
+          {screen === 'mailbox' && composer === null ? (
+            <>
+              <Button
+                variant="icon"
+                size="small"
+                aria-label={t('common.refresh')}
+                title={t('common.refresh')}
+                loading={listLoading || foldersLoading}
+                onClick={refreshMailbox}
+              >
+                <Icon name="refresh" size={15} />
+              </Button>
+              <Button variant="primary" icon={<Icon name="edit" size={14} />} onClick={openCompose}>
+                {t('compose.newTitle')}
+              </Button>
+              <Button
+                variant="icon"
+                size="small"
+                aria-label={t('settings.title')}
+                title={t('settings.title')}
+                onClick={openSettings}
+              >
+                <Icon name="settings" size={15} />
+              </Button>
+            </>
+          ) : null}
+          {screen === 'settings' ? (
+            <Button icon={<Icon name="chevronLeft" size={14} />} onClick={enterMailbox}>
+              {t('common.back')}
+            </Button>
+          ) : null}
+        </div>
+      </header>
+
+      {notice !== null ? (
+        <div className={css['noticeWrap']}>
+          <Banner severity={notice.kind} onDismiss={() => { setNotice(null) }}>{notice.text}</Banner>
+        </div>
+      ) : null}
+
+      {accountPhase === 'loading' ? (
+        <div className={css['bootLoading']}>
+          <Loading label={t('account.bootLoading')} />
+        </div>
+      ) : null}
+
+      {accountPhase === 'error' ? (
+        <div className={css['bootError']}>
+          <ErrorState
+            title={t('account.bootError')}
+            message={accountError ?? t('error.generic')}
+            onRetry={() => { void loadAccount() }}
+          />
+        </div>
+      ) : null}
+
+      {accountReady ? (
+        <div className={css['content']}>
+          {screen === 'onboarding' ? (
+            <AccountSettings
+              key="onboarding"
+              mode="onboarding"
+              account={account}
+              onAccountChange={handleAccountChange}
+              onCleared={handleCleared}
+              onEnterMailbox={enterMailbox}
+            />
+          ) : null}
+
+          {screen === 'settings' ? (
+            <AccountSettings
+              key="settings"
+              mode="settings"
+              account={account}
+              onAccountChange={handleAccountChange}
+              onCleared={handleCleared}
+              onEnterMailbox={enterMailbox}
+            />
+          ) : null}
+
+          {screen === 'mailbox' ? (
+            composer !== null ? (
+              <Composer
+                key={composer.key}
+                kind={composer.kind}
+                initial={composer.initial}
+                onClose={() => { setComposer(null) }}
+                onSent={handleSent}
+                onDraftSaved={handleDraftSaved}
+                onDraftDeleted={handleDraftDeleted}
+              />
+            ) : (
+              <div className={css['mailbox']}>
+                <FolderNav
+                  folders={folders}
+                  loading={foldersLoading}
+                  error={foldersError}
+                  activePath={listParams.folder}
+                  onSelect={selectFolder}
+                  onRefresh={refreshMailbox}
+                  onRetry={() => { void loadFolders(true) }}
+                />
+                <MessageList
+                  folder={currentFolder}
+                  result={listForDisplay}
+                  loading={listLoading || (currentFolder === null && (foldersLoading || folders === null))}
+                  error={listPanelError}
+                  searchInput={searchInput}
+                  appliedQuery={listParams.query}
+                  unreadOnly={listParams.unreadOnly}
+                  selectedUid={selectedUid}
+                  onSearchInput={changeSearchInput}
+                  onSearch={applySearch}
+                  onClearSearch={clearSearch}
+                  onToggleUnread={toggleUnreadOnly}
+                  onRefresh={refreshMailbox}
+                  onPrev={() => { goPage(-1) }}
+                  onNext={() => { goPage(1) }}
+                  onRetry={() => {
+                    if (currentFolder === null) void loadFolders(true)
+                    setReloadToken(token => token + 1)
+                  }}
+                  onSelect={(message) => { void openMessage(message) }}
+                />
+                <MessageReader
+                  key={detail === null ? 'empty' : `${detail.folder}\u0000${detail.uid}`}
+                  detail={detail}
+                  loading={readerLoading}
+                  loadingLabel={readerLoadingLabel === '' ? t('reader.loading') : readerLoadingLabel}
+                  error={readerError}
+                  busy={readerBusy}
+                  downloadingIndex={downloadingIndex}
+                  permanentDelete={
+                    currentRole === 'trash'
+                    || (folders !== null && !folders.some(folder => folder.role === 'trash'))
+                  }
+                  onReply={(mode) => { void handleReply(mode) }}
+                  onUpdate={(action) => { void handleUpdate(action) }}
+                  onDownload={(attachment) => { void handleDownload(attachment) }}
+                  onRetry={() => {
+                    const summary = lastSummaryRef.current
+                    if (summary !== null) void openMessage(summary)
+                  }}
+                  onDismissError={() => { setReaderError(null) }}
+                />
+              </div>
+            )
+          ) : null}
+        </div>
+      ) : null}
+    </div>
+  )
+}

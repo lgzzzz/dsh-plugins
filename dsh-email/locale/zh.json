@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "邮箱",
+    "description": "在左侧栏打开「邮箱」，连接一个 QQ 邮箱：经 IMAP/SMTP 查看、搜索、分页浏览邮件，阅读消毒后的 HTML 或纯文本正文（HTML 在无脚本沙箱中显示，外部图片默认阻止），回复、全部回复、转发、写邮件，草稿保存到服务器草稿箱，发送并把副本追加到已发送；支持最多 10 个附件（合计 20 MiB）、未读筛选、标记已读 / 未读、星标与删除（移入垃圾箱；在垃圾箱内为永久删除）。首次使用在面板「设置」里填写 QQ 邮箱地址与授权码并测试连接；授权码不是 QQ 密码，需在 QQ 邮箱网页版「设置 → 账户」开启 IMAP/SMTP 服务后生成，只保存在 DSH 凭据服务（记录 dsh-email/qq）、不回显；仅支持一个 QQ 邮箱账户。模型工具初始不可见：成功加载 email 技能后才会为该 Agent 解锁 7 个工具（email_list_folders、email_list_messages、email_read_message、email_reply、email_compose、email_send、email_update_message），发信前应先让用户确认收件人、主题与正文。"
+  }
+}

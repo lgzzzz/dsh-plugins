@@ -1,0 +1,191 @@
+/**
+ * QA 独立验收：浏览器半部的静态安全与集成契约。
+ *
+ * 源码级检查（UI 组件无法在 Node 里直接渲染，这里锁住安全不变量与槽位契约）：
+ *   - 邮件 HTML 只经 sandbox（仅 allow-popups*，无脚本 / 同源 / 表单）iframe srcDoc 渲染；无 dangerouslySetInnerHTML /
+ *     innerHTML / eval / document.write；无 allow-scripts / allow-same-origin；
+ *   - 外部图片默认阻止，按钮显式放开；CSP 见 html-doc 的动态测试；
+ *   - 只有 api.ts 发 fetch，路径走 API_PREFIX/API_ROUTES，credentials 同源；
+ *   - 客户端不运行时 import @deepseek-ai/* 或 Node 内置模块；
+ *   - 左侧栏与主面板使用同一 PANEL_ID（email），侧栏 order 50，词条命名空间注册 zh/en；
+ *   - 没有 alert/confirm/prompt/localStorage/写入 document.body；
+ *   - CSS Modules 只用主题令牌（唯一允许的硬编码白底是邮件正文 iframe）；
+ *   - 构建产物 lib/client.js 不夹带宿主包运行时依赖，且保留 sandbox / CSP 关键痕迹。
+ */
+
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { existsSync, readFileSync, readdirSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
+const CLIENT = join(ROOT, 'src', 'client')
+
+function stripComments(text) {
+  return text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1')
+}
+
+function clientFiles(extension) {
+  return readdirSync(CLIENT)
+    .filter((name) => name.endsWith(extension) && !name.endsWith('.d.ts'))
+    .map((name) => ({ name, path: join(CLIENT, name), source: readFileSync(join(CLIENT, name), 'utf8') }))
+}
+
+const tsFiles = [...clientFiles('.ts'), ...clientFiles('.tsx')]
+const cssFiles = clientFiles('.css')
+const sources = new Map(tsFiles.map((file) => [file.name, file.source]))
+const codeOf = (file) => stripComments(file.source)
+
+test('客户端入口：侧栏 sidebar.panellist 与主面板 main 共用 PANEL_ID=email，order=50，双语词条', () => {
+  const source = codeOf({ source: sources.get('client.tsx') ?? '' })
+  assert.match(source, /const PANEL_ID = ['"]email['"]/, 'PANEL_ID 应为 email')
+  assert.match(source, /const LOCALE_NS = ['"]email\.page['"]/)
+  assert.match(source, /const PANEL_ORDER = 50/)
+  assert.match(source, /ctx\.locale\.register\(LOCALE_NS, ['"]zh['"],/, '注册中文词典')
+  assert.match(source, /ctx\.locale\.register\(LOCALE_NS, ['"]en['"],/, '注册英文词典')
+
+  // 侧栏入口。
+  assert.ok(source.includes("ctx.slots.inject('sidebar.panellist'"))
+  const sidebar = /name:\s*'sidebar\.panellist',\s*id:\s*PANEL_ID,\s*order:\s*PANEL_ORDER,\s*label:\s*\(\)\s*=>\s*face\.translate\('panel'\)/.exec(source)
+  assert.ok(sidebar !== null, '侧栏注册应使用 name: sidebar.panellist、id: PANEL_ID、order: PANEL_ORDER、label 走词条 panel')
+  assert.ok(source.includes('MailIcon'))
+
+  // 主面板（keyed slot）必须与侧栏同 id。
+  assert.ok(source.includes("ctx.slots.inject('main'"))
+  assert.match(source, /name:\s*'main',\s*key:\s*PANEL_ID/, '主面板槽应使用与侧栏相同的 key: PANEL_ID')
+  assert.match(source, /LocaleProvider/, '主面板应包在 LocaleProvider 内')
+
+  // 导出 inject 与 apply。
+  assert.match(source, /export const inject = \[[^\]]*'slots'[^\]]*'locale'[^\]]*\]/)
+  assert.match(source, /export function apply\(ctx/)
+})
+
+test('HTML 渲染：只经仅放开弹窗的 sandbox iframe srcDoc；无直接 DOM 注入 / 脚本执行面', () => {
+  const reader = codeOf({ source: sources.get('MessageReader.tsx') ?? '' })
+  const iframes = reader.match(/<iframe\b[\s\S]*?\/>/g) ?? []
+  assert.equal(iframes.length, 1, '阅读窗格应有且仅有一个 iframe')
+  const iframe = iframes[0]
+  assert.match(
+    iframe,
+    /\bsandbox="allow-popups allow-popups-to-escape-sandbox"/,
+    'iframe 只放开 allow-popups / allow-popups-to-escape-sandbox，让用户点击的链接能在新标签页打开',
+  )
+  assert.match(iframe, /\bsrcDoc=\{document\}/, '正文只通过 srcDoc 注入')
+  for (const forbidden of ['allow-scripts', 'allow-same-origin', 'allow-forms', 'allow-top-navigation', 'allow-modals', 'allow-downloads']) {
+    assert.ok(!iframe.includes(forbidden), `iframe 不应带 ${forbidden}`)
+  }
+  assert.ok(!/\bsrc=/.test(iframe), 'iframe 不应有外部 src')
+  assert.match(iframe, /referrerPolicy="no-referrer"/)
+
+  // 整个客户端不得直接挂 HTML 或写 DOM。
+  for (const file of tsFiles) {
+    const code = codeOf(file)
+    for (const forbidden of ['dangerouslySetInnerHTML', 'innerHTML', 'outerHTML', 'insertAdjacentHTML', 'document.write', 'eval(', 'new Function(', 'allow-scripts', 'allow-same-origin']) {
+      assert.ok(!code.includes(forbidden), `${file.name} 不应出现 ${forbidden}`)
+    }
+  }
+
+  // 外部图片默认阻止，用户点击后才允许；HTML 文档由 buildHtmlDocument 生成。
+  const htmlDoc = codeOf({ source: sources.get('html-doc.ts') ?? '' })
+  assert.match(htmlDoc, /allowExternalImages/, 'HTML 文档应支持外部图片开关')
+  assert.match(htmlDoc, /script-src 'none'/)
+  assert.match(htmlDoc, /default-src 'none'/)
+  assert.match(reader, /const \[allowImages, setAllowImages\] = useState\(false\)/, '外部图片默认阻止')
+  assert.match(reader, /buildHtmlDocument\(html, \{ allowExternalImages: allowImages \}\)/)
+  assert.match(reader, /setAllowImages\(true\)/, '应有显式「显示外部图片」按钮')
+  assert.match(reader, /detail\.attachments\.filter\(attachment => !attachment\.inline\)/, '附件列表过滤内联资源')
+})
+
+test('草稿新契约：编辑器保存草稿不要求收件人，发送仍要求；HTML 文档带 base 防御', () => {
+  const composer = codeOf({ source: sources.get('Composer.tsx') ?? '' })
+  const saveDraft = /const doSaveDraft = async[\s\S]*?\n  \}/.exec(composer)
+  assert.ok(saveDraft !== null, '应能找到 doSaveDraft')
+  assert.ok(!saveDraft[0].includes('parseRecipientTokens'), '保存草稿不应要求收件人（未写完的草稿也要能保存）')
+  const requestSend = /const requestSend = \(\)[\s\S]*?\n  \}/.exec(composer)
+  assert.ok(requestSend !== null, '应能找到 requestSend')
+  assert.ok(requestSend[0].includes('parseRecipientTokens'), '发送仍要求至少一个收件人')
+  const htmlDoc = sources.get('html-doc.ts') ?? ''
+  assert.ok(htmlDoc.includes('<base target="_blank">'), '隔离文档应有 base target=_blank 防御（配合 CSP base-uri none）')
+})
+
+test('网络：只有 api.ts 发 fetch，全部走同源 /email-api 且 credentials same-origin', () => {
+  for (const file of tsFiles) {
+    if (file.name === 'api.ts') continue
+    assert.ok(!/\bfetch\s*\(/.test(codeOf(file)), `${file.name} 不应直接 fetch（应经 api.ts）`)
+    assert.ok(!/XMLHttpRequest|WebSocket|EventSource/.test(codeOf(file)), `${file.name} 不应使用其它网络 API`)
+  }
+  const api = codeOf({ source: sources.get('api.ts') ?? '' })
+  assert.ok(api.includes("credentials: 'same-origin'"), 'fetch 应带 credentials: same-origin')
+  assert.ok(api.includes('buildApiUrl'), 'URL 通过 buildApiUrl 生成')
+  assert.ok(api.includes('API_PREFIX') && api.includes('API_ROUTES'), '端点使用协议常量')
+  assert.ok(!/fetch\(\s*['"`]https?:/.test(api), '不得请求跨域绝对地址')
+  // 所有 API_ROUTES 键都经客户端 api.ts 有对应函数（静态检查契约覆盖）。
+  const routes = sources.get('api.ts') ?? ''
+  for (const fn of ['fetchAccount', 'saveAccount', 'testAccount', 'clearAccount', 'fetchFolders', 'fetchMessages', 'readMessage', 'updateMessage', 'saveDraft', 'readDraft', 'prepareReply', 'send', 'downloadAttachment']) {
+    assert.ok(new RegExp(`export async function ${fn}\\b`).test(routes), `api.ts 应导出 ${fn}`)
+  }
+})
+
+test('依赖边界：客户端只 type-import @deepseek-ai，不引 Node 内置模块', () => {
+  for (const file of tsFiles) {
+    const code = codeOf(file)
+    for (const match of code.matchAll(/^\s*import\s+([^;]*?)\s+from\s+['"]([^'"]+)['"]/gm)) {
+      const clause = match[1]
+      const specifier = match[2]
+      if (specifier.startsWith('@deepseek-ai/')) {
+        assert.match(clause, /^type\b/, `${file.name} 对 ${specifier} 必须是 type-only import（实际：${clause.trim()}）`)
+      }
+      assert.ok(!specifier.startsWith('node:'), `${file.name} 不应 import Node 内置模块 ${specifier}`)
+      assert.ok(!['fs', 'path', 'http', 'https', 'net', 'tls', 'child_process', 'crypto', 'os', 'stream', 'url'].includes(specifier), `${file.name} 不应 import Node 内置模块 ${specifier}`)
+    }
+  }
+})
+
+test('没有 alert / confirm / localStorage / 写宿主 DOM；下载 Blob URL 会回收', () => {
+  for (const file of tsFiles) {
+    const code = codeOf(file)
+    for (const forbidden of ['window.confirm', 'window.alert', 'window.prompt', 'localStorage', 'sessionStorage', 'document.body', 'console.log', 'console.warn', 'console.error']) {
+      assert.ok(!code.includes(forbidden), `${file.name} 不应出现 ${forbidden}`)
+    }
+  }
+  const panel = codeOf({ source: sources.get('Panel.tsx') ?? '' })
+  assert.ok(panel.includes('URL.createObjectURL') && panel.includes('URL.revokeObjectURL'), '附件下载应创建并在卸载/超时后回收 Blob URL')
+  assert.ok(!/\balert\s*\(/.test(panel), '错误应显示在面板内而不是 alert')
+})
+
+test('样式：CSS Modules 只消费 --dsw-alias-* 令牌；唯一硬编码白底是邮件正文 iframe', () => {
+  for (const file of cssFiles) {
+    const code = stripComments(file.source)
+    assert.ok(!/var\(--dsw-(?!alias-)/.test(code), `${file.name} 应使用 --dsw-alias-* 主题令牌，而不是旧的 --dsw-*`)
+    const colors = [...code.matchAll(/(?:#[0-9a-fA-F]{3,8}\b|rgba?\([^)]*\)|hsla?\([^)]*\))/g)].map((match) => match[0])
+    if (file.name === 'Reader.module.css') {
+      assert.deepEqual(colors, ['#ffffff'], 'Reader.module.css 只允许 iframe 白底这一处硬编码颜色')
+      const frameRule = /\.frame\s*\{[\s\S]*?\}/.exec(code)
+      assert.ok(frameRule !== null && frameRule[0].includes('#ffffff'))
+    } else {
+      assert.deepEqual(colors, [], `${file.name} 不应硬编码颜色`)
+    }
+    assert.ok(code.includes('var(--dsw-alias-'), `${file.name} 应使用主题令牌`)
+  }
+  // 提示条/错误态等要有可见状态令牌，确保明暗主题都能读。
+  const allCss = cssFiles.map((file) => file.source).join('\n')
+  for (const token of ['--dsw-alias-brand-primary', '--dsw-alias-state-error-primary', '--dsw-alias-label-primary', '--dsw-alias-bg-base', '--dsw-alias-border-l1']) {
+    assert.ok(allCss.includes(`var(${token}`), `样式应使用主题令牌 ${token}`)
+  }
+})
+
+test('构建产物 lib/client.js：入口 id、sandbox/CSP 痕迹、无宿主运行时依赖', () => {
+  const bundlePath = join(ROOT, 'lib', 'client.js')
+  assert.ok(existsSync(bundlePath), 'lib/client.js 应存在（先执行 pnpm --filter dsh-email build）')
+  const bundle = readFileSync(bundlePath, 'utf8')
+  assert.match(bundle, /__ModuleLoader__\.load\(\s*\{[\s\S]{0,400}?id:\s*["']dsh-email["']/)
+  assert.ok(bundle.includes('sidebar.panellist'), '产物应注册侧栏槽')
+  assert.ok(bundle.includes('sandbox'), '产物应包含 iframe sandbox 属性')
+  assert.ok(bundle.includes('srcDoc'), '产物应包含 srcDoc 渲染')
+  assert.ok(bundle.includes("script-src \\'none\\'") || bundle.includes("script-src 'none'"), '产物应保留 CSP 脚本禁止')
+  assert.ok(bundle.includes('/email-api'), '产物应调用 /email-api')
+  assert.ok(!bundle.includes('@deepseek-ai/dsh-client'), '产物不应夹带宿主客户端包的运行时引用')
+  assert.ok(!/require\(["']node:/.test(bundle), '客户端产物不应 require Node 内置模块')
+  assert.ok(!/\bdangerouslySetInnerHTML\s*:/.test(bundle), '业务代码不应向 React 传 dangerouslySetInnerHTML')
+})

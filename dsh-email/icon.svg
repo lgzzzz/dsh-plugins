@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 36 36" fill="none">
+  <defs>
+    <linearGradient id="dsh-email-envelope" x1="7" y1="11" x2="29" y2="28" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#6294FF"/>
+      <stop offset="1" stop-color="#3A68E3"/>
+    </linearGradient>
+  </defs>
+  <rect x="6.5" y="11" width="23" height="16" rx="3.4" fill="url(#dsh-email-envelope)"/>
+  <path d="M8.2 13.6 18 21l9.8-7.4" stroke="#FFFFFF" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="28.6" cy="9" r="2.7" fill="#F4A63C" stroke="#FFFFFF" stroke-width="1.2"/>
+</svg>

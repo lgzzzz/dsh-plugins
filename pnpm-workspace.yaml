@@ -132,6 +132,7 @@ minimumReleaseAgeExclude:
   - '@deepseek-ai/dsh-client-ui-session-status@0.2.3-alpha.2'
   - mysql2@3.26.6
   - marked@18.4.2
+  - imapflow@2.15.0
 
 allowBuilds:
   '@google/genai': false

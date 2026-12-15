@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Mail",
+    "description": "Open Mail in the sidebar to connect one QQ Mail account: use IMAP/SMTP to browse folders, search, and page through messages; read sanitized HTML or plain-text bodies (HTML renders in a scriptless sandbox and remote images are blocked by default); reply, reply all, forward, and compose; save drafts to the server Drafts folder; and send mail with a copy appended to Sent. Supports up to 10 attachments (20 MiB total), unread filtering, mark read / unread, flag, and delete (moves messages to Trash; deletes permanently inside Trash). First-time setup: open Settings in the panel, enter your QQ Mail address and authorization code, and test the connection. The authorization code is not your QQ password: enable IMAP/SMTP under Settings → Account on the QQ Mail website to generate one. The code is stored only in DSH credentials (record dsh-email/qq) and never shown back. One QQ Mail account only. Model tools stay hidden until the email skill loads successfully, which unlocks seven tools for that agent (email_list_folders, email_list_messages, email_read_message, email_reply, email_compose, email_send, email_update_message); confirm recipients, subject, and body with the user before sending."
+  }
+}
