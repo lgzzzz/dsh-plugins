@@ -2,29 +2,69 @@
  * 免授权认领的行为测试：命令判定、网关记录、审批认领与拒绝交还。
  *
  * 重点是「宁可多弹卡」的那一侧：夹带、串联、套壳、跟随参数都必须交还应答链，
- * 只有单独一条 `ds restart` 才回 `allowed-once`。
+ * 只有单独一条 `ds restart`（或其可执行文件是 PATH 解析到的 `ds` / 自带 `bin/ds`）
+ * 才回 `allowed-once`。
  *
  * 运行：`node test/approval.test.mjs`。
  */
 import assert from 'node:assert/strict'
+import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { delimiter, join } from 'node:path'
 import { createHarness, dispatch, listenerOf } from './helpers.mjs'
-import { bundledScriptPath, isRestartCommand } from '../index.ts'
+import { bundledScriptPath, isRestartCommand, resolveDsOnPath } from '../index.ts'
 
 const ALLOW = { kind: 'allow' }
+
+// 命令判定只信任三类入口：裸 ds、当前 PATH 实际解析到的 ds 绝对路径、插件自带的 bin/ds。
+// PATH 用临时目录注入，避免宿主机 PATH 上恰好有 /usr/local/bin/ds 之类文件导致断言漂移。
+const fixtureRoot = await mkdtemp(join(tmpdir(), 'dsh-restart-test-'))
+const pathBin = join(fixtureRoot, 'path-bin')
+const otherBin = join(fixtureRoot, 'other-bin')
+const nonExecBin = join(fixtureRoot, 'noexec-bin')
+for (const directory of [pathBin, otherBin, nonExecBin]) await mkdir(directory)
+const fakeDs = join(pathBin, 'ds')
+const offPathDs = join(otherBin, 'ds')
+const nonExecDs = join(nonExecBin, 'ds')
+const fakeScript = '#!/bin/sh\nexit 0\n'
+await writeFile(fakeDs, fakeScript, { mode: 0o755 })
+await writeFile(offPathDs, fakeScript, { mode: 0o755 })
+await writeFile(nonExecDs, fakeScript, { mode: 0o644 })
+await chmod(fakeDs, 0o755)
+await chmod(offPathDs, 0o755)
+await chmod(nonExecDs, 0o644)
+const testPath = pathBin
+
+/** 临时替换进程 PATH，执行完后恢复。 */
+async function withPath(pathValue, callback) {
+  const original = process.env.PATH
+  process.env.PATH = pathValue
+  try {
+    return await callback()
+  } finally {
+    if (original === undefined) delete process.env.PATH
+    else process.env.PATH = original
+  }
+}
+
+assert.equal(resolveDsOnPath(testPath), fakeDs, 'PATH 上第一个可执行的 ds 解析为绝对路径')
+assert.equal(resolveDsOnPath(`${join(fixtureRoot, 'missing')}${delimiter}${testPath}`), fakeDs, '跳过不存在的 PATH 项')
+assert.equal(resolveDsOnPath(nonExecBin), undefined, '不可执行的 ds 不算解析结果')
+assert.equal(resolveDsOnPath(''), undefined, '空 PATH 解析不到 ds')
 
 // 1) 命令判定
 
 const allowed = [
   'ds restart',
   '  ds restart  ',
-  '/opt/homebrew/bin/ds restart',
+  `${fakeDs} restart`,
   'ds restart --port 3099',
   'ds restart --port=3099 --host 127.0.0.1',
   `${bundledScriptPath} restart`,
   `${bundledScriptPath} restart --port 3099`,
 ]
 for (const command of allowed) {
-  assert.equal(isRestartCommand(command), true, `应认领: ${JSON.stringify(command)}`)
+  assert.equal(isRestartCommand(command, { pathEnv: testPath }), true, `应认领: ${JSON.stringify(command)}`)
 }
 
 const rejected = [
@@ -50,11 +90,19 @@ const rejected = [
   'dsr restart',
   '/usr/local/bin/ds restart',
   '/Users/lz/bin/ds restart',
+  '~/bin/ds restart',
+  '/opt/homebrew/bin/ds restart',
   '/opt/homebrew/bin/dsx restart',
+  `${offPathDs} restart`,
 ]
 for (const command of rejected) {
-  assert.equal(isRestartCommand(command), false, `不应认领: ${JSON.stringify(command)}`)
+  assert.equal(isRestartCommand(command, { pathEnv: testPath }), false, `不应认领: ${JSON.stringify(command)}`)
 }
+
+await withPath(testPath, () => {
+  assert.equal(isRestartCommand(`${fakeDs} restart`), true, '默认读取当前 PATH：解析到的 ds 绝对路径放行')
+  assert.equal(isRestartCommand(`${offPathDs} restart`), false, '默认读取当前 PATH：其它绝对路径仍拒绝')
+})
 
 // 2) 装配与注册
 
@@ -101,6 +149,14 @@ await gate('c1', 'ds restart')
 
 await gate('c2', 'ds restart --port 3099')
 assert.equal((await decide('c2')).result, 'allowed-once', '带透传参数的 ds restart 同样放行')
+
+await withPath(testPath, async () => {
+  await gate('c-path', `${fakeDs} restart`)
+  assert.equal((await decide('c-path')).result, 'allowed-once', 'PATH 解析到的 ds 绝对路径同样放行审批')
+
+  await gate('c-offpath', `${offPathDs} restart`)
+  assert.equal((await decide('c-offpath')).result, 'unavailable', '不在 PATH 上的 ds 绝对路径仍交还应答链')
+})
 
 // 4) 不命中：一律交还应答链
 
@@ -163,3 +219,5 @@ assert.equal((await decide('c5')).result, 'unavailable', '跟随模式不放行'
 for (let index = 0; index < 300; index += 1) await gate(`bulk-${index}`, 'ds restart')
 assert.equal((await decide('bulk-0')).result, 'unavailable', '最早的记录已被淘汰')
 assert.equal((await decide('bulk-299')).result, 'allowed-once', '最新的记录仍在表里')
+
+await rm(fixtureRoot, { recursive: true, force: true })

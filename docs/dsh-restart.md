@@ -32,16 +32,19 @@
 
 ## 3. 什么算「一条 ds restart」
 
-判定刻意收窄，宁可多弹一次卡，也不放行夹带（`isRestartCommand`，`index.ts` 里有单测）：
+判定刻意收窄，宁可多弹一次卡，也不放行夹带（`isRestartCommand`，`index.ts` 里有单测）。
+可执行文件只认三类：裸 `ds`、插件自带的 `bin/ds`，以及判定时 `PATH` 上解析到的第一个可执行
+`ds` 的绝对路径（`command -v ds` 的结果，每次判定按当时的 `process.env.PATH` 计算）；不展开
+`~`、不做 realpath，其它绝对路径一律交还应答链。
 
 | 输入 | 结果 |
 | --- | --- |
-| `ds restart`、`  ds restart  `、`/opt/homebrew/bin/ds restart`、`<插件>/bin/ds restart` | 认领 |
+| `ds restart`、`  ds restart  `、`<插件>/bin/ds restart`、`/path/to/ds restart`（该绝对路径等于当前 `PATH` 解析出的 `ds`） | 认领 |
 | `ds restart --port 3099`、`ds restart --port=3099 --host 127.0.0.1` | 认领（透传参数只许 `[\w.:=/,@+-]`） |
 | `ds restart && rm -rf ~`、`;`、`\|\|`、管道、重定向、`$(...)`、反引号 | 交还应答链 |
 | `sudo ds restart`、`cd /x && ds restart`、`bash -c "ds restart"`、`echo ds restart` | 交还应答链 |
 | `ds restart -f` / `--follow` | 交还应答链（跟随会阻塞到重启结束，而重启必然带走跟随者） |
-| `ds stop`、`ds start`、`/usr/local/bin/ds restart`、`~/bin/ds restart` | 交还应答链 |
+| `ds stop`、`ds start`、不在 PATH 解析结果里也不是插件自带 `bin/ds` 的绝对路径（例如 `/usr/local/bin/ds restart`、`~/bin/ds restart`） | 交还应答链 |
 | 换行、反斜杠续行 | 交还应答链 |
 
 判定只看结构与命令文本，不解析模型写的 `justification` 文案：文案由模型自由生成，不可作为
@@ -55,23 +58,23 @@
 
 | 技能 | 调用面 | 正文 | 内容 |
 | --- | --- | --- | --- |
-| `dsh-restart` | 模型 + 用户 | `assets/dsh-restart.md` | 预授权的调用形态、仍会弹卡的形态、重启必然中断本轮调用、四条成功判据、失败处置表 |
+| `dsh-restart` | 模型 + 用户 | `assets/dsh-restart.md` | 预授权的调用形态、仍会弹卡的形态、重启必然中断本轮调用、重启后的核对口径、失败处置表 |
 
 ## 4.1 自带的 `bin/ds`
 
-插件里的 `bin/ds` 是 `ds` 脚本的唯一真源，取自本机原脚本并按字节原样收录（`sha256`
-`eb7b8c0e…d47ff4`，与 `/opt/homebrew/bin/ds` 一致）。它承担两件事：
+插件里的 `bin/ds` 是随插件分发的一份 `ds` 实现（bash，默认 HTTP，状态文件默认在
+`$HOME/.dsh-web.pid`、`$HOME/.dsh-web.log`、`$HOME/.dsh-web-restart.log`、`$HOME/.dsh-web-restart.lock`，
+支持 `start` / `stop` / `restart` / `restart-log` / `status` / `log` / `help`）。它不等同于每台主机
+`PATH` 上的 `ds`：后者可能是另一份实现（例如默认 HTTPS/TLS、状态文件在 `$HOME/.dsh-web/`、没有
+`restart` 子命令）。使用前先用 `ds --help` 与 `ds status` 确认当前 `ds` 支持的命令、scheme、端口与
+状态文件；**禁止把仓库 `bin/ds` 直接覆盖到不同实现的 `ds` 上**。本机适配以它为蓝本，复制成
+`bin/ds.local`（已加入 `.gitignore`，不进版本库）再改，步骤见
+`.agents/skills/dsh-plugins-install/SKILL.md` 的附录。
+
+它承担两件事：
 
 - 免授权判定把 `<插件>/bin/ds restart` 也算作合法入口（见第 3 节），直接跑插件副本不会弹卡；
-- 本机适配以它为蓝本（步骤见 `.agents/skills/dsh-plugins-install/SKILL.md` 的附录），再
-  symlink 到 `PATH`（`ln -sfn <插件>/bin/ds /opt/homebrew/bin/ds`），从此脚本只有一份、改动可回滚。
-
-上游脚本更新后的同步方式：
-
-```bash
-diff -u /opt/homebrew/bin/ds.bak.* <(git show HEAD:dsh-restart/bin/ds)   # 看差在哪
-cp -p /opt/homebrew/bin/ds dsh-restart/bin/ds                            # 重新收录
-```
+- 作为本机适配的蓝本，再按 Linux / macOS 的 PATH symlink 指引装回 `PATH`，脚本只有一份、改动可回滚。
 
 ## 5. 模型体验
 
@@ -85,7 +88,7 @@ cp -p /opt/homebrew/bin/ds dsh-restart/bin/ds                            # 重�
 
 ```bash
 cd dsh-restart
-node test/run-all.mjs            # 命令判定 + 网关记录 + 审批认领 + 淘汰上限
+node test/run-all.mjs            # 命令判定 + PATH 解析 + 网关记录 + 审批认领 + 淘汰上限
 node --check index.ts
 ../node_modules/.bin/tsc -p tsconfig.json
 ```
@@ -96,9 +99,10 @@ node --check index.ts
 bash(command: "ds restart", sandbox_permissions: "danger-full-access", justification: "…")
 ```
 
-预期：**不出现授权卡**；`~/.dsh-web-restart.log` 里旧实例「已优雅停止」、新实例「已启动」、
-末行「ds restart 完成」；`ds status` 的 PID 变化、token 变化；重启锁目录消失。
-若出现了授权卡，先看 `hardening` 一节里的命令形态，再看 `harness.logs` 是否有
+预期：**不出现授权卡**；`ds status` 输出新 PID、地址与 token（scheme/地址以实际输出为准）；
+若当前 `ds` 是插件自带的 `bin/ds`，重启日志里旧实例「已优雅停止」、新实例「已启动」、末行为
+「ds restart 完成」，重启锁目录消失；用其它实现的 `ds` 时，按它的 `ds --help` / `ds status`
+给出的日志与状态文件核对。若出现了授权卡，先看第 3 节里的命令形态，再看 `harness.logs` 是否有
 `dsh-restart: 已自动放行 …`——没有这行说明请求根本没被认领。
 
 ## 7. 边界
@@ -108,13 +112,14 @@ bash(command: "ds restart", sandbox_permissions: "danger-full-access", justifica
 - 只认 `bash`：`terminal_send` 里的 `ds restart` 仍会询问用户。
 - 认领的是一次性授权（`allowed-once`），只对那一次调用生效，不会把会话留在
   `danger-full-access`。
-- 插件信任 `/opt/homebrew/bin/ds` 这个脚本本身；它被改坏时插件照样放行，因为它只匹配命令
-  形态，不校验脚本内容。
+- 插件信任 `PATH` 上解析到的 `ds`（以及插件自带的 `bin/ds`）这个脚本本身；它只匹配命令形态，
+  不校验脚本内容。`ds` 被改坏或换成不支持 `restart` 的实现（例如只有 `start`/`stop`/`status` 的 TLS 版）时插件
+  照样放行 `ds restart` 文本，命令是否有效由实际 `ds` 决定。
 
 ## 8. 挂载与卸载
 
 ```bash
-dsh plugin --profile web add /Users/lz/dsh-plugins/dsh-restart
+dsh plugin --profile web add <仓库根>/dsh-restart
 dsh plugin --profile web remove dsh-restart
 ```
 

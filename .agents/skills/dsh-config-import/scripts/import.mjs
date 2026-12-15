@@ -10,12 +10,15 @@
  *   3. 缺失项报告：未安装的依赖、缺失的 .env 键、未同步的凭据、DSH 版本差异。
  *
  * 默认直接应用（先备份到 <DSH_HOME>/config-sync-backups/）；--dry-run 只预览，
- * --check 只核对。零依赖、Node 22+、跨平台。
+ * --check 只核对。零依赖、Node 22+、跨平台。只替换导出时声明过的占位符；
+ * 其它 {{TOKEN}} 文本（例如技能示例里的模板）原样保留。
  */
 import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import {
+  accessSync,
   chmodSync,
+  constants,
   copyFileSync,
   existsSync,
   mkdirSync,
@@ -24,14 +27,15 @@ import {
   realpathSync,
   renameSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from 'node:fs'
 import { homedir, platform, arch } from 'node:os'
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { delimiter, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const TOOL = 'dsh-config-sync'
-const FORMAT = 1
+const SUPPORTED_FORMATS = new Set([1, 2])
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url))
 const IS_WIN = process.platform === 'win32'
 
@@ -55,21 +59,37 @@ const USAGE = `用法: node import.mjs [选项]
 /**
  * 解析命令行：`--key value`、`--key=value`，以及一组布尔开关。
  * @param {string[]} argv - 不含 node 与脚本名的参数列表。
- * @returns {{values: Record<string, string>, flags: Set<string>}} 解析结果。
+ * @returns {{values: Record<string, string>, flags: Set<string>, errors: string[]}} 解析结果。
  */
 function parseArgs(argv) {
   const VALUE_KEYS = new Set(['home', 'sync', 'workspace', 'profiles', 'dsh-install'])
   const BOOL_KEYS = new Set(['dry-run', 'check', 'json', 'help'])
   const values = {}
   const flags = new Set()
+  const errors = []
   for (let index = 0; index < argv.length; index += 1) {
     const token = argv[index]
-    if (typeof token !== 'string' || !token.startsWith('--')) continue
+    if (typeof token !== 'string' || token.length === 0) continue
+    if (token === '-h' || token === '--help') {
+      flags.add('help')
+      continue
+    }
+    if (!token.startsWith('--')) {
+      errors.push(`不认识的参数: ${token}`)
+      continue
+    }
     const equal = token.indexOf('=')
     if (equal > 0) {
       const key = token.slice(2, equal)
-      if (VALUE_KEYS.has(key)) values[key] = token.slice(equal + 1)
-      else if (BOOL_KEYS.has(key)) flags.add(key)
+      if (VALUE_KEYS.has(key)) {
+        const value = token.slice(equal + 1)
+        if (value.length === 0) errors.push(`--${key} 缺少取值`)
+        else values[key] = value
+      } else if (BOOL_KEYS.has(key)) {
+        errors.push(`--${key} 不接受取值`)
+      } else {
+        errors.push(`不认识的选项: --${key}`)
+      }
       continue
     }
     const key = token.slice(2)
@@ -77,15 +97,19 @@ function parseArgs(argv) {
       flags.add(key)
       continue
     }
-    if (VALUE_KEYS.has(key)) {
-      const next = argv[index + 1]
-      if (typeof next === 'string' && !next.startsWith('--')) {
-        values[key] = next
-        index += 1
-      }
+    if (!VALUE_KEYS.has(key)) {
+      errors.push(`不认识的选项: --${key}`)
+      continue
     }
+    const next = argv[index + 1]
+    if (typeof next !== 'string' || next.length === 0 || next.startsWith('--')) {
+      errors.push(`--${key} 缺少取值`)
+      continue
+    }
+    values[key] = next
+    index += 1
   }
-  return { values, flags }
+  return { values, flags, errors }
 }
 
 /** 打印帮助并以 0 退出。 */
@@ -123,39 +147,33 @@ function detectWorkspace(startDir) {
   return undefined
 }
 
-/** 读取 `dsh --version` 的首行。 */
-function detectDshVersion() {
-  try {
-    const output = execFileSync('dsh', ['--version'], { encoding: 'utf8', timeout: 5000 })
-    return output.trim().split(/\r?\n/u)[0] || undefined
-  } catch {
-    return undefined
-  }
+/** 判断某个目录是不是 DSH 包根。 */
+function isDshPackageRoot(dir) {
+  const pkg = readJsonIfExists(join(dir, 'package.json'))
+  return pkg?.name === '@deepseek-ai/dsh'
 }
 
-/** 从 `which dsh` 的真实路径向上找包根。 */
-function detectDshInstallFromCli() {
-  let cli
+/** 从可执行文件（或包内文件）向上找 DSH 包根，兼容 npm 全局 shim 的两种布局。 */
+function findDshPackageRoot(start) {
+  let resolved
   try {
-    const probe = IS_WIN ? 'where' : 'which'
-    const output = execFileSync(probe, ['dsh'], { encoding: 'utf8', timeout: 5000 })
-    cli = output.split(/\r?\n/u).map(line => line.trim()).find(Boolean)
+    resolved = realpathSync(start)
   } catch {
-    return undefined
+    resolved = start
   }
-  if (cli === undefined) return undefined
   let current
   try {
-    current = realpathSync(cli)
+    current = statSync(resolved).isFile() ? dirname(resolved) : resolved
   } catch {
-    return undefined
+    current = dirname(resolved)
   }
-  for (let depth = 0; depth < 8; depth += 1) {
-    try {
-      const pkg = JSON.parse(readFileSync(join(current, 'package.json'), 'utf8'))
-      if (pkg.name === '@deepseek-ai/dsh') return current
-    } catch {
-      // 继续向上找
+  for (let depth = 0; depth < 12; depth += 1) {
+    for (const candidate of [
+      current,
+      join(current, 'node_modules', '@deepseek-ai', 'dsh'),
+      join(current, 'lib', 'node_modules', '@deepseek-ai', 'dsh'),
+    ]) {
+      if (isDshPackageRoot(candidate)) return candidate
     }
     const parent = dirname(current)
     if (parent === current) break
@@ -165,7 +183,101 @@ function detectDshInstallFromCli() {
 }
 
 /**
- * 从目标 profile 现有配置与 `which dsh` 推断本机 DSH 安装根。
+ * 在 PATH 里找 `dsh` 可执行文件，再定位 DSH 包根。
+ * 不依赖 `which`，也不直接执行 Windows `.cmd` shim。
+ * @returns {string | undefined} DSH 安装根；找不到时 undefined。
+ */
+function detectDshInstallFromCli() {
+  const dirs = (process.env.PATH ?? '')
+    .split(delimiter)
+    .map(dir => dir.replace(/^"(.*)"$/u, '$1'))
+    .filter(Boolean)
+  const extensions = IS_WIN
+    ? (process.env.PATHEXT ?? '.COM;.EXE;.BAT;.CMD')
+      .split(';')
+      .map(ext => ext.trim())
+      .filter(Boolean)
+    : []
+  const seen = new Set()
+  for (const dir of dirs) {
+    const names = IS_WIN
+      ? extensions.map(ext => `dsh${ext.startsWith('.') ? ext : `.${ext}`}`)
+      : ['dsh']
+    for (const name of names) {
+      const candidate = join(dir, name)
+      try {
+        if (!statSync(candidate).isFile()) continue
+        if (!IS_WIN) accessSync(candidate, constants.X_OK)
+      } catch {
+        continue
+      }
+      let absolute = candidate
+      try {
+        absolute = realpathSync(candidate)
+      } catch {
+        // 保留原路径即可
+      }
+      if (seen.has(absolute)) continue
+      seen.add(absolute)
+      const root = findDshPackageRoot(absolute)
+      if (root !== undefined) return root
+    }
+  }
+  return undefined
+}
+
+/**
+ * 读取 `dsh --version` 的首行（无法从包根读版本时的兜底）。
+ * @param {string | undefined} installRoot - 已识别的 DSH 安装根。
+ */
+function detectDshVersion(installRoot) {
+  if (installRoot !== undefined) {
+    const pkg = readJsonIfExists(join(installRoot, 'package.json'))
+    if (typeof pkg?.version === 'string') return pkg.version
+  }
+  try {
+    const output = execFileSync('dsh', ['--version'], {
+      encoding: 'utf8',
+      timeout: 5000,
+      shell: IS_WIN,
+    })
+    return output.trim().split(/\r?\n/u)[0] || undefined
+  } catch {
+    return undefined
+  }
+}
+
+/** 从一个字符串取出 `…/node_modules/@deepseek-ai/dsh` 前缀的候选包根。 */
+function dshRootsFromString(value) {
+  const normalized = value.replaceAll('\\', '/')
+  const needle = '/node_modules/@deepseek-ai/dsh'
+  const roots = []
+  let from = 0
+  while (true) {
+    const index = normalized.indexOf(needle, from)
+    if (index === -1) break
+    const after = normalized[index + needle.length]
+    if (after === undefined || after === '/') {
+      const root = normalized.slice(0, index + needle.length).replace(/^(?:link:|file:)/u, '')
+      if (root.startsWith('/') || /^[A-Za-z]:\//u.test(root)) roots.push(root)
+    }
+    from = index + needle.length
+  }
+  return roots
+}
+
+/** 递归收集 JSON 值里的字符串。 */
+function collectJsonStrings(value, out, depth = 0) {
+  if (typeof value === 'string') {
+    out.push(value)
+    return
+  }
+  if (depth > 8 || value === null || typeof value !== 'object') return
+  for (const item of Object.values(value)) collectJsonStrings(item, out, depth + 1)
+}
+
+/**
+ * 从目标 profile 现有配置与 PATH 上的 `dsh` 推断本机 DSH 安装根。
  * @param {string} home - 目标 DSH 主目录。
  * @returns {string | undefined} 安装根；识别失败时 undefined。
  */
@@ -175,35 +287,60 @@ function detectDshInstall(home) {
   if (existsSync(profilesDir)) {
     for (const entry of readdirSync(profilesDir, { withFileTypes: true })) {
       if (!entry.isDirectory()) continue
-      const pkgPath = join(profilesDir, entry.name, 'package.json')
-      if (!existsSync(pkgPath)) continue
-      try {
-        texts.push(readFileSync(pkgPath, 'utf8'))
-      } catch {
-        // 读不到就跳过
+      for (const file of ['package.json', 'cordis.patch.yml', 'cordis.yml']) {
+        const filePath = join(profilesDir, entry.name, file)
+        if (!existsSync(filePath)) continue
+        try {
+          texts.push(readFileSync(filePath, 'utf8'))
+        } catch {
+          // 读不到就跳过
+        }
       }
     }
   }
   const candidates = new Map()
-  const pattern = /(?:(?<![A-Za-z0-9_])[A-Za-z]:[\\/]|\/)[^"'\s,;()]*?[\\/]node_modules[\\/]@deepseek-ai[\\/]dsh(?=[\\/]|$)/gu
+  const add = (rawRoot) => {
+    if (typeof rawRoot !== 'string') return
+    const root = fwd(rawRoot).replace(/\/+$/u, '')
+    if (root.length === 0 || !isDshPackageRoot(root)) return
+    // 若找到的包根还被另一个 @deepseek-ai/dsh 包根包着，优先外层（真正的 DSH 安装根）。
+    let current = root
+    while (true) {
+      if (isDshPackageRoot(current)) {
+        candidates.set(current, (candidates.get(current) ?? 0) + 1)
+      }
+      const parent = dirname(current)
+      if (parent === current) break
+      current = parent
+    }
+  }
+  const rawPattern = /(?:(?<![A-Za-z0-9_])[A-Za-z]:[\\/]|\/)[^"'\s,;()]*?[\\/]node_modules[\\/]@deepseek-ai[\\/]dsh(?=[\\/]|$)/gu
   for (const text of texts) {
-    for (const match of text.matchAll(pattern)) {
-      const root = match[0].replace(/[\\/]+$/u, '')
-      candidates.set(root, (candidates.get(root) ?? 0) + 1)
-    }
-  }
-  const valid = []
-  for (const [root, count] of candidates) {
+    let parsed
     try {
-      const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
-      if (pkg.name === '@deepseek-ai/dsh') valid.push([root, count])
+      parsed = JSON.parse(text)
     } catch {
-      // 不是 DSH 包根
+      parsed = undefined
+    }
+    if (parsed !== undefined) {
+      const strings = []
+      collectJsonStrings(parsed, strings)
+      for (const value of strings) {
+        for (const root of dshRootsFromString(value)) add(root)
+      }
+    }
+    for (const match of text.matchAll(rawPattern)) {
+      add(match[0])
     }
   }
-  if (valid.length > 0) {
-    valid.sort((left, right) => right[1] - left[1])
-    return valid[0][0]
+  if (candidates.size > 0) {
+    const sorted = [...candidates].sort((left, right) => {
+      if (right[1] !== left[1]) return right[1] - left[1]
+      if (isInside(right[0], left[0])) return -1
+      if (isInside(left[0], right[0])) return 1
+      return right[0].length - left[0].length
+    })
+    return sorted[0][0]
   }
   return detectDshInstallFromCli()
 }
@@ -256,19 +393,23 @@ function timestamp() {
   return `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`
 }
 
-/** 展开占位符；返回展开后的文本与仍然残留的占位符名。 */
-function expandText(text, tokens) {
-  let out = text
+/**
+ * 展开导出清单声明过的占位符；返回展开后的文本与目标机无法提供的声明占位符名。
+ * 不在 declaredTokens 里的 `{{TOKEN}}` 视为普通文本原样保留（技能正文/脚本里可能是模板）。
+ * @param {string} text - 已按 UTF-8 读出的文本。
+ * @param {Map<string, string>} tokens - 本机可用的占位符值。
+ * @param {Set<string>} declaredTokens - manifest.tokens 声明的占位符名。
+ * @returns {{text: string, unresolved: string[]}} 展开结果。
+ */
+function expandText(text, tokens, declaredTokens) {
   const unresolved = []
-  for (const match of out.matchAll(/\{\{([A-Z_]+)\}\}/gu)) {
-    const name = match[1]
+  const out = text.replace(/\{\{([A-Z_]+)\}\}/gu, (match, name) => {
+    if (!declaredTokens.has(name)) return match
     const value = tokens.get(name)
-    if (value === undefined) {
-      if (!unresolved.includes(name)) unresolved.push(name)
-      continue
-    }
-    out = out.split(`{{${name}}}`).join(value)
-  }
+    if (value !== undefined) return value
+    if (!unresolved.includes(name)) unresolved.push(name)
+    return match
+  })
   return { text: out, unresolved }
 }
 
@@ -288,23 +429,50 @@ function reconcileProfileJson(profile, text, context) {
   const current = readJsonIfExists(join(profileDir, 'package.json'))
   const rewrites = []
   const missing = []
+  const knownPlugins = new Map()
+  if (Array.isArray(context.manifest.localPlugins)) {
+    for (const item of context.manifest.localPlugins) {
+      if (item !== null && typeof item === 'object' && typeof item.name === 'string') {
+        knownPlugins.set(item.name, item)
+      }
+    }
+  }
 
   const deps = (typeof pkg.dependencies === 'object' && pkg.dependencies !== null) ? pkg.dependencies : {}
   for (const [name, spec] of Object.entries(deps)) {
     if (typeof spec !== 'string' || !spec.startsWith('link:')) continue
     const target = spec.slice('link:'.length)
     if (existsSync(target)) continue
-    const local = context.workspace !== undefined ? join(context.workspace, name) : undefined
-    if (local !== undefined && existsSync(local)) {
+    const known = knownPlugins.get(name)
+    const candidates = []
+    if (context.workspace !== undefined) {
+      if (typeof known?.workspaceRelative === 'string' && known.workspaceRelative.length > 0) {
+        const relativeTarget = join(context.workspace, ...known.workspaceRelative.split('/'))
+        if (isInside(relativeTarget, context.workspace)) candidates.push(relativeTarget)
+      }
+      candidates.push(join(context.workspace, ...name.split('/')))
+    }
+    let local
+    for (const candidate of candidates) {
+      try {
+        if (statSync(candidate).isDirectory()) {
+          local = candidate
+          break
+        }
+      } catch {
+        // 继续试下一个候选
+      }
+    }
+    if (local !== undefined) {
       deps[name] = `link:${fwd(local)}`
       rewrites.push({ name, from: target, to: deps[name] })
       continue
     }
-    const known = context.manifest.localPlugins?.find(item => item?.name === name)
     missing.push({
       name,
-      reason: local === undefined ? '本地目录不存在，且没有可用工作区' : '本地目录不存在',
+      reason: context.workspace === undefined ? '本地目录不存在，且没有可用工作区' : '本地目录不存在',
       target,
+      workspaceRelative: typeof known?.workspaceRelative === 'string' ? known.workspaceRelative : undefined,
       version: typeof known?.version === 'string' ? known.version : undefined,
       spec: typeof known?.version === 'string' ? `${name}@${known.version}` : name,
     })
@@ -353,10 +521,11 @@ function collectInstalls(profile, pkg, home) {
     if (spec.startsWith('link:')) {
       const target = spec.slice('link:'.length)
       if (!existsSync(target)) {
+        const normalizedTarget = target.replaceAll('\\', '/')
         installs.push({
           profile,
           name,
-          reason: target.includes('/node_modules/@deepseek-ai/dsh/') || target.includes('\\node_modules\\@deepseek-ai\\dsh\\')
+          reason: normalizedTarget.includes('/node_modules/@deepseek-ai/dsh/')
             ? 'dsh-install-mismatch'
             : 'broken-link',
           target,
@@ -397,22 +566,33 @@ function readEnvKeys(absPath) {
  * @returns {number} 进程退出码。
  */
 function main() {
-  const { values, flags } = parseArgs(process.argv.slice(2))
+  const { values, flags, errors } = parseArgs(process.argv.slice(2))
   if (flags.has('help')) printHelp()
+  if (errors.length > 0) {
+    for (const error of errors) console.error(`错误: ${error}`)
+    console.error('提示: 运行 node import.mjs --help 查看用法。')
+    return 1
+  }
 
   const dryRun = flags.has('dry-run')
   const checkOnly = flags.has('check')
   const json = flags.has('json')
+  const nonBlankEnv = name => {
+    const value = process.env[name]
+    return typeof value === 'string' && value.trim().length > 0 ? value : undefined
+  }
 
-  const home = resolve(values.home ?? process.env.DSH_HOME ?? join(homedir(), '.dsh'))
+  const home = resolve(values.home ?? nonBlankEnv('DSH_HOME') ?? join(homedir(), '.dsh'))
   const workspace = values.workspace !== undefined ? resolve(values.workspace) : detectWorkspace(SCRIPT_DIR)
+  const envSyncDir = nonBlankEnv('DSH_CONFIG_SYNC_DIR')
   const syncDir = values.sync !== undefined
     ? resolve(values.sync)
-    : resolve(
-      process.env.DSH_CONFIG_SYNC_DIR
-        ?? (workspace !== undefined ? join(workspace, 'dsh-config-sync') : ''),
-    )
-  if (values.sync === undefined && process.env.DSH_CONFIG_SYNC_DIR === undefined && workspace === undefined) {
+    : envSyncDir !== undefined
+      ? resolve(envSyncDir)
+      : workspace !== undefined
+        ? resolve(join(workspace, 'dsh-config-sync'))
+        : undefined
+  if (syncDir === undefined) {
     console.error('错误: 推断不出工作区根，无法决定同步目录。')
     console.error('提示: 用 --sync 指定同步目录，或用 --workspace 指定工作区。')
     return 1
@@ -424,7 +604,7 @@ function main() {
     console.error('提示: 先用 /dsh-config-export 在源主机导出，再把这个目录带到本机。')
     return 1
   }
-  if (manifest.tool !== TOOL || manifest.format !== FORMAT) {
+  if (manifest.tool !== TOOL || !SUPPORTED_FORMATS.has(manifest.format)) {
     console.error(`错误: ${syncDir} 不是本组技能的同步目录（tool/format 不匹配）。`)
     return 1
   }
@@ -433,20 +613,47 @@ function main() {
     return 1
   }
 
+  const detectedInstall = values['dsh-install'] !== undefined
+    ? resolve(values['dsh-install'])
+    : detectDshInstall(home)
   const tokenValues = new Map([
     ['DSH_HOME', fwd(home)],
     ['HOME', fwd(homedir())],
     ['WORKSPACE', workspace !== undefined ? fwd(workspace) : undefined],
-    ['DSH_INSTALL', values['dsh-install'] !== undefined
-      ? fwd(resolve(values['dsh-install']))
-      : (detectDshInstall(home) !== undefined ? fwd(detectDshInstall(home)) : undefined)],
+    ['DSH_INSTALL', detectedInstall !== undefined ? fwd(detectedInstall) : undefined],
   ])
-  // 只保留确实有路径的占位符；缺失的会在展开阶段报错。
+  // 只保留确实有路径的占位符；声明过但本机缺失的会在展开阶段报错。
   for (const [name, value] of [...tokenValues]) {
     if (value === undefined) tokenValues.delete(name)
   }
+  const declaredTokens = new Set(
+    Array.isArray(manifest.tokens)
+      ? manifest.tokens.filter(name => typeof name === 'string')
+      : [],
+  )
+  if (!Array.isArray(manifest.tokens)) {
+    // 很旧的 manifest 没有 tokens 字段：按本机可用 token 处理。
+    for (const name of tokenValues.keys()) declaredTokens.add(name)
+  }
 
   const wantedProfiles = values.profiles?.split(',').map(name => name.trim()).filter(Boolean)
+  if (wantedProfiles !== undefined && wantedProfiles.length === 0) {
+    console.error('错误: --profiles 不能为空。')
+    return 1
+  }
+  const availableProfiles = new Set(
+    (Array.isArray(manifest.profiles) ? manifest.profiles : []).filter(name => typeof name === 'string'),
+  )
+  for (const entry of manifest.files) {
+    if (typeof entry?.path !== 'string' || !entry.path.startsWith('home/profiles/')) continue
+    const profile = entry.path.slice('home/profiles/'.length).split('/')[0]
+    if (profile.length > 0) availableProfiles.add(profile)
+  }
+  const unknownProfiles = wantedProfiles?.filter(name => !availableProfiles.has(name)) ?? []
+  if (unknownProfiles.length > 0) {
+    console.error(`错误: 同步目录里没有 profile: ${unknownProfiles.join(', ')}（可用: ${[...availableProfiles].sort().join(', ') || '无'}）`)
+    return 1
+  }
   /** @type {Array<{from: string, dest: string, data: Buffer, mode?: number, profile?: string, pkg?: any}>} */
   const plan = []
   const skipped = []
@@ -456,8 +663,18 @@ function main() {
   const manifestFiles = manifest.files.filter(item => typeof item?.path === 'string' && item.path.startsWith('home/'))
 
   for (const entry of manifestFiles) {
+    const segments = entry.path.split('/')
+    if (
+      segments.length < 2
+      || segments[0] !== 'home'
+      || segments.some(segment => segment.length === 0 || segment === '.' || segment === '..'
+        || segment.includes('\\') || segment.includes('\0') || /^[A-Za-z]:$/u.test(segment))
+    ) {
+      console.error(`错误: manifest 里的路径不合法: ${entry.path}`)
+      return 1
+    }
     const from = entry.path.slice('home/'.length)
-    if (from.length === 0 || from.includes('..') || isAbsolute(from)) {
+    if (from.length === 0 || isAbsolute(from)) {
       console.error(`错误: manifest 里的路径不合法: ${entry.path}`)
       return 1
     }
@@ -467,10 +684,21 @@ function main() {
       continue
     }
 
-    let data = readFileSync(join(syncDir, ...entry.path.split('/')))
+    const sourcePath = join(syncDir, ...segments)
+    if (!isInside(sourcePath, syncDir)) {
+      console.error(`错误: 同步目录里的路径逃出同步目录: ${entry.path}`)
+      return 1
+    }
+    let data
+    try {
+      data = readFileSync(sourcePath)
+    } catch (error) {
+      console.error(`错误: 读不了同步目录里的文件 ${sourcePath}: ${error instanceof Error ? error.message : String(error)}`)
+      return 1
+    }
     let pkg
     if (entry.tokenized === true) {
-      const expanded = expandText(data.toString('utf8'), tokenValues)
+      const expanded = expandText(data.toString('utf8'), tokenValues, declaredTokens)
       for (const name of expanded.unresolved) unresolvedTokens.add(name)
       let text = expanded.text
       if (profile !== undefined && from === `profiles/${profile}/package.json`) {
@@ -544,7 +772,7 @@ function main() {
     dedupedInstalls.push(item)
   }
 
-  const dshVersion = detectDshVersion()
+  const dshVersion = detectDshVersion(detectedInstall)
   const sourceDshVersion = manifest.source?.dshVersion
   const versionMismatch = typeof sourceDshVersion === 'string'
     && typeof dshVersion === 'string'
@@ -556,35 +784,55 @@ function main() {
   const localEnvKeys = readEnvKeys(join(home, '.env'))
   const envKeysMissing = envSynced ? [] : requiredEnvKeys.filter(key => !localEnvKeys.includes(key))
 
-  // 备份并应用。
+  // 备份并应用。备份目录同时记录覆盖的原文件与本次新建的文件，回滚时按清单恢复/删除。
   let backupDir
   let backedUp = 0
+  let createdFiles = 0
   const apply = !dryRun && !checkOnly
   if (apply) {
     const overwrites = plan.filter((_, index) => statuses[index] === 'overwrite')
-    if (overwrites.length > 0) {
-      backupDir = join(home, 'config-sync-backups', timestamp())
-      for (const item of overwrites) {
-        const target = join(backupDir, ...item.from.split('/'))
-        mkdirSync(dirname(target), { recursive: true })
-        copyFileSync(item.dest, target)
-        backedUp += 1
+    const creates = plan.filter((_, index) => statuses[index] === 'create')
+    createdFiles = creates.length
+    try {
+      if (overwrites.length > 0 || creates.length > 0) {
+        const backupRoot = join(home, 'config-sync-backups')
+        mkdirSync(backupRoot, { recursive: true })
+        const baseName = timestamp()
+        let candidate = join(backupRoot, baseName)
+        for (let suffix = 1; existsSync(candidate); suffix += 1) {
+          candidate = join(backupRoot, `${baseName}-${suffix}`)
+        }
+        backupDir = candidate
+        mkdirSync(backupDir)
+        for (const item of overwrites) {
+          const target = join(backupDir, ...item.from.split('/'))
+          mkdirSync(dirname(target), { recursive: true })
+          copyFileSync(item.dest, target)
+          backedUp += 1
+        }
+        writeFileSync(
+          join(backupDir, 'backup.json'),
+          `${JSON.stringify({
+            createdAt: new Date().toISOString(),
+            from: syncDir,
+            source: manifest.source ?? null,
+            files: overwrites.map(item => item.from),
+            created: creates.map(item => item.from),
+          }, null, 2)}\n`,
+          'utf8',
+        )
       }
-      writeFileSync(
-        join(backupDir, 'backup.json'),
-        `${JSON.stringify({
-          createdAt: new Date().toISOString(),
-          from: syncDir,
-          source: manifest.source ?? null,
-          files: overwrites.map(item => item.from),
-        }, null, 2)}\n`,
-        'utf8',
-      )
-    }
-    for (let index = 0; index < plan.length; index += 1) {
-      if (statuses[index] === 'same') continue
-      const item = plan[index]
-      writeFileAtomic(item.dest, item.data, item.mode ?? 0o600)
+      for (let index = 0; index < plan.length; index += 1) {
+        if (statuses[index] === 'same') continue
+        const item = plan[index]
+        writeFileAtomic(item.dest, item.data, item.mode ?? 0o600)
+      }
+    } catch (error) {
+      console.error(`错误: 写入配置失败: ${error instanceof Error ? error.message : String(error)}`)
+      if (backupDir !== undefined) {
+        console.error(`提示: 已覆盖的原文件备份在 ${backupDir}；新建文件清单在同目录 backup.json。`)
+      }
+      return 1
     }
   }
 
@@ -595,14 +843,24 @@ function main() {
     source: manifest.source ?? null,
     versionMismatch,
     dshVersion: { source: sourceDshVersion, local: dshVersion },
-    files: { total: plan.length, ...counts, skipped: skipped.length },
+    files: {
+      total: plan.length,
+      create: 0,
+      overwrite: 0,
+      same: 0,
+      ...counts,
+      skipped: skipped.length,
+    },
     backupDir,
     backedUp,
+    createdFiles,
     rewrites: profileRewrites,
     missingLocalPlugins: profileMissing,
     installs: dedupedInstalls,
     envKeysMissing,
     credentialsSynced: plan.some(item => item.from === '.credentials.yaml'),
+    credentialsPresent: existsSync(join(home, '.credentials.yaml')),
+    dshInstall: detectedInstall ?? null,
   }
 
   if (json) {
@@ -622,14 +880,19 @@ function main() {
     lines.push(`- 平台不同: 源主机 ${manifest.source.platform} ${manifest.source.arch ?? ''}，本机 ${platform()} ${arch()}；路径已统一为正斜杠形式`)
   }
   lines.push(`- 文件: 新建 ${counts.create ?? 0} / 覆盖 ${counts.overwrite ?? 0} / 相同 ${counts.same ?? 0}${skipped.length > 0 ? ` / 跳过 ${skipped.length}` : ''}`)
-  if (backupDir !== undefined) lines.push(`- 已备份 ${backedUp} 个文件到: ${backupDir}（用 backup.json 找原始清单）`)
+  if (backupDir !== undefined) {
+    lines.push(`- 已备份 ${backedUp} 个覆盖文件到: ${backupDir}（backup.json 的 files 是原文件清单，created 是本次新建文件${createdFiles > 0 ? `，共 ${createdFiles} 个` : ''}）`)
+  }
   if (profileRewrites.length > 0) {
     lines.push(`- 本地插件链接重写 ${profileRewrites.length} 条:`)
     for (const item of profileRewrites) lines.push(`    ${item.name}: ${item.from} -> ${item.to}`)
   }
   if (profileMissing.length > 0) {
     lines.push(`- 缺失本地插件目录 ${profileMissing.length} 个:`)
-    for (const item of profileMissing) lines.push(`    ${item.name}${item.version !== undefined ? `@${item.version}` : ''}（原路径 ${item.target}）`)
+    for (const item of profileMissing) {
+      const relativeHint = typeof item.workspaceRelative === 'string' ? `，仓库相对路径 ${item.workspaceRelative}` : ''
+      lines.push(`    ${item.name}${item.version !== undefined ? `@${item.version}` : ''}（原路径 ${item.target}${relativeHint}）`)
+    }
   }
   if (dedupedInstalls.length > 0) {
     lines.push(`- 需要补装 / 修接线的插件 ${dedupedInstalls.length} 项:`)
@@ -656,7 +919,9 @@ function main() {
     lines.push(`- .env 缺少 ${envKeysMissing.length} 个键（源主机的 .env 未同步，含密钥）: ${envKeysMissing.join(', ')}`)
   }
   if (!summary.credentialsSynced) {
-    lines.push('- 凭据未同步: 目标主机需要重新登录 / 重新配置凭据')
+    lines.push(summary.credentialsPresent
+      ? '- 凭据未随配置同步: 保留本机现有凭据'
+      : '- 凭据未同步: 目标主机需要重新登录 / 重新配置凭据')
   }
   if (Array.isArray(manifest.excluded) && manifest.excluded.length > 0) {
     lines.push(`- 源主机未导出的运行期数据 ${manifest.excluded.length} 项（见 manifest.json 的 excluded）`)
@@ -690,4 +955,15 @@ function exitCodeFor(apply, statuses, checkOnly, installs) {
   return inconsistent || installs.length > 0 ? 2 : 0
 }
 
-process.exitCode = main()
+export { expandText, reconcileProfileJson, collectInstalls }
+
+function isMainModule() {
+  if (process.argv[1] === undefined) return false
+  try {
+    return realpathSync(fileURLToPath(import.meta.url)) === realpathSync(process.argv[1])
+  } catch {
+    return false
+  }
+}
+
+if (isMainModule()) process.exitCode = main()

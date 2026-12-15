@@ -9,6 +9,7 @@
     "check": "pnpm -r check",
     "check:css": "pnpm -r --no-bail check:css",
     "test": "pnpm -r test",
+    "test:config-sync": "node --test test/config-sync.test.mjs",
     "check:shape": "node scripts/check-plugin-shape.mjs"
   },
   "devDependencies": {

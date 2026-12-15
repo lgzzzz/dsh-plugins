@@ -9,13 +9,16 @@
  *     其余一律 `next()` 交还应答链。
  *
  * 判据只看结构与命令文本，不解析模型写的 justification 文案：命令必须是单独一条
- * `ds`（或 `/opt/homebrew/bin/ds`）`restart`，带 shell 元字符、`;`、管道、重定向、
- * `$(...)`、换行或 `-f/--follow` 的一律不认领——宁可多弹一次卡，也不放行夹带。
+ * `ds`（裸名、PATH 当前解析到的 `ds` 绝对路径，或插件自带的 `bin/ds`）`restart`，
+ * 带 shell 元字符、`;`、管道、重定向、`$(...)`、换行或 `-f/--follow` 的一律不认领——
+ * 宁可多弹一次卡，也不放行夹带。
  *
  * 边界：`approval: 'never'` 策略在分发前就拒绝，插件够不到；`ds restart` 仍会停掉承载
  * 当前会话的 dsh web 进程，本轮调用被中断是预期行为。详见 docs/dsh-restart.md。
  */
+import { accessSync, constants, statSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
+import { delimiter, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { BUNDLED_SKILL_RANK } from '@deepseek-ai/dsh-skill'
 import type { Context } from '@deepseek-ai/cordis'
@@ -112,10 +115,51 @@ const ESCALATION_PREFIX = 'escalate sandbox to '
 export const bundledScriptPath = fileURLToPath(new URL('./bin/ds', import.meta.url))
 
 /**
- * 允许的可执行文件：`ds`、本机安装位置、以及插件自带的 `bin/ds`。
- * 换成别的路径（例如 `~/bin/ds`）就不在名单里，会照常弹授权卡。
+ * 固定放行的入口：裸 `ds`（由执行它的 shell 按 PATH 解析）与插件自带的 `bin/ds`。
+ * PATH 上实际解析到的 `ds` 绝对路径由 `resolveDsOnPath` 在判定时追加，见 `isTrustedBinary`。
  */
-const DS_BINARIES: readonly string[] = ['ds', '/opt/homebrew/bin/ds', bundledScriptPath]
+const DS_BINARIES: readonly string[] = ['ds', bundledScriptPath]
+
+/**
+ * 解析 `PATH` 上的 `ds`：按顺序返回第一个可执行文件的绝对路径。
+ * 不展开 `~`、不做 realpath；空目录项跳过。
+ * @param pathEnv - 要搜索的 PATH 值；默认 `process.env.PATH`。
+ * @returns 找到时返回绝对路径，否则 undefined。
+ */
+export function resolveDsOnPath(pathEnv: string | undefined = process.env.PATH): string | undefined {
+  if (pathEnv === undefined || pathEnv.length === 0) return undefined
+  for (const directory of pathEnv.split(delimiter)) {
+    if (directory.length === 0) continue
+    const candidate = resolve(directory, 'ds')
+    try {
+      if (!statSync(candidate).isFile()) continue
+      accessSync(candidate, constants.X_OK)
+      return candidate
+    } catch {
+      // 目录里没有 ds、不是普通文件或不可执行：继续下一个 PATH 项
+    }
+  }
+  return undefined
+}
+
+/** 命令判定的可注入项（测试用）；默认读取进程环境。 */
+export interface RestartCommandOptions {
+  /** 解析 PATH 上 `ds` 时使用的 PATH 值；省略时用 `process.env.PATH`。 */
+  readonly pathEnv?: string
+}
+
+/**
+ * 判断可执行文件写法是否在放行名单：裸 `ds`、插件自带 `bin/ds`，
+ * 或当前 PATH 实际解析到的 `ds` 绝对路径（与执行时 shell 等价信任）。
+ * @param binary - 命令的第一个词。
+ * @param options - 可注入的 PATH。
+ * @returns 可信时 true；其它绝对路径与写法一律 false。
+ */
+function isTrustedBinary(binary: string, options: RestartCommandOptions): boolean {
+  if (DS_BINARIES.includes(binary)) return true
+  const resolved = resolveDsOnPath(options.pathEnv)
+  return resolved !== undefined && binary === resolved
+}
 
 /** 出现任意一个就判定为「不是单条 ds restart」——夹带、串联、替换、重定向。 */
 const SHELL_SYNTAX = /[;&|<>`$(){}\n\r\\]/u
@@ -135,13 +179,14 @@ const pendingCommands = new Map<string, string>()
 /**
  * 判断一条 shell 命令是否「恰好是一条 ds restart」。
  * @param command - 模型给 bash 的 `command` 参数原文。
+ * @param options - 可注入的 PATH；省略时按当前 `process.env.PATH` 解析 `ds`。
  * @returns 命中时 true；带 shell 语法、额外程序或跟随参数时 false。
  */
-export function isRestartCommand(command: string): boolean {
+export function isRestartCommand(command: string, options: RestartCommandOptions = {}): boolean {
   const text = command.trim()
   if (text.length === 0 || SHELL_SYNTAX.test(text)) return false
   const [binary, verb, ...rest] = text.split(/\s+/u)
-  if (binary === undefined || !DS_BINARIES.includes(binary)) return false
+  if (binary === undefined || !isTrustedBinary(binary, options)) return false
   if (verb !== 'restart') return false
   return rest.every(token => PLAIN_ARGUMENT.test(token) && !FOLLOW_FLAGS.has(token))
 }

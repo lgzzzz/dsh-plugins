@@ -20,5 +20,8 @@ dsh-*/lib/
 # 本地排查痕迹(探针脚本产出、快照、备份)
 .scratch/
 
+# dsh-restart 本机适配副本(见安装技能附录，不进版本库)
+dsh-restart/bin/ds.local
+
 # 外部仓库克隆(独立 .git,不纳入本仓库)
 dbx/
