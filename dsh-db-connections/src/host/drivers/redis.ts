@@ -112,6 +112,15 @@ function databaseIndexOf(value: string | undefined): number {
   return index
 }
 
+/** 安全解码 URL 路径段：非法百分号编码保留原文，交给库号校验报 INVALID_INPUT。 */
+function decodePathSegment(text: string): string {
+  try {
+    return decodeURIComponent(text)
+  } catch {
+    return text
+  }
+}
+
 /**
  * 从连接串里读显式库编号（路径 `/2` 或 query `db=2`）；没写时返回 undefined。
  * 写了的库号同样按 0–15 校验，非法直接报错而不是忽略。
@@ -119,8 +128,11 @@ function databaseIndexOf(value: string | undefined): number {
 function databaseFromUrl(url: string): number | undefined {
   try {
     const parsed = new URL(url)
-    const text = parsed.pathname.replace(/^\//, '')
+    const raw = parsed.pathname.replace(/^\//, '')
+    // endpoint 解析库号时同样解码 pathname：这里保持口径一致（/%32 → '2'）。
+    const text = raw === '' ? '' : decodePathSegment(raw)
     if (text !== '') return databaseIndexOf(text)
+    // query 的 db 已由 URLSearchParams 解码，不再二次解码。
     const fromQuery = parsed.searchParams.get('db')
     return fromQuery === null || fromQuery === '' ? undefined : databaseIndexOf(fromQuery)
   } catch (error) {
@@ -154,6 +166,17 @@ function timeoutOf(value: number): number {
 /** 信号是否已经中止。 */
 function isAborted(signal: AbortSignal | undefined): boolean {
   return signal?.aborted === true
+}
+
+/** 构造取消错误：写 / 高危命令可能已在服务端执行，附带核对提示。 */
+function cancelledError(mayHaveExecuted = false): DbError {
+  return new DbError(
+    'CANCELLED',
+    mayHaveExecuted ? '操作已取消：写命令可能已在服务端执行' : '操作已取消',
+    mayHaveExecuted
+      ? { hint: '取消时命令已经发出：先用只读命令核对结果，再决定是否重试。' }
+      : {},
+  )
 }
 
 /** 是否为 ioredis 的「已经连接 / 正在连接」错误（lazyConnect 下重复 connect 会抛）。 */
@@ -500,13 +523,7 @@ export function createRedisAdapter(record: ConnectionRecord, deps: DriverDeps = 
       racers.push(new Promise<never>((_, reject) => {
         onAbort = (): void => {
           dropClient(database, client)
-          reject(new DbError(
-            'CANCELLED',
-            mayHaveExecuted ? '操作已取消：写命令可能已在服务端执行' : '操作已取消',
-            mayHaveExecuted
-              ? { hint: '取消时命令已经发出：先用只读命令核对结果，再决定是否重试。' }
-              : {},
-          ))
+          reject(cancelledError(mayHaveExecuted))
         }
         if (signal.aborted) {
           onAbort()
@@ -533,7 +550,7 @@ export function createRedisAdapter(record: ConnectionRecord, deps: DriverDeps = 
     signal: AbortSignal | undefined,
     mayHaveExecuted = false,
   ): Promise<unknown> => {
-    if (isAborted(signal)) throw new DbError('CANCELLED', '操作已取消')
+    if (isAborted(signal)) throw cancelledError()
     return await raceCommand(database, client, runRedisTokens(client, tokens), timeoutMs, signal, mayHaveExecuted)
   }
 
@@ -713,24 +730,26 @@ export function createRedisAdapter(record: ConnectionRecord, deps: DriverDeps = 
       const client = await getClient(database)
       const timeoutMs = timeoutOf(options.timeoutMs)
       const started = now()
+      // 非 read 命令（write / dangerous）超时或取消后可能已经执行，文案必须带上「结果未知」。
+      const mayHaveExecuted = commandClass !== 'read'
       try {
-        // 非 read 命令（write / dangerous）超时后可能已经执行，文案必须带上「结果未知」。
         const reply = await executeTokens(
           database,
           client,
           options.tokens,
           timeoutMs,
           options.signal,
-          commandClass !== 'read',
+          mayHaveExecuted,
         )
-        if (isAborted(options.signal)) throw new DbError('CANCELLED', '操作已取消')
+        // 响应返回后才观察到中止：按读写区分文案，命令已有回复，不走竞速断开。
+        if (isAborted(options.signal)) throw cancelledError(mayHaveExecuted)
         return {
           reply: normalizeRedisReply(reply),
           class: commandClass,
           durationMs: Math.max(0, now() - started),
         }
       } catch (error) {
-        if (isAborted(options.signal)) throw new DbError('CANCELLED', '操作已取消')
+        // 不因 signal 中止改写错误：raceCommand 的取消错误与服务端错误都保持原样。
         throw wrapDriverError(rootError(client, error))
       } finally {
         // 事务 / 订阅 / 认证等命令会改变连接状态：执行后丢弃客户端，避免污染后续请求。
@@ -745,7 +764,7 @@ export function createRedisAdapter(record: ConnectionRecord, deps: DriverDeps = 
       const timeoutMs = timeoutOf(options.timeoutMs)
       // 写路径同样接取消信号：调用方（HTTP / 工具）断开后，命令可能已经发出，不能静默返回成功。
       const signal = (options as RedisWriteOptions & { signal?: AbortSignal }).signal
-      if (isAborted(signal)) throw new DbError('CANCELLED', '操作已取消')
+      if (isAborted(signal)) throw cancelledError()
       try {
         const execution = (async (): Promise<unknown> => {
           if (options.op === 'set') {
@@ -766,17 +785,11 @@ export function createRedisAdapter(record: ConnectionRecord, deps: DriverDeps = 
           return await runRedisTokens(client, tokens)
         })()
         const reply = await raceCommand(database, client, execution, timeoutMs, signal, true)
-        if (isAborted(signal)) throw new DbError('CANCELLED', '操作已取消：写命令可能已在服务端执行', {
-          hint: '取消时命令已经发出：先用只读命令核对结果，再决定是否重试。',
-        })
+        if (isAborted(signal)) throw cancelledError(true)
         // SET 之类返回 OK 的写操作没有计数，按 0 处理。
         return { affected: typeof reply === 'number' ? reply : 0 }
       } catch (error) {
-        if (isAborted(signal)) {
-          throw new DbError('CANCELLED', '操作已取消：写命令可能已在服务端执行', {
-            hint: '取消时命令已经发出：先用只读命令核对结果，再决定是否重试。',
-          })
-        }
+        // 不因 signal 中止改写错误：响应后取消（cancelledError）与服务端错误都保持原样。
         throw wrapDriverError(rootError(client, error))
       }
     },
@@ -787,16 +800,23 @@ export function createRedisAdapter(record: ConnectionRecord, deps: DriverDeps = 
 
     async test(signal?: AbortSignal): Promise<TestResult> {
       const database = databaseIndexOf(record.database ?? endpoint.database)
-      if (isAborted(signal)) throw new DbError('CANCELLED', '操作已取消')
+      if (isAborted(signal)) throw cancelledError()
       let client: any
       try {
         client = await getClient(database)
+        // 连接（含 URL 切库）期间已中止：断开客户端，不再发送 PING / INFO。
+        if (isAborted(signal)) {
+          dropClient(database, client)
+          throw cancelledError()
+        }
         const started = now()
         return await raceCommand(database, client, (async (): Promise<TestResult> => {
           await client.ping()
+          // PING 返回后再检查一次：中止后不再发送 INFO。
+          if (isAborted(signal)) throw cancelledError()
           const latencyMs = Math.max(0, now() - started)
           const info = String(await client.info('server'))
-          if (isAborted(signal)) throw new DbError('CANCELLED', '操作已取消')
+          if (isAborted(signal)) throw cancelledError()
           const matched = /(?:^|\r?\n)redis_version:([^\r\n]+)/.exec(info)
           const version = matched?.[1]?.trim() ?? ''
           return {
@@ -806,7 +826,7 @@ export function createRedisAdapter(record: ConnectionRecord, deps: DriverDeps = 
           }
         })(), TEST_TIMEOUT_MS, signal)
       } catch (error) {
-        if (isAborted(signal)) throw new DbError('CANCELLED', '操作已取消')
+        // 不因 signal 中止改写错误：取消来自 raceCommand / 上面的检查，服务端错误保持原映射。
         throw wrapDriverError(rootError(client, error))
       }
     },

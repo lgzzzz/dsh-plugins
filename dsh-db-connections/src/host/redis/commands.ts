@@ -4,6 +4,8 @@
  * - 解析：按空白切分，支持单 / 双引号与反斜杠转义；命令以 token 数组发送，不拼 shell。
  * - 分类：只读白名单 → read；显式高危集合 → dangerous；其余 → write（需要「允许写操作」）。
  *   未知命令落在 write 桶里，写入开关默认关闭，因此不会因为漏列命令而静默放行写。
+ * - 校验：命令 token 必须全是字符串；首 token 或后续参数非字符串统一报 INVALID_INPUT
+ *   （field=command），不抛 TypeError。
  * - dangerous 分两种：固定命令名（FLUSHALL / EVAL / CONFIG…）与「按参数形态判定」的
  *   范围型删除 / 目标覆盖（多键 DEL、RENAME、*STORE、LTRIM、ZREMRANGEBY*、LPOP k N、XTRIM）。
  *   dangerous 需要「允许写操作」+ 危险操作确认；write 只需要「允许写操作」。
@@ -115,6 +117,8 @@ const DANGEROUS_COMMANDS = new Set([
   'SUBSCRIBE',
   'PSUBSCRIBE',
   'UNSUBSCRIBE',
+  'SSUBSCRIBE',
+  'SUNSUBSCRIBE',
   'AUTH',
   'HELLO',
   'RESET',
@@ -168,8 +172,11 @@ const CONNECTION_STATE_COMMANDS = new Set([
   'SLOWLOG',
 ])
 
-/** 命令名是否合法。 */
-function assertCommandName(name: string): string {
+/** 命令名是否合法（非字符串直接判非法，避免后续调用 toUpperCase 抛 TypeError）。 */
+function assertCommandName(name: unknown): string {
+  if (typeof name !== 'string') {
+    throw new DbError('INVALID_INPUT', '命令必须是字符串', { field: 'command' })
+  }
   if (!/^[A-Za-z][A-Za-z0-9_]*$/.test(name)) {
     throw new DbError('INVALID_INPUT', `不是合法的 Redis 命令：${name}`, { field: 'command' })
   }
@@ -253,7 +260,14 @@ export function classifyRedisCommand(tokens: readonly string[]): RedisCommandCla
     throw new DbError('INVALID_INPUT', '命令不能为空', { field: 'command' })
   }
   const name = assertCommandName(tokens[0])
-  const upper = tokens.map(token => token.toUpperCase())
+  const upper: string[] = []
+  for (let index = 0; index < tokens.length; index += 1) {
+    const token = tokens[index]
+    if (typeof token !== 'string') {
+      throw new DbError('INVALID_INPUT', `第 ${index + 1} 个命令 token 必须是字符串`, { field: 'command' })
+    }
+    upper.push(token.toUpperCase())
+  }
 
   if (name === 'SORT' || name === 'SORT_RO') {
     return name === 'SORT' && upper.includes('STORE') ? 'dangerous' : 'read'

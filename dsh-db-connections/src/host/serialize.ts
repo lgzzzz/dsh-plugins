@@ -1,6 +1,8 @@
 /**
  * 结果值归一化：把驱动返回的 Date / BigInt / Buffer / 嵌套对象转成 JSON 安全值，
  * 并按行数、单元格字符数、整体字节数三重上限截断。
+ * Redis 回复归一化同样在此：非有限数字转字符串，非普通对象（Date / Map / Set / RegExp /
+ * ArrayBuffer / class 实例等）转 String；普通对象仅指原型为 Object.prototype 或 null 的对象。
  */
 
 import { LIMITS } from '../protocol.ts'
@@ -13,9 +15,11 @@ interface NormalizeContext {
   maxBinaryBytes: number
 }
 
-/** 是否为普通对象。 */
+/** 是否为真正的普通对象（原型为 Object.prototype 或 null）。 */
 function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
+  if (typeof value !== 'object' || value === null) return false
+  const prototype = Object.getPrototypeOf(value)
+  return prototype === Object.prototype || prototype === null
 }
 
 /** 二进制预览：只保留前 N 字节。 */
@@ -145,10 +149,14 @@ export function buildResult(
   }
 }
 
-/** 把 Redis 命令回复归一化成 JSON 安全值（最多 1000 个元素）。 */
+/**
+ * 把 Redis 命令回复归一化成 JSON 安全值（最多 1000 个元素）。
+ * 非有限数字（NaN / ±Infinity）转字符串；普通对象与数组递归处理，其余非普通对象转 String。
+ */
 export function normalizeRedisReply(reply: unknown): unknown {
   if (reply === null || reply === undefined) return null
-  if (typeof reply === 'string' || typeof reply === 'number' || typeof reply === 'boolean') return reply
+  if (typeof reply === 'string' || typeof reply === 'boolean') return reply
+  if (typeof reply === 'number') return Number.isFinite(reply) ? reply : String(reply)
   if (typeof reply === 'bigint') return reply.toString()
   if (reply instanceof Uint8Array) {
     return { type: 'binary', bytes: reply.byteLength, base64: Buffer.from(reply).toString('base64') }

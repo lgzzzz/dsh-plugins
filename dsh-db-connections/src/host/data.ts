@@ -24,6 +24,7 @@ import {
 } from './data-shared.ts'
 import { createMongoDataService, createRedisDataService } from './data-nosql.ts'
 import { createSqlDataService } from './data-sql.ts'
+import { REDIS_MAX_DATABASE } from './model.ts'
 
 /** 数据服务门面。 */
 export interface DataService {
@@ -87,6 +88,17 @@ export function createDataService(context: DataContext): DataService {
 
   const isSqlType = (type: string): boolean => type === 'mysql' || type === 'postgres' || type === 'sqlite'
 
+  /** Redis 库号校验：只接受 0–15 的规范整数串，规则与错误文案对齐 model.ts。 */
+  const assertRedisDatabase = (database: string): void => {
+    if (!/^(0|[1-9][0-9]?)$/.test(database) || Number(database) > REDIS_MAX_DATABASE) {
+      throw new DbError(
+        'INVALID_INPUT',
+        `Redis 的 database 必须是 0–${REDIS_MAX_DATABASE} 的整数（库编号）`,
+        { field: 'database' },
+      )
+    }
+  }
+
   return {
     async listDatabases(input) {
       const typed = typeResult(input.connectionId)
@@ -112,6 +124,8 @@ export function createDataService(context: DataContext): DataService {
           const database = typeof input.database === 'string' && input.database.trim() !== ''
             ? input.database.trim()
             : record.database ?? '0'
+          // 最终使用的库号（显式值或回落值）都要过 0–15 校验，不能把非法值原样当 schema 名返回。
+          assertRedisDatabase(database)
           return { ok: true, schemas: [{ name: database }] }
         } catch (error) {
           return failureOf(error)

@@ -592,8 +592,9 @@ export function createRedisDataService(context: DataContext): RedisDataService {
           ...(newKey === undefined ? {} : { newKey }),
         }
         const tokens = buildRedisWriteCommand(options)
-        if (readBoolean(input.dryRun, false)) return { ok: true, affected: 0, command: tokens.join(' ') }
+        // database 的校验放在 dryRun 提前返回之前：预览与真实执行必须接受同样的参数检查。
         const database = optionalText(input.database, 'database', 32)
+        if (readBoolean(input.dryRun, false)) return { ok: true, affected: 0, command: tokens.join(' ') }
         // 写路径以前不接 signal：调用方断开后命令照样执行并返回「成功」（审计 D-6 / P2-22）。
         const writeOptions: RedisWriteOptions & { signal?: AbortSignal } = {
           ...(database === undefined ? {} : { database }),

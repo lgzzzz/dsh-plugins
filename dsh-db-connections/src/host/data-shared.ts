@@ -311,7 +311,12 @@ export function recordOf(connections: ConnectionsService, connectionId: unknown)
   return connections.requireRecord(connectionId)
 }
 
-/** 追加一条查询历史；写入失败只告警，不影响结果。 */
+/**
+ * 追加一条查询历史；历史写入是旁路记录，失败不影响主流程结果。
+ *
+ * 内部收口 `history.add` 的异常：既不能让成功命令因历史失败变成失败信封或 reject，
+ * 也不能让失败命令进入 catch 后把同一次调用再记一遍。
+ */
 export async function addHistory(
   history: HistoryStore,
   record: ConnectionRecord,
@@ -327,18 +332,22 @@ export async function addHistory(
     errorCode?: string
   },
 ): Promise<void> {
-  await history.add({
-    id: createHistoryId(),
-    connectionId: record.id,
-    connectionName: record.name,
-    ...(entry.database === undefined ? {} : { database: entry.database }),
-    ...(entry.schema === undefined ? {} : { schema: entry.schema }),
-    kind: entry.kind,
-    text: entry.text,
-    startedAt: entry.startedAt,
-    durationMs: entry.durationMs,
-    rowCount: entry.rowCount,
-    ok: entry.ok,
-    ...(entry.errorCode === undefined ? {} : { errorCode: entry.errorCode }),
-  })
+  try {
+    await history.add({
+      id: createHistoryId(),
+      connectionId: record.id,
+      connectionName: record.name,
+      ...(entry.database === undefined ? {} : { database: entry.database }),
+      ...(entry.schema === undefined ? {} : { schema: entry.schema }),
+      kind: entry.kind,
+      text: entry.text,
+      startedAt: entry.startedAt,
+      durationMs: entry.durationMs,
+      rowCount: entry.rowCount,
+      ok: entry.ok,
+      ...(entry.errorCode === undefined ? {} : { errorCode: entry.errorCode }),
+    })
+  } catch {
+    // 查询历史只是旁路记录：写入失败（含 store 抛错）在这里静默收口。
+  }
 }
