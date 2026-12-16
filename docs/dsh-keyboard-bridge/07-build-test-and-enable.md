@@ -32,7 +32,7 @@ node --check lib/client.js && node --check index.ts  # 语法检查（或 pnpm c
 | `src/strip-scroll.ts` | 右栏页签行的滚动补偿：`scroll-behavior: auto` + 切页前后保持观察窗口；纯视图补偿，不消费按键 |
 | `src/question-keys.ts` | 提问卡片 `Esc` 取消 / 关闭（调面板自己的 `dismiss()`） |
 | `src/plan-review-keys.ts` | 计划评审卡片的裸 `Enter` 同意执行：捕获阶段认领，按卡片「同意执行」按钮的同一个答案作答（`rpc` 请求作答后收面板）；卡片内按钮 / 文本控件、`editable`、终端、模态与全屏右栏都让位 |
-| `src/session-cycle.ts` | 会话导航 `primary+↑/↓`（全部候选）与 `primary+alt+↑/↓`（只走活跃会话）；切换成功后调 `sidebar-scroll` 把侧栏滚回顶部（两条键一样） |
+| `src/session-cycle.ts` | 会话导航 `primary+↑/↓`（全部候选）与 `primary+alt+↑/↓`（只走活跃会话，含自身空闲但直接子智能体运行中的会话）；切换成功后调 `sidebar-scroll` 把侧栏滚回顶部（两条键一样） |
 | `src/sidebar-scroll.ts` | 会话导航切换后的滚动：内层 `[data-sidebar-list-area]` 归零、外层 `[data-sidebar-scrollport]` 推到尽头（只滚，不写工作区顺序） |
 | `src/fullscreen-dismiss.ts` | 全屏右栏上的裸 `Esc` 关栏；关栏后 500ms 内的裸 `Esc` 仍归这次关栏（`DISMISS_GRACE_MS` / `recentlyDismissedFullscreenSidebar()`）；同时给审批、提问与停止桥判让位（`fullscreenSidebarShown()`） |
 | `src/binding.ts` | 多数桥共用：手势 / 绑定 / 两类快捷键目录行的匹配（纯函数） |
@@ -93,7 +93,7 @@ dsh plugin --profile web add <本仓库路径>/dsh-keyboard-bridge
 - 右侧栏有两张以上页面时，任意焦点位置按 `⌘⌥→` / `⌘⌥←` → 环状切页，键盘落到新页面（终端可直接打字）；焦点在终端里 → 仍能切页；
 - **收起右侧栏**后按 `⌘⌥→` / `⌘⌥←` → 在主会话的视图标签之间环状切换（对话 ↔ 轨迹 ↔ 插件注册的 View），标签的 `aria-selected` 跟着换；焦点在终端里 → 仍能切视图，且这一按不进 shell；只有一个视图标签 → 不动作、也不吞按键；
 - 页签行横向溢出时来回切页 → 相邻来回切时页签行不动、来源页签留在视野里；在 DevTools 里确认 `[data-sidebar-right-session] [data-dockkit-strip-tabs]` 的 `scrollBehavior` 为 `auto`；
-- 展开若干工作区后按 `⌘↓` / `⌘↑` → 在左侧栏前三个工作区当前显示的会话行之间环状切换；按 `⌘⌥↓` / `⌘⌥↑` → 只在活跃会话之间切换；
+- 展开若干工作区后按 `⌘↓` / `⌘↑` → 在左侧栏前三个工作区当前显示的会话行之间环状切换；按 `⌘⌥↓` / `⌘⌥↑` → 只在活跃会话（运行中 / 待交互 / 已完成未读，以及自身空闲但直接子智能体正在运行的会话）之间切换；
 - 焦点在终端里按这两对键 → 仍能切会话，且不进 shell；模态弹窗打开或长按重复时 → 消费但不切换；
 - 打开一个有足够历史的消息滚动口，焦点放在消息区：PageDown / PageUp 每次滚动 `滚动口高度 - composer 高度 - 50`，上一页最后 50px 仍可见；动画平滑到位，连按在当前目标上继续翻页，滚轮或其它按键立即停住动画；按 Space 不滚动；焦点在 composer 里按 Space 正常输入空格；
 - 把焦点点到左栏会话行（左栏有可滚内容时）按 PageDown / PageUp / Space → 左栏自己滚动、正文不动；展开右栏打开「工作区文件」，焦点落在文件树里按同一组键 → 文件树滚动、正文不动；焦点回到消息区 → 又按可见消息带翻正文。

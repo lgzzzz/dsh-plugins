@@ -42,7 +42,7 @@
 | 按 `⌘⌥K` / `Ctrl+Alt+K` | Web 上属内置 `session.search` | 固定行占用：聚焦右边栏（当前页的 pane 容器，终端页落到其输入面）；搜索被挤成冲突 |
 | 按 `⌘⌥←/→` / `Ctrl+Alt+←/→` | 无命令占用 | 右栏展开：切换右栏页面，并把键盘交给新页面；右栏折叠：环状切换会话视图标签（点页签按钮，与用户点标签同一动作） |
 | 按 `⌘↑/↓` / `Ctrl+↑/↓` | 无命令占用 | 在左侧栏前三个工作区当前显示的会话行之间切换 |
-| 按 `⌘⌥↑/↓` / `Ctrl+Alt+↑/↓` | 无命令占用 | 只在活跃会话（行上有状态点）之间切换 |
+| 按 `⌘⌥↑/↓` / `Ctrl+Alt+↑/↓` | 无命令占用 | 只在活跃会话（行上有状态点，含自身空闲但直接子智能体正在运行）之间切换 |
 
 -----
 
@@ -84,6 +84,7 @@
 | 「未分组」桶 | 不进候选 | 分组键是空串，不是工作区 |
 | 当前会话不在候选里 | `↓` 落候选首、`↑` 落候选尾 | 当前会话由 `retainedBy.mainView` 给出 |
 | 活跃池为空 / 只剩当前会话 | 不动作，但消费 | 不退回全部候选；常规导航由另一对会话键负责 |
+| 自身空闲但有直接子智能体在运行 | 仍算活跃，`⌘⌥↑/↓` 会停在它上面 | 读父会话 `subagentCatalog` 投影，子智能体运行态取 `uiSession.sessionStatus` 再退回 `sessions.list.byId[child].running`，与 Workspace browser 状态点同源；投影或子会话行缺席时不误判 |
 | 会话导航切换成功（`⌘↑/↓` 与 `⌘⌥↑/↓`） | 侧栏的工作区区块顶到顶部 | 只滚，不写工作区顺序；顺序仍归宿主与 `dsh-workspace-activity-sort` 的上浮口径。两级容器一起动：内层 `[data-sidebar-list-area]` 归零、外层 `[data-sidebar-scrollport]` 推到尽头 |
 | 单列表视图 / 搜索过滤 / 侧栏收起成 rail | 不滚，但仍切换会话 | 区块里没有工作区分组行（`[data-row-key^="workspace:"]`），工作区顺序本来就不可见 |
 | 侧栏两级滚动容器缺席或改名 | 滚动作退化成 no-op，切会话照常 | `css-contract.json` 的 `sidebar-scrollport` / `sidebar-list-area` 在构建后兜住锚点 |
@@ -114,7 +115,7 @@
 8. `conversation.input.for(scope)` 返回的 `SessionInput.focus()`（光标还原）与 `conversation.cancel()`；
 9. `sidebarRight` 的 `focusedTarget` / `commandTarget` / `isExpanded` / `isTargetCurrent` / `toggleFullscreen` / `split` / `canCloseTarget` / `closeTarget` / `toggleExpanded` / `mounted` / `tabsIn` / `active` / `focus`；
 10. `uiWorkspace.startSession(workspaceId?)` 与 `openSession(sessionId)`；
-11. `sessions.list` 的 `ids` / `byId` / `retainedBy` 与 `uiSession.sessionStatus` 的 `running` / `pendingInteraction` / `completionUnread`；
+11. `sessions.list` 的 `ids` / `byId` / `retainedBy` / `projectionsBySession`（父会话 `subagentCatalog` 与子会话行）与 `uiSession.sessionStatus` 的 `running` / `pendingInteraction` / `completionUnread`；
 12. 官方快捷键服务实例上的内部字段 `registry.invoke(id, context)`；公开接口没有这一项，插件做结构检查，缺席时告警并不安装固定行；
 13. `shortcuts.stopSequenceMs` 作为双按窗口；
 14. `registerFixed` 只按平台规范化 `primary`，不查 Web 保留表，也不与其它固定行判冲突；

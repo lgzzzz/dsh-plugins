@@ -16,7 +16,8 @@
  * docs/dsh-keyboard-bridge/06-boundaries-and-contracts.md。
  *
  * 活跃 = 行上有状态点的会话：待答交互(审批 / 计划 / 提问)、正在运行、或「已完成未读」的那
- * 颗绿点，读数与退回规则见 `sessionActive`。活跃池里没有活跃会话、或只剩当前会话时，第二条
+ * 颗绿点，或者自身虽空闲但直接子智能体仍在运行(与侧栏状态点同源，见 `runningSubagentCount`)；
+ * 读数与退回规则见 `sessionActive`。活跃池里没有活跃会话、或只剩当前会话时，第二条
  * 行不动作，但仍消费这一按(见下)，常规导航交给第一条行。
  *
  * 两条行切换之后都把侧栏的「工作区 / 会话」区块送回顶部(`src/sidebar-scroll.ts`)：切换只换
@@ -326,12 +327,35 @@ export function displayedSessionIds(): SessionId[] {
 }
 
 /**
+ * 一个会话正在运行的直接子智能体数量，与 Workspace browser 的 `runningChildCount` 同一口径。
+ *
+ * 子智能体目录取父会话的 `subagentCatalog` 投影：它由 Host 会话摘要随列表下发，侧栏给每一行
+ * 画「子智能体运行中」状态点也读这一份。子项的运行态优先读状态表(`uiSession.sessionStatus`)，
+ * 还没建立读数时退回会话目录行的 `running`；目录缺席或子项两处都没有读数时不计入，避免把普通
+ * 空闲会话误判成活跃。只统计直接子项，不递归孙级。
+ */
+export function runningSubagentCount(
+  sessionId: SessionId,
+  statuses: SessionStatusSnapshot | undefined,
+  list: SessionListState,
+): number {
+  const catalog = list.projectionsBySession[sessionId]?.values.subagentCatalog
+  if (catalog === undefined) return 0
+  let count = 0
+  for (const child of catalog) {
+    const running = statuses?.get(child.id)?.running ?? list.byId[child.id]?.running
+    if (running === true) count += 1
+  }
+  return count
+}
+
+/**
  * 一个候选会话是否活跃，即它的行上此刻有没有状态点。
  *
- * 三项状态事实任一成立即活跃：有待答交互(它正等着人)、已完成未读(绿点)、或正在运行 —— 状态
+ * 四项状态事实任一成立即活跃：有待答交互(它正等着人)、已完成未读(绿点)、正在运行 —— 状态
  * 表里的 `running` 是权威读数，还没建立读数时退回会话目录的 `running`(与 Workspace browser
- * 同一处判定同源)。回合出错结束时与正常完成一样走「运行变 false」，因此这类会话由
- * `completionUnread` 覆盖，不另设判定。
+ * 同一处判定同源)，或直接子智能体正在运行(自身空闲也算，见 `runningSubagentCount`)。回合出错
+ * 结束时与正常完成一样走「运行变 false」，因此这类会话由 `completionUnread` 覆盖，不另设判定。
  */
 export function sessionActive(
   sessionId: SessionId,
@@ -341,6 +365,7 @@ export function sessionActive(
   const status = statuses?.get(sessionId)
   if (status !== undefined && status.pendingInteraction !== undefined) return true
   if (status?.completionUnread === true) return true
+  if (runningSubagentCount(sessionId, statuses, list) > 0) return true
   return (status?.running ?? list.byId[sessionId]?.running) === true
 }
 

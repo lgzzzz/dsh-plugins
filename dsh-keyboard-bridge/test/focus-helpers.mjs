@@ -674,7 +674,7 @@ function hoverRow(rowKey, attributes = {}) {
   return wrapper
 }
 
-export function fakeSessions({ summary = {}, bindingSnapshot = {}, scope } = {}) {
+export function fakeSessions({ summary = {}, bindingSnapshot = {}, scope, projections = {} } = {}) {
   const binding = {
     session: {
       getSnapshot: () => ({
@@ -685,13 +685,16 @@ export function fakeSessions({ summary = {}, bindingSnapshot = {}, scope } = {})
       }),
     },
   }
+  const projectionsBySession = Object.fromEntries(
+    Object.entries(projections).map(([id, values]) => [id, { values, state: 'idle', error: null }]),
+  )
   const sessions = {
     list: {
       getSnapshot: () => ({
         ids: Object.keys(summary),
         byId: summary,
         phase: 'ready',
-        projectionsBySession: {},
+        projectionsBySession,
       }),
     },
     binding: (id) => (summary[id] === undefined ? undefined : binding),
@@ -848,6 +851,7 @@ export function harness({
   fixedRows = APPROVAL_FIXED_ROWS,
   summary = { s1: session('s1') },
   bindingSnapshot = {},
+  projections = {},
   sidebar = fakeSidebar(),
   conversation = { cancel: () => Promise.resolve() },
   uiSession = fakeUiSession(),
@@ -858,7 +862,7 @@ export function harness({
   withUiWorkspace = true,
 } = {}) {
   const shortcuts = fakeShortcuts({ runtime, platform, rows, fixedRows })
-  const sessions = fakeSessions({ summary, bindingSnapshot, scope: () => ({ get: (name) => (name === 'conversation' ? conversation ?? undefined : undefined) }) })
+  const sessions = fakeSessions({ summary, bindingSnapshot, projections, scope: () => ({ get: (name) => (name === 'conversation' ? conversation ?? undefined : undefined) }) })
   const services = { shortcuts }
   if (withSidebar) services.sidebarRight = sidebar
   if (withSessions) services.sessions = sessions

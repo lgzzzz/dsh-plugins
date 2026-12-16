@@ -2,7 +2,8 @@
  * 会话循环纯决策:两条固定行(`primary+↑/↓` 走全部候选,`primary+alt+↑/↓` 只走活跃会话;
  * macOS 落成 `⌘↑/↓` 与 `⌘⌥↑/↓`,Windows/Linux 落成 `Ctrl+↑/↓` 与 `Ctrl+Alt+↑/↓`)、准入、
  * 消费判定(归本行就消费,与有没有可切目标无关)、候选口径(左侧栏前三个工作区里当前渲染
- * 出来的会话行)、归档行与「未分组」桶的取舍、活跃判定与环状步进。
+ * 出来的会话行)、归档行与「未分组」桶的取舍、活跃判定(含自身空闲但直接子智能体运行中)
+ * 与环状步进。
  */
 import {
   SESSION_ACTIVE_CYCLE_ID,
@@ -15,6 +16,7 @@ import {
   activeAmong,
   displayedSessionIds,
   displayedSidebar,
+  runningSubagentCount,
   sessionActive,
   sessionActiveCycleCommand,
   sessionCycleCommand,
@@ -38,13 +40,13 @@ function asDocument(tree) {
   }
 }
 
-/** 一份会话目录快照:`id → { running, mainView }`。 */
-function list(entries) {
+/** 一份会话目录快照:`id → { running, mainView }`;第二个参数是 `id → 投影 values`。 */
+function list(entries, projections = {}) {
   const summary = {}
   for (const [id, { running = false, mainView = 0 } = {}] of Object.entries(entries)) {
     summary[id] = { id, running, retainedBy: mainView > 0 ? { mainView } : {} }
   }
-  return fakeSessions({ summary }).list.getSnapshot()
+  return fakeSessions({ summary, projections }).list.getSnapshot()
 }
 
 /** 一次按键的候选事实。 */
@@ -246,6 +248,40 @@ console.log('--- P⑤ 活跃判定:行上有状态点就算 —— 待答 / 运�
   check('活跃候选按三项状态事实取并集', activeAmong(['s1', 's2', 's3'], statusTable({ s2: { completionUnread: true }, s3: { running: true } }), snapshot), ['s1', 's2', 's3'])
 }
 
+console.log('--- P⑤b 子智能体运行:自身空闲的父会话也进活跃池(与侧栏状态点同源) ---')
+{
+  const catalog = (childId) => ({ subagentCatalog: [{ id: childId, mode: 'continuable', label: childId }] })
+  const snapshot = list({
+    p1: { running: false },
+    p2: { running: false },
+    p3: { running: false },
+    p4: { running: false },
+    c1: { running: false },
+    c2: { running: true },
+  }, {
+    p1: catalog('c1'),
+    p2: catalog('c2'),
+    p3: catalog('missing'),
+  })
+  const statuses = statusTable({
+    c1: { running: true },
+    c2: { running: false },
+  })
+  check('目录里有运行中子智能体才计数', [
+    runningSubagentCount('p1', statuses, snapshot),
+    runningSubagentCount('p2', statuses, snapshot),
+    runningSubagentCount('p3', statuses, snapshot),
+    runningSubagentCount('p4', statuses, snapshot),
+  ], [1, 0, 0, 0])
+  check('状态表说子智能体在运行:父会话活跃', sessionActive('p1', statuses, snapshot), true)
+  check('状态表说子智能体没在跑:覆盖目录行的 running 为 true', sessionActive('p2', statuses, snapshot), false)
+  check('状态表没读数时退回目录行:子智能体在运行即活跃', sessionActive('p2', undefined, snapshot), true)
+  check('子智能体目录点名了但列表与状态表都没读数:不活跃', sessionActive('p3', undefined, snapshot), false)
+  check('父会话没有子智能体目录:不活跃', sessionActive('p4', undefined, snapshot), false)
+  check('活跃候选包含带运行中子智能体的空闲父会话', activeAmong(['p1', 'p2', 'p3', 'p4'], statuses, snapshot), ['p1'])
+  check('目录行退回读数同样进活跃候选', activeAmong(['p1', 'p2', 'p3', 'p4'], undefined, snapshot), ['p2'])
+}
+
 console.log('--- P⑥ 池子:全部候选 / 只活跃,活跃池空就是空池(不退回全部候选) ---')
 {
   check('全部候选池就是候选', sessionPool(facts(['s1', 's2', 's3'], 's1', ['s2']), 'all'), ['s1', 's2', 's3'])
@@ -391,6 +427,42 @@ console.log('--- P⑨ 消费判定:归本行就消费,没有可切目标也照�
   check('macOS:⌘⌥↓ 归活跃行并消费', decide(macos, SESSION_ACTIVE_NEXT_MAC_PRESS), { target: 's2', consume: true })
   check('macOS:Ctrl+Alt+↓ 不归本桥', decide(macos, SESSION_ACTIVE_NEXT_PRESS), { target: undefined, consume: false })
   check('macOS:⌘↓ 归全部候选行并消费', decide(macos, SESSION_NEXT_MAC_PRESS), { target: 's2', consume: true })
+}
+
+console.log('--- P⑨b 活跃导航命中「自身空闲但子智能体在跑」的父会话 ---')
+{
+  const summary = {
+    s1: session('s1', { running: false }),
+    s2: session('s2', { mainView: 0, running: false }),
+    s3: session('s3', { mainView: 0, running: false }),
+    c2: session('c2', { mainView: 0, running: true }),
+  }
+  const projections = {
+    s2: { subagentCatalog: [{ id: 'c2', mode: 'continuable', label: 'helper' }] },
+  }
+  const status = statusTable({ c2: { running: true } })
+  const shortcuts = fakeShortcuts({ fixedRows: SESSION_CYCLE_FIXED_ROWS })
+  const sessions = fakeSessions({ summary, projections })
+  const uiSession = fakeUiSession({ status })
+  const tree = sidebarTree([{ key: 'w1', sessions: ['s1', 's2', 's3'] }])
+  const restore = asDocument(tree)
+  try {
+    const decide = (press) => sessionCycleDecision(shortcuts, sessions, uiSession, press, shortcutContext())
+    check('活跃 ↓ 落到子智能体在跑的空闲父会话', decide(SESSION_ACTIVE_NEXT_PRESS), { target: 's2', consume: true })
+    check('活跃 ↑ 同样落到它', decide(SESSION_ACTIVE_PREVIOUS_PRESS), { target: 's2', consume: true })
+
+    summary.s1.retainedBy = {}
+    summary.s2.retainedBy = { mainView: 1 }
+    check('当前已站在它上面:不动作但消费', decide(SESSION_ACTIVE_NEXT_PRESS), { target: undefined, consume: true })
+
+    // 子智能体结束运行:父会话退出活跃池。
+    status.set('c2', { running: false, pendingInteraction: undefined, completionUnread: false })
+    summary.s2.retainedBy = {}
+    summary.s1.retainedBy = { mainView: 1 }
+    check('子智能体结束后父会话退出活跃池', decide(SESSION_ACTIVE_NEXT_PRESS), { target: undefined, consume: true })
+  } finally {
+    restore()
+  }
 }
 
 finish()

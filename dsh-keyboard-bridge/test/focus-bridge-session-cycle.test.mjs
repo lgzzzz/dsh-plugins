@@ -1,9 +1,10 @@
 /**
  * 会话循环桥:两条键各走各的池子 —— `Ctrl+↓` / `Ctrl+↑` 在左侧栏前三个工作区当前渲染出来的
  * 会话行之间环状切换(全部候选);`Ctrl+Alt+↓` / `Ctrl+Alt+↑` 只在**活跃会话**(运行中 /
- * 待交互 / 已完成未读)之间切换。两条键都守「归本行就消费」:没有候选、目标就是当前会话、
- * 活跃池为空或只剩当前会话、长按重复、模态层打开时都只消费不动作(组字中两者都不做)。
- * 终端内(`.xterm`)的按键在 window 捕获阶段拦下,没有可切目标时同样吞掉。
+ * 待交互 / 已完成未读 / 自身空闲但直接子智能体运行中)之间切换。两条键都守「归本行就消费」:
+ * 没有候选、目标就是当前会话、活跃池为空或只剩当前会话、长按重复、模态层打开时都只消费
+ * 不动作(组字中两者都不做)。终端内(`.xterm`)的按键在 window 捕获阶段拦下,没有可切目标时
+ * 同样吞掉。
  */
 import { captureWarnings, check, checkTrue, fakeDocument, fakeKeyEvent, fakePageSidebar, fakeSessionNavigation, fakeShortcuts, fakeSessions, fakeUiSession, fakeWindow, FakeCtx, FakeElement, finish, gesture, harness, keydown, session, shortcutContext, sidebarTree, statusTable, applyPlugin, SESSION_ACTIVE_CYCLE_ID, SESSION_ACTIVE_NEXT_PRESS, SESSION_ACTIVE_PREVIOUS_PRESS, SESSION_CYCLE_ID, SESSION_NEXT_PRESS, SESSION_PREVIOUS_PRESS, UNUSED_PRESS } from './focus-helpers.mjs'
 
@@ -202,6 +203,40 @@ console.log('--- Q③ Ctrl+Alt+↓ / Ctrl+Alt+↑:只在活跃会话之间走 --
     switchCurrent(summary, 's3')
     shortcuts.emit(keydown(SESSION_ACTIVE_NEXT_PRESS, shortcutContext({ target: null })).input)
     check('已完成未读也算活跃:↓ 落到绿点会话', navigation.opened, ['s3', 's4'])
+  } finally {
+    dom.restore()
+  }
+}
+
+console.log('--- Q③b 子智能体运行中:自身空闲的父会话也进活跃池 ---')
+{
+  const sidebar = PAGE_SIDEBAR()
+  const tree = sidebarTree([{ key: 'w1', sessions: ['s1', 's2', 's3'] }])
+  const summary = {
+    s1: session('s1', { running: false }),
+    s2: session('s2', { mainView: 0, running: false }),
+    s3: session('s3', { mainView: 0, running: false }),
+    c2: session('c2', { mainView: 0, running: true }),
+  }
+  const projections = {
+    s2: { subagentCatalog: [{ id: 'c2', mode: 'continuable', label: 'helper' }] },
+  }
+  const uiSession = fakeUiSession({ status: statusTable({ c2: { running: true } }) })
+  const dom = withSidebarDom({ app: tree })
+  const { shortcuts, navigation } = harness({ sidebar, summary, projections, uiSession })
+  try {
+    shortcuts.emit(keydown(SESSION_ACTIVE_NEXT_PRESS, shortcutContext({ target: null })).input)
+    check('活跃 ↓ 跳过空闲会话,落到子智能体在跑的父会话', navigation.opened, ['s2'])
+
+    switchCurrent(summary, 's2')
+    const onCurrent = keydown(SESSION_ACTIVE_NEXT_PRESS, shortcutContext({ target: null }))
+    shortcuts.emit(onCurrent.input)
+    check('已在唯一活跃会话上时不切', navigation.opened, ['s2'])
+    check('已在唯一活跃会话上时仍消费', onCurrent.consumed.count, 1)
+
+    switchCurrent(summary, 's1')
+    shortcuts.emit(keydown(SESSION_ACTIVE_PREVIOUS_PRESS, shortcutContext({ target: null })).input)
+    check('活跃 ↑ 同样落到它', navigation.opened, ['s2', 's2'])
   } finally {
     dom.restore()
   }
