@@ -12,6 +12,7 @@
 
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { validateJsonSchemaValue } from '@deepseek-ai/dsh-tools'
 import { readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -617,4 +618,103 @@ test('工具名覆盖完整：解锁后正好 12 个 email_* 工具', () => {
   const { tools } = setup()
   assert.deepEqual([...tools.keys()].sort(), [...EMAIL_TOOL_NAMES].sort())
   assert.equal(tools.size, 12)
+})
+
+test('QA 批量：列表/读取/跨文件夹更新/发送/联系人批量与部分失败，逐项结果通过 output.schema', async () => {
+  const { mail, contacts, tools, run } = setup({
+    send: async (input) => {
+      if (input.to === 'bad@qq.com') throw new EmailError('SMTP_ERROR', 'SMTP 发送失败')
+      return {
+        messageId: '<sent-x@qq.com>',
+        accepted: ['a@qq.com'],
+        rejected: [],
+        response: '250 OK',
+        savedToSent: true,
+        sentFolder: 'Sent',
+        draftDeleted: input.draftUid !== undefined,
+        warnings: [],
+      }
+    },
+  })
+  const checkSchema = (name, value) => {
+    assert.deepEqual(
+      validateJsonSchemaValue(tools.get(name).output.schema, value, 'value'),
+      [],
+      `${name} 输出应通过 output.schema`,
+    )
+  }
+
+  const listed = await run('email_list_messages', {
+    items: [{ folder: 'INBOX' }, { folder: 'Drafts', limit: 5 }, { limit: 101 }],
+  })
+  assert.equal(listed.total, 3)
+  assert.equal(listed.succeeded, 2)
+  assert.equal(listed.failed, 1)
+  assert.equal(listed.results[1].value.folder, 'Drafts')
+  assert.equal(listed.results[2].error.code, 'INVALID_INPUT')
+  assert.equal(mail.callsOf('listMessages').length, 2)
+  checkSchema('email_list_messages', listed)
+
+  const read = await run('email_read_message', {
+    items: [{ folder: 'INBOX', uid: 42 }, { folder: 'Archive', uid: 42 }, { folder: 'INBOX', uid: 0 }],
+  })
+  assert.equal(read.total, 3)
+  assert.equal(read.succeeded, 2)
+  assert.equal(read.failed, 1)
+  assert.equal(read.results[0].value.uid, 42)
+  assert.equal(read.results[1].value.folder, 'Archive')
+  assert.equal('html' in read.results[0].value, false, '批量读取也不返回 HTML')
+  assert.equal(read.results[2].error.code, 'INVALID_INPUT')
+  checkSchema('email_read_message', read)
+
+  const updated = await run('email_update_message', {
+    items: [
+      { folder: 'INBOX', uid: 42, action: 'markRead' },
+      { folder: 'Junk', uid: 7, action: 'move', targetFolder: 'Archive' },
+      { folder: 'Archive', uid: 8, action: 'delete' },
+      { folder: 'INBOX', uid: 9, action: 'move' },
+    ],
+  })
+  assert.equal(updated.total, 4)
+  assert.equal(updated.succeeded, 3)
+  assert.equal(updated.failed, 1)
+  assert.equal(updated.results[0].value.action, 'markRead')
+  assert.equal(updated.results[1].value.movedTo, 'Archive')
+  assert.equal(updated.results[2].value.deleted, true)
+  assert.equal(updated.results[3].error.code, 'INVALID_INPUT')
+  assert.equal(mail.callsOf('updateMessage').length, 3)
+  checkSchema('email_update_message', updated)
+
+  const sent = await run('email_send', {
+    items: [{ to: 'a@qq.com', text: '1' }, { to: 'bad@qq.com', text: '2' }, { draftUid: 5 }],
+  })
+  assert.equal(sent.total, 3)
+  assert.equal(sent.succeeded, 2)
+  assert.equal(sent.failed, 1)
+  assert.equal(sent.results[1].error.code, 'SMTP_ERROR')
+  assert.equal(sent.results[2].value.draftDeleted, true)
+  assert.equal(mail.callsOf('send').length, 3)
+  checkSchema('email_send', sent)
+
+  const created = await run('email_create_contact', {
+    items: [{ name: '甲' }, { name: '' }, { name: '乙' }],
+  })
+  assert.equal(created.total, 3)
+  assert.equal(created.succeeded, 2)
+  assert.equal(created.failed, 1)
+  assert.equal(created.results[0].value.name, '甲')
+  assert.equal(created.results[1].error.code, 'INVALID_INPUT')
+  assert.equal(contacts.callsOf('createContact').length, 2)
+  checkSchema('email_create_contact', created)
+
+  const deleted = await run('email_delete_contact', {
+    items: [{ id: CONTACT_ID }, { id: 'bad!' }, { id: CONTACT_ID }],
+  })
+  assert.equal(deleted.total, 3)
+  assert.equal(deleted.succeeded, 2)
+  assert.equal(deleted.failed, 1)
+  assert.equal(deleted.results[0].value.id, CONTACT_ID)
+  assert.equal(deleted.results[1].error.code, 'INVALID_INPUT')
+  assert.equal(contacts.callsOf('deleteContact').length, 2)
+  checkSchema('email_delete_contact', deleted)
 })

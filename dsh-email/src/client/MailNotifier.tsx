@@ -3,8 +3,8 @@
  *
  * 始终建立一条同源 SSE 订阅（邮箱面板未打开时也让宿主 watcher 保持活动），只在
  * `reason === 'new'` 的事件上显示通知卡片；首次连接 / 重连的 `snapshot` 快照与重连
- * null 信号不提示。通知可打开邮箱、手动关闭或 8 秒后自动消失；新的新邮件事件会更新
- * 数量并重新计时。卡片显示在窗口顶部居中。浏览器已授权系统通知时同步发一条系统通知，
+ * null 信号不提示。通知持续显示直到用户打开邮箱或手动关闭；新的新邮件事件会更新
+ * 数量。卡片显示在窗口顶部居中。浏览器已授权系统通知时同步发一条系统通知，
  * 不主动请求权限。
  */
 
@@ -14,7 +14,6 @@ import { useTranslate } from './locale-context.tsx'
 import { subscribeMailEvents } from './mail-events.ts'
 import {
   INITIAL_NOTIFIER_STATE,
-  NOTIFY_AUTO_DISMISS_MS,
   deliverSystemNotification,
   notifierReducer,
   notificationBody,
@@ -52,13 +51,6 @@ export function MailNotifier({ onOpenMailbox }: MailNotifierProps): ReactNode {
     })
     return () => { close() }
   }, [])
-
-  // 通知显示期间每次新事件（notice 引用变化）都会重置自动消失计时；卸载/清除时清掉计时器。
-  useEffect(() => {
-    if (notice === null) return
-    const timer = setTimeout(() => { dispatch({ type: 'dismiss' }) }, NOTIFY_AUTO_DISMISS_MS)
-    return () => { clearTimeout(timer) }
-  }, [notice])
 
   if (notice === null) return null
 

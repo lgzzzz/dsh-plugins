@@ -90,6 +90,66 @@ test('sanitizeMailHtml 去脚本/样式/事件属性，限制链接协议并给�
   assert.match(html, /<img src="data:image\/png;base64,AAAA"[^>]*alt="inline"/)
 })
 
+test('sanitizeMailHtml 保留云效 Projex 通知邮件的 flex 布局、省略号与圆角样式', () => {
+  const raw = [
+    '<div class="wrapper" style="background-color: #fff; margin: 0px auto; display: -webkit-flex; display: -ms-flexbox; display: flex; flex-direction: column; align-items: center; padding: 0 4px;">',
+    '<div class="titleBox" style="height: 54px; width: 100%; background-color: #0198F1; display: flex; display: -webkit-flex; display: -ms-flexbox; align-items: center; justify-content: center; border-top-left-radius: 8px; border-top-right-radius: 8px;">',
+    '<div class="title" style="display: flex; height: inherit; align-items: center; max-width: 100%; min-width: 0; flex: 1">',
+    '<span class="projectName" style="margin-left: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: block;">Projex · 云效项目协作</span>',
+    '</div><div class="date" style="display: flex; height: inherit; align-items: center; margin-left: 20px;">2026-12-16</div></div></div>',
+    '<div class="middleBox" style="height: 100px; width: 100%; display: flex; justify-content: space-between; align-items: center; background-color: #F2FBFF;">',
+    '<span class="explain" style="height: 100px; width: 98px; line-height: 100px; display: flex; justify-content: center; min-width: 80px;">事件说明</span></div>',
+    '<div class="table" style="width: 100%; background-color: #FFFFFF; border: 1px solid #e9ebf0; border-bottom-left-radius: 8px; border-bottom-right-radius: 8px;">',
+    '<div class="tableHead" style="height: 40px; border-bottom: 1px solid #e9ebf0; display: flex;">',
+    '<div class="workItemTitle headerFont" style="width: 40%; display: flex; align-items: center; height: 100%; flex-wrap: nowrap; padding: 0 5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;"><div style="padding-left: 22px;">工作项标题</div></div>',
+    '<div class="designator headerFont" style="display: flex; align-items: center; width: 15%;">负责人</div></div>',
+    '<div class="item" style="width: 100%; height: 48px; display: flex; align-items: center;">',
+    '<div class="titleContent" style="height: 24px; flex-grow: 1; overflow: hidden; text-overflow: ellipsis; padding-left: 8px !important; box-sizing: border-box;">标题</div>',
+    '<img src="https://tcs-devops.aliyuncs.com/avatar.png" alt="" style="height: 16px; flex-shrink: 0;">',
+    '</div></div></div>',
+  ].join('')
+  const html = sanitizeMailHtml(raw)
+
+  // 布局属性全部保留；sanitize-html 复用 postcss 输出，多值 display 与 `!important` 按原顺序保留。
+  for (const declaration of [
+    'display:-webkit-flex',
+    'display:-ms-flexbox',
+    'display:flex',
+    'flex-direction:column',
+    'flex:1',
+    'flex-grow:1',
+    'flex-shrink:0',
+    'flex-wrap:nowrap',
+    'align-items:center',
+    'justify-content:center',
+    'justify-content:space-between',
+    'text-overflow:ellipsis',
+    'box-sizing:border-box',
+    'border-top-left-radius:8px',
+    'border-top-right-radius:8px',
+    'border-bottom-left-radius:8px',
+    'border-bottom-right-radius:8px',
+    'padding-left:8px !important',
+  ]) {
+    assert.ok(html.includes(declaration), `应保留 ${declaration}`)
+  }
+  // 同一元素上的多条 display 回退声明不丢失、不改序。
+  assert.match(html, /class="wrapper" style="[^"]*display:-webkit-flex;display:-ms-flexbox;display:flex;flex-direction:column;align-items:center/)
+  // 外链图片仍只通过 img src 保留，样式被清洗后不会新增任何外部资源引用。
+  assert.equal((html.match(/\burl\s*\(/gi) ?? []).length, 0)
+  assert.equal((html.match(/<img\b/g) ?? []).length, 1)
+  assert.match(html, /<img src="https:\/\/tcs-devops\.aliyuncs\.com\/avatar\.png"[^>]*style="height:16px;flex-shrink:0"/)
+})
+
+test('sanitizeMailHtml 支持安全的 background 简写与 gap，仍拒绝背景图片引用', () => {
+  const html = sanitizeMailHtml([
+    '<div style="background: #fff linear-gradient(180deg, #ffffff, #f2fbff); gap: 8px 12px; align-items: center;">安全</div>',
+    '<div style="background: url(https://evil.example/bg.png)">危险</div>',
+  ].join(''))
+  assert.match(html, /style="background:#fff linear-gradient\(180deg, #ffffff, #f2fbff\);gap:8px 12px;align-items:center"/)
+  assert.equal(/url\s*\(|evil\.example/i.test(html), false)
+})
+
 test('cid: 内联图片转成 data: 且保留非图片附件为普通附件', () => {
   const attachments = [
     { index: 0, filename: 'pic.png', contentType: 'image/png', size: 3, inline: true, content: Buffer.from('png'), cid: 'pic1@x' },

@@ -83,6 +83,8 @@ export const QQ_SMTP_PORT = 465
 export const INBOX_PATH = 'INBOX'
 export const DEFAULT_PAGE_SIZE = 25
 export const MAX_PAGE_SIZE = 100
+/** 工具批量调用单次最多项数：`items` 数组长度上限，超出时整次调用在校验阶段拒绝。 */
+export const MAX_BATCH_ITEMS = 50
 /** 新邮件监听轮询兜底间隔：默认 60 秒，可配置范围 30 秒到 10 分钟。 */
 export const DEFAULT_INBOX_POLL_INTERVAL_MS = 60_000
 export const MIN_INBOX_POLL_INTERVAL_MS = 30_000

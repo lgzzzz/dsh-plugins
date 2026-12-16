@@ -5,9 +5,16 @@
 
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { validateJsonSchemaValue } from '@deepseek-ai/dsh-tools'
 import { createFakeHost, fakeAgent } from './qa-fake-host.mjs'
 import { createFakeContacts, createFakeMail, sampleContact } from './qa/fake-mail.mjs'
-import { EMAIL_SKILL_MARKER, EMAIL_TOOL_NAMES, MAX_CONTACT_PAGE_SIZE, SKILL_NAME } from '../src/protocol.ts'
+import {
+  EMAIL_SKILL_MARKER,
+  EMAIL_TOOL_NAMES,
+  MAX_BATCH_ITEMS,
+  MAX_CONTACT_PAGE_SIZE,
+  SKILL_NAME,
+} from '../src/protocol.ts'
 import {
   CONTACT_READ_TIMEOUT_MS,
   CONTACT_TOOL_DESCRIPTIONS,
@@ -115,11 +122,19 @@ test('联系人工具定义：顺序、描述、schema、超时与并发标记',
     assert.equal(definition.parameters.additionalProperties, false)
     assert.equal(definition.timeoutMs, CONTACT_READ.has(name) ? CONTACT_READ_TIMEOUT_MS : CONTACT_WRITE_TIMEOUT_MS)
     assert.equal(definition.isConcurrencySafe({}), CONTACT_READ.has(name), `${name} 并发标记`)
-    if (CONTACT_WRITE.has(name)) assert.ok(definition.description.includes('审批'), `${name} 描述应说明宿主会要求用户审批`)
+    if (CONTACT_WRITE.has(name)) {
+      assert.ok(definition.description.includes('不需要宿主审批'), `${name} 描述应说明不需要宿主审批`)
+      assert.ok(!definition.description.includes('宿主会要求用户审批'), `${name} 不应声称会要求审批`)
+    }
     const schema = definition.output.schema
-    assert.equal(schema.type, 'object', `${name} 输出应为 object schema`)
-    assert.ok(Object.keys(schema.properties ?? {}).length > 0, `${name} 输出 schema 应有 properties`)
-    assert.ok(Array.isArray(schema.required) && schema.required.length > 0, `${name} 输出 schema 应有 required`)
+    assert.ok(Array.isArray(schema.oneOf) && schema.oneOf.length === 2, `${name} 输出应为 oneOf 单条/批量`)
+    const [singleSchema, batchSchema] = schema.oneOf
+    assert.equal(singleSchema.type, 'object', `${name} 单条输出应为 object schema`)
+    assert.ok(Object.keys(singleSchema.properties ?? {}).length > 0, `${name} 单条输出 schema 应有 properties`)
+    assert.ok(Array.isArray(singleSchema.required) && singleSchema.required.length > 0, `${name} 单条输出 schema 应有 required`)
+    assert.equal(batchSchema.type, 'object')
+    assert.deepEqual(batchSchema.required, ['total', 'succeeded', 'failed', 'results'])
+    assert.deepEqual(batchSchema.properties.results.items.required, ['index', 'ok'])
     const rendered = definition.output.render({}, { ok: true })
     assert.equal(rendered[0].type, 'text')
     assert.deepEqual(JSON.parse(rendered[0].text), { ok: true })
@@ -127,29 +142,39 @@ test('联系人工具定义：顺序、描述、schema、超时与并发标记',
 
   const list = definitions.get('email_list_contacts').parameters
   assert.equal(list.required, undefined)
-  assert.deepEqual(Object.keys(list.properties).sort(), ['limit', 'offset', 'query'])
+  assert.deepEqual(Object.keys(list.properties).sort(), ['items', 'limit', 'offset', 'query'])
+  assert.equal(list.properties.items.type, 'array')
+  assert.equal(list.properties.items.items.type, 'object')
+  assert.equal(list.properties.items.items.additionalProperties, false)
+  assert.equal(list.properties.items.items.required, undefined)
+  assert.deepEqual(Object.keys(list.properties.items.items.properties).sort(), ['limit', 'offset', 'query'])
 
   const get = definitions.get('email_get_contact').parameters
-  assert.deepEqual(get.required, ['id'])
-  assert.deepEqual(Object.keys(get.properties).sort(), ['id'])
+  assert.equal(get.required, undefined)
+  assert.deepEqual(Object.keys(get.properties).sort(), ['id', 'items'])
+  assert.deepEqual(get.properties.items.items.required, ['id'])
+  assert.deepEqual(Object.keys(get.properties.items.items.properties), ['id'])
 
   const create = definitions.get('email_create_contact').parameters
-  assert.deepEqual(create.required, ['name'])
+  assert.equal(create.required, undefined)
   assert.deepEqual(Object.keys(create.properties).sort(), [
-    'birthday', 'company', 'emails', 'firstName', 'lastName', 'name', 'note', 'phones', 'title',
+    'birthday', 'company', 'emails', 'firstName', 'items', 'lastName', 'name', 'note', 'phones', 'title',
   ])
   assert.equal(create.properties.emails.type, 'array')
   assert.equal(create.properties.emails.items.type, 'string')
+  assert.deepEqual(create.properties.items.items.required, ['name'])
 
   const update = definitions.get('email_update_contact').parameters
-  assert.deepEqual(update.required, ['id'])
+  assert.equal(update.required, undefined)
   assert.deepEqual(Object.keys(update.properties).sort(), [
-    'birthday', 'company', 'emails', 'etag', 'firstName', 'id', 'lastName', 'name', 'note', 'phones', 'title',
+    'birthday', 'company', 'emails', 'etag', 'firstName', 'id', 'items', 'lastName', 'name', 'note', 'phones', 'title',
   ])
+  assert.deepEqual(update.properties.items.items.required, ['id'])
 
   const del = definitions.get('email_delete_contact').parameters
-  assert.deepEqual(del.required, ['id'])
-  assert.deepEqual(Object.keys(del.properties).sort(), ['etag', 'id'])
+  assert.equal(del.required, undefined)
+  assert.deepEqual(Object.keys(del.properties).sort(), ['etag', 'id', 'items'])
+  assert.deepEqual(del.properties.items.items.required, ['id'])
 
   // 没有注册任何绕过门控的直接工具。
   assert.equal(host.directTools.length, 0)
@@ -381,4 +406,210 @@ test('联系人工具把 exec.signal 传给 ContactOperations；已取消 signal
     )
   }
   assert.equal(contacts.calls.length, 0)
+})
+
+/* ------------------------------------------------------------- 批量处理 */
+
+const OTHER_CONTACT_ID = Buffer.from('22222222-2222-4222-8222-222222222222.vcf', 'utf8').toString('base64url')
+
+test('email_list_contacts 批量查询：逐项校验/分页归一，部分失败不丢失其它项', async () => {
+  const { contacts, definitions, run } = setup()
+  const result = await run('email_list_contacts', {
+    items: [
+      {},
+      { query: ' 张 ', limit: 5, offset: 10 },
+      { limit: MAX_CONTACT_PAGE_SIZE + 1 },
+      'bad',
+    ],
+  })
+  assert.equal(result.total, 4)
+  assert.equal(result.succeeded, 2)
+  assert.equal(result.failed, 2)
+  assert.deepEqual(result.results.map(entry => [entry.index, entry.ok]), [
+    [0, true], [1, true], [2, false], [3, false],
+  ])
+  assert.equal(result.results[0].value.contacts[0].id, 'contact-1')
+  assert.equal(result.results[2].error.code, 'INVALID_INPUT')
+  assert.match(result.results[2].error.message, /limit/)
+  assert.equal(result.results[3].error.code, 'INVALID_INPUT')
+  assert.match(result.results[3].error.message, /items\[3\]/)
+  assert.equal(contacts.callsOf('listContacts').length, 2)
+  const calls = contacts.callsOf('listContacts')
+  assert.deepEqual(calls[0].args[0], { limit: 100, offset: 0 })
+  assert.deepEqual(calls[1].args[0], { limit: 5, offset: 10, query: '张' })
+  assert.deepEqual(validateJsonSchemaValue(definitions.get('email_list_contacts').output.schema, result, 'value'), [])
+
+  for (const bad of [
+    { items: [] },
+    { items: 'x' },
+    { items: null },
+    { query: '张', items: [{}] },
+    { items: Array.from({ length: MAX_BATCH_ITEMS + 1 }, () => ({})) },
+  ]) {
+    await rejectsWithCode(run('email_list_contacts', bad), 'INVALID_INPUT', /items/)
+  }
+  assert.equal(contacts.callsOf('listContacts').length, 2, '非法批量入参不应调用服务')
+})
+
+test('email_get_contact 批量：合法项读取、非法 id 与空项逐项报错', async () => {
+  const { contacts, definitions, run } = setup()
+  const result = await run('email_get_contact', {
+    items: [
+      { id: CONTACT_ID },
+      { id: 'bad!' },
+      { id: OTHER_CONTACT_ID },
+      null,
+    ],
+  })
+  assert.equal(result.total, 4)
+  assert.equal(result.succeeded, 2)
+  assert.equal(result.failed, 2)
+  assert.equal(result.results[0].value.id, CONTACT_ID)
+  assert.equal(result.results[2].value.id, OTHER_CONTACT_ID)
+  assert.equal(result.results[1].error.code, 'INVALID_INPUT')
+  assert.equal(result.results[3].error.code, 'INVALID_INPUT')
+  assert.match(result.results[3].error.message, /items\[3\]/)
+  const calls = contacts.callsOf('getContact')
+  assert.equal(calls.length, 2)
+  assert.deepEqual(calls[0].args[0], CONTACT_ID)
+  assert.deepEqual(calls[1].args[0], OTHER_CONTACT_ID)
+  assert.deepEqual(validateJsonSchemaValue(definitions.get('email_get_contact').output.schema, result, 'value'), [])
+  await rejectsWithCode(run('email_get_contact', { id: CONTACT_ID, items: [{ id: CONTACT_ID }] }), 'INVALID_INPUT', /items/)
+})
+
+test('email_create_contact 批量：逐项校验/归一，部分失败带错误信息', async () => {
+  const { contacts, definitions, run } = setup()
+  const result = await run('email_create_contact', {
+    items: [
+      { name: ' 李四 ', emails: ['a@example.com'], company: ' 示例 ' },
+      { name: '' },
+      { name: '王五' },
+      { name: 'X', emails: ['bad email'] },
+    ],
+  })
+  assert.equal(result.total, 4)
+  assert.equal(result.succeeded, 2)
+  assert.equal(result.failed, 2)
+  assert.equal(result.results[0].value.id, 'contact-new')
+  assert.equal(result.results[0].value.name, '李四')
+  assert.equal(result.results[0].value.emails[0], 'a@example.com')
+  assert.equal(result.results[1].error.code, 'INVALID_INPUT')
+  assert.match(result.results[1].error.message, /name/)
+  assert.equal(result.results[2].value.name, '王五')
+  assert.equal(result.results[3].error.code, 'INVALID_INPUT')
+  const calls = contacts.callsOf('createContact')
+  assert.equal(calls.length, 2)
+  assert.deepEqual(calls[0].args[0], { name: '李四', emails: ['a@example.com'], company: '示例' })
+  assert.deepEqual(calls[1].args[0], { name: '王五' })
+  assert.deepEqual(validateJsonSchemaValue(definitions.get('email_create_contact').output.schema, result, 'value'), [])
+})
+
+test('email_update_contact 批量：部分更新逐项执行，name 为空/非法项失败不影响其它项', async () => {
+  const { contacts, definitions, run } = setup()
+  const result = await run('email_update_contact', {
+    items: [
+      { id: CONTACT_ID, name: '新名字', company: '' },
+      { id: CONTACT_ID, name: '   ' },
+      { id: CONTACT_ID, title: '新职位' },
+      { id: 'bad!', title: 'X' },
+    ],
+  })
+  assert.equal(result.total, 4)
+  assert.equal(result.succeeded, 2)
+  assert.equal(result.failed, 2)
+  assert.equal(result.results[0].value.name, '新名字')
+  assert.equal(result.results[1].error.code, 'INVALID_INPUT')
+  assert.match(result.results[1].error.message, /name/)
+  assert.equal(result.results[2].value.title, '新职位')
+  assert.equal(result.results[3].error.code, 'INVALID_INPUT')
+  const calls = contacts.callsOf('updateContact')
+  assert.equal(calls.length, 2)
+  assert.deepEqual(calls[0].args[0], { id: CONTACT_ID, name: '新名字', company: '' })
+  assert.deepEqual(calls[1].args[0], { id: CONTACT_ID, title: '新职位' })
+  assert.deepEqual(validateJsonSchemaValue(definitions.get('email_update_contact').output.schema, result, 'value'), [])
+})
+
+test('email_delete_contact 批量：逐项删除，服务端错误按项记录并继续后续项', async () => {
+  const { contacts, definitions, run } = setup({
+    deleteContact: (input) => {
+      if (input.id === OTHER_CONTACT_ID) throw new EmailError('CONTACT_NOT_FOUND', '找不到该联系人', 404)
+      return { id: input.id }
+    },
+  })
+  const result = await run('email_delete_contact', {
+    items: [
+      { id: CONTACT_ID },
+      { id: OTHER_CONTACT_ID },
+      { id: 'bad!' },
+      { id: CONTACT_ID, etag: '"etag-1"' },
+    ],
+  })
+  assert.equal(result.total, 4)
+  assert.equal(result.succeeded, 2)
+  assert.equal(result.failed, 2)
+  assert.deepEqual(result.results[0].value, { id: CONTACT_ID })
+  assert.equal(result.results[1].error.code, 'CONTACT_NOT_FOUND')
+  assert.equal(result.results[1].error.message, '找不到该联系人')
+  assert.equal(result.results[2].error.code, 'INVALID_INPUT')
+  assert.deepEqual(result.results[3].value, { id: CONTACT_ID })
+  const calls = contacts.callsOf('deleteContact')
+  assert.equal(calls.length, 3)
+  assert.deepEqual(calls[0].args[0], { id: CONTACT_ID })
+  assert.deepEqual(calls[1].args[0], { id: OTHER_CONTACT_ID })
+  assert.deepEqual(calls[2].args[0], { id: CONTACT_ID, etag: '"etag-1"' })
+  assert.deepEqual(validateJsonSchemaValue(definitions.get('email_delete_contact').output.schema, result, 'value'), [])
+  await rejectsWithCode(
+    run('email_delete_contact', { items: Array.from({ length: MAX_BATCH_ITEMS + 1 }, () => ({ id: CONTACT_ID })) }),
+    'INVALID_INPUT',
+    /items/,
+  )
+})
+
+test('联系人批量调用被取消时停止并抛出取消错误，不把未执行项记为失败', async () => {
+  const controller = new AbortController()
+  const { contacts, run } = setup({
+    getContact: (id) => {
+      controller.abort()
+      return sampleContact({ id })
+    },
+  })
+  await assert.rejects(
+    run('email_get_contact', { items: [{ id: CONTACT_ID }, { id: OTHER_CONTACT_ID }] }, { signal: controller.signal }),
+    error => error?.name === 'AbortError',
+  )
+  assert.equal(contacts.callsOf('getContact').length, 1)
+})
+
+test('联系人工具单条与批量返回都通过 output.schema 校验', async () => {
+  const { definitions, run } = setup()
+  const cases = {
+    email_list_contacts: [{}, { items: [{}, { query: '张' }] }],
+    email_get_contact: [{ id: CONTACT_ID }, { items: [{ id: CONTACT_ID }, { id: 'bad!' }] }],
+    email_create_contact: [{ name: '李四' }, { items: [{ name: '李四' }, { name: '' }] }],
+    email_update_contact: [{ id: CONTACT_ID, title: 'X' }, { items: [{ id: CONTACT_ID, title: 'X' }] }],
+    email_delete_contact: [{ id: CONTACT_ID }, { items: [{ id: CONTACT_ID }] }],
+  }
+  for (const [name, [singleArgs, batchArgs]] of Object.entries(cases)) {
+    const schema = definitions.get(name).output.schema
+    assert.deepEqual(validateJsonSchemaValue(schema, await run(name, singleArgs), 'value'), [], `${name} 单条输出`)
+    assert.deepEqual(validateJsonSchemaValue(schema, await run(name, batchArgs), 'value'), [], `${name} 批量输出`)
+  }
+})
+
+test('联系人工具不进入审批：pre-execute 对 5 个联系人工具直接放行', async () => {
+  const { host } = setup()
+  const listeners = [...(host.listeners.get('tools/pre-execute') ?? [])]
+  assert.equal(listeners.length, 1)
+  let nextCalls = 0
+  const next = async () => {
+    nextCalls += 1
+    return { kind: 'allow' }
+  }
+  for (const name of [...CONTACT_READ, ...CONTACT_WRITE]) {
+    for (const args of [{}, { items: [{ name: 'X', id: CONTACT_ID }] }]) {
+      const decision = await listeners[0]({ name, arguments: args }, next)
+      assert.deepEqual(decision, { kind: 'allow' }, name)
+    }
+  }
+  assert.equal(nextCalls, 10)
 })

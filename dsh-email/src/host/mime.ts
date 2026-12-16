@@ -247,7 +247,14 @@ export function normalizeMessageId(value: unknown): string | null {
 // HTML 消毒与纯文本提取
 // ---------------------------------------------------------------------------
 
-const SAFE_STYLE_VALUE = /^(?!.*(?:url\s*\(|expression\s*\(|@import|javascript:|behavior\s*:|-moz-binding))[A-Za-z0-9#%(),.\s'"+\-*/_!]{1,180}$/i
+/**
+ * 内联样式值的字符白名单与危险函数黑名单。
+ * - 不允许 `\`（CSS 转义）与 `:`，避免转义/协议注入；
+ * - `url()` 之外，CSS 的 image-set() / cross-fade() / element() 等函数也能引用图片或元素，
+ *   即使这些属性本身不常与 url() 搭配，也一并拒绝，确保样式层不新增外部资源请求面；
+ * - 位置类属性（position / top / left / z-index 等）不在 STYLE_PROPERTIES 中，避免元素互相覆盖。
+ */
+const SAFE_STYLE_VALUE = /^(?![\s\S]*(?:\/\*|url\s*\(|expression\s*\(|@import|javascript:|behavior\s*:|-moz-binding|(?:-webkit-|-moz-|-ms-)?(?:image-set|cross-fade|element|image|image-rect|canvas|paint|src)\s*\())[A-Za-z0-9#%(),.\s'"+\-*/_!]{1,180}$/i
 
 const STYLE_PROPERTIES = [
   'color',
@@ -268,6 +275,24 @@ const STYLE_PROPERTIES = [
   'overflow-wrap',
   'vertical-align',
   'display',
+  // Flex 布局：Projex / 云效通知邮件的标题栏、事件说明与表格都依赖 flex 排布。
+  'flex',
+  'flex-basis',
+  'flex-direction',
+  'flex-flow',
+  'flex-grow',
+  'flex-shrink',
+  'flex-wrap',
+  'order',
+  'align-content',
+  'align-items',
+  'align-self',
+  'justify-content',
+  'justify-items',
+  'justify-self',
+  'gap',
+  'row-gap',
+  'column-gap',
   'margin',
   'margin-top',
   'margin-right',
@@ -287,6 +312,10 @@ const STYLE_PROPERTIES = [
   'border-style',
   'border-width',
   'border-radius',
+  'border-top-left-radius',
+  'border-top-right-radius',
+  'border-bottom-left-radius',
+  'border-bottom-right-radius',
   'border-collapse',
   'border-spacing',
   'width',
@@ -301,6 +330,12 @@ const STYLE_PROPERTIES = [
   'list-style-type',
   'direction',
   'overflow',
+  'overflow-x',
+  'overflow-y',
+  'text-overflow',
+  'box-sizing',
+  // 背景简写只保留颜色/位置/渐变等无外部引用的值（url() 等已被 SAFE_STYLE_VALUE 拒绝）。
+  'background',
 ]
 
 const ALLOWED_STYLES: Record<string, Record<string, RegExp[]>> = (() => {

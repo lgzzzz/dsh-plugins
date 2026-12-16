@@ -11,6 +11,7 @@ import {
   EMAIL_SKILL_MARKER,
   MAX_ATTACHMENT_BYTES,
   MAX_ATTACHMENTS,
+  MAX_BATCH_ITEMS,
   MAX_CONTACT_PAGE_SIZE,
   SKILL_NAME,
   TOOL_BODY_CHAR_LIMIT,
@@ -54,9 +55,9 @@ export const EMAIL_SKILL_CONTENT = `# QQ 邮箱与通讯录
 
 ## 写操作审批
 
-以下写操作在执行前会由宿主弹出审批请求，要求用户确认：
-\`email_reply\`、\`email_compose\`、\`email_send\`、\`email_update_message\`、\`email_create_contact\`、\`email_update_contact\`、\`email_delete_contact\`。
-只有用户批准后宿主才会执行；用户未批准时不要重试或绕过审批。审批前仍应先把要写入 / 发送的内容展示给用户并得到明确确认。
+只有**发送邮件**（\`email_send\`）和**删除邮件**（\`email_update_message\` 且 \`action: 'delete'\`）在执行前可能由宿主弹出审批请求，要求用户确认；批量发送 / 批量删除同样需要一次审批覆盖整批。
+当前 Agent 会话处于 DSH 完全权限（沙箱 danger-full-access 且审批策略 never）时，这两类操作也免审批直接执行；其它权限模式下未获批准不要重试或绕过审批。
+其它写操作（\`email_reply\`、\`email_compose\`、非 delete 的 \`email_update_message\`、联系人新增 / 修改 / 删除）不需要宿主审批，但调用前仍应先把要写入 / 发送的内容展示给用户并得到明确确认。
 
 ## 前提：先在面板里配置 QQ 邮箱
 
@@ -74,11 +75,11 @@ export const EMAIL_SKILL_CONTENT = `# QQ 邮箱与通讯录
 1. \`email_list_folders\` 看有哪些文件夹及其 role（收件箱通常是 \`INBOX\`，草稿箱 / 已发送按 role 识别）。
 2. \`email_list_messages\` 浏览邮件：默认最新在前、每页 25 封、最多 100 封；可给 \`query\` 按主题 / 发件人 / 正文搜索，\`unreadOnly: true\` 只看未读。
 3. \`email_read_message\` 读某封邮件的正文与附件清单。该工具**只读**，不会改变邮件的已读 / 未读状态；要改已读状态请用户明确提出后用 \`email_update_message\`。正文超过 ${TOOL_BODY_CHAR_LIMIT} 个字符会截断（返回 \`textTruncated\` 与 \`bodyLength\`），需要全文时请让用户在邮箱面板打开。
-4. **发信前必须先向用户确认**：把收件人、抄送 / 密送、主题和正文要点展示给用户，得到明确同意后才调用 \`email_send\`（宿主还会再弹出审批请求）。
+4. **发信前必须先向用户确认**：把收件人、抄送 / 密送、主题和正文要点展示给用户，得到明确同意后才调用 \`email_send\`（非完全权限时宿主还会再弹出审批请求）。
    先用 \`email_reply\` 或 \`email_compose\` 保存成草稿、检查无误后再用 \`email_send\` 发送更稳妥。
 5. 发送草稿：\`email_send({ draftUid })\` 会读取草稿箱里那封草稿的内容与附件并发送，成功后删除该草稿；
    也可以在发送时一起给出修改后的 \`to\` / \`subject\` / \`text\` 等字段（用传入字段发送并删除旧草稿）。
-6. 整理邮件用 \`email_update_message\`：\`markRead\` / \`markUnread\` / \`flag\` / \`unflag\` / \`delete\` / \`move\`（\`move\` 必须给 \`targetFolder\`）。删除默认把邮件移入垃圾箱。
+6. 整理邮件用 \`email_update_message\`：\`markRead\` / \`markUnread\` / \`flag\` / \`unflag\` / \`delete\` / \`move\`（\`move\` 必须给 \`targetFolder\`）。删除默认把邮件移入垃圾箱；只有删除在非完全权限时需要宿主审批。
 
 ## 推荐流程（联系人）
 
@@ -89,10 +90,11 @@ export const EMAIL_SKILL_CONTENT = `# QQ 邮箱与通讯录
 4. 修改联系人用 \`email_update_contact\`：只传要改的字段（部分更新）。省略的字段不变；空字符串或空数组表示清空该字段；\`name\` 如果提供不得为空。
    建议先读联系人，把更新后的字段展示给用户确认，并在请求里带上读取到的 \`etag\`；如果返回 \`CONTACT_CONFLICT\`，说明联系人已被其它地方修改，应重新读取并向用户确认后再改。
 5. 删除联系人用 \`email_delete_contact\`：**删除不可撤销**；调用前必须向用户确认要删除的联系人，并把 \`id\` / 姓名展示给用户。
-6. 联系人的新增、修改、删除都属于写操作，**必须得到用户明确确认后才能执行**（宿主还会再弹出审批请求）；用户没有明确要求时只做查看或搜索。
+6. 联系人的新增、修改、删除都属于写操作，**必须得到用户明确确认后才能执行**（不需要宿主审批）；用户没有明确要求时只做查看或搜索。
 
 ## 工具细节与限制
 
+- 批量操作：除 \`email_list_folders\` 外，11 个带参数的工具都支持传 \`items\` 数组批量执行（每项字段与单条调用相同，最多 ${MAX_BATCH_ITEMS} 项，不能与单条参数同时传）；逐项顺序执行，返回 \`{ total, succeeded, failed, results }\`，每项含 \`index\`、\`ok\` 与 \`value\` 或 \`error\`。某项失败不影响其它项，结果里如实报告错误；批量发送 / 删除整个调用只审批一次（非完全权限时）。
 - \`email_reply\`：\`mode\` 取 \`reply\` / \`replyAll\` / \`forward\`（必填）；\`text\` 只写你新写的内容，引用原文（含原邮件头）由工具自动拼接在后面。
   - \`to\` / \`cc\` / \`bcc\` 可选：提供时覆盖草稿里自动填写的收件人 / 抄送 / 密送。**转发（forward）时必须提供 \`to\`（或 \`cc\` / \`bcc\`）**，否则草稿没有收件人，随后 \`email_send({ draftUid })\` 无法发送。
   - 转发不会自动带入原邮件的非内联附件；如需随转发发送附件，请通过 \`attachments\` 传入（界面里的转发会自动带入原附件）。

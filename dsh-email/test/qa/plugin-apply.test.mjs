@@ -322,3 +322,93 @@ test('环境变量回退：未保存凭据时使用 DSH_EMAIL_*；保存时留�
     restoreEnv()
   }
 })
+
+test('真实 apply 注册的审批监听：仅发送/删除邮件（含批量）ask；完全权限免审批；其它工具放行', async () => {
+  const restoreEnv = snapshotEnv()
+  const host = createFakeHost({ ctx: { credentials: createFakeCredentials() } })
+  apply(host.ctx)
+  try {
+    const listeners = [...(host.listeners.get('tools/pre-execute') ?? [])]
+    assert.equal(listeners.length, 1, 'apply 应注册且只注册一个 pre-execute 监听')
+    const listener = listeners[0]
+    let nextCalls = 0
+    const next = async () => {
+      nextCalls += 1
+      return { kind: 'allow' }
+    }
+
+    const send = await listener({ name: 'email_send', arguments: { to: 'a@qq.com', text: 'hi' } }, next)
+    assert.equal(send.kind, 'ask')
+    const batchSend = await listener(
+      { name: 'email_send', arguments: { items: [{ to: 'a@qq.com', text: '1' }, { to: 'b@qq.com', text: '2' }] } },
+      next,
+    )
+    assert.equal(batchSend.kind, 'ask')
+    assert.match(batchSend.reason, /2 item\(s\)/)
+    const del = await listener(
+      { name: 'email_update_message', arguments: { folder: 'INBOX', uid: 1, action: 'delete' } },
+      next,
+    )
+    assert.equal(del.kind, 'ask')
+    const batchDel = await listener(
+      {
+        name: 'email_update_message',
+        arguments: { items: [{ action: 'delete' }, { action: 'markRead' }, { action: 'delete' }] },
+      },
+      next,
+    )
+    assert.equal(batchDel.kind, 'ask')
+    assert.match(batchDel.reason, /2 delete action\(s\) among 3 item\(s\)/)
+    assert.equal(nextCalls, 0, '需要审批的调用不应直接放行')
+
+    for (const [name, args] of [
+      ['email_reply', { folder: 'INBOX', uid: 1, mode: 'reply' }],
+      ['email_compose', { to: 'a@qq.com' }],
+      ['email_update_message', { folder: 'INBOX', uid: 1, action: 'markRead' }],
+      ['email_create_contact', { name: 'X' }],
+      ['email_update_contact', { id: 'x' }],
+      ['email_delete_contact', { id: 'x' }],
+      ['email_read_message', { folder: 'INBOX', uid: 1 }],
+    ]) {
+      assert.deepEqual(await listener({ name, arguments: args }, next), { kind: 'allow' }, name)
+    }
+    assert.equal(nextCalls, 7)
+
+    // DSH 完全权限：sandbox danger-full-access 且审批策略 never。
+    host.services.set('sandboxPolicy', { resolve: () => ({ mode: 'danger-full-access' }) })
+    host.services.set('approval', { config: { policy: 'ask' }, overrideOf: () => 'never' })
+    const agent = fakeAgent()
+    assert.deepEqual(
+      await listener({ name: 'email_send', arguments: { to: 'a@qq.com', text: 'hi' }, agent }, next),
+      { kind: 'allow' },
+    )
+    assert.deepEqual(
+      await listener({ name: 'email_update_message', arguments: { folder: 'INBOX', uid: 1, action: 'delete' }, agent }, next),
+      { kind: 'allow' },
+    )
+    assert.equal(nextCalls, 9)
+
+    // 沙箱不满足时仍 ask。
+    host.services.set('sandboxPolicy', { resolve: () => ({ mode: 'workspace-write' }) })
+    assert.equal(
+      (await listener({ name: 'email_send', arguments: { to: 'a@qq.com', text: 'hi' }, agent }, next)).kind,
+      'ask',
+    )
+    // 无 Agent 时即使服务显示完全权限也不放行，且不读取权限服务。
+    let resolveCalls = 0
+    host.services.set('sandboxPolicy', {
+      resolve: () => {
+        resolveCalls += 1
+        return { mode: 'danger-full-access' }
+      },
+    })
+    assert.equal(
+      (await listener({ name: 'email_send', arguments: { to: 'a@qq.com', text: 'hi' } }, next)).kind,
+      'ask',
+    )
+    assert.equal(resolveCalls, 0)
+  } finally {
+    host.dispose()
+    restoreEnv()
+  }
+})

@@ -136,6 +136,11 @@
   padding: 10px 16px 0;
 }
 
+.syncError {
+  flex: none;
+  padding: 8px 16px 0;
+}
+
 .bootLoading {
   display: flex;
   flex: 1;
@@ -424,6 +429,13 @@
 
 .spacer {
   flex: 1;
+}
+
+.refreshStatus {
+  flex: none;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 11px;
+  white-space: nowrap;
 }
 
 .listBody {

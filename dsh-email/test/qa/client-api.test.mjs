@@ -29,7 +29,6 @@ import {
 } from '../../src/client/api.ts'
 import {
   buildHtmlDocument,
-  hasExternalImages,
 } from '../../src/client/html-doc.ts'
 import {
   base64ByteLength,
@@ -306,32 +305,73 @@ test('buildApiUrl / parseContentDispositionFilename：编码与文件名解析�
   assert.equal(parseContentDispositionFilename('inline'), null)
 })
 
-test('HTML 隔离文档：默认仅 data: 图片、放开外图后仍禁脚本；CSP 与外部图片检测', () => {
-  const blocked = buildHtmlDocument('<p>正文</p><img src="https://evil.example/x.png">', { allowExternalImages: false })
-  assert.match(blocked, /<meta http-equiv="Content-Security-Policy"/)
-  assert.match(blocked, /default-src 'none'/)
-  assert.match(blocked, /script-src 'none'/)
-  assert.match(blocked, /object-src 'none'/)
-  assert.match(blocked, /frame-src 'none'/)
-  assert.match(blocked, /form-action 'none'/)
-  assert.match(blocked, /base-uri 'none'/)
-  assert.match(blocked, /connect-src 'none'/)
-  assert.match(blocked, /img-src data:;/)
-  assert.ok(!/allow-scripts/.test(blocked), '文档里不应允许脚本')
-  assert.ok(blocked.includes('<p>正文</p>'), '正文应原样嵌入')
+test('HTML 隔离文档：外部图片始终允许、默认深色、仍禁脚本；CSP 固定', () => {
+  const doc = buildHtmlDocument('<p>正文</p><img src="https://evil.example/x.png">')
+  assert.match(doc, /<meta http-equiv="Content-Security-Policy"/)
+  assert.match(doc, /default-src 'none'/)
+  assert.match(doc, /script-src 'none'/)
+  assert.match(doc, /object-src 'none'/)
+  assert.match(doc, /frame-src 'none'/)
+  assert.match(doc, /form-action 'none'/)
+  assert.match(doc, /base-uri 'none'/)
+  assert.match(doc, /connect-src 'none'/)
+  assert.match(doc, /img-src data: https: http:;/, '外部图片始终允许：img-src 固定放开 data:/https:/http:')
+  assert.ok(!/img-src data:;/.test(doc), '不再有只允许 data: 的收紧 CSP')
+  assert.ok(!/allow-scripts/.test(doc), '文档里不应允许脚本')
+  assert.ok(!/<script\b/i.test(doc), '隔离文档不得包含脚本')
+  assert.match(doc, /<div class="dsh-mail-doc"><p>正文<\/p><img src="https:\/\/evil\.example\/x\.png"><\/div><\/body><\/html>/)
+  assert.match(doc, /html\{color-scheme:dark;background:transparent\}/, '默认深色：根元素透明、color-scheme 为 dark')
+  assert.match(doc, /\.dsh-mail-doc\{padding:16px 18px;background:#16181d;border:0\.5px solid #2c313a;border-radius:10px\}/, '默认深色卡片随正文内容收尾')
+  assert.match(doc, /body\{margin:0;padding:0;background:transparent;color:#e6e9ee;/, '默认深色正文用浅色文字')
+  assert.match(doc, /a\{color:#7fb0ff\}/, '默认深色链接用可读浅蓝')
 
-  const allowed = buildHtmlDocument('<img src="https://example.com/a.png">', { allowExternalImages: true })
-  assert.match(allowed, /img-src data: https: http:;/)
-  assert.match(allowed, /script-src 'none'/, '允许外图后脚本仍禁止')
-  assert.match(allowed, /default-src 'none'/)
+  // 显式浅色仍可用（切换按钮），颜色与深色前完全一致；两种主题 CSP 相同。
+  const light = buildHtmlDocument('<p>正文</p>', { theme: 'light' })
+  assert.match(light, /html\{color-scheme:light;background:transparent\}/, '浅色主题 color-scheme 为 light')
+  assert.match(light, /\.dsh-mail-doc\{padding:16px 18px;background:#ffffff;border:0\.5px solid #d9dde3;border-radius:10px\}/, '浅色主题白底卡片')
+  assert.match(light, /a\{color:#1f56d2\}/, '浅色主题原链接色')
+  assert.match(light, /img-src data: https: http:;/, '浅色主题同样始终允许外部图片')
+  const cspOf = (doc) => /<meta http-equiv="Content-Security-Policy" content="([^"]*)">/.exec(doc)[1]
+  assert.equal(cspOf(light), cspOf(doc), '明暗主题的 CSP 必须一致（不放宽也不收紧安全边界）')
+  assert.ok(!/<script\b/i.test(light), '浅色文档同样不含脚本')
 
-  assert.equal(hasExternalImages('<img src="data:image/png;base64,AAAA">'), false)
-  assert.equal(hasExternalImages('<img src="https://example.com/x.png">'), true)
-  assert.equal(hasExternalImages('<img src="//cdn.example.com/x.png">'), true)
-  assert.equal(hasExternalImages('<img srcset="https://example.com/x.png 2x">'), true)
-  assert.equal(hasExternalImages('<div style="background:url(https://example.com/x.png)"></div>'), true)
-  assert.equal(hasExternalImages('<p>纯文本</p>'), false)
-  assert.equal(hasExternalImages(''), false)
+  // 深色适配：邮件自带的白底 / 深字被重映射，品牌色底与图片保持原样。
+  const mailHtml = '<div style="background-color:#fff;color:#262626"><span style="background-color:#0198F1;color:#FFFFFF">标题</span></div>'
+    + '<img height="28" src="https://img.alicdn.com/i/204.png">'
+  const mailDark = buildHtmlDocument(mailHtml)
+  assert.ok(mailDark.includes('background-color:#212121'), '白色卡底压成深色面')
+  assert.ok(mailDark.includes('color:#e3e3e3'), '深色正文提亮')
+  assert.ok(mailDark.includes('background-color:#0198f1'), '品牌蓝背景保留')
+  assert.ok(mailDark.includes('<span style="background-color:#0198f1;color:#FFFFFF">'), '品牌底上的白字原样保留')
+  assert.ok(mailDark.includes('<img height="28" src="https://img.alicdn.com/i/204.png">'), '图片不做反色，height 属性保留')
+  assert.ok(!/<script\b/i.test(mailDark) && !/url\(/i.test(mailDark.replace(/<img[^>]*>/g, '')), '深色适配不引入脚本或 url()')
+  assert.ok(doc.includes('<p>正文</p>'), '正文应原样嵌入')
+  assert.match(
+    doc,
+    /img\{max-width:100%\}img\[width\]\{height:auto\}/,
+    '图片只保留 max-width 约束；带 width 属性时才用 height:auto，避免全局 height:auto 压掉 HTML height 属性',
+  )
+  assert.ok(!doc.includes('img{max-width:100%;height:auto}'), '不得用全局 img height:auto 覆盖 HTML height 属性')
+
+  // Projex 邮件图标：只有 height="28"（自然尺寸 204x204），height 属性必须透传且不被全局 height:auto 覆盖；
+  // 同时保留 width 属性图片的自适应规则；内联 style height 原样保留（层叠优先级高于样式表，且规则不带 !important）。
+  const projexIcon = '<img height="28" src="https://img.alicdn.com/imgextra/i2/O1CN010irpeM29XJhrZR2qj_!!6000000008077-2-tps-204-204.png"/>'
+  const projexStyle = '<img style="height:20px;margin-left:22px" src="https://example.com/inline.png" alt="">'
+  const projexDoc = buildHtmlDocument(projexIcon + projexStyle)
+  assert.ok(projexDoc.includes(projexIcon), 'Projex 图标的 height="28" 属性应原样保留')
+  assert.ok(projexDoc.includes(projexStyle), '内联 style height 的属性应原样保留')
+  assert.match(projexDoc, /img\[width\]\{height:auto\}/, '带 width 属性的图片继续高度自适应')
+  assert.ok(!/img\[width\]\{[^}]*!important/.test(projexDoc), '自适应规则不得带 !important，内联 style height 仍优先')
+  assert.ok(
+    !/(?<![-\w])img\{[^}]*\bheight\s*:/.test(projexDoc),
+    '全局 img 规则不得设置 height（会覆盖 Presentational Hint）',
+  )
+
+  const withImage = buildHtmlDocument('<img src="https://example.com/a.png">')
+  assert.match(withImage, /img-src data: https: http:;/)
+  assert.match(withImage, /script-src 'none'/, '外部图片始终允许时脚本仍禁止')
+  assert.match(withImage, /default-src 'none'/)
+  assert.ok(!/<script\b/i.test(withImage), '隔离文档仍不含脚本')
 })
 
 test('草稿/发送入参纯逻辑：地址拆分、附件限制、字段构造与协议一致', () => {

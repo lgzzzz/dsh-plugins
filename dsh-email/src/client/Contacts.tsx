@@ -1,18 +1,25 @@
 /**
  * 通讯录视图：联系人列表（搜索 / 分页 / 刷新 / 加载更多）与新增 / 编辑表单。
  *
- * 视图本身由父级 `MailPanel` 常驻挂载并通过 hidden 切换显示；本组件只在首次激活时加载列表，
- * 切换视图不会重建或重复请求。所有网络访问都经 `api.ts`，删除使用内联二次确认与进行中锁。
+ * 视图本身由父级 `MailPanel` 常驻挂载并通过 hidden 切换显示。挂载时同步还原会话内存缓存
+ * （按账户隔离、不落盘）中上次已加载的联系人列表与已加载详情，首次激活时若命中缓存则先展示
+ * 缓存内容再在后台刷新，避免每次都停在整块 Loading；没有缓存时仍按原流程加载第一页。
+ * 所有网络访问都经 `api.ts`，删除使用内联二次确认与进行中锁。
  */
 
-import { useCallback, useEffect, useReducer, useRef } from 'react'
+import { useCallback, useEffect, useReducer, useRef, useState } from 'react'
 import type { ContactRecord } from '../protocol.ts'
 import * as api from './api.ts'
 import {
+  contactsCacheSnapshotFromState,
+  contactsStateFromCache,
+  readContactsCache,
+  saveContactsCache,
+} from './contact-cache.ts'
+import type { ContactsCacheSnapshot } from './contact-cache.ts'
+import {
   MAX_CONTACT_BIRTHDAY_LENGTH,
   MAX_CONTACT_COMPANY_LENGTH,
-  MAX_CONTACT_FIRST_NAME_LENGTH,
-  MAX_CONTACT_LAST_NAME_LENGTH,
   MAX_CONTACT_NAME_LENGTH,
   MAX_CONTACT_NOTE_LENGTH,
   MAX_CONTACT_TITLE_LENGTH,
@@ -22,7 +29,6 @@ import {
   contactListQuery,
   contactUpdateInputFromForm,
   contactsReducer,
-  initialContactsState,
   isContactFormDirty,
   validateContactForm,
 } from './contacts.ts'
@@ -37,6 +43,8 @@ import css from './Contacts.module.css'
 export interface ContactsViewProps {
   /** 当前是否为可见的通讯录视图；隐藏时不做首次加载、不抢焦点。 */
   active: boolean
+  /** 当前邮箱账户地址，用于按账户隔离会话级内存缓存；省略时不读写缓存。 */
+  accountAddress?: string
 }
 
 /**
@@ -44,13 +52,19 @@ export interface ContactsViewProps {
  * @param props - 可见性。
  * @returns 通讯录视图元素。
  */
-export function ContactsView({ active }: ContactsViewProps) {
+export function ContactsView({ active, accountAddress }: ContactsViewProps) {
   const t = useTranslate()
   const locale = useUiLocale()
-  const [state, dispatch] = useReducer(contactsReducer, undefined, initialContactsState)
+  // 挂载时同步读取本账户的缓存快照，首帧就渲染上次的列表与已加载详情；没有缓存则回到空初始态。
+  const [restored] = useState<ContactsCacheSnapshot | null>(() => (
+    accountAddress === undefined ? null : readContactsCache(accountAddress)
+  ))
+  const [state, dispatch] = useReducer(contactsReducer, undefined, () => contactsStateFromCache(restored))
 
   const listSeq = useRef(0)
   const listBusyRef = useRef(false)
+  /** 当前在途的列表请求是否为后台刷新；后台刷新可被用户的新搜索直接替代（旧响应按 seq 丢弃）。 */
+  const listBackgroundRef = useRef(false)
   const detailSeq = useRef(0)
   const saveBusyRef = useRef(false)
   const deleteBusyRef = useRef(false)
@@ -68,9 +82,15 @@ export function ContactsView({ active }: ContactsViewProps) {
   const prevPendingRef = useRef<ContactDiscardAction | null>(state.pendingDiscard)
   const focusEditorAfterDiscardCancelRef = useRef(false)
 
-  const fetchList = useCallback(async (query: string, offset: number, append: boolean): Promise<void> => {
+  const fetchList = useCallback(async (
+    query: string,
+    offset: number,
+    append: boolean,
+    background = false,
+  ): Promise<void> => {
     const seq = ++listSeq.current
     listBusyRef.current = true
+    listBackgroundRef.current = background
     try {
       const result = await api.fetchContacts(contactListQuery(query, offset))
       if (listSeq.current !== seq) return
@@ -79,17 +99,35 @@ export function ContactsView({ active }: ContactsViewProps) {
       if (listSeq.current !== seq) return
       dispatch({ type: 'listFailed', message: errorText(caught, t, locale), append })
     } finally {
-      if (listSeq.current === seq) listBusyRef.current = false
+      if (listSeq.current === seq) {
+        listBusyRef.current = false
+        listBackgroundRef.current = false
+      }
     }
   }, [t, locale])
 
-  // 首次切到通讯录时加载第一页；之后切换视图/普通重渲染都不再自动请求。
+  // 首次切到通讯录时：有缓存快照则保留已显示内容并后台刷新当前查询的第一页；无缓存仍加载第一页。
+  // 之后切换视图/普通重渲染都不再自动请求。
   useEffect(() => {
     if (!active || autoLoadedRef.current) return
     autoLoadedRef.current = true
-    dispatch({ type: 'refresh' })
-    void fetchList('', 0, false)
-  }, [active, fetchList])
+    if (restored === null || !restored.loaded) {
+      dispatch({ type: 'refresh' })
+      void fetchList('', 0, false)
+      return
+    }
+    dispatch({ type: 'backgroundRefresh' })
+    void fetchList(restored.appliedQuery, 0, false, true)
+  }, [active, fetchList, restored])
+
+  // 界面状态变化后写入会话内存缓存（只在加载稳定后写入，避免把加载中 / 失败的空列表当成缓存）。
+  // 缓存只保存列表、查询词与已加载详情基线；未保存的表单编辑不入缓存。
+  useEffect(() => {
+    if (accountAddress === undefined || accountAddress.trim() === '') return
+    if (!state.loaded || state.listLoading) return
+    if (state.contacts.length === 0 && state.listError !== null) return
+    saveContactsCache(accountAddress, contactsCacheSnapshotFromState(state))
+  }, [accountAddress, state])
 
   // 姓名聚焦只发生在显式新建 / 选中联系人并加载完详情时；切换 tab 激活视图不抢焦点。
   useEffect(() => {
@@ -151,7 +189,7 @@ export function ContactsView({ active }: ContactsViewProps) {
   }
 
   const handleSearch = (): void => {
-    if (listBusyRef.current || interactionLocked) return
+    if (interactionLocked || (listBusyRef.current && !listBackgroundRef.current)) return
     const query = state.queryInput.trim()
     if (dirty) {
       dispatch({ type: 'discardRequest', pending: { kind: 'search', query } })
@@ -162,7 +200,8 @@ export function ContactsView({ active }: ContactsViewProps) {
   }
 
   const handleClearSearch = (): void => {
-    if (state.queryInput === '' || listBusyRef.current || interactionLocked) return
+    if (state.queryInput === '' || interactionLocked
+      || (listBusyRef.current && !listBackgroundRef.current)) return
     if (state.appliedQuery === '') {
       dispatch({ type: 'queryInput', value: '' })
       return
@@ -177,7 +216,7 @@ export function ContactsView({ active }: ContactsViewProps) {
   }
 
   const handleLoadMore = (): void => {
-    if (listBusyRef.current || !state.hasMore || interactionLocked) return
+    if (listBusyRef.current || !state.hasMore || state.listRefreshing || interactionLocked) return
     dispatch({ type: 'loadMore' })
     void fetchList(state.appliedQuery, state.offset, true)
   }
@@ -443,13 +482,18 @@ export function ContactsView({ active }: ContactsViewProps) {
                 <Icon name="search" size={13} />
               </Button>
             </form>
+            {(state.listRefreshing || state.listLoading) && state.contacts.length > 0 ? (
+              <span className={css['refreshStatus']} role="status" aria-live="polite">
+                {t('contacts.refreshing')}
+              </span>
+            ) : null}
             <Button
               variant="icon"
               size="small"
               aria-label={t('common.refresh')}
               title={t('common.refresh')}
-              loading={state.listLoading}
-              disabled={listBlocked || interactionLocked}
+              loading={state.listLoading || state.listRefreshing}
+              disabled={listBlocked || state.listRefreshing || interactionLocked}
               onClick={handleRefresh}
             >
               <Icon name="refresh" size={15} />
@@ -552,7 +596,7 @@ export function ContactsView({ active }: ContactsViewProps) {
                 <Button
                   size="small"
                   loading={state.loadingMore}
-                  disabled={listBlocked || interactionLocked}
+                  disabled={listBlocked || state.listRefreshing || interactionLocked}
                   onClick={handleLoadMore}
                 >
                   {t('contacts.loadMore')}
@@ -677,41 +721,6 @@ export function ContactsView({ active }: ContactsViewProps) {
                     disabled={editorLocked}
                   />
                 </Field>
-
-                <div className={css['formRow']}>
-                  <Field
-                    label={t('contacts.field.firstName')}
-                    htmlFor="dsh-email-contact-first"
-                    error={state.formErrors.firstName === undefined ? null : t(state.formErrors.firstName)}
-                  >
-                    <TextInput
-                      id="dsh-email-contact-first"
-                      type="text"
-                      value={state.form.firstName}
-                      onChange={(event) => { setField('firstName', event.currentTarget.value) }}
-                      aria-invalid={state.formErrors.firstName === undefined ? undefined : true}
-                      autoComplete="given-name"
-                      maxLength={MAX_CONTACT_FIRST_NAME_LENGTH}
-                      disabled={editorLocked}
-                    />
-                  </Field>
-                  <Field
-                    label={t('contacts.field.lastName')}
-                    htmlFor="dsh-email-contact-last"
-                    error={state.formErrors.lastName === undefined ? null : t(state.formErrors.lastName)}
-                  >
-                    <TextInput
-                      id="dsh-email-contact-last"
-                      type="text"
-                      value={state.form.lastName}
-                      onChange={(event) => { setField('lastName', event.currentTarget.value) }}
-                      aria-invalid={state.formErrors.lastName === undefined ? undefined : true}
-                      autoComplete="family-name"
-                      maxLength={MAX_CONTACT_LAST_NAME_LENGTH}
-                      disabled={editorLocked}
-                    />
-                  </Field>
-                </div>
 
                 <Field
                   label={t('contacts.field.emails')}

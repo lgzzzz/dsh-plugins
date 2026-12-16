@@ -6,6 +6,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
+  EMAIL_APPROVAL_PROMPTS,
+  EMAIL_APPROVAL_TOOLS,
   EMAIL_TOOL_DESCRIPTIONS,
   installEmailTools,
 } from '../src/host/tools.ts'
@@ -16,10 +18,12 @@ import {
   EMAIL_TOOL_NAMES,
   MAX_ATTACHMENTS,
   MAX_ATTACHMENT_BYTES,
+  MAX_BATCH_ITEMS,
   MAX_PAGE_SIZE,
   MAX_TOTAL_ATTACHMENT_BYTES,
   TOOL_BODY_CHAR_LIMIT,
 } from '../src/protocol.ts'
+import { validateJsonSchemaValue } from '@deepseek-ai/dsh-tools'
 
 /* ------------------------------------------------------------- 替身与夹具 */
 
@@ -30,6 +34,7 @@ function createFakeHost() {
   const skills = []
   const agents = new Map()
   agents.list = () => [...agents.values()]
+  const services = new Map()
   const ctx = {
     on(name, listener) {
       if (!listeners.has(name)) listeners.set(name, new Set())
@@ -37,7 +42,8 @@ function createFakeHost() {
       return () => listeners.get(name)?.delete(listener)
     },
     get(name) {
-      return name === 'agents' ? agents : undefined
+      if (name === 'agents') return agents
+      return services.get(name)
     },
     tools: {
       register() { throw new Error('本插件不应直接向 ctx.tools 注册工具') },
@@ -55,7 +61,7 @@ function createFakeHost() {
       register() { return () => {} },
     },
   }
-  return { ctx, tools, included, skills, listeners }
+  return { ctx, tools, included, skills, listeners, services }
 }
 
 const accountSummary = {
@@ -265,9 +271,17 @@ test('12 个工具按 EMAIL_TOOL_NAMES 顺序注册，schema / 描述 / 超时 /
       assert.ok(Array.isArray(schema.items.required) && schema.items.required.length > 0)
       assert.ok(Object.keys(schema.items.properties ?? {}).length > 0)
     } else {
-      assert.equal(schema.type, 'object', `${definition.name} 输出应为 object schema`)
-      assert.ok(Object.keys(schema.properties ?? {}).length > 0, `${definition.name} 输出 schema 应有 properties`)
-      assert.ok(Array.isArray(schema.required) && schema.required.length > 0, `${definition.name} 输出 schema 应有 required`)
+      assert.ok(Array.isArray(schema.oneOf) && schema.oneOf.length === 2, `${definition.name} 输出 schema 应为 oneOf 单条/批量`)
+      const [singleSchema, batchSchema] = schema.oneOf
+      assert.equal(singleSchema.type, 'object', `${definition.name} 单条输出应为 object schema`)
+      assert.ok(Object.keys(singleSchema.properties ?? {}).length > 0, `${definition.name} 单条输出 schema 应有 properties`)
+      assert.ok(Array.isArray(singleSchema.required) && singleSchema.required.length > 0, `${definition.name} 单条输出 schema 应有 required`)
+      assert.equal(batchSchema.type, 'object', `${definition.name} 批量输出应为 object schema`)
+      assert.deepEqual(batchSchema.required, ['total', 'succeeded', 'failed', 'results'])
+      assert.equal(batchSchema.additionalProperties, false)
+      assert.deepEqual(batchSchema.properties.results.items.required, ['index', 'ok'])
+      assert.ok(batchSchema.properties.results.items.properties.value !== undefined, `${definition.name} 批量项应带 value schema`)
+      assert.deepEqual(batchSchema.properties.results.items.properties.error.required, ['code', 'message'])
     }
     const rendered = definition.output.render({}, { ok: true })
     assert.equal(rendered[0].type, 'text')
@@ -277,36 +291,44 @@ test('12 个工具按 EMAIL_TOOL_NAMES 顺序注册，schema / 描述 / 超时 /
   const get = name => host.tools.get(name)
   assert.deepEqual(Object.keys(get('email_list_folders').parameters.properties), [])
 
+  const assertBatchInput = (name, singleKeys, requiredItemKeys) => {
+    const parameters = get(name).parameters
+    assert.equal(parameters.required, undefined, `${name} 支持批量时不能在顶层声明 required`)
+    assert.deepEqual(Object.keys(parameters.properties).sort(), [...singleKeys, 'items'].sort())
+    const items = parameters.properties.items
+    assert.equal(items.type, 'array', `${name} items 应为数组`)
+    assert.equal(items.items.type, 'object')
+    assert.equal(items.items.additionalProperties, false)
+    assert.deepEqual(Object.keys(items.items.properties).sort(), [...singleKeys].sort())
+    if (requiredItemKeys === undefined) assert.equal(items.items.required, undefined)
+    else assert.deepEqual(items.items.required, requiredItemKeys)
+  }
+
   const listMessages = get('email_list_messages').parameters
-  assert.deepEqual(Object.keys(listMessages.properties).sort(), ['folder', 'limit', 'offset', 'query', 'unreadOnly'])
-  assert.equal(listMessages.required, undefined)
+  assertBatchInput('email_list_messages', ['folder', 'limit', 'offset', 'query', 'unreadOnly'])
 
   const readMessage = get('email_read_message').parameters
-  assert.deepEqual(readMessage.required, ['folder', 'uid'])
-  assert.deepEqual(Object.keys(readMessage.properties).sort(), ['folder', 'uid'])
+  assertBatchInput('email_read_message', ['folder', 'uid'], ['folder', 'uid'])
 
   const compose = get('email_compose').parameters
-  assert.deepEqual(compose.required, ['to'])
-  assert.deepEqual(Object.keys(compose.properties).sort(), ['attachments', 'bcc', 'cc', 'draftUid', 'subject', 'text', 'to'])
+  assertBatchInput('email_compose', ['attachments', 'bcc', 'cc', 'draftUid', 'subject', 'text', 'to'], ['to'])
   assert.equal(compose.properties.attachments.items.additionalProperties, false)
   assert.deepEqual(compose.properties.attachments.items.required, ['filename', 'dataBase64'])
 
   const reply = get('email_reply').parameters
-  assert.deepEqual(reply.required, ['folder', 'uid', 'mode'])
   assert.deepEqual(reply.properties.mode.enum, ['reply', 'replyAll', 'forward'])
-  assert.deepEqual(
-    Object.keys(reply.properties).sort(),
+  assertBatchInput(
+    'email_reply',
     ['attachments', 'bcc', 'cc', 'draftUid', 'folder', 'mode', 'text', 'to', 'uid'],
+    ['folder', 'uid', 'mode'],
   )
 
   const send = get('email_send').parameters
-  assert.equal(send.required, undefined, 'send 允许只给 draftUid 或直接给字段，必填性在 execute 里按路径校验')
-  assert.deepEqual(Object.keys(send.properties).sort(), ['attachments', 'bcc', 'cc', 'draftUid', 'subject', 'text', 'to'])
+  assertBatchInput('email_send', ['attachments', 'bcc', 'cc', 'draftUid', 'subject', 'text', 'to'])
 
   const update = get('email_update_message').parameters
-  assert.deepEqual(update.required, ['folder', 'uid', 'action'])
   assert.deepEqual(update.properties.action.enum, ['markRead', 'markUnread', 'flag', 'unflag', 'delete', 'move'])
-  assert.deepEqual(Object.keys(update.properties).sort(), ['action', 'folder', 'targetFolder', 'uid'])
+  assertBatchInput('email_update_message', ['action', 'folder', 'targetFolder', 'uid'], ['folder', 'uid', 'action'])
 })
 
 /* ------------------------------------------------------------- list_folders / list_messages */
@@ -896,4 +918,582 @@ test('execute 二次校验：无 Agent/未解锁/其它 Agent 拒绝；已取消
   assert.equal(calls.length, 0, '已取消的 signal 不应调用服务')
   await definition.execute({}, { signal, agent: unlocked })
   assert.equal(calls.length, 1)
+})
+
+/* ------------------------------------------------------------- 批量处理 */
+
+const CONTACT_ID = Buffer.from('11111111-1111-4111-8111-111111111111.vcf', 'utf8').toString('base64url')
+
+test('email_list_messages 批量：多个查询逐项返回，非法项不丢失其它项，参数校验在调用前', async () => {
+  const { service, calls } = createFakeService()
+  const { call, host } = load(service)
+  const result = await call('email_list_messages', {
+    items: [
+      { folder: 'Sent Messages' },
+      { folder: 'INBOX', limit: 10, offset: 5, unreadOnly: true, query: ' 发票 ' },
+      { limit: MAX_PAGE_SIZE + 1 },
+      'bad',
+    ],
+  })
+  assert.equal(result.total, 4)
+  assert.equal(result.succeeded, 2)
+  assert.equal(result.failed, 2)
+  assert.deepEqual(result.results.map(entry => [entry.index, entry.ok]), [
+    [0, true], [1, true], [2, false], [3, false],
+  ])
+  assert.deepEqual(result.results[0].value, listResult)
+  assert.deepEqual(result.results[1].value, listResult)
+  assert.equal(result.results[2].error.code, 'INVALID_INPUT')
+  assert.match(result.results[2].error.message, /limit/)
+  assert.equal(result.results[3].error.code, 'INVALID_INPUT')
+  assert.match(result.results[3].error.message, /items\[3\]/)
+  assert.equal(calls.length, 2)
+  assert.deepEqual(calls[0].args[0], { folder: 'Sent Messages', limit: 25, offset: 0, unreadOnly: false })
+  assert.deepEqual(calls[1].args[0], {
+    folder: 'INBOX', limit: 10, offset: 5, unreadOnly: true, query: '发票',
+  })
+  const schema = host.tools.get('email_list_messages').output.schema
+  assert.deepEqual(validateJsonSchemaValue(schema, result, 'value'), [])
+
+  for (const bad of [
+    { items: [] },
+    { items: 'x' },
+    { items: null },
+    { folder: 'INBOX', items: [{ folder: 'Sent' }] },
+    { items: Array.from({ length: MAX_BATCH_ITEMS + 1 }, () => ({})) },
+  ]) {
+    await assert.rejects(call('email_list_messages', bad), isInvalid(/items/), JSON.stringify(bad).slice(0, 120))
+  }
+  assert.equal(calls.length, 2, '非法批量入参不应调用服务')
+})
+
+test('email_read_message 批量：跨文件夹逐项读取；无效项返回错误且不中止后续项', async () => {
+  const { service, calls } = createFakeService({
+    readMessage: (folder, uid) => ({ ...detail, folder, uid, subject: `主题-${uid}` }),
+  })
+  const { call, host } = load(service)
+  const result = await call('email_read_message', {
+    items: [
+      { folder: 'INBOX', uid: 101 },
+      { folder: 'Archive', uid: 101 },
+      { folder: 'INBOX', uid: 0 },
+      null,
+    ],
+  })
+  assert.equal(result.total, 4)
+  assert.equal(result.succeeded, 2)
+  assert.equal(result.failed, 2)
+  assert.equal(result.results[0].ok, true)
+  assert.equal(result.results[0].value.subject, '主题-101')
+  assert.equal(result.results[0].value.folder, 'INBOX')
+  assert.equal(result.results[1].value.folder, 'Archive')
+  assert.equal(result.results[0].value.attachments.length, 2, '内联附件仍被过滤')
+  assert.equal(result.results[2].error.code, 'INVALID_INPUT')
+  assert.match(result.results[2].error.message, /uid/)
+  assert.equal(result.results[3].error.code, 'INVALID_INPUT')
+  assert.match(result.results[3].error.message, /items\[3\]/)
+  assert.equal(calls.length, 2)
+  assert.deepEqual(calls[0].args, ['INBOX', 101, { markSeen: false }])
+  assert.deepEqual(calls[1].args, ['Archive', 101, { markSeen: false }])
+
+  await assert.rejects(call('email_read_message', { folder: 'INBOX', items: [{ folder: 'INBOX', uid: 1 }] }), isInvalid(/items/))
+  await assert.rejects(call('email_read_message', { items: 'x' }), isInvalid(/items/))
+  assert.equal(calls.length, 2)
+  const outputSchema = host.tools.get('email_read_message').output.schema
+  assert.deepEqual(validateJsonSchemaValue(outputSchema, result, 'value'), [])
+  assert.deepEqual(validateJsonSchemaValue(outputSchema, await call('email_read_message', { folder: 'INBOX', uid: 101 }), 'value'), [])
+})
+
+test('email_reply 批量：逐项 prepareReply → saveDraft；非法项和其它项互不影响', async () => {
+  const { service, calls } = createFakeService({
+    prepareReply: input => ({ ...prepared, subject: input.mode === 'forward' ? 'Fwd: 原主题' : 'Re: 原主题' }),
+    saveDraft: (input) => {
+      if (input.text.includes('FAIL')) throw new EmailError('IMAP_ERROR', '保存草稿失败')
+      return { uid: input.draftUid ?? 30, folder: 'Drafts', replacedUid: input.draftUid ?? null, warnings: [] }
+    },
+  })
+  const { call, host } = load(service)
+  const result = await call('email_reply', {
+    items: [
+      { folder: 'INBOX', uid: 101, mode: 'reply', text: '好的' },
+      { folder: 'INBOX', uid: 101, mode: 'bogus', text: 'x' },
+      { folder: 'INBOX', uid: 101, mode: 'forward', to: 'target@qq.com', text: 'FAIL' },
+      { folder: 'INBOX', uid: 102, mode: 'replyAll', draftUid: 8 },
+    ],
+  })
+  assert.equal(result.total, 4)
+  assert.equal(result.succeeded, 2)
+  assert.equal(result.failed, 2)
+  assert.deepEqual(result.results.map(entry => [entry.index, entry.ok]), [
+    [0, true], [1, false], [2, false], [3, true],
+  ])
+  assert.equal(result.results[0].value.uid, 30)
+  assert.equal(result.results[0].value.to, 'sender@qq.com')
+  assert.equal(result.results[1].error.code, 'INVALID_INPUT')
+  assert.match(result.results[1].error.message, /mode/)
+  assert.equal(result.results[2].error.code, 'IMAP_ERROR')
+  assert.equal(result.results[2].error.message, '保存草稿失败')
+  assert.equal(result.results[3].value.replacedUid, 8)
+  assert.deepEqual(
+    calls.map(entry => entry.name),
+    ['prepareReply', 'saveDraft', 'prepareReply', 'saveDraft', 'prepareReply', 'saveDraft'],
+    '每项仍保持两步流程，非法项不调用服务',
+  )
+  assert.deepEqual(validateJsonSchemaValue(host.tools.get('email_reply').output.schema, result, 'value'), [])
+})
+
+test('email_compose 批量：逐项保存草稿，附件/必填校验逐项独立，部分失败带错误信息', async () => {
+  const { service, calls } = createFakeService()
+  const { call } = load(service)
+  const result = await call('email_compose', {
+    items: [
+      { to: 'a@qq.com', subject: 'A', text: '1' },
+      { to: '' },
+      { to: 'b@qq.com', attachments: [{ filename: 'a.txt', dataBase64: 'bad!' }] },
+      { to: 'c@qq.com', draftUid: 5 },
+    ],
+  })
+  assert.equal(result.total, 4)
+  assert.equal(result.succeeded, 2)
+  assert.equal(result.failed, 2)
+  assert.equal(result.results[0].value.uid, 20)
+  assert.equal(result.results[1].error.code, 'INVALID_INPUT')
+  assert.match(result.results[1].error.message, /to/)
+  assert.equal(result.results[2].error.code, 'INVALID_INPUT')
+  assert.match(result.results[2].error.message, /base64/)
+  assert.equal(result.results[3].value.replacedUid, 5)
+  assert.equal(calls.length, 2)
+  assert.equal(calls[0].args[0].to, 'a@qq.com')
+  assert.equal(calls[1].args[0].draftUid, 5)
+  const invalidItem = await call('email_compose', { items: [{ text: 'no to' }] })
+  assert.equal(invalidItem.total, 1)
+  assert.equal(invalidItem.succeeded, 0)
+  assert.equal(invalidItem.failed, 1)
+  assert.equal(invalidItem.results[0].error.code, 'INVALID_INPUT')
+  assert.match(invalidItem.results[0].error.message, /to/)
+  await assert.rejects(call('email_compose', { to: 'a@qq.com', items: [{ to: 'b@qq.com' }] }), isInvalid(/items/))
+})
+
+test('email_send 批量：直接发送与发送草稿混合，逐项顺序执行，单项失败不影响后续发送', async () => {
+  const { service, calls } = createFakeService({
+    send: (input) => {
+      if (input.to.includes('reject')) throw new EmailError('SMTP_ERROR', 'SMTP 发送失败')
+      return { ...sendResult, messageId: `<sent-${input.draftUid ?? 'direct'}@qq.com>` }
+    },
+  })
+  const { call, host } = load(service)
+  const result = await call('email_send', {
+    items: [
+      { to: 'a@qq.com', subject: 'A', text: '1' },
+      { draftUid: 7 },
+      { to: 'b@qq.com' },
+      { to: 'reject@qq.com', text: '2' },
+      { to: 'c@qq.com', text: '3', draftUid: 3 },
+    ],
+  })
+  assert.equal(result.total, 5)
+  assert.equal(result.succeeded, 3)
+  assert.equal(result.failed, 2)
+  assert.equal(result.results[0].ok, true)
+  assert.equal(result.results[0].value.messageId, '<sent-direct@qq.com>')
+  assert.equal(result.results[1].value.messageId, '<sent-7@qq.com>')
+  assert.equal(result.results[1].value.draftDeleted, true)
+  assert.equal(result.results[2].error.code, 'INVALID_INPUT')
+  assert.match(result.results[2].error.message, /text/)
+  assert.equal(result.results[3].error.code, 'SMTP_ERROR')
+  assert.equal(result.results[4].value.messageId, '<sent-3@qq.com>')
+  assert.deepEqual(
+    calls.map(entry => entry.name),
+    ['send', 'listFolders', 'readDraft', 'send', 'send', 'send'],
+    '逐项顺序执行；只给 draftUid 的项读取草稿一次，失败项不阻止后续项',
+  )
+  assert.deepEqual(validateJsonSchemaValue(host.tools.get('email_send').output.schema, result, 'value'), [])
+  await assert.rejects(call('email_send', { items: 'x' }), isInvalid(/items/))
+})
+
+test('email_update_message 批量：可跨文件夹混合动作；move 校验 targetFolder；部分失败不丢失结果', async () => {
+  const { service, calls } = createFakeService()
+  const { call, host } = load(service)
+  const result = await call('email_update_message', {
+    items: [
+      { folder: 'INBOX', uid: 1, action: 'markRead' },
+      { folder: 'Junk', uid: 2, action: 'move', targetFolder: 'Archive' },
+      { folder: 'Archive', uid: 3, action: 'delete' },
+      { folder: 'INBOX', uid: 4, action: 'flag', targetFolder: 'ignored' },
+      { folder: 'INBOX', uid: 5, action: 'move' },
+      { folder: 'INBOX', uid: 6, action: 'archive' },
+    ],
+  })
+  assert.equal(result.total, 6)
+  assert.equal(result.succeeded, 4)
+  assert.equal(result.failed, 2)
+  assert.deepEqual(result.results.map(entry => [entry.index, entry.ok]), [
+    [0, true], [1, true], [2, true], [3, true], [4, false], [5, false],
+  ])
+  assert.equal(result.results[0].value.action, 'markRead')
+  assert.equal(result.results[1].value.movedTo, 'Archive')
+  assert.equal(result.results[2].value.deleted, true)
+  assert.equal(result.results[4].error.code, 'INVALID_INPUT')
+  assert.match(result.results[4].error.message, /targetFolder/)
+  assert.equal(result.results[5].error.code, 'INVALID_INPUT')
+  assert.match(result.results[5].error.message, /action/)
+  assert.equal(calls.length, 4)
+  assert.deepEqual(calls[0].args[0], { folder: 'INBOX', uid: 1, action: 'markRead' })
+  assert.deepEqual(calls[1].args[0], { folder: 'Junk', uid: 2, action: 'move', targetFolder: 'Archive' })
+  assert.deepEqual(calls[2].args[0], { folder: 'Archive', uid: 3, action: 'delete' })
+  assert.deepEqual(calls[3].args[0], { folder: 'INBOX', uid: 4, action: 'flag' })
+  assert.deepEqual(validateJsonSchemaValue(host.tools.get('email_update_message').output.schema, result, 'value'), [])
+  await assert.rejects(
+    call('email_update_message', { folder: 'INBOX', uid: 1, action: 'delete', items: [] }),
+    isInvalid(/items/),
+  )
+})
+
+test('批量调用被取消时中途停止并抛出取消错误，而不是把剩余项记为失败', async () => {
+  const controller = new AbortController()
+  const { service, calls } = createFakeService({
+    readMessage: (folder, uid) => {
+      controller.abort()
+      return { ...detail, folder, uid }
+    },
+  })
+  const { host, agent } = load(service)
+  const definition = host.tools.get('email_read_message')
+  await assert.rejects(
+    definition.execute(
+      { items: [{ folder: 'INBOX', uid: 1 }, { folder: 'INBOX', uid: 2 }] },
+      { signal: controller.signal, agent },
+    ),
+    error => error?.name === 'AbortError',
+  )
+  assert.equal(calls.length, 1, '取消后不应继续执行后续项')
+})
+
+/* ------------------------------------------------------------- 审批范围 */
+
+test('审批范围：只有发送邮件与删除邮件（含批量）需要审批，其它工具/动作直接放行', async () => {
+  const { service } = createFakeService()
+  const { host } = load(service)
+  const listeners = [...(host.listeners.get('tools/pre-execute') ?? [])]
+  assert.equal(listeners.length, 1)
+  const listener = listeners[0]
+  assert.deepEqual([...EMAIL_APPROVAL_TOOLS].sort(), ['email_send', 'email_update_message'])
+  assert.deepEqual(Object.keys(EMAIL_APPROVAL_PROMPTS).sort(), ['email_send', 'email_update_message'])
+
+  let nextCalls = 0
+  const next = async () => {
+    nextCalls += 1
+    return { kind: 'allow' }
+  }
+
+  const singleSend = await listener(
+    { name: 'email_send', arguments: { to: 'a@qq.com', text: 'hi' } },
+    next,
+  )
+  assert.equal(singleSend.kind, 'ask')
+  assert.equal(singleSend.reason, EMAIL_APPROVAL_PROMPTS.email_send.reason)
+  assert.equal(singleSend.displayReason.en, EMAIL_APPROVAL_PROMPTS.email_send.displayReason.en)
+  assert.equal(singleSend.displayReason.zh, EMAIL_APPROVAL_PROMPTS.email_send.displayReason.zh)
+  assert.equal(nextCalls, 0)
+
+  const batchSend = await listener(
+    { name: 'email_send', arguments: { items: [{ to: 'a@qq.com', text: '1' }, { to: 'b@qq.com', text: '2' }] } },
+    next,
+  )
+  assert.equal(batchSend.kind, 'ask')
+  assert.match(batchSend.reason, /batch/)
+  assert.match(batchSend.reason, /2/)
+  assert.match(batchSend.displayReason.en, /2 item/)
+  assert.match(batchSend.displayReason.zh, /共 2 项/)
+  assert.equal(nextCalls, 0)
+
+  const singleDelete = await listener(
+    { name: 'email_update_message', arguments: { folder: 'INBOX', uid: 1, action: 'delete' } },
+    next,
+  )
+  assert.equal(singleDelete.kind, 'ask')
+  assert.equal(singleDelete.reason, EMAIL_APPROVAL_PROMPTS.email_update_message.reason)
+  assert.match(singleDelete.reason, /delete/)
+  assert.match(singleDelete.displayReason.en, /email_update_message/)
+  assert.match(singleDelete.displayReason.zh, /email_update_message/)
+  assert.equal(nextCalls, 0)
+
+  const batchDelete = await listener(
+    {
+      name: 'email_update_message',
+      arguments: {
+        items: [
+          { folder: 'INBOX', uid: 1, action: 'delete' },
+          { folder: 'INBOX', uid: 2, action: 'markRead' },
+          { folder: 'Junk', uid: 3, action: 'delete' },
+        ],
+      },
+    },
+    next,
+  )
+  assert.equal(batchDelete.kind, 'ask')
+  assert.match(batchDelete.reason, /2 delete action\(s\) among 3 item\(s\)/)
+  assert.match(batchDelete.displayReason.en, /2 email\(s\) among 3 item\(s\)/)
+  assert.match(batchDelete.displayReason.zh, /共 3 项/)
+  assert.match(batchDelete.displayReason.zh, /2 项为删除/)
+  assert.equal(nextCalls, 0)
+
+  // 非 delete 的 update_message（单条与批量）不需要审批。
+  for (const args of [
+    { folder: 'INBOX', uid: 1, action: 'markRead' },
+    { folder: 'INBOX', uid: 1, action: 'markUnread' },
+    { folder: 'INBOX', uid: 1, action: 'flag' },
+    { folder: 'INBOX', uid: 1, action: 'unflag' },
+    { folder: 'INBOX', uid: 1, action: 'move', targetFolder: 'Archive' },
+    { items: [{ folder: 'INBOX', uid: 1, action: 'markRead' }, { folder: 'INBOX', uid: 2, action: 'move', targetFolder: 'Archive' }] },
+    {},
+  ]) {
+    const decision = await listener({ name: 'email_update_message', arguments: args }, next)
+    assert.deepEqual(decision, { kind: 'allow' }, JSON.stringify(args))
+  }
+
+  // 其它工具一律直接交还 next()，不再要求审批。
+  for (const name of [
+    'email_list_folders', 'email_list_messages', 'email_read_message', 'email_reply', 'email_compose',
+    'email_list_contacts', 'email_get_contact', 'email_create_contact', 'email_update_contact', 'email_delete_contact',
+    'email_create_contact_missing', 'other_tool',
+  ]) {
+    const decision = await listener({ name, arguments: {} }, next)
+    assert.deepEqual(decision, { kind: 'allow' }, name)
+  }
+  for (const name of ['email_reply', 'email_compose', 'email_create_contact', 'email_update_contact', 'email_delete_contact', 'email_read_message']) {
+    assert.equal(EMAIL_APPROVAL_PROMPTS[name], undefined, `${name} 不应出现在审批文案表`)
+  }
+  assert.equal(nextCalls, 19)
+
+  // 放行交给下一次 waterfall（不覆盖其它插件的 deny/ask）。
+  const otherDecision = await listener(
+    { name: 'email_reply', arguments: {} },
+    async () => ({ kind: 'deny', reason: 'other guard' }),
+  )
+  assert.deepEqual(otherDecision, { kind: 'deny', reason: 'other guard' })
+})
+
+/** 给假宿主安装 sandboxPolicy / approval 服务；可配置各返回值是否抛错。 */
+function installPermissionServices(host, options = {}) {
+  const seen = { resolve: [], override: [] }
+  const resolveMode = Object.hasOwn(options, 'resolveMode') ? options.resolveMode : 'danger-full-access'
+  const override = Object.hasOwn(options, 'override') ? options.override : 'never'
+  const configPolicy = Object.hasOwn(options, 'configPolicy') ? options.configPolicy : 'ask'
+  const resolveThrows = options.resolveThrows === true
+  const overrideThrows = options.overrideThrows === true
+  host.services.set('sandboxPolicy', {
+    resolve(request) {
+      seen.resolve.push(request?.session)
+      if (resolveThrows) throw new Error('resolve exploded')
+      const mode = typeof resolveMode === 'function' ? resolveMode(request?.session) : resolveMode
+      return { mode, workspaceRoot: '/tmp/workspace' }
+    },
+  })
+  host.services.set('approval', {
+    config: configPolicy === undefined ? {} : { policy: configPolicy },
+    overrideOf(session) {
+      seen.override.push(session)
+      if (overrideThrows) throw new Error('override exploded')
+      return typeof override === 'function' ? override(session) : override
+    },
+  })
+  return seen
+}
+
+test('完全权限免审批：sandbox danger-full-access 且审批策略 never 时发送/删除直接放行', async () => {
+  const { service } = createFakeService()
+  const { host, agent } = load(service)
+  const listener = [...host.listeners.get('tools/pre-execute')][0]
+  const next = async () => ({ kind: 'allow' })
+
+  const first = installPermissionServices(host)
+  for (const [name, args] of [
+    ['email_send', { to: 'a@qq.com', text: 'hi' }],
+    ['email_send', { items: [{ to: 'a@qq.com', text: '1' }, { to: 'b@qq.com', text: '2' }] }],
+    ['email_update_message', { folder: 'INBOX', uid: 1, action: 'delete' }],
+    ['email_update_message', { items: [{ folder: 'Junk', uid: 1, action: 'delete' }] }],
+  ]) {
+    const decision = await listener({ name, arguments: args, agent }, next)
+    assert.deepEqual(decision, { kind: 'allow' }, `${name} 完全权限应放行`)
+  }
+  assert.equal(first.resolve.length, 4, '每次审批候选都解析本次调用所属 session 的沙箱模式')
+  assert.equal(first.override.length, 4)
+  assert.ok(first.resolve.every(session => session === agent.session), 'resolve 收到调用 Agent 的会话')
+  assert.ok(first.override.every(session => session === agent.session), 'overrideOf 收到调用 Agent 的会话')
+
+  // 未在会话上写 override、由部署配置的 approval policy=never 也算生效的 never。
+  installPermissionServices(host, { override: undefined, configPolicy: 'never' })
+  assert.deepEqual(
+    await listener({ name: 'email_send', arguments: { to: 'a@qq.com', text: 'hi' }, agent }, next),
+    { kind: 'allow' },
+  )
+  // 会话 override 为 never，解析出的沙箱为 danger-full-access（即使 resolve 由默认值提供）。
+  installPermissionServices(host, { resolveMode: session => (session === agent.session ? 'danger-full-access' : 'read-only') })
+  assert.deepEqual(
+    await listener({ name: 'email_update_message', arguments: { folder: 'INBOX', uid: 1, action: 'delete' }, agent }, next),
+    { kind: 'allow' },
+  )
+  // 非审批工具不会读取权限服务。
+  const seen = installPermissionServices(host)
+  await listener({ name: 'email_reply', arguments: {}, agent }, next)
+  await listener({ name: 'email_update_message', arguments: { folder: 'INBOX', uid: 1, action: 'markRead' }, agent }, next)
+  assert.equal(seen.resolve.length, 0)
+  assert.equal(seen.override.length, 0)
+})
+
+test('非完全权限仍 ask：沙箱/审批任一不满足、服务缺席或抛错时 fail-closed', async () => {
+  const { service } = createFakeService()
+  const { host, agent } = load(service)
+  const listener = [...host.listeners.get('tools/pre-execute')][0]
+  let nextCalls = 0
+  const next = async () => {
+    nextCalls += 1
+    return { kind: 'allow' }
+  }
+  const sendArgs = { to: 'a@qq.com', text: 'hi' }
+  const deleteArgs = { folder: 'INBOX', uid: 1, action: 'delete' }
+
+  // 沙箱不是 danger-full-access。
+  for (const mode of ['workspace-write', 'read-only', undefined]) {
+    installPermissionServices(host, { resolveMode: mode })
+    const decision = await listener({ name: 'email_send', arguments: sendArgs, agent }, next)
+    assert.equal(decision.kind, 'ask', `mode=${String(mode)} 仍应 ask`)
+  }
+
+  // 审批策略不是 never（override 覆盖 config；缺省回退 'ask'）。
+  installPermissionServices(host, { override: 'ask', configPolicy: 'never' })
+  assert.equal((await listener({ name: 'email_send', arguments: sendArgs, agent }, next)).kind, 'ask')
+  installPermissionServices(host, { override: undefined, configPolicy: 'ask' })
+  assert.equal((await listener({ name: 'email_update_message', arguments: deleteArgs, agent }, next)).kind, 'ask')
+  installPermissionServices(host, { override: undefined, configPolicy: undefined })
+  assert.equal((await listener({ name: 'email_send', arguments: sendArgs, agent }, next)).kind, 'ask')
+
+  // 服务缺席 / 缺方法 / 抛错都按非完全权限处理。
+  host.services.delete('approval')
+  assert.equal((await listener({ name: 'email_send', arguments: sendArgs, agent }, next)).kind, 'ask')
+  host.services.delete('sandboxPolicy')
+  assert.equal((await listener({ name: 'email_send', arguments: sendArgs, agent }, next)).kind, 'ask')
+  host.services.set('sandboxPolicy', { resolve: () => ({ mode: 'danger-full-access' }) })
+  host.services.set('approval', { config: { policy: 'never' } })
+  assert.equal((await listener({ name: 'email_send', arguments: sendArgs, agent }, next)).kind, 'ask')
+  installPermissionServices(host, { resolveThrows: true })
+  assert.equal((await listener({ name: 'email_send', arguments: sendArgs, agent }, next)).kind, 'ask')
+  installPermissionServices(host, { overrideThrows: true })
+  assert.equal((await listener({ name: 'email_update_message', arguments: deleteArgs, agent }, next)).kind, 'ask')
+  assert.equal(nextCalls, 0, '所有需要审批的 ask 情况均不应调用 next()')
+})
+
+test('无 Agent 仍 ask，且不读取权限服务；缺失 session 的 Agent 也不放行', async () => {
+  const { service } = createFakeService()
+  const { host, agent } = load(service)
+  const listener = [...host.listeners.get('tools/pre-execute')][0]
+  let nextCalls = 0
+  const next = async () => {
+    nextCalls += 1
+    return { kind: 'allow' }
+  }
+  const seen = installPermissionServices(host)
+  for (const [name, args] of [
+    ['email_send', { to: 'a@qq.com', text: 'hi' }],
+    ['email_send', { items: [{ to: 'a@qq.com', text: '1' }] }],
+    ['email_update_message', { folder: 'INBOX', uid: 1, action: 'delete' }],
+    ['email_update_message', { items: [{ folder: 'INBOX', uid: 1, action: 'delete' }] }],
+  ]) {
+    const decision = await listener({ name, arguments: args }, next)
+    assert.equal(decision.kind, 'ask', `${name} 无 Agent 仍应 ask`)
+  }
+  assert.equal(seen.resolve.length, 0, '无 Agent 时不得解析沙箱权限')
+  assert.equal(seen.override.length, 0, '无 Agent 时不得读取审批策略')
+  assert.equal(nextCalls, 0)
+
+  const noSession = { id: 'agent-without-session', session: undefined }
+  assert.equal(
+    (await listener({ name: 'email_send', arguments: { to: 'a@qq.com', text: 'hi' }, agent: noSession }, next)).kind,
+    'ask',
+  )
+  // 有 Agent 时仍按该 Agent 的 session 判定（完全权限放行）。
+  assert.deepEqual(
+    await listener({ name: 'email_send', arguments: { to: 'a@qq.com', text: 'hi' }, agent }, next),
+    { kind: 'allow' },
+  )
+  assert.equal(nextCalls, 1)
+})
+
+/* ------------------------------------------------------------- 描述与契约 */
+
+test('工具描述与审批契约：只有发送/删除说明审批，其它写操作明确不需要审批且不超 400 字', async () => {
+  const { service } = createFakeService()
+  const { registry } = load(service)
+  const byName = new Map(registry.getAll().map(definition => [definition.name, definition]))
+  for (const definition of registry.getAll()) {
+    assert.ok(definition.description.length <= 400, `${definition.name} 描述过长（${definition.description.length}）`)
+    if (definition.name === 'email_list_folders') continue
+    assert.ok(definition.description.includes('items'), `${definition.name} 描述应说明批量 items`)
+    assert.ok(definition.description.includes('批量'), `${definition.name} 描述应说明批量能力`)
+    assert.ok(definition.parameters.properties.items !== undefined, `${definition.name} 参数应有 items`)
+  }
+  assert.match(byName.get('email_send').description, /宿主审批/)
+  assert.match(byName.get('email_send').description, /完全权限/)
+  assert.match(byName.get('email_send').description, /一次审批/)
+  assert.match(byName.get('email_update_message').description, /只有删除/)
+  assert.match(byName.get('email_update_message').description, /完全权限/)
+  assert.match(byName.get('email_update_message').description, /其它动作不需要审批/)
+  for (const name of [
+    'email_reply', 'email_compose', 'email_create_contact', 'email_update_contact', 'email_delete_contact',
+  ]) {
+    const description = byName.get(name).description
+    assert.ok(!description.includes('宿主会要求用户审批'), `${name} 不应再声称所有写操作都审批`)
+    assert.ok(description.includes('不需要'), `${name} 应明确说明不需要审批`)
+  }
+})
+
+test('12 个工具的单条与批量返回都通过 output.schema（dsh-tools 校验器）', async () => {
+  const { service } = createFakeService()
+  const { call, host } = load(service)
+  const singleArgs = {
+    email_list_folders: {},
+    email_list_messages: {},
+    email_read_message: { folder: 'INBOX', uid: 101 },
+    email_reply: { folder: 'INBOX', uid: 101, mode: 'reply', text: '好的' },
+    email_compose: { to: 'a@qq.com', text: 'hi' },
+    email_send: { to: 'a@qq.com', text: 'hi' },
+    email_update_message: { folder: 'INBOX', uid: 101, action: 'flag' },
+    email_list_contacts: {},
+    email_get_contact: { id: CONTACT_ID },
+    email_create_contact: { name: '张三' },
+    email_update_contact: { id: CONTACT_ID, title: '新职位' },
+    email_delete_contact: { id: CONTACT_ID },
+  }
+  const batchArgs = {
+    email_list_messages: { items: [{ folder: 'INBOX' }, { folder: 'Sent Messages', limit: 5 }] },
+    email_read_message: { items: [{ folder: 'INBOX', uid: 101 }] },
+    email_reply: { items: [{ folder: 'INBOX', uid: 101, mode: 'forward', to: 'x@qq.com' }] },
+    email_compose: { items: [{ to: 'a@qq.com' }] },
+    email_send: { items: [{ to: 'a@qq.com', text: 'hi' }, { to: 'bad@qq.com' }] },
+    email_update_message: { items: [{ folder: 'INBOX', uid: 101, action: 'delete' }] },
+    email_list_contacts: { items: [{ query: '张' }, { limit: 1, offset: 1 }] },
+    email_get_contact: { items: [{ id: CONTACT_ID }, { id: 'bad!' }] },
+    email_create_contact: { items: [{ name: '李四' }, { name: '' }] },
+    email_update_contact: { items: [{ id: CONTACT_ID, title: 'X' }] },
+    email_delete_contact: { items: [{ id: CONTACT_ID }] },
+  }
+  for (const name of EMAIL_TOOL_NAMES) {
+    const definition = host.tools.get(name)
+    assert.ok(definition !== undefined)
+    const singleValue = await call(name, singleArgs[name])
+    assert.deepEqual(
+      validateJsonSchemaValue(definition.output.schema, singleValue, 'value'),
+      [],
+      `${name} 单条输出应通过 schema`,
+    )
+    if (name === 'email_list_folders') continue
+    const batchValue = await call(name, batchArgs[name])
+    assert.ok(Array.isArray(batchValue.results), `${name} 批量输出应含 results`)
+    assert.deepEqual(
+      validateJsonSchemaValue(definition.output.schema, batchValue, 'value'),
+      [],
+      `${name} 批量输出应通过 schema`,
+    )
+  }
 })

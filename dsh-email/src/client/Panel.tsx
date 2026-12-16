@@ -35,6 +35,7 @@ import {
   emptyComposerInitial,
 } from './compose.ts'
 import type { ComposerAttachment, ComposerInitial, ComposerKind } from './compose.ts'
+import { clearContactsCache } from './contact-cache.ts'
 import { ContactsView } from './Contacts.tsx'
 import { errorText } from './error-text.ts'
 import { readFileAsBase64 } from './files.ts'
@@ -48,11 +49,18 @@ import { MessageReader } from './MessageReader.tsx'
 import type { ReaderUpdateAction } from './MessageReader.tsx'
 import { subscribeMailEvents } from './mail-events.ts'
 import type { InboxEvent } from './mail-events.ts'
+import {
+  clearMailCache,
+  mailCacheKey,
+  readActiveMailCache,
+  saveMailCache,
+} from './mail-cache.ts'
+import type { MailCacheSnapshot, MailListParams, MailScreen } from './mail-cache.ts'
 import { Banner, Button, ErrorState, Icon, Loading } from './ui.tsx'
 import css from './Panel.module.css'
 
 /** 当前显示的页面。 */
-type Screen = 'mailbox' | 'settings' | 'onboarding'
+type Screen = MailScreen
 
 /** 提示条种类。 */
 type NoticeKind = 'success' | 'warn' | 'error' | 'info'
@@ -71,15 +79,15 @@ interface ComposerState {
   initial: ComposerInitial
 }
 
-/** 列表查询参数；变更时会重新取当前文件夹的一页。 */
-interface ListParams {
-  folder: string | null
-  offset: number
-  query: string
-  unreadOnly: boolean
-}
+/** 列表查询参数（与缓存快照共用形状）；变更时会重新取当前文件夹的一页。 */
+type ListParams = MailListParams
 
 const INITIAL_PARAMS: ListParams = { folder: null, offset: 0, query: '', unreadOnly: false }
+
+/** 列表查询键：参数变化时才清空旧列表并重新加载。 */
+function listKeyOf(params: ListParams): string {
+  return JSON.stringify([params.folder, params.offset, params.query, params.unreadOnly])
+}
 
 /** 账户来源的词条键。 */
 function sourceKey(source: AccountSummary['source']): 'account.source.credentials' | 'account.source.environment' | 'account.source.none' {
@@ -96,25 +104,48 @@ export function MailPanel() {
   const t = useTranslate()
   const locale = useUiLocale()
 
+  // 模块内存缓存：重新进入邮箱时同步还原上次已加载的界面，随后在后台刷新。
+  const [restored] = useState<MailCacheSnapshot | null>(() => {
+    const cached = readActiveMailCache()
+    return cached !== null && cached.account.configured ? cached : null
+  })
+  const restoredList = restored !== null
+    && restored.list !== null
+    && restored.listParams.folder !== null
+    && restored.list.folder === restored.listParams.folder
+    ? restored.list
+    : null
+  const restoredListKey = restored !== null && restoredList !== null
+    ? listKeyOf(restored.listParams)
+    : ''
+  const restoredDetail = restored !== null
+    && restored.detail !== null
+    && restored.selectedUid === restored.detail.uid
+    ? restored.detail
+    : null
+  const restoredSelectedUid = restoredDetail === null ? null : restoredDetail.uid
+
   const [screen, setScreen] = useState<Screen>('mailbox')
   const [panelView, setPanelView] = useState<'mail' | 'contacts'>('mail')
-  const [account, setAccount] = useState<AccountSummary | null>(null)
-  const [accountPhase, setAccountPhase] = useState<'loading' | 'ready' | 'error'>('loading')
+  const [account, setAccount] = useState<AccountSummary | null>(() => restored?.account ?? null)
+  const [accountPhase, setAccountPhase] = useState<'loading' | 'ready' | 'error'>(() => (restored !== null ? 'ready' : 'loading'))
   const [accountError, setAccountError] = useState<string | null>(null)
+  const [accountRefreshError, setAccountRefreshError] = useState<string | null>(null)
+  const [accountRefreshing, setAccountRefreshing] = useState(false)
   const [notice, setNotice] = useState<Notice | null>(null)
 
-  const [folders, setFolders] = useState<FolderInfo[] | null>(null)
-  const [foldersLoading, setFoldersLoading] = useState(false)
+  const [folders, setFolders] = useState<FolderInfo[] | null>(() => restored?.folders ?? null)
+  const [foldersLoading, setFoldersLoading] = useState(() => restored !== null && restored.folders !== null)
   const [foldersError, setFoldersError] = useState<string | null>(null)
-  const [listParams, setListParams] = useState<ListParams>(INITIAL_PARAMS)
-  const [list, setList] = useState<MessageListResult | null>(null)
-  const [listLoading, setListLoading] = useState(false)
+  const [listParams, setListParams] = useState<ListParams>(() => restored?.listParams ?? INITIAL_PARAMS)
+  const [list, setList] = useState<MessageListResult | null>(() => restoredList)
+  const [listLoading, setListLoading] = useState(() => restored !== null && restored.list !== null)
   const [listError, setListError] = useState<string | null>(null)
   const [reloadToken, setReloadToken] = useState(0)
-  const [searchInput, setSearchInput] = useState('')
+  const [searchInput, setSearchInput] = useState(() => restored?.searchInput ?? '')
 
-  const [selectedUid, setSelectedUid] = useState<number | null>(null)
-  const [detail, setDetail] = useState<MessageDetail | null>(null)
+  const [selectedUid, setSelectedUid] = useState<number | null>(() => restoredSelectedUid)
+  const [detail, setDetail] = useState<MessageDetail | null>(() => restoredDetail)
   const [readerLoading, setReaderLoading] = useState(false)
   const [readerLoadingLabel, setReaderLoadingLabel] = useState('')
   const [readerError, setReaderError] = useState<string | null>(null)
@@ -124,11 +155,22 @@ export function MailPanel() {
 
   const paramsRef = useRef<ListParams>(listParams)
   paramsRef.current = listParams
+  const accountRef = useRef<AccountSummary | null>(account)
+  accountRef.current = account
+  const screenRef = useRef<Screen>(screen)
+  screenRef.current = screen
+  const detailRef = useRef<MessageDetail | null>(detail)
+  detailRef.current = detail
+  const readerBusyRef = useRef<string | null>(readerBusy)
+  readerBusyRef.current = readerBusy
+  const readerRevisionRef = useRef(0)
+  const accountSeq = useRef(0)
   const foldersSeq = useRef(0)
   const listSeq = useRef(0)
   const readerSeq = useRef(0)
   const composerKey = useRef(0)
-  const lastSummaryRef = useRef<MessageSummary | null>(null)
+  const lastSummaryRef = useRef<MessageSummary | null>(restoredDetail)
+  const lastListKeyRef = useRef(restoredListKey)
   const downloadTimersRef = useRef<Map<ReturnType<typeof setTimeout>, string>>(new Map())
   const mailTabRef = useRef<HTMLButtonElement>(null)
   const contactsTabRef = useRef<HTMLButtonElement>(null)
@@ -169,29 +211,14 @@ export function MailPanel() {
     fallback?.focus()
   }, [composer])
 
-  const loadAccount = useCallback(async (): Promise<void> => {
-    setAccountPhase('loading')
-    setAccountError(null)
-    try {
-      const summary = await api.fetchAccount()
-      setAccount(summary)
-      setScreen(summary.configured ? 'mailbox' : 'onboarding')
-      setAccountPhase('ready')
-    } catch (caught) {
-      setAccountError(errorText(caught, t, locale))
-      setAccountPhase('error')
-    }
-  }, [t, locale])
-
-  useEffect(() => {
-    void loadAccount()
-  }, [loadAccount])
-
-  /** 清空邮箱相关本地状态（清除账户后使用）。 */
+  /** 清空邮箱相关本地状态与模块内存缓存（账户清除 / 切换 / 未配置时使用）。 */
   const resetMailboxState = useCallback((): void => {
     foldersSeq.current += 1
     listSeq.current += 1
     readerSeq.current += 1
+    lastListKeyRef.current = ''
+    clearMailCache()
+    clearContactsCache()
     setFolders(null)
     setFoldersError(null)
     setFoldersLoading(false)
@@ -207,8 +234,59 @@ export function MailPanel() {
     setReaderBusy(null)
     setDownloadingIndex(null)
     setComposer(null)
+    setAccountRefreshError(null)
+    setAccountRefreshing(false)
     lastSummaryRef.current = null
   }, [])
+
+  const loadAccount = useCallback(async (): Promise<void> => {
+    const seq = ++accountSeq.current
+    const previous = accountRef.current
+    const hasContent = previous !== null && previous.configured
+    if (hasContent) {
+      // 已有缓存内容：后台刷新账户摘要，不清空界面，也不切回整屏 loading。
+      setAccountRefreshing(true)
+    } else {
+      setAccountPhase('loading')
+    }
+    setAccountError(null)
+    setAccountRefreshError(null)
+    try {
+      const summary = await api.fetchAccount()
+      if (accountSeq.current !== seq) return
+      const before = accountRef.current
+      const switched = before !== null && mailCacheKey(before.address) !== mailCacheKey(summary.address)
+      if (!summary.configured) {
+        clearMailCache()
+        resetMailboxState()
+        setScreen('onboarding')
+        setPanelView('mail')
+      } else if (switched || before === null || !before.configured) {
+        if (switched) resetMailboxState()
+        setScreen('mailbox')
+      } else if (screenRef.current === 'onboarding') {
+        setScreen('mailbox')
+      }
+      setAccount(summary)
+      setAccountPhase('ready')
+    } catch (caught) {
+      if (accountSeq.current !== seq) return
+      const message = errorText(caught, t, locale)
+      if (hasContent) {
+        // 后台刷新失败：保留缓存内容与已就绪状态，只显示可重试的错误提示。
+        setAccountRefreshError(message)
+      } else {
+        setAccountError(message)
+        setAccountPhase('error')
+      }
+    } finally {
+      if (accountSeq.current === seq && hasContent) setAccountRefreshing(false)
+    }
+  }, [t, locale, resetMailboxState])
+
+  useEffect(() => {
+    void loadAccount()
+  }, [loadAccount])
 
   const loadFolders = useCallback(async (keepFolder = true): Promise<void> => {
     const seq = ++foldersSeq.current
@@ -273,13 +351,39 @@ export function MailPanel() {
     if (!configured && panelView !== 'mail') setPanelView('mail')
   }, [configured, panelView])
 
+  // 重新进入时还原上次停留的邮件 / 通讯录视图（邮件侧状态保留在常驻挂载的面板里）。
+  useEffect(() => {
+    if (restored === null || restored.panelView !== 'contacts') return
+    if (restored.account.configured) setPanelView('contacts')
+  }, [restored])
+
+  // 界面状态变化后同步更新模块内存缓存；离开面板后缓存仍在，重新进入即可同步还原。
+  useEffect(() => {
+    if (!configured || account === null) return
+    const cachedList = list !== null
+      && listParams.folder !== null
+      && list.folder === listParams.folder
+      ? list
+      : null
+    const cachedDetail = detail !== null && selectedUid === detail.uid ? detail : null
+    saveMailCache({
+      account,
+      panelView,
+      folders,
+      listParams,
+      list: cachedList,
+      searchInput,
+      selectedUid: cachedDetail === null ? null : cachedDetail.uid,
+      detail: cachedDetail,
+    })
+  }, [configured, account, panelView, folders, listParams, list, searchInput, selectedUid, detail])
+
   // 进入邮箱（或从设置返回、账户变更）时加载文件夹；列表由下面的参数 / token 变更驱动。
   useEffect(() => {
     if (screen !== 'mailbox' || account === null || !account.configured) return
     void loadFolders(true)
   }, [screen, account, loadFolders])
 
-  const lastListKeyRef = useRef('')
   useEffect(() => {
     const params = listParams
     if (params.folder === null) {
@@ -291,7 +395,7 @@ export function MailPanel() {
       return
     }
     const seq = ++listSeq.current
-    const key = JSON.stringify([params.folder, params.offset, params.query, params.unreadOnly])
+    const key = listKeyOf(params)
     if (lastListKeyRef.current !== key) {
       lastListKeyRef.current = key
       setList(null)
@@ -324,6 +428,28 @@ export function MailPanel() {
       if (listSeq.current === seq) setListLoading(false)
     })
   }, [listParams, reloadToken, t, locale])
+
+  // 后台刷新还原出来的阅读详情：保留缓存内容直接展示，不显示 loading；
+  // 用户切换邮件 / 文件夹（readerSeq 变化）或做标记操作（revision 变化）后丢弃过期响应。
+  useEffect(() => {
+    if (restored === null || restoredDetail === null) return
+    const cached = restoredDetail
+    const seq = ++readerSeq.current
+    const revision = readerRevisionRef.current
+    api.readMessage({ folder: cached.folder, uid: cached.uid, markSeen: false }).then(message => {
+      if (readerSeq.current !== seq || readerRevisionRef.current !== revision) return
+      if (readerBusyRef.current !== null) return
+      const current = detailRef.current
+      if (current === null || current.folder !== cached.folder || current.uid !== cached.uid) return
+      setDetail(message)
+      setSelectedUid(message.uid)
+    }).catch((caught: unknown) => {
+      if (readerSeq.current !== seq || readerRevisionRef.current !== revision) return
+      // 刷新失败保留已展示的详情，只给出可关闭的错误提示。
+      setReaderError(errorText(caught, t, locale))
+    })
+    // 只在挂载时执行一次：restored 来自组件挂载时读取的缓存。
+  }, [restored])
 
   const currentFolder = folders?.find(folder => folder.path === listParams.folder) ?? null
   const currentRole = currentFolder?.role ?? null
@@ -511,6 +637,7 @@ export function MailPanel() {
     try {
       const result = await api.updateMessage({ folder: target.folder, uid: target.uid, action })
       if (readerSeq.current !== seq) return
+      readerRevisionRef.current += 1
       if (action === 'delete') {
         setDetail(null)
         setSelectedUid(null)
@@ -722,7 +849,15 @@ export function MailPanel() {
   }
 
   const handleAccountChange = (summary: AccountSummary): void => {
-    if (account === null || account.address !== summary.address) resetMailboxState()
+    accountSeq.current += 1
+    setAccountRefreshing(false)
+    if (!summary.configured) {
+      clearMailCache()
+      resetMailboxState()
+      setScreen('onboarding')
+    } else if (account === null || mailCacheKey(account.address) !== mailCacheKey(summary.address)) {
+      resetMailboxState()
+    }
     setAccount(summary)
   }
 
@@ -733,6 +868,7 @@ export function MailPanel() {
   }
 
   const handleCleared = (summary: AccountSummary): void => {
+    accountSeq.current += 1
     setAccount(summary)
     resetMailboxState()
     if (!summary.configured) {
@@ -837,7 +973,7 @@ export function MailPanel() {
                 size="small"
                 aria-label={t('common.refresh')}
                 title={t('common.refresh')}
-                loading={listLoading || foldersLoading}
+                loading={listLoading || foldersLoading || accountRefreshing}
                 onClick={refreshMailbox}
               >
                 <Icon name="refresh" size={15} />
@@ -888,6 +1024,21 @@ export function MailPanel() {
 
       {accountReady ? (
         <div className={css['content']}>
+          {accountRefreshError !== null ? (
+            <div className={css['syncError']}>
+              <Banner severity="error">
+                {fill(t('account.refreshFailed'), { detail: accountRefreshError })}{' '}
+                <Button
+                  size="small"
+                  variant="ghost"
+                  loading={accountRefreshing}
+                  onClick={() => { void loadAccount() }}
+                >
+                  {t('common.retry')}
+                </Button>
+              </Banner>
+            </div>
+          ) : null}
           <div
             id="dsh-email-mail-panel"
             className={css['viewPane']}
@@ -996,7 +1147,7 @@ export function MailPanel() {
               role={showViewTabs ? 'tabpanel' : undefined}
               aria-labelledby={showViewTabs ? 'dsh-email-contacts-tab' : undefined}
             >
-              <ContactsView key={account.address} active={showContacts} />
+              <ContactsView key={account.address} accountAddress={account.address} active={showContacts} />
             </div>
           ) : null}
         </div>

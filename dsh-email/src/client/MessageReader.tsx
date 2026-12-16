@@ -1,12 +1,13 @@
 /**
  * 右栏阅读窗格：邮件头、HTML 隔离渲染（sandbox iframe + CSP）、纯文本切换、
- * 外部图片默认显示 / 可手动阻止、附件下载与回复 / 星标 / 已读 / 删除操作。
+ * 深色 / 浅色配色切换、附件下载与回复 / 星标 / 已读 / 删除操作。
  */
 
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { AttachmentMeta, MessageDetail, ReplyMode } from '../protocol.ts'
 import { addressParts, formatAddressList, formatFileSize, formatFullDate, initialsOf } from './format.ts'
-import { buildHtmlDocument, hasExternalImages } from './html-doc.ts'
+import { buildHtmlDocument } from './html-doc.ts'
+import type { MailTheme } from './html-doc.ts'
 import { fill } from './locale.ts'
 import { useTranslate, useUiLocale } from './locale-context.tsx'
 import { Banner, Button, EmptyState, ErrorState, Icon, Loading } from './ui.tsx'
@@ -59,8 +60,8 @@ export function MessageReader(props: MessageReaderProps) {
 
   const html = detail !== null && detail.html !== null && detail.html.trim() !== '' ? detail.html : null
   const [mode, setMode] = useState<'html' | 'text'>('html')
-  // 外部图片默认显示；切换邮件时组件按 key 重挂载，恢复默认允许。
-  const [allowImages, setAllowImages] = useState(true)
+  // 正文配色默认深色，可切回浅色；同样随邮件重挂载恢复默认深色。
+  const [bodyTheme, setBodyTheme] = useState<MailTheme>('dark')
   const [detailsOpen, setDetailsOpen] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
   const deleteButtonRef = useRef<HTMLButtonElement | null>(null)
@@ -81,10 +82,9 @@ export function MessageReader(props: MessageReaderProps) {
     }
   }, [confirmDelete])
 
-  const external = html !== null && hasExternalImages(html)
   const document = useMemo(
-    () => (html === null ? '' : buildHtmlDocument(html, { allowExternalImages: allowImages })),
-    [html, allowImages],
+    () => (html === null ? '' : buildHtmlDocument(html, { theme: bodyTheme })),
+    [html, bodyTheme],
   )
 
   if (loading) {
@@ -287,32 +287,24 @@ export function MessageReader(props: MessageReaderProps) {
                 {t('reader.modeText')}
               </button>
             </div>
-          </div>
-        ) : null}
-
-        {html !== null && external && !showPlain ? (
-          <div
-            className={css['externalBar']}
-            data-allowed={allowImages}
-            role="status"
-            aria-live="polite"
-          >
-            <span className={css['externalText']}>
-              {allowImages ? t('reader.externalAllowed') : t('reader.externalBlocked')}
-            </span>
-            {allowImages ? (
-              <Button size="small" variant="ghost" onClick={() => { setAllowImages(false) }}>
-                {t('reader.blockExternalImages')}
-              </Button>
-            ) : (
-              <Button
-                size="small"
-                icon={<Icon name="image" size={13} />}
-                onClick={() => { setAllowImages(true) }}
+            <div className={css['modes']} role="group" aria-label={t('reader.bodyTheme')}>
+              <button
+                type="button"
+                className={css['mode']}
+                aria-pressed={bodyTheme === 'dark'}
+                onClick={() => { setBodyTheme('dark') }}
               >
-                {t('reader.showExternalImages')}
-              </Button>
-            )}
+                {t('reader.themeDark')}
+              </button>
+              <button
+                type="button"
+                className={css['mode']}
+                aria-pressed={bodyTheme === 'light'}
+                onClick={() => { setBodyTheme('light') }}
+              >
+                {t('reader.themeLight')}
+              </button>
+            </div>
           </div>
         ) : null}
 

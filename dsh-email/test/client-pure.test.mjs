@@ -39,7 +39,15 @@ import {
   parseRecipientTokens,
   stripDataUrlPrefix,
 } from '../src/client/compose.ts'
-import { buildHtmlDocument, hasExternalImages } from '../src/client/html-doc.ts'
+import * as htmlDocModule from '../src/client/html-doc.ts'
+import {
+  adaptCssValueToDark,
+  adaptInlineStyleToDark,
+  adaptMailColorToDark,
+  adaptMailHtmlToDark,
+  buildHtmlDocument,
+  parseCssColor,
+} from '../src/client/html-doc.ts'
 import { errorText } from '../src/client/error-text.ts'
 import { ApiError, buildApiUrl, parseContentDispositionFilename, requestJson, downloadAttachment } from '../src/client/api.ts'
 import * as api from '../src/client/api.ts'
@@ -109,7 +117,7 @@ test('源码约束：可见文案不硬编码中文、不直接挂 HTML、不写
   assert.ok(tsx['MessageReader.tsx'].includes('srcDoc={document}'), '正文只经 iframe srcDoc 注入')
   assert.ok(
     /<MessageReader\s+key=\{/.test(tsx['Panel.tsx']),
-    'MessageReader 按邮件身份加 key：切换邮件时重新挂载，重置外部图片开关 / 纯文本 / 详情展开状态',
+    'MessageReader 按邮件身份加 key：切换邮件时重新挂载，重置纯文本 / 配色 / 详情展开状态',
   )
   const composerSource = tsx['Composer.tsx']
   const saveDraftBody = composerSource.slice(
@@ -329,41 +337,167 @@ test('compose：表单到 ComposeFields / DraftInput / SendInput 的映射', () 
   assert.equal('draftUid' in empty, false)
 })
 
-test('html-doc：默认 CSP 禁外图、允许后只放开图片，脚本/表单始终禁止', () => {
+test('html-doc：默认深色；CSP 固定放开 https/http/data 图片，脚本/表单始终禁止', () => {
   const html = '<p>hello</p><img src="https://example.com/a.png">'
-  const blocked = buildHtmlDocument(html, { allowExternalImages: false })
-  assert.ok(blocked.includes('Content-Security-Policy'))
-  assert.ok(blocked.includes("default-src 'none'"))
-  assert.ok(blocked.includes('img-src data:;'))
-  assert.ok(!blocked.includes('img-src data: https:'))
-  assert.ok(blocked.includes("script-src 'none'"))
-  assert.ok(blocked.includes("object-src 'none'"))
-  assert.ok(blocked.includes("form-action 'none'"))
-  assert.ok(blocked.includes("base-uri 'none'"))
-  assert.ok(blocked.includes("connect-src 'none'"))
-  assert.ok(blocked.includes('no-referrer'))
-  assert.ok(blocked.includes('<base target="_blank">'), '链接即使缺少 target 也被迫在新窗口打开（iframe 只放开 allow-popups）')
-  assert.ok(blocked.includes('<p>hello</p>'))
-  assert.ok(blocked.includes('#ffffff'), '正文内容区允许白底')
-  assert.ok(!blocked.includes('<script'))
+  const doc = buildHtmlDocument(html)
+  assert.ok(doc.includes('Content-Security-Policy'))
+  assert.ok(doc.includes("default-src 'none'"))
+  assert.ok(doc.includes('img-src data: https: http:;'), '外部图片始终允许：CSP 固定放开 data:/https:/http:')
+  assert.ok(!doc.includes('img-src data:;'), '不再生成只允许 data: 的收紧 CSP')
+  assert.ok(doc.includes("script-src 'none'"))
+  assert.ok(doc.includes("object-src 'none'"))
+  assert.ok(doc.includes("form-action 'none'"))
+  assert.ok(doc.includes("base-uri 'none'"))
+  assert.ok(doc.includes("connect-src 'none'"))
+  assert.ok(doc.includes('no-referrer'))
+  assert.ok(doc.includes('<base target="_blank">'), '链接即使缺少 target 也被迫在新窗口打开（iframe 只放开 allow-popups）')
+  assert.ok(doc.includes('<p>hello</p>'))
+  assert.ok(!doc.includes('#ffffff'), '默认深色：正文卡片不再是白底')
+  assert.ok(doc.includes('html{color-scheme:dark;background:transparent}'), '默认深色：color-scheme 为 dark')
+  assert.ok(doc.includes('.dsh-mail-doc{padding:16px 18px;background:#16181d;border:0.5px solid #2c313a;border-radius:10px}'))
+  assert.ok(doc.includes('body{margin:0;padding:0;background:transparent;color:#e6e9ee;'), '默认深色：正文默认浅色文字')
+  assert.ok(doc.includes('a{color:#7fb0ff}'), '深色链接用可读的浅蓝')
+  assert.ok(
+    doc.includes('<div class="dsh-mail-doc"><p>hello</p><img src="https://example.com/a.png"></div></body></html>'),
+    '白底、边框与圆角只画在包裹正文的 .dsh-mail-doc 卡片上，短邮件按内容高度收尾',
+  )
+  assert.ok(!doc.includes('<script'))
 
-  const allowed = buildHtmlDocument(html, { allowExternalImages: true })
-  assert.ok(allowed.includes('img-src data: https: http:;'))
-  assert.ok(allowed.includes("script-src 'none'"))
-  assert.ok(allowed.includes("form-action 'none'"))
-  assert.ok(allowed.includes("object-src 'none'"))
+  const explicitDark = buildHtmlDocument(html, { theme: 'dark' })
+  assert.ok(explicitDark.includes('img-src data: https: http:;'))
+  assert.ok(explicitDark.includes("script-src 'none'"))
+  assert.ok(explicitDark.includes("form-action 'none'"))
+  assert.ok(explicitDark.includes("object-src 'none'"))
+  assert.ok(explicitDark.includes('.dsh-mail-doc{padding:16px 18px;background:#16181d;'), '省略 theme 或 theme=dark 均为深色')
+
+  // 显式浅色：恢复改动前的浅色输出（保留给「浅色」切换）。
+  const light = buildHtmlDocument(html, { theme: 'light' })
+  assert.ok(light.includes('html{color-scheme:light;background:transparent}'), '浅色主题 color-scheme 为 light')
+  assert.ok(light.includes('.dsh-mail-doc{padding:16px 18px;background:#ffffff;border:0.5px solid #d9dde3;border-radius:10px}'))
+  assert.ok(light.includes('body{margin:0;padding:0;background:transparent;color:#1f2329;'), '浅色主题保留深色正文文字')
+  assert.ok(light.includes('a{color:#1f56d2}'), '浅色主题保留原链接色')
+  assert.ok(light.includes('img-src data: https: http:;'), '浅色主题同样始终允许外部图片')
+
+  // 两种主题的 CSP 完全一致：明暗切换不放宽也不收紧任何安全边界。
+  const cspOf = (doc) => /<meta http-equiv="Content-Security-Policy" content="([^"]*)">/.exec(doc)[1]
+  assert.equal(cspOf(light), cspOf(doc), '明暗主题的 CSP 必须一致')
 })
 
-test('html-doc：外部图片引用检测', () => {
-  assert.equal(hasExternalImages('<img src="https://x/y.png">'), true)
-  assert.equal(hasExternalImages("<img src='//cdn/x.png'>"), true)
-  assert.equal(hasExternalImages('<img alt="a" src="http://x/y.png">'), true)
-  assert.equal(hasExternalImages('<img srcset="https://x/y.png 2x">'), true)
-  assert.equal(hasExternalImages('<div style="background:url(https://x/y.png)">'), true)
-  assert.equal(hasExternalImages('<img src="data:image/png;base64,AAAA">'), false)
-  assert.equal(hasExternalImages('<img src="cid:inline">'), false)
-  assert.equal(hasExternalImages('<p>no images</p>'), false)
-  assert.equal(hasExternalImages(''), false)
+test('html-doc：图片 HTML height 属性不被全局 height:auto 覆盖，width/height 大图仍响应式', () => {
+  // Projex 标题栏图标：只有 height="28"，自然尺寸 204x204；旧 img{height:auto} 会把它放大到 204x204。
+  const projexIcon = '<img height="28" src="https://img.alicdn.com/imgextra/i2/O1CN010irpeM29XJhrZR2qj_!!6000000008077-2-tps-204-204.png"/>'
+  const doc = buildHtmlDocument(projexIcon)
+  assert.ok(doc.includes(projexIcon), 'HTML height 属性原样保留，浏览器据此渲染 28px 图标')
+  assert.ok(!doc.includes('img{max-width:100%;height:auto}'), '不得用全局 img height:auto 覆盖 HTML height 属性')
+  assert.ok(doc.includes('img{max-width:100%}'), '图片保留 max-width:100% 约束，窄容器不溢出')
+  assert.ok(
+    doc.includes('img[width]{height:auto}'),
+    '带 width 属性的图片高度自适应：width / width+height 大图在窄容器按比例缩放、不被 height 属性拉伸变形',
+  )
+  assert.ok(!/img\[width\]\{[^}]*!important/.test(doc), 'height:auto 不带 !important，内联 style height 仍按层叠优先级生效')
+  assert.ok(
+    !/(?<![-\w])img\{[^}]*\bheight\s*:/.test(doc),
+    '全局 img 规则只约束 max-width，不再设置 height（否则会压过 Presentational Hint）',
+  )
+  const variants = [
+    '<img width="600" height="400" src="https://example.com/big.png">',
+    '<img width="600" src="https://example.com/wide.png">',
+    '<img style="height:20px;margin-left:22px" src="https://example.com/inline-height.png" alt="">',
+    '<img src="https://example.com/plain.png">',
+  ].join('')
+  const variantsDoc = buildHtmlDocument(variants)
+  assert.ok(variantsDoc.includes(variants), 'width / width+height / 内联 style height / 无属性图片均原样透传')
+})
+
+test('html-doc 深色适配：浅底压深、深字提亮、品牌色与图片保留，不改结构且不引入脚本', () => {
+  const hex = (value) => {
+    const color = adaptMailColorToDark(parseCssColor(value), 'text')
+    return `#${[color.r, color.g, color.b].map((n) => n.toString(16).padStart(2, '0')).join('')}`
+  }
+  const role = (value, kind) => {
+    const color = adaptMailColorToDark(parseCssColor(value), kind)
+    return `#${[color.r, color.g, color.b].map((n) => n.toString(16).padStart(2, '0')).join('')}`
+  }
+
+  // 真实 Projex 邮件里出现的颜色逐个确认：
+  assert.equal(role('#ffffff', 'background'), '#212121', '白色卡片底压成深色面')
+  assert.equal(role('#F2FBFF', 'background'), '#18262d', '浅蓝底压成深蓝面（保留一点色相）')
+  assert.equal(role('#0198F1', 'background'), '#0198f1', '品牌蓝标题栏底保留')
+  assert.equal(role('#FFFFFF', 'text'), '#ffffff', '标题栏白字保留')
+  assert.equal(hex('#262626'), '#e3e3e3', '深色正文提亮')
+  assert.equal(hex('#3A3C41'), '#dedfe1', '深灰正文提亮')
+  assert.equal(hex('#62656F'), '#d6d7db', '中灰正文提亮')
+  assert.equal(hex('#B1B5BF'), '#b1b5bf', '已经是浅灰的文字保留')
+  assert.equal(hex('#1B9AEE'), '#67bcf4', '品牌蓝文字保留色相并提亮到可读亮度')
+  assert.equal(role('#e9ebf0', 'border'), '#363b49', '浅色分隔线压成深灰')
+  assert.equal(role('#0198F1', 'border'), '#0198f1', '品牌色边框保留')
+  assert.equal(role('#000000', 'background'), '#000000', '本来就深色的底保留')
+
+  // 半透明背景保留 alpha；渐变里的每个颜色都被重映射。
+  assert.equal(adaptCssValueToDark('rgba(255, 255, 255, 0.85)', 'background'), 'rgba(33, 33, 33, 0.85)')
+  assert.equal(
+    adaptCssValueToDark('linear-gradient(180deg, #ffffff, #f2fbff)', 'background'),
+    'linear-gradient(180deg, #212121, #18262d)',
+  )
+  assert.equal(adaptCssValueToDark('0px 0px 0px 0px', 'background'), '0px 0px 0px 0px', '与颜色无关的值原样保留')
+  assert.equal(adaptCssValueToDark('transparent', 'background'), 'transparent', 'transparent 不参与重映射')
+  assert.equal(adaptInlineStyleToDark('height:20px;margin-left:22px'), 'height:20px;margin-left:22px', '非颜色声明原样保留')
+  assert.equal(
+    adaptInlineStyleToDark('background-color:#FFD700;color:#000000'),
+    'background-color:#ffd700;color:#000000',
+    '保留的品牌色底上沿用作者前景色（黄底黑字不会被改成浅字）',
+  )
+
+  // HTML 层：只改颜色，标签结构、图片地址、属性顺序都不动；不引入脚本或外部资源。
+  const projex = [
+    '<div class="wrapper" style="background-color:#fff;margin:0px auto">',
+    '<div class="titleBox" style="background-color:#0198F1">',
+    '<span style="color:#FFFFFF">Projex</span></div>',
+    '<div class="middleBox" style="background-color:#F2FBFF;border-left:1px solid #e9ebf0">',
+    '<span style="color:#1B9AEE">事件说明</span></div>',
+    '<div class="table" style="border:1px solid #e9ebf0"><a style="color:#262626">标题</a></div>',
+    '<img height="28" src="https://img.alicdn.com/imgextra/i2/O1CN010irpeM29XJhrZR2qj_!!6000000008077-2-tps-204-204.png">',
+    '</div>',
+  ].join('')
+  const dark = adaptMailHtmlToDark(projex)
+  assert.ok(dark.includes('class="wrapper" style="background-color:#212121;margin:0px auto"'), '白色卡片底变深')
+  assert.ok(dark.includes('class="titleBox" style="background-color:#0198f1"'), '品牌蓝标题栏保留')
+  assert.ok(dark.includes('<span style="color:#ffffff">Projex</span>'), '标题白字保留')
+  assert.ok(dark.includes('background-color:#18262d;border-left:1px solid #363b49'), '浅蓝底 + 浅边框一起压深')
+  assert.ok(dark.includes('<span style="color:#67bcf4">事件说明</span>'), '品牌蓝文字提亮')
+  assert.ok(dark.includes('<a style="color:#e3e3e3">标题</a>'), '深色正文文字提亮')
+  assert.ok(
+    dark.includes('<img height="28" src="https://img.alicdn.com/imgextra/i2/O1CN010irpeM29XJhrZR2qj_!!6000000008077-2-tps-204-204.png">'),
+    '图片标签与地址原样保留（不做反色/反转）',
+  )
+  assert.equal((dark.match(/</g) ?? []).length, (projex.match(/</g) ?? []).length, '标签数量不变，不新增任何元素')
+  assert.ok(!/<script|javascript:|url\(/i.test(dark), '深色适配不引入脚本、javascript: 或 url()')
+
+  // bgcolor / color 呈递属性同样重映射（邮件常用 table bgcolor）。
+  assert.equal(
+    adaptMailHtmlToDark('<table bgcolor="#FFFFFF"><tr><td bgcolor="#F2FBFF" color="#262626">x</td></tr></table>'),
+    '<table bgcolor="#212121"><tr><td bgcolor="#18262d" color="#e3e3e3">x</td></tr></table>',
+  )
+  assert.equal(adaptMailHtmlToDark(''), '', '空正文直接返回空串')
+
+  // 深色文档里确实带上了适配后的颜色，浅色文档保持原样（切换浅色不产生任何颜色改写）。
+  const docDark = buildHtmlDocument(projex)
+  const docLight = buildHtmlDocument(projex, { theme: 'light' })
+  assert.ok(docDark.includes('background-color:#212121'), '默认深色文档已做颜色适配')
+  assert.ok(docLight.includes('<div class="wrapper" style="background-color:#fff;margin:0px auto">'), '浅色文档不改写邮件原色')
+  assert.ok(!docDark.includes('<script') && !docLight.includes('<script'), '两种主题都不含脚本')
+})
+
+test('html-doc：外部图片始终允许，旧开关函数与选项已移除', () => {
+  assert.equal('hasExternalImages' in htmlDocModule, false, '不再导出外部图片检测函数（阅读窗格无提示条 / 开关）')
+  const doc = buildHtmlDocument(
+    '<img src="https://example.com/a.png"><img src="http://example.com/b.png"><img src="data:image/png;base64,AAAA">',
+  )
+  assert.ok(doc.includes('img-src data: https: http:;'), 'CSP 固定允许 data: 与 https:/http: 图片')
+  assert.ok(
+    !/allowExternalImages/.test(buildHtmlDocument.toString()),
+    'buildHtmlDocument 不再读取 allowExternalImages 选项',
+  )
 })
 
 test('errorText：401/403/503/网络错误给本地化提示，业务错误保留服务端消息', () => {

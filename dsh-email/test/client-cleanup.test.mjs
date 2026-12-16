@@ -530,9 +530,8 @@ test('静态回归：无障碍 / 焦点 / 分页 / 收件人 / 本地化 / i18n 
   assert.ok(composer.includes('checkInitialAttachments(initial.attachments)'))
   assert.ok(composer.includes("t('compose.initialAttachmentsDropped')"))
   assert.ok(composer.includes('errorText(caught, t, locale)'))
-  // MessageReader：纯文本模式不显示外部图片栏、aria-live、删除确认焦点归还。
-  assert.ok(reader.includes('html !== null && external && !showPlain'))
-  assert.ok(reader.includes('aria-live="polite"'))
+  // MessageReader：外部图片始终显示，不再有提示条 / 开关；删除确认焦点归还。
+  assert.ok(!reader.includes('externalBar') && !reader.includes('allowImages') && !reader.includes('externalAllowed'), '阅读窗格不再有外部图片提示条或开关')
   assert.ok(reader.includes('deleteButtonRef'))
   assert.ok(reader.includes('cancelDeleteRef'))
   assert.ok(reader.includes('restoreFocusOnCancelRef'))

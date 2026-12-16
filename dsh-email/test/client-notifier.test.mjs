@@ -1,6 +1,6 @@
 /**
  * task-25 新邮件通知：reason 过滤、reducer（显示/更新/关闭/打开）、文案填充、
- * 可选系统通知（仅已授权、不请求权限、失败静默降级）、计时器/订阅清理与静态入口契约。
+ * 可选系统通知（仅已授权、不请求权限、失败静默降级）、订阅清理与静态入口契约。
  */
 
 import test from 'node:test'
@@ -11,12 +11,12 @@ import { fileURLToPath } from 'node:url'
 
 import {
   INITIAL_NOTIFIER_STATE,
-  NOTIFY_AUTO_DISMISS_MS,
   deliverSystemNotification,
   notificationBody,
   notifierReducer,
   shouldNotify,
 } from '../src/client/notifier-state.ts'
+import * as notifierState from '../src/client/notifier-state.ts'
 import { parseInboxEvent, subscribeMailEvents } from '../src/client/mail-events.ts'
 import { dictionaries, fill } from '../src/client/locale.ts'
 
@@ -47,7 +47,7 @@ function event(overrides = {}) {
 
 test('notifierReducer：仅 reason=new 显示并更新，snapshot / 缺失 reason / null 不触发；open/dismiss 清除', () => {
   assert.deepEqual(INITIAL_NOTIFIER_STATE, { notice: null, serial: 0 })
-  assert.equal(NOTIFY_AUTO_DISMISS_MS, 8_000)
+  assert.equal('NOTIFY_AUTO_DISMISS_MS' in notifierState, false, '不应再有自动消失时间常量')
 
   const initial = INITIAL_NOTIFIER_STATE
   const snapshot = event({ reason: 'snapshot' })
@@ -67,7 +67,7 @@ test('notifierReducer：仅 reason=new 显示并更新，snapshot / 缺失 reaso
   const shown = notifierReducer(initial, { type: 'inbox', event: fresh })
   assert.deepEqual(shown, { serial: 1, notice: { count: 5, serial: 1 } })
 
-  // 显示期间再来一封新邮件：更新数量、递增 serial（供重置计时器），不叠加卡片。
+  // 显示期间再来一封新邮件：更新数量、递增 serial（标识通知更新），不叠加卡片。
   const updated = notifierReducer(shown, { type: 'inbox', event: event({ reason: 'new', count: 9 }) })
   assert.deepEqual(updated, { serial: 2, notice: { count: 9, serial: 2 } })
   // snapshot 不覆盖当前通知内容。
@@ -75,6 +75,8 @@ test('notifierReducer：仅 reason=new 显示并更新，snapshot / 缺失 reaso
     notifierReducer(updated, { type: 'inbox', event: event({ reason: 'snapshot', count: 99 }) }),
     updated,
   )
+  // 通知持续存在，只能由 dismiss / open 清除。
+  assert.deepEqual(updated.notice, { count: 9, serial: 2 })
 
   const dismissed = notifierReducer(updated, { type: 'dismiss' })
   assert.deepEqual(dismissed, { serial: 2, notice: null })
@@ -242,12 +244,10 @@ test('静态契约：全局 shell.overlay 注册、layout 打开邮箱、单次 
   assert.ok(notifier.includes("event !== null && event.reason === 'new'"))
   assert.ok(notifier.includes('notifierReducer') && notifier.includes('notificationBody'))
   assert.ok(notifier.includes('deliverSystemNotification'))
-  assert.match(
-    notifier,
-    /useEffect\(\(\) => \{[\s\S]*?setTimeout\([\s\S]*?clearTimeout\(timer\)[\s\S]*?\}, \[notice\]\)/,
-    '计时器随 notice 更新（新事件重置）并在卸载/清除时清理',
-  )
-  assert.ok(notifier.includes('NOTIFY_AUTO_DISMISS_MS'))
+  assert.ok(!notifier.includes('NOTIFY_AUTO_DISMISS_MS'), '组件不应引用自动消失常量')
+  assert.ok(!notifier.includes('setTimeout') && !notifier.includes('clearTimeout'), '通知不得自动消失，不应有计时器')
+  assert.ok(!state.includes('NOTIFY_AUTO_DISMISS_MS'), '状态模块不应再有自动消失常量')
+  assert.ok(!state.includes('setTimeout') && !state.includes('clearTimeout'), '状态模块不应包含计时逻辑')
   assert.ok(notifier.includes("dispatch({ type: 'open' })") && notifier.includes("dispatch({ type: 'dismiss' })"))
 
   // 可访问性与键盘：status/live region，打开/关闭均为可用原生 button（经 Button 组件）。

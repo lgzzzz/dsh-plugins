@@ -34,7 +34,11 @@ import { createSkillGatedTools } from '../../src/host/activation.ts'
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const READ_ONLY_TOOLS = new Set(['email_list_folders', 'email_list_messages', 'email_read_message', 'email_list_contacts', 'email_get_contact'])
 const CONTACT_TOOLS = new Set(['email_list_contacts', 'email_get_contact', 'email_create_contact', 'email_update_contact', 'email_delete_contact'])
-const SENSITIVE_TOOLS = ['email_reply', 'email_compose', 'email_send', 'email_update_message', 'email_create_contact', 'email_update_contact', 'email_delete_contact']
+const APPROVAL_TOOLS = ['email_send', 'email_update_message']
+const NON_APPROVAL_TOOLS = [
+  'email_list_folders', 'email_list_messages', 'email_read_message', 'email_reply', 'email_compose',
+  'email_list_contacts', 'email_get_contact', 'email_create_contact', 'email_update_contact', 'email_delete_contact',
+]
 
 /** 一次模型 skill 工具调用结果事件（当前实现不应据此解锁）。 */
 function skillLoaded(agent, name = SKILL_NAME, isError = false) {
@@ -255,20 +259,23 @@ test('门控：直接建 gate 暴露 isUnlocked 且默认拒绝；用户 /email 
   assert.equal(host.included.length, 0)
 })
 
-test('宿主审批：敏感写工具 pre-execute 返回 ask（reason + en/zh displayReason），只读/其它工具放行', async () => {
+test('宿主审批：仅发送/删除邮件 pre-execute 返回 ask；完全权限放行；其它工具/动作放行', async () => {
   const { host } = setup()
   const listeners = [...(host.listeners.get('tools/pre-execute') ?? [])]
   assert.equal(listeners.length, 1, '安装时注册且只注册一个 tools/pre-execute 监听')
   const listener = listeners[0]
-  assert.deepEqual([...EMAIL_APPROVAL_TOOLS].sort(), [...SENSITIVE_TOOLS].sort())
+  assert.deepEqual([...EMAIL_APPROVAL_TOOLS].sort(), [...APPROVAL_TOOLS].sort())
   const allowed = { kind: 'allow' }
   let nextCalls = 0
   const next = async () => {
     nextCalls += 1
     return allowed
   }
-  for (const name of SENSITIVE_TOOLS) {
-    const decision = await listener({ name, arguments: {} }, next)
+  for (const [name, args] of [
+    ['email_send', { to: 'a@qq.com', text: 'hi' }],
+    ['email_update_message', { folder: 'INBOX', uid: 1, action: 'delete' }],
+  ]) {
+    const decision = await listener({ name, arguments: args }, next)
     assert.equal(decision.kind, 'ask', `${name} 必须返回 ask`)
     assert.equal(typeof decision.reason, 'string')
     assert.ok(decision.reason.length > 0 && decision.reason.includes(name), `${name} reason 应可审计`)
@@ -278,13 +285,60 @@ test('宿主审批：敏感写工具 pre-execute 返回 ask（reason + en/zh dis
     assert.ok(decision.displayReason.en.includes(name) && decision.displayReason.zh.includes(name))
     assert.equal(EMAIL_APPROVAL_PROMPTS[name].reason, decision.reason)
   }
-  assert.equal(nextCalls, 0, '敏感工具不应调用 next()')
-  for (const name of ['email_list_folders', 'email_list_messages', 'email_read_message', 'email_list_contacts', 'email_get_contact', 'other_tool']) {
-    const decision = await listener({ name, arguments: {} }, next)
+  assert.equal(nextCalls, 0, '需要审批的工具不应调用 next()')
+  // 批量：一次审批覆盖整批并说明数量/影响范围。
+  const batchSend = await listener(
+    { name: 'email_send', arguments: { items: [{ to: 'a@qq.com', text: '1' }, { to: 'b@qq.com', text: '2' }] } },
+    next,
+  )
+  assert.equal(batchSend.kind, 'ask')
+  assert.match(batchSend.reason, /2 item\(s\)/)
+  assert.match(batchSend.displayReason.zh, /2 项/)
+  const batchDelete = await listener(
+    {
+      name: 'email_update_message',
+      arguments: {
+        items: [
+          { folder: 'INBOX', uid: 1, action: 'delete' },
+          { folder: 'INBOX', uid: 2, action: 'markRead' },
+          { folder: 'Junk', uid: 3, action: 'delete' },
+        ],
+      },
+    },
+    next,
+  )
+  assert.equal(batchDelete.kind, 'ask')
+  assert.match(batchDelete.reason, /2 delete action\(s\) among 3 item\(s\)/)
+  assert.equal(nextCalls, 0)
+
+  // 非 delete 的 update_message 与其它所有工具直接放行。
+  for (const [name, args] of [
+    ['email_update_message', { folder: 'INBOX', uid: 1, action: 'markRead' }],
+    ['email_update_message', { folder: 'INBOX', uid: 1, action: 'move', targetFolder: 'Archive' }],
+    ['email_update_message', { items: [{ folder: 'INBOX', uid: 1, action: 'markRead' }] }],
+    ...NON_APPROVAL_TOOLS.filter(name => name !== 'email_update_message').map(name => [name, {}]),
+    ['other_tool', {}],
+  ]) {
+    const decision = await listener({ name, arguments: args }, next)
     assert.equal(decision, allowed, `${name} 应放行`)
   }
-  assert.equal(nextCalls, 6)
+  assert.equal(nextCalls, 14)
   assert.ok(!('email_read_message' in EMAIL_APPROVAL_PROMPTS), '只读工具不应要求审批')
+  assert.ok(!('email_reply' in EMAIL_APPROVAL_PROMPTS), '保存草稿不再需要审批')
+  assert.ok(!('email_delete_contact' in EMAIL_APPROVAL_PROMPTS), '删除联系人不再需要审批')
+
+  // 完全权限（sandbox danger-full-access + approval never）下发送/删除也免审批。
+  host.services.set('sandboxPolicy', { resolve: () => ({ mode: 'danger-full-access' }) })
+  host.services.set('approval', { config: { policy: 'ask' }, overrideOf: () => 'never' })
+  const agent = fakeAgent()
+  for (const [name, args] of [
+    ['email_send', { to: 'a@qq.com', text: 'hi' }],
+    ['email_update_message', { folder: 'INBOX', uid: 1, action: 'delete' }],
+  ]) {
+    const decision = await listener({ name, arguments: args, agent }, next)
+    assert.equal(decision, allowed, `${name} 完全权限应放行`)
+  }
+  assert.equal(nextCalls, 16)
 })
 
 test('工具 execute 二次校验：无 Agent/未解锁/跨 Agent 拒绝；取消信号在调用前生效', async () => {
@@ -354,9 +408,13 @@ test('工具定义：12 个工具定义完整、描述准确、输出 schema 有
       assert.ok(Array.isArray(output.schema.items.required) && output.schema.items.required.length > 0)
       assert.ok(Object.keys(output.schema.items.properties ?? {}).length > 0)
     } else {
-      assert.equal(output.schema.type, 'object', `${definition.name} 输出应为 object schema`)
-      assert.ok(Object.keys(output.schema.properties ?? {}).length > 0, `${definition.name} 输出 schema 应有 properties`)
-      assert.ok(Array.isArray(output.schema.required) && output.schema.required.length > 0, `${definition.name} 输出 schema 应有 required`)
+      assert.ok(Array.isArray(output.schema.oneOf) && output.schema.oneOf.length === 2, `${definition.name} 输出应为 oneOf 单条/批量`)
+      const [singleSchema, batchSchema] = output.schema.oneOf
+      assert.equal(singleSchema.type, 'object', `${definition.name} 单条输出应为 object schema`)
+      assert.ok(Object.keys(singleSchema.properties ?? {}).length > 0, `${definition.name} 单条输出 schema 应有 properties`)
+      assert.ok(Array.isArray(singleSchema.required) && singleSchema.required.length > 0, `${definition.name} 单条输出 schema 应有 required`)
+      assert.equal(batchSchema.type, 'object')
+      assert.deepEqual(batchSchema.required, ['total', 'succeeded', 'failed', 'results'])
     }
     assert.equal(typeof definition.isConcurrencySafe, 'function')
     const expectedSafe = READ_ONLY_TOOLS.has(definition.name)
@@ -365,8 +423,13 @@ test('工具定义：12 个工具定义完整、描述准确、输出 schema 有
   }
   assert.equal(Object.keys(EMAIL_TOOL_DESCRIPTIONS).length, EMAIL_TOOL_NAMES.length)
   assert.ok(!EMAIL_TOOL_DESCRIPTIONS.email_read_message.includes('标记为已读'), '只读工具描述不应声称读了会标为已读')
-  for (const name of SENSITIVE_TOOLS) {
-    assert.ok(EMAIL_TOOL_DESCRIPTIONS[name].includes('审批'), `${name} 描述应说明宿主会要求用户审批`)
+  for (const name of APPROVAL_TOOLS) {
+    assert.ok(EMAIL_TOOL_DESCRIPTIONS[name].includes('审批'), `${name} 描述应说明发送/删除需要审批`)
+    assert.ok(EMAIL_TOOL_DESCRIPTIONS[name].includes('完全权限'), `${name} 描述应说明完全权限免审批`)
+  }
+  for (const name of ['email_reply', 'email_compose', 'email_create_contact', 'email_update_contact', 'email_delete_contact']) {
+    assert.ok(EMAIL_TOOL_DESCRIPTIONS[name].includes('不需要'), `${name} 描述应说明不需要审批`)
+    assert.ok(!EMAIL_TOOL_DESCRIPTIONS[name].includes('宿主会要求用户审批'), `${name} 不应声称会要求审批`)
   }
 })
 

@@ -214,14 +214,18 @@ test('errorText：联系人错误码与非法输入在 zh/en 下本地化', () =
 
 test('联系人表单：回填、多值拆分去重与校验', () => {
   assert.deepEqual(emptyContactForm(), {
-    name: '', firstName: '', lastName: '', emailsText: '', phonesText: '',
+    name: '', emailsText: '', phonesText: '',
     company: '', title: '', note: '', birthday: '',
   })
+  assert.equal('firstName' in emptyContactForm(), false)
+  assert.equal('lastName' in emptyContactForm(), false)
   const form = contactFormFromRecord(RECORD)
   assert.equal(form.name, '张三')
   assert.equal(form.emailsText, 'zhangsan@example.com\nzs@qq.com')
   assert.equal(form.phonesText, '13800000000')
   assert.equal(form.birthday, '1990-01-01')
+  assert.equal('firstName' in form, false, '详情表单不再包含名')
+  assert.equal('lastName' in form, false, '详情表单不再包含姓')
 
   assert.deepEqual(
     splitContactValues(' a@x.com\n b@y.com ; a@x.com , c@z.com\n'),
@@ -240,8 +244,6 @@ test('联系人表单：回填、多值拆分去重与校验', () => {
   const validForm = {
     ...emptyContactForm(),
     name: ' 张三 ',
-    firstName: ' 三 ',
-    lastName: ' 张 ',
     emailsText: 'a@example.com, b@qq.com\na@example.com',
     phonesText: '138 0000 0000\n13900000000',
     company: ' 公司 ',
@@ -256,8 +258,6 @@ test('联系人表单：回填、多值拆分去重与校验', () => {
   const input = contactInputFromForm(validForm)
   assert.deepEqual(input, {
     name: '张三',
-    firstName: '三',
-    lastName: '张',
     emails: ['a@example.com', 'b@qq.com'],
     phones: ['138 0000 0000', '13900000000'],
     company: '公司',
@@ -265,22 +265,30 @@ test('联系人表单：回填、多值拆分去重与校验', () => {
     note: '备注',
     birthday: '1990-01-01',
   })
+  assert.equal('firstName' in input, false, '新建联系人不再主动带名')
+  assert.equal('lastName' in input, false, '新建联系人不再主动带姓')
 
-  // 更新请求带原记录 id / etag；空 etag 不带 etag 字段。
+  // 更新请求带原记录 id / etag；已有记录的名 / 姓原样透传，空 etag 不带 etag 字段。
   assert.deepEqual(contactUpdateInputFromForm(validForm, RECORD), {
     id: RECORD.id,
+    firstName: RECORD.firstName,
+    lastName: RECORD.lastName,
     ...input,
     etag: RECORD.etag,
   })
+  const legacyNames = { ...RECORD, firstName: ' 三 ', lastName: ' 张 ' }
+  const legacyUpdate = contactUpdateInputFromForm(validForm, legacyNames)
+  assert.equal(legacyUpdate.firstName, ' 三 ', '已有 firstName 原样透传，不 trim / 不清空')
+  assert.equal(legacyUpdate.lastName, ' 张 ', '已有 lastName 原样透传，不 trim / 不清空')
   const noEtag = contactUpdateInputFromForm(validForm, { id: 'x', etag: '' })
   assert.equal('etag' in noEtag, false)
+  assert.equal('firstName' in noEtag, false)
+  assert.equal('lastName' in noEtag, false)
   assert.equal(noEtag.id, 'x')
   // name 为空时不向更新请求传空 name（契约：提供 name 则不得为空）。
   const cleared = contactUpdateInputFromForm(emptyContactForm(), { id: 'x', etag: '' })
   assert.deepEqual(cleared, {
     id: 'x',
-    firstName: '',
-    lastName: '',
     emails: [],
     phones: [],
     company: '',
@@ -290,6 +298,10 @@ test('联系人表单：回填、多值拆分去重与校验', () => {
   })
   assert.equal('name' in cleared, false)
   assert.equal('etag' in cleared, false)
+  const clearedLegacy = contactUpdateInputFromForm(emptyContactForm(), RECORD)
+  assert.equal(clearedLegacy.firstName, '三')
+  assert.equal(clearedLegacy.lastName, '张')
+  assert.equal('name' in clearedLegacy, false)
 
   assert.deepEqual(contactDeleteInputFromRecord(RECORD), { id: RECORD.id, etag: RECORD.etag })
   assert.deepEqual(contactDeleteInputFromRecord({ id: 'x', etag: '' }), { id: 'x' })
@@ -579,8 +591,6 @@ test('联系人校验：全角分隔符与宿主一致的字段长度 / 数量�
   const atLimit = {
     ...base,
     name: 'n'.repeat(MAX_CONTACT_NAME_LENGTH),
-    firstName: 'f'.repeat(MAX_CONTACT_FIRST_NAME_LENGTH),
-    lastName: 'l'.repeat(MAX_CONTACT_LAST_NAME_LENGTH),
     company: 'c'.repeat(MAX_CONTACT_COMPANY_LENGTH),
     title: 't'.repeat(MAX_CONTACT_TITLE_LENGTH),
     birthday: 'b'.repeat(MAX_CONTACT_BIRTHDAY_LENGTH),
@@ -589,14 +599,15 @@ test('联系人校验：全角分隔符与宿主一致的字段长度 / 数量�
   assert.equal(validateContactForm(atLimit).valid, true)
 
   assert.equal(validateContactForm({ ...base, name: 'n'.repeat(MAX_CONTACT_NAME_LENGTH + 1) }).errors.name, 'contacts.error.nameTooLong')
-  assert.equal(
-    validateContactForm({ ...base, firstName: 'f'.repeat(MAX_CONTACT_FIRST_NAME_LENGTH + 1) }).errors.firstName,
-    'contacts.error.firstNameTooLong',
-  )
-  assert.equal(
-    validateContactForm({ ...base, lastName: 'l'.repeat(MAX_CONTACT_LAST_NAME_LENGTH + 1) }).errors.lastName,
-    'contacts.error.lastNameTooLong',
-  )
+  // 名 / 姓不再是可见表单字段：即使旧记录里带超长 firstName / lastName，也不产生用户可见错误或阻挡保存。
+  const legacyLongNames = validateContactForm({
+    ...base,
+    firstName: 'f'.repeat(MAX_CONTACT_FIRST_NAME_LENGTH + 1),
+    lastName: 'l'.repeat(MAX_CONTACT_LAST_NAME_LENGTH + 1),
+  })
+  assert.equal(legacyLongNames.valid, true)
+  assert.equal(legacyLongNames.errors.firstName, undefined)
+  assert.equal(legacyLongNames.errors.lastName, undefined)
   assert.equal(
     validateContactForm({ ...base, company: 'c'.repeat(MAX_CONTACT_COMPANY_LENGTH + 1) }).errors.company,
     'contacts.error.companyTooLong',
@@ -721,7 +732,14 @@ test('联系人冲突恢复：刷新详情更新 etag、保留本地表单、失
   assert.equal(failed.actionError, null)
 
   // 重试成功：etag/基线更新为最新版本，本地表单保留，提示已刷新可再次保存。
-  const latest = { ...RECORD, etag: '"etag-2"', name: '服务器版本', note: '服务器备注' }
+  const latest = {
+    ...RECORD,
+    etag: '"etag-2"',
+    name: '服务器版本',
+    note: '服务器备注',
+    firstName: '服务端名',
+    lastName: '服务端姓',
+  }
   state = contactsReducer(failed, { type: 'conflictStart', kind: 'save' })
   state = contactsReducer(state, { type: 'conflictResolved', contact: latest, kind: 'save' })
   assert.equal(state.editing.etag, '"etag-2"')
@@ -739,6 +757,8 @@ test('联系人冲突恢复：刷新详情更新 etag、保留本地表单、失
   assert.equal(retriedUpdate.etag, '"etag-2"')
   assert.equal(retriedUpdate.id, RECORD.id)
   assert.equal(retriedUpdate.name, '本地改名')
+  assert.equal(retriedUpdate.firstName, '服务端名', '冲突恢复后透传服务端最新 firstName')
+  assert.equal(retriedUpdate.lastName, '服务端姓', '冲突恢复后透传服务端最新 lastName')
 
   // 删除冲突：回到未确认状态，更新基线后要求重新确认，再用新 etag 删除。
   let deleteState = contactsReducer(state, { type: 'deleteRequest' })
@@ -809,8 +829,6 @@ test('联系人 P3 回归：全局删除提示、焦点归还、详情失败退�
   // 字段 maxLength 与服务端上限常量绑定。
   for (const constant of [
     'MAX_CONTACT_NAME_LENGTH',
-    'MAX_CONTACT_FIRST_NAME_LENGTH',
-    'MAX_CONTACT_LAST_NAME_LENGTH',
     'MAX_CONTACT_COMPANY_LENGTH',
     'MAX_CONTACT_TITLE_LENGTH',
     'MAX_CONTACT_BIRTHDAY_LENGTH',
@@ -824,6 +842,65 @@ test('联系人 P3 回归：全局删除提示、焦点归还、详情失败退�
   assert.equal((panel.match(/role=\{showViewTabs \? 'tabpanel' : undefined\}/g) ?? []).length, 2)
   assert.ok(panel.includes("aria-labelledby={showViewTabs ? 'dsh-email-mail-tab' : undefined}"))
   assert.ok(panel.includes("aria-labelledby={showViewTabs ? 'dsh-email-contacts-tab' : undefined}"))
+})
+
+test('联系人详情只保留姓名：不再渲染名 / 姓输入，已有 firstName/lastName 保存时原样透传', () => {
+  const contactsView = readFileSync(join(CLIENT_DIR, 'Contacts.tsx'), 'utf8')
+  const contactsViewCode = contactsView
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/(^|[^:])\/\/.*$/gm, '$1')
+
+  // 详情 / 新建表单只保留姓名输入，名 / 姓字段的输入框、标签、错误与 maxLength 全部移除。
+  assert.ok(contactsView.includes('htmlFor="dsh-email-contact-name"'))
+  assert.ok(contactsView.includes('id="dsh-email-contact-name"'))
+  assert.equal((contactsView.match(/dsh-email-contact-name/g) ?? []).length, 2)
+  assert.ok(contactsView.includes('maxLength={MAX_CONTACT_NAME_LENGTH}'))
+  assert.ok(!contactsViewCode.includes('firstName'), '视图不再引用 firstName')
+  assert.ok(!contactsViewCode.includes('lastName'), '视图不再引用 lastName')
+  assert.ok(!contactsView.includes('dsh-email-contact-first'))
+  assert.ok(!contactsView.includes('dsh-email-contact-last'))
+  assert.ok(!contactsView.includes('autoComplete="given-name"'))
+  assert.ok(!contactsView.includes('autoComplete="family-name"'))
+  assert.ok(!contactsView.includes("contacts.field.firstName"))
+  assert.ok(!contactsView.includes("contacts.field.lastName"))
+  assert.ok(!contactsView.includes('contacts.error.firstNameTooLong'))
+  assert.ok(!contactsView.includes('contacts.error.lastNameTooLong'))
+
+  // 表单模型与新建请求只包含可见字段；名 / 姓不再是表单字段。
+  assert.deepEqual(Reflect.ownKeys(emptyContactForm()).sort(), [
+    'birthday', 'company', 'emailsText', 'name', 'note', 'phonesText', 'title',
+  ])
+  const form = contactFormFromRecord(RECORD)
+  assert.equal('firstName' in form, false)
+  assert.equal('lastName' in form, false)
+  const created = contactInputFromForm({ ...emptyContactForm(), name: ' 新联系人 ' })
+  assert.deepEqual(created, {
+    name: '新联系人',
+    emails: [],
+    phones: [],
+    company: '',
+    title: '',
+    note: '',
+    birthday: '',
+  })
+  assert.equal('firstName' in created, false)
+  assert.equal('lastName' in created, false)
+
+  // 已有记录带 firstName / lastName：编辑保存时原样透传（含首尾空白也不 trim / 不清空）。
+  const legacy = { ...RECORD, firstName: ' 三 ', lastName: ' 张 ' }
+  const update = contactUpdateInputFromForm(form, legacy)
+  assert.equal(update.id, RECORD.id)
+  assert.equal(update.etag, RECORD.etag)
+  assert.equal(update.firstName, ' 三 ')
+  assert.equal(update.lastName, ' 张 ')
+  assert.equal(update.name, '张三')
+  // 仅修改可见字段时，脏检查与更新请求构造不回归。
+  assert.equal(isContactFormDirty(form, 'edit', legacy), false)
+  assert.equal(isContactFormDirty({ ...form, name: '新姓名' }, 'edit', legacy), true)
+  const renamed = contactUpdateInputFromForm({ ...form, name: '新姓名' }, legacy)
+  assert.equal(renamed.name, '新姓名')
+  assert.equal(renamed.firstName, ' 三 ')
+  assert.equal(renamed.lastName, ' 张 ')
 })
 
 test('locale：联系人词条在 ZH / EN 都存在且非空，占位符可填充', () => {
@@ -882,7 +959,10 @@ test('Panel 集成：独立 panelView 保留邮件侧挂载、SSE 订阅不随�
     panel,
     /id="dsh-email-contacts-panel"[\s\S]{0,220}data-hidden=\{!showContacts\}[\s\S]{0,120}hidden=\{!showContacts\}/,
   )
-  assert.match(panel, /<ContactsView key=\{account\.address\} active=\{showContacts\} \/>/)
+  assert.match(
+    panel,
+    /<ContactsView key=\{account\.address\} accountAddress=\{account\.address\} active=\{showContacts\} \/>/,
+  )
   assert.ok(panel.includes('data-hidden'), '隐藏视图使用 data-hidden 样式，不替换屏外内容')
 
   // SSE 订阅 effect 仍然只依赖 configured，且不提到 panelView。

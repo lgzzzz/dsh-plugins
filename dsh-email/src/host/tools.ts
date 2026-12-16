@@ -9,13 +9,21 @@
  *
  * 权限：execute 会二次校验调用 Agent 存在且已被 `email` 技能门控解锁（仅用户显式
  * `/email` 或 resume/fork header 恢复）；未解锁或无 Agent 的调用在触达服务前拒绝。
- * 敏感写工具（回复 / 草稿 / 发送 / 更新邮件、联系人增删改）另由宿主
- * `tools/pre-execute` 审批返回 `ask`，由 DSH 交给用户确认；审批服务缺席时由 DSH
- * fail-closed。工具本身不实现审批 UI。
+ * 审批：只有发送邮件（`email_send`）与删除邮件（`email_update_message` 且
+ * action=delete，含批量项里的 delete）由宿主 `tools/pre-execute` 返回 `ask` 交给用户
+ * 确认；其它工具 / 动作直接放行。当前 Agent 会话处于 DSH 完全权限（沙箱模式
+ * danger-full-access 且生效的审批策略为 never）时，这两类操作也免审批放行；其它模式
+ * 保持 ask（审批服务缺席时由 DSH fail-closed）。判定只读取调用 exec.agent 所属会话的宿主
+ * 服务状态，exec.agent 缺失时一律不放行，不读取工具参数或客户端状态作为权限依据。
+ *
+ * 批量：除无参数的 `email_list_folders` 外，11 个带参数的工具都向后兼容地接受可选的
+ * `items` 数组（每项字段与单条调用相同，最多 `MAX_BATCH_ITEMS` 项，不能与单条参数同时
+ * 传）；批量时逐项校验、逐项顺序执行并返回 `{ total, succeeded, failed, results }`，
+ * 单项失败带错误信息且不丢失其它项（整次调用被取消时除外）。
  *
  * schema 手写并内联、`additionalProperties: false`；`dsh-tools` 的 schema 子集不支持
  * `minimum` / `maximum` 之类的约束关键字，取值范围的校验放在 `execute` 里完成，并在
- * 参数描述里说明。
+ * 参数描述里说明。支持批量的工具输出 schema 用 `oneOf` 区分单条与批量形状。
  *
  * `MailOperations` 不支持取消信号，因此 7 个邮件工具不声明 `timeoutMs`（避免虚假的
  * 超时承诺），但 execute 会检查 `exec.signal`；联系人工具保留协作式 `timeoutMs`
@@ -25,11 +33,15 @@
  */
 
 import type { Context } from '@deepseek-ai/cordis'
-import type { JsonSchemaNode, ToolDefinition } from '@deepseek-ai/dsh-tools'
+import type { JsonSchemaNode, ToolDefinition, ToolExecution } from '@deepseek-ai/dsh-tools'
+// 仅类型：把 ctx.sandboxPolicy / ctx.approval 的服务契约合并进 Context；运行时不加载这些包。
+import type {} from '@deepseek-ai/dsh-sandbox-policy'
+import type {} from '@deepseek-ai/dsh-user-approval'
 import {
   DEFAULT_PAGE_SIZE,
   EMAIL_TOOL_NAMES,
   INBOX_PATH,
+  MAX_BATCH_ITEMS,
   MAX_ATTACHMENTS,
   MAX_ATTACHMENT_BYTES,
   MAX_PAGE_SIZE,
@@ -47,6 +59,12 @@ import {
   type UpdateMessageInput,
 } from '../protocol.ts'
 import { createSkillGatedTools, type SkillGatedTools } from './activation.ts'
+import {
+  batchItemsSchema,
+  parseBatchItems,
+  runBatch,
+  singleOrBatchOutputSchema,
+} from './batch.ts'
 import {
   CONTACT_TOOL_DESCRIPTIONS,
   createContactToolDefinitions,
@@ -66,42 +84,43 @@ const MAIL_TOOL_DESCRIPTIONS = {
     '列出邮箱的全部文件夹（收件箱、草稿箱、已发送、已删除、垃圾邮件、归档等），含每个文件夹的未读数与总数。只读。',
   email_list_messages:
     '列出某个文件夹的一页邮件（默认最新在前、每页 25 封、最多 100 封），不含正文；'
-    + '支持未读筛选与按主题/发件人/正文搜索。只读。',
+    + '支持未读筛选与按主题/发件人/正文搜索。只读，不需要审批。'
+    + `支持批量：传 items 数组（每项字段同单条查询，最多 ${MAX_BATCH_ITEMS} 项）一次查询多个文件夹/条件，`
+    + '逐项返回结果与成功/失败计数。',
   email_read_message:
-    '读取一封邮件：发件人/收件人/抄送、主题、时间、正文与附件清单（不返回 HTML；正文超过 20000 字符会截断并带 '
-    + 'textTruncated 与 bodyLength；附件只列非内联项并给出 index）。只读，不会改变邮件已读/未读状态。',
+    '读取一封或多封邮件：发件人/收件人/抄送、主题、时间、正文与附件清单（不返回 HTML；正文超过 20000 字符会截断并带 '
+    + 'textTruncated 与 bodyLength；附件只列非内联项并给出 index）。只读，不会改变已读/未读状态，不需要审批。'
+    + `支持批量：items 数组（每项 { folder, uid }，最多 ${MAX_BATCH_ITEMS} 项），逐项返回结果与成功/失败计数。`,
   email_reply:
     '回复、全部回复或转发一封邮件并保存为草稿：自动生成收件人、Re:/Fwd: 主题与引用原文，把你新写的 text 放在引用之前；'
-    + '转发可给 to/cc/bcc（转发需提供收件人），原非内联附件不自动带入。返回草稿 uid、收件人与主题；不会直接发送。写操作，宿主会要求用户审批。',
+    + '转发可给 to/cc/bcc（转发需提供收件人），原非内联附件不自动带入。返回草稿 uid、收件人与主题；不会直接发送。'
+    + '写操作，不需要宿主审批（调用前仍须向用户确认内容）。'
+    + `支持批量：items 数组（每项同单条，最多 ${MAX_BATCH_ITEMS} 项），逐项返回结果与成功/失败计数。`,
   email_compose:
     '写一封新邮件并保存为草稿（可带 base64 附件；带 draftUid 时替换旧草稿）。'
-    + '不会直接发送，需要发送请随后调用 email_send。写操作，宿主会要求用户审批。',
+    + '不会直接发送，需要发送请随后调用 email_send。写操作，不需要宿主审批。'
+    + `支持批量：items 数组（每项同单条，最多 ${MAX_BATCH_ITEMS} 项），逐项执行并返回逐项结果与成功/失败计数。`,
   email_send:
     '发送邮件：只给 draftUid 时发送草稿箱里那封草稿（成功后删除该草稿）；'
-    + '或给 to/subject/text/cc/bcc/attachments 直接发送。发信前必须先把收件人、主题和正文要点给用户确认。写操作，宿主会要求用户审批。',
+    + '或给 to/subject/text/cc/bcc/attachments 直接发送。发信前必须先把收件人、主题和正文要点给用户确认。'
+    + '写操作；发送需要宿主审批（DSH 完全权限下免审批）。'
+    + `支持批量：items 数组（每项同单条，最多 ${MAX_BATCH_ITEMS} 项），逐项顺序发送，整批只需一次审批；`
+    + '返回逐项结果与成功/失败计数，某项失败不回滚已成功的发送。',
   email_update_message:
-    '更新一封邮件的状态：标记已读/未读、星标/取消星标、删除（移入垃圾箱）或移动到 targetFolder（move 时必填）。写操作，宿主会要求用户审批。',
+    '更新一封或多封邮件的状态：标记已读/未读、星标/取消星标、删除（移入垃圾箱）或移动到 targetFolder（move 时必填）。'
+    + '写操作；只有删除（action=delete）需要宿主审批（DSH 完全权限下免审批），其它动作不需要审批。'
+    + `支持批量：items 数组（每项 { folder, uid, action, targetFolder? }，最多 ${MAX_BATCH_ITEMS} 项，可跨文件夹），`
+    + '逐项返回结果与成功/失败计数；批量含 delete 时整批一次审批。',
 } as const
 
-/** 敏感写工具的宿主审批文案（`tools/pre-execute` 返回 `ask` 的 reason 与双语提示）。 */
-export const EMAIL_APPROVAL_PROMPTS: Readonly<Record<string, {
+/** 需要宿主审批（非完全权限时）的工具：仅发送邮件与删除邮件。 */
+export type EmailApprovalToolName = 'email_send' | 'email_update_message'
+
+/** 审批文案（`tools/pre-execute` 返回 `ask` 的 reason 与双语提示）。 */
+export const EMAIL_APPROVAL_PROMPTS: Readonly<Record<EmailApprovalToolName, {
   readonly reason: string
   readonly displayReason: { readonly en: string; readonly zh: string }
 }>> = {
-  email_reply: {
-    reason: 'email_reply creates or updates a reply/forward draft in QQ Mail',
-    displayReason: {
-      en: 'Allow email_reply to create or update this reply/forward draft?',
-      zh: '允许 email_reply 创建或更新这封回复/转发草稿吗？',
-    },
-  },
-  email_compose: {
-    reason: 'email_compose creates or updates a draft in QQ Mail',
-    displayReason: {
-      en: 'Allow email_compose to create or update this draft?',
-      zh: '允许 email_compose 创建或更新这封草稿吗？',
-    },
-  },
   email_send: {
     reason: 'email_send sends an email through the user\'s QQ Mail account',
     displayReason: {
@@ -110,37 +129,17 @@ export const EMAIL_APPROVAL_PROMPTS: Readonly<Record<string, {
     },
   },
   email_update_message: {
-    reason: 'email_update_message changes flags, moves, or deletes a message',
+    reason: 'email_update_message deletes a message (moves it to Trash) in QQ Mail',
     displayReason: {
-      en: 'Allow email_update_message to change, move, or delete this message?',
-      zh: '允许 email_update_message 修改、移动或删除这封邮件吗？',
-    },
-  },
-  email_create_contact: {
-    reason: 'email_create_contact writes a new contact to QQ Mail CardDAV',
-    displayReason: {
-      en: 'Allow email_create_contact to create this contact?',
-      zh: '允许 email_create_contact 新建这个联系人吗？',
-    },
-  },
-  email_update_contact: {
-    reason: 'email_update_contact writes changes to a contact in QQ Mail CardDAV',
-    displayReason: {
-      en: 'Allow email_update_contact to update this contact?',
-      zh: '允许 email_update_contact 修改这个联系人吗？',
-    },
-  },
-  email_delete_contact: {
-    reason: 'email_delete_contact permanently deletes a contact from QQ Mail CardDAV',
-    displayReason: {
-      en: 'Allow email_delete_contact to delete this contact? This cannot be undone.',
-      zh: '允许 email_delete_contact 删除这个联系人吗？删除不可撤销。',
+      en: 'Allow email_update_message to delete this email? It will be moved to Trash.',
+      zh: '允许 email_update_message 删除这封邮件吗？邮件会被移入垃圾箱。',
     },
   },
 }
 
-/** 需要宿主用户审批的敏感工具名（email_read_message 只读，不在其中）。 */
-export const EMAIL_APPROVAL_TOOLS: readonly string[] = Object.keys(EMAIL_APPROVAL_PROMPTS)
+/** 可能触发宿主审批的工具名（仅发送邮件与删除邮件；其它工具/动作一律直接放行）。 */
+export const EMAIL_APPROVAL_TOOLS: readonly EmailApprovalToolName[] =
+  Object.keys(EMAIL_APPROVAL_PROMPTS) as EmailApprovalToolName[]
 
 /** 全部 12 个工具的描述（7 个邮件 + 5 个联系人）。 */
 export const EMAIL_TOOL_DESCRIPTIONS: Readonly<Record<EmailToolName, string>> = {
@@ -155,6 +154,13 @@ const ATTACHMENT_LIMIT_HINT =
 
 const UPDATE_ACTIONS = ['markRead', 'markUnread', 'flag', 'unflag', 'delete', 'move'] as const
 const REPLY_MODES = ['reply', 'replyAll', 'forward'] as const
+
+const LIST_MESSAGE_PARAM_KEYS = ['folder', 'limit', 'offset', 'unreadOnly', 'query'] as const
+const READ_MESSAGE_PARAM_KEYS = ['folder', 'uid'] as const
+const REPLY_PARAM_KEYS = ['folder', 'uid', 'mode', 'text', 'to', 'cc', 'bcc', 'attachments', 'draftUid'] as const
+const COMPOSE_PARAM_KEYS = ['to', 'cc', 'bcc', 'subject', 'text', 'attachments', 'draftUid'] as const
+const SEND_PARAM_KEYS = ['draftUid', 'to', 'cc', 'bcc', 'subject', 'text', 'attachments'] as const
+const UPDATE_MESSAGE_PARAM_KEYS = ['folder', 'uid', 'action', 'targetFolder'] as const
 
 /** 统一的结果渲染：结构化 JSON，模型和人（日志）都能读。 */
 function renderJson(_args: unknown, value: unknown): { type: 'text'; text: string }[] {
@@ -494,6 +500,35 @@ function createToolDefinitions(service: MailOperations, contacts: ContactOperati
     type: 'integer',
     description: '邮件在该文件夹里的 UID（email_list_messages 返回的 uid）。',
   }
+  const listMessageProperties: Record<string, JsonSchemaNode> = {
+    folder: folderParam(true),
+    limit: { type: 'integer', description: `每页数量 1–${MAX_PAGE_SIZE}，默认 ${DEFAULT_PAGE_SIZE}。` },
+    offset: { type: 'integer', description: '跳过的邮件数（从 0 开始），默认 0。' },
+    unreadOnly: { type: 'boolean', description: 'true 只列未读邮件。' },
+    query: { type: 'string', description: '搜索关键字：按主题、发件人、正文匹配。' },
+  }
+
+  /** 校验并归一一条列表查询（单条与批量项共用）。 */
+  const parseListMessageQuery = (record: Record<string, unknown>): MessageListQuery => {
+    const folderRaw = optionalString(record, 'folder')
+    const folder = folderRaw === undefined || folderRaw.trim() === '' ? INBOX_PATH : folderRaw
+    const limitRaw = optionalInteger(record, 'limit', 1)
+    if (limitRaw !== undefined && limitRaw > MAX_PAGE_SIZE) {
+      throw new EmailError('INVALID_INPUT', `参数 limit 不能超过 ${MAX_PAGE_SIZE}`)
+    }
+    const limit = limitRaw ?? DEFAULT_PAGE_SIZE
+    const offset = optionalInteger(record, 'offset', 0) ?? 0
+    const unreadOnly = optionalBoolean(record, 'unreadOnly') ?? false
+    const queryRaw = optionalString(record, 'query')
+    const query = queryRaw === undefined || queryRaw.trim() === '' ? undefined : queryRaw.trim()
+    return {
+      folder,
+      limit,
+      offset,
+      unreadOnly,
+      ...(query === undefined ? {} : { query }),
+    }
+  }
 
   const listFolders: ToolDefinition = {
     name: 'email_list_folders',
@@ -514,36 +549,23 @@ function createToolDefinitions(service: MailOperations, contacts: ContactOperati
       type: 'object',
       additionalProperties: false,
       properties: {
-        folder: folderParam(true),
-        limit: { type: 'integer', description: `每页数量 1–${MAX_PAGE_SIZE}，默认 ${DEFAULT_PAGE_SIZE}。` },
-        offset: { type: 'integer', description: '跳过的邮件数（从 0 开始），默认 0。' },
-        unreadOnly: { type: 'boolean', description: 'true 只列未读邮件。' },
-        query: { type: 'string', description: '搜索关键字：按主题、发件人、正文匹配。' },
+        ...listMessageProperties,
+        items: batchItemsSchema(
+          listMessageProperties,
+          undefined,
+          `批量查询项数组（最多 ${MAX_BATCH_ITEMS} 项；每项字段同单条查询 folder/limit/offset/unreadOnly/query）；与单条参数互斥。`,
+        ),
       },
     },
-    output: outputFor(messageListOutputSchema),
+    output: outputFor(singleOrBatchOutputSchema(messageListOutputSchema)),
     isConcurrencySafe: () => true,
-    async execute(args) {
+    async execute(args, exec) {
       const record = argsRecord(args, 'email_list_messages')
-      const folderRaw = optionalString(record, 'folder')
-      const folder = folderRaw === undefined || folderRaw.trim() === '' ? INBOX_PATH : folderRaw
-      const limitRaw = optionalInteger(record, 'limit', 1)
-      if (limitRaw !== undefined && limitRaw > MAX_PAGE_SIZE) {
-        throw new EmailError('INVALID_INPUT', `参数 limit 不能超过 ${MAX_PAGE_SIZE}`)
+      const items = parseBatchItems(record, 'email_list_messages', LIST_MESSAGE_PARAM_KEYS)
+      if (items !== undefined) {
+        return runBatch(items, exec.signal, item => service.listMessages(parseListMessageQuery(item)))
       }
-      const limit = limitRaw ?? DEFAULT_PAGE_SIZE
-      const offset = optionalInteger(record, 'offset', 0) ?? 0
-      const unreadOnly = optionalBoolean(record, 'unreadOnly') ?? false
-      const queryRaw = optionalString(record, 'query')
-      const query = queryRaw === undefined || queryRaw.trim() === '' ? undefined : queryRaw.trim()
-      const input: MessageListQuery = {
-        folder,
-        limit,
-        offset,
-        unreadOnly,
-        ...(query === undefined ? {} : { query }),
-      }
-      return service.listMessages(input)
+      return service.listMessages(parseListMessageQuery(record))
     },
   }
 
@@ -553,18 +575,55 @@ function createToolDefinitions(service: MailOperations, contacts: ContactOperati
     parameters: {
       type: 'object',
       additionalProperties: false,
-      required: ['folder', 'uid'],
-      properties: { folder: folderParam(false), uid: uidParam },
+      properties: {
+        folder: folderParam(false),
+        uid: uidParam,
+        items: batchItemsSchema(
+          { folder: folderParam(false), uid: uidParam },
+          READ_MESSAGE_PARAM_KEYS,
+          `批量读取项数组（最多 ${MAX_BATCH_ITEMS} 项；每项 { folder, uid }）；与单条参数互斥。`,
+        ),
+      },
     },
-    output: outputFor(readMessageOutputSchema),
+    output: outputFor(singleOrBatchOutputSchema(readMessageOutputSchema)),
     isConcurrencySafe: () => true,
-    async execute(args) {
+    async execute(args, exec) {
       const record = argsRecord(args, 'email_read_message')
-      const folder = requiredString(record, 'folder', '文件夹路径')
-      const uid = requiredUid(record)
-      // 工具读取必须真正只读：不改变已读/未读状态（HTTP 面板仍保持自身语义）。
-      const detail = await service.readMessage(folder, uid, { markSeen: false })
-      return toToolMessage(detail)
+      const readOne = async (item: Record<string, unknown>) => {
+        const folder = requiredString(item, 'folder', '文件夹路径')
+        const uid = requiredUid(item)
+        // 工具读取必须真正只读：不改变已读/未读状态（HTTP 面板仍保持自身语义）。
+        const detail = await service.readMessage(folder, uid, { markSeen: false })
+        return toToolMessage(detail)
+      }
+      const items = parseBatchItems(record, 'email_read_message', READ_MESSAGE_PARAM_KEYS)
+      if (items !== undefined) return runBatch(items, exec.signal, readOne)
+      return readOne(record)
+    },
+  }
+
+  const replyProperties: Record<string, JsonSchemaNode> = {
+    folder: folderParam(false),
+    uid: uidParam,
+    mode: {
+      type: 'string',
+      enum: [...REPLY_MODES],
+      description: 'reply 回复发件人；replyAll 回复发件人及全部收件人；forward 转发。',
+    },
+    text: {
+      type: 'string',
+      description: '你新写的内容（不要包含引用原文）；仅转发时可以省略。引用原文由工具自动拼在后面。',
+    },
+    to: {
+      type: 'string',
+      description: '覆盖草稿的收件人地址（多个用逗号或分号分隔）；forward 时需要提供收件人，确保随后 email_send 能发送。',
+    },
+    cc: { type: 'string', description: '覆盖草稿的抄送地址，多个用逗号或分号分隔。' },
+    bcc: { type: 'string', description: '覆盖草稿的密送地址，多个用逗号或分号分隔。' },
+    attachments: attachmentsSchema(),
+    draftUid: {
+      type: 'integer',
+      description: '要更新的已有回复草稿 uid（草稿箱里的 UID）；省略则新建草稿。',
     },
   }
 
@@ -574,81 +633,82 @@ function createToolDefinitions(service: MailOperations, contacts: ContactOperati
     parameters: {
       type: 'object',
       additionalProperties: false,
-      required: ['folder', 'uid', 'mode'],
       properties: {
-        folder: folderParam(false),
-        uid: uidParam,
-        mode: {
-          type: 'string',
-          enum: [...REPLY_MODES],
-          description: 'reply 回复发件人；replyAll 回复发件人及全部收件人；forward 转发。',
-        },
-        text: {
-          type: 'string',
-          description: '你新写的内容（不要包含引用原文）；仅转发时可以省略。引用原文由工具自动拼在后面。',
-        },
-        to: {
-          type: 'string',
-          description: '覆盖草稿的收件人地址（多个用逗号或分号分隔）；forward 时需要提供收件人，确保随后 email_send 能发送。',
-        },
-        cc: { type: 'string', description: '覆盖草稿的抄送地址，多个用逗号或分号分隔。' },
-        bcc: { type: 'string', description: '覆盖草稿的密送地址，多个用逗号或分号分隔。' },
-        attachments: attachmentsSchema(),
-        draftUid: {
-          type: 'integer',
-          description: '要更新的已有回复草稿 uid（草稿箱里的 UID）；省略则新建草稿。',
-        },
+        ...replyProperties,
+        items: batchItemsSchema(
+          replyProperties,
+          ['folder', 'uid', 'mode'],
+          `批量回复/转发项数组（最多 ${MAX_BATCH_ITEMS} 项；每项字段同单条调用）；与单条参数互斥。`,
+        ),
       },
     },
-    output: outputFor(replyOutputSchema),
+    output: outputFor(singleOrBatchOutputSchema(replyOutputSchema)),
     isConcurrencySafe: () => false,
-    async execute(args) {
+    async execute(args, exec) {
       const record = argsRecord(args, 'email_reply')
-      const folder = requiredString(record, 'folder', '文件夹路径')
-      const uid = requiredUid(record)
-      const modeRaw = optionalString(record, 'mode')
-      if (modeRaw === undefined || !(REPLY_MODES as readonly string[]).includes(modeRaw)) {
-        throw new EmailError('INVALID_INPUT', '参数 mode 必填，只能是 reply / replyAll / forward')
-      }
-      const mode = modeRaw as ReplyMode
-      const text = optionalString(record, 'text') ?? ''
-      const toOverride = optionalString(record, 'to')
-      const ccOverride = optionalString(record, 'cc')
-      const bccOverride = optionalString(record, 'bcc')
-      const attachments = parseAttachments(record['attachments'])
-      const draftUid = optionalInteger(record, 'draftUid', 1)
+      const replyOne = async (item: Record<string, unknown>) => {
+        const folder = requiredString(item, 'folder', '文件夹路径')
+        const uid = requiredUid(item)
+        const modeRaw = optionalString(item, 'mode')
+        if (modeRaw === undefined || !(REPLY_MODES as readonly string[]).includes(modeRaw)) {
+          throw new EmailError('INVALID_INPUT', '参数 mode 必填，只能是 reply / replyAll / forward')
+        }
+        const mode = modeRaw as ReplyMode
+        const text = optionalString(item, 'text') ?? ''
+        const toOverride = optionalString(item, 'to')
+        const ccOverride = optionalString(item, 'cc')
+        const bccOverride = optionalString(item, 'bcc')
+        const attachments = parseAttachments(item['attachments'])
+        const draftUid = optionalInteger(item, 'draftUid', 1)
 
-      // 两步流程：先取预填的收件人 / 主题 / 引用原文（不传 text，避免与邮件服务的拼接语义重叠），
-      // 再把用户新写的内容拼在引用原文之前保存为草稿。
-      const prepared = await service.prepareReply({ folder, uid, mode })
-      const bodyText = text.trim() === '' ? prepared.text : `${text.trimEnd()}\n\n${prepared.text}`
-      const finalTo = toOverride === undefined ? prepared.to : toOverride
-      const finalCc = ccOverride === undefined ? prepared.cc : ccOverride
-      const finalBcc = bccOverride === undefined ? prepared.bcc : bccOverride
-      const input: DraftInput = {
-        to: finalTo,
-        ...(finalCc === undefined ? {} : { cc: finalCc }),
-        ...(finalBcc === undefined ? {} : { bcc: finalBcc }),
-        subject: prepared.subject ?? '',
-        text: bodyText,
-        ...(attachments === undefined ? {} : { attachments }),
-        inReplyTo: prepared.inReplyTo,
-        references: prepared.references,
-        ...(draftUid === undefined ? {} : { draftUid }),
+        // 两步流程：先取预填的收件人 / 主题 / 引用原文（不传 text，避免与邮件服务的拼接语义重叠），
+        // 再把用户新写的内容拼在引用原文之前保存为草稿。
+        const prepared = await service.prepareReply({ folder, uid, mode })
+        const bodyText = text.trim() === '' ? prepared.text : `${text.trimEnd()}\n\n${prepared.text}`
+        const finalTo = toOverride === undefined ? prepared.to : toOverride
+        const finalCc = ccOverride === undefined ? prepared.cc : ccOverride
+        const finalBcc = bccOverride === undefined ? prepared.bcc : bccOverride
+        const input: DraftInput = {
+          to: finalTo,
+          ...(finalCc === undefined ? {} : { cc: finalCc }),
+          ...(finalBcc === undefined ? {} : { bcc: finalBcc }),
+          subject: prepared.subject ?? '',
+          text: bodyText,
+          ...(attachments === undefined ? {} : { attachments }),
+          inReplyTo: prepared.inReplyTo,
+          references: prepared.references,
+          ...(draftUid === undefined ? {} : { draftUid }),
+        }
+        const saved = await service.saveDraft(input)
+        return {
+          uid: saved.uid,
+          folder: saved.folder,
+          replacedUid: saved.replacedUid,
+          warnings: saved.warnings,
+          to: finalTo,
+          cc: finalCc ?? '',
+          bcc: finalBcc ?? '',
+          subject: prepared.subject ?? '',
+          inReplyTo: prepared.inReplyTo,
+          references: prepared.references,
+        }
       }
-      const saved = await service.saveDraft(input)
-      return {
-        uid: saved.uid,
-        folder: saved.folder,
-        replacedUid: saved.replacedUid,
-        warnings: saved.warnings,
-        to: finalTo,
-        cc: finalCc ?? '',
-        bcc: finalBcc ?? '',
-        subject: prepared.subject ?? '',
-        inReplyTo: prepared.inReplyTo,
-        references: prepared.references,
-      }
+      const items = parseBatchItems(record, 'email_reply', REPLY_PARAM_KEYS)
+      if (items !== undefined) return runBatch(items, exec.signal, replyOne)
+      return replyOne(record)
+    },
+  }
+
+  const composeProperties: Record<string, JsonSchemaNode> = {
+    to: { type: 'string', description: '收件人地址，多个用逗号或分号分隔；必填。' },
+    cc: { type: 'string', description: '抄送地址，多个用逗号或分号分隔。' },
+    bcc: { type: 'string', description: '密送地址，多个用逗号或分号分隔。' },
+    subject: { type: 'string', description: '邮件主题；省略或留空表示无主题。' },
+    text: { type: 'string', description: '正文纯文本；省略为空。' },
+    attachments: attachmentsSchema(),
+    draftUid: {
+      type: 'integer',
+      description: '要更新的已有草稿 uid（草稿箱里的 UID）；省略则新建草稿。',
     },
   }
 
@@ -658,42 +718,55 @@ function createToolDefinitions(service: MailOperations, contacts: ContactOperati
     parameters: {
       type: 'object',
       additionalProperties: false,
-      required: ['to'],
       properties: {
-        to: { type: 'string', description: '收件人地址，多个用逗号或分号分隔；必填。' },
-        cc: { type: 'string', description: '抄送地址，多个用逗号或分号分隔。' },
-        bcc: { type: 'string', description: '密送地址，多个用逗号或分号分隔。' },
-        subject: { type: 'string', description: '邮件主题；省略或留空表示无主题。' },
-        text: { type: 'string', description: '正文纯文本；省略为空。' },
-        attachments: attachmentsSchema(),
-        draftUid: {
-          type: 'integer',
-          description: '要更新的已有草稿 uid（草稿箱里的 UID）；省略则新建草稿。',
-        },
+        ...composeProperties,
+        items: batchItemsSchema(
+          composeProperties,
+          ['to'],
+          `批量草稿项数组（最多 ${MAX_BATCH_ITEMS} 项；每项字段同单条调用）；与单条参数互斥。`,
+        ),
       },
     },
-    output: outputFor(draftSaveOutputSchema),
+    output: outputFor(singleOrBatchOutputSchema(draftSaveOutputSchema)),
     isConcurrencySafe: () => false,
-    async execute(args) {
+    async execute(args, exec) {
       const record = argsRecord(args, 'email_compose')
-      const to = requiredString(record, 'to', '收件人地址')
-      const cc = optionalString(record, 'cc')
-      const bcc = optionalString(record, 'bcc')
-      const subject = optionalString(record, 'subject')
-      const text = optionalString(record, 'text') ?? ''
-      const attachments = parseAttachments(record['attachments'])
-      const draftUid = optionalInteger(record, 'draftUid', 1)
-      const input: DraftInput = {
-        to,
-        text,
-        ...(cc === undefined ? {} : { cc }),
-        ...(bcc === undefined ? {} : { bcc }),
-        ...(subject === undefined ? {} : { subject }),
-        ...(attachments === undefined ? {} : { attachments }),
-        ...(draftUid === undefined ? {} : { draftUid }),
+      const composeOne = (item: Record<string, unknown>) => {
+        const to = requiredString(item, 'to', '收件人地址')
+        const cc = optionalString(item, 'cc')
+        const bcc = optionalString(item, 'bcc')
+        const subject = optionalString(item, 'subject')
+        const text = optionalString(item, 'text') ?? ''
+        const attachments = parseAttachments(item['attachments'])
+        const draftUid = optionalInteger(item, 'draftUid', 1)
+        const input: DraftInput = {
+          to,
+          text,
+          ...(cc === undefined ? {} : { cc }),
+          ...(bcc === undefined ? {} : { bcc }),
+          ...(subject === undefined ? {} : { subject }),
+          ...(attachments === undefined ? {} : { attachments }),
+          ...(draftUid === undefined ? {} : { draftUid }),
+        }
+        return service.saveDraft(input)
       }
-      return service.saveDraft(input)
+      const items = parseBatchItems(record, 'email_compose', COMPOSE_PARAM_KEYS)
+      if (items !== undefined) return runBatch(items, exec.signal, composeOne)
+      return composeOne(record)
     },
+  }
+
+  const sendProperties: Record<string, JsonSchemaNode> = {
+    draftUid: {
+      type: 'integer',
+      description: '要发送的草稿 uid：只给 draftUid 时读取草稿箱里那封草稿并发送，成功后删除草稿；与 to/text 一起给时用传入字段发送并删除旧草稿。',
+    },
+    to: { type: 'string', description: '收件人地址，多个用逗号或分号分隔；直接发送时必填。' },
+    cc: { type: 'string', description: '抄送地址，多个用逗号或分号分隔。' },
+    bcc: { type: 'string', description: '密送地址，多个用逗号或分号分隔。' },
+    subject: { type: 'string', description: '邮件主题；省略或留空表示无主题。' },
+    text: { type: 'string', description: '正文纯文本；直接发送时必填。' },
+    attachments: attachmentsSchema(),
   }
 
   const send: ToolDefinition = {
@@ -703,81 +776,96 @@ function createToolDefinitions(service: MailOperations, contacts: ContactOperati
       type: 'object',
       additionalProperties: false,
       properties: {
-        draftUid: {
-          type: 'integer',
-          description: '要发送的草稿 uid：只给 draftUid 时读取草稿箱里那封草稿并发送，成功后删除草稿；与 to/text 一起给时用传入字段发送并删除旧草稿。',
-        },
-        to: { type: 'string', description: '收件人地址，多个用逗号或分号分隔；直接发送时必填。' },
-        cc: { type: 'string', description: '抄送地址，多个用逗号或分号分隔。' },
-        bcc: { type: 'string', description: '密送地址，多个用逗号或分号分隔。' },
-        subject: { type: 'string', description: '邮件主题；省略或留空表示无主题。' },
-        text: { type: 'string', description: '正文纯文本；直接发送时必填。' },
-        attachments: attachmentsSchema(),
+        ...sendProperties,
+        items: batchItemsSchema(
+          sendProperties,
+          undefined,
+          `批量发送项数组（最多 ${MAX_BATCH_ITEMS} 项；每项字段同单条调用，逐项按草稿或直接发送路径校验）；与单条参数互斥。`,
+        ),
       },
     },
-    output: outputFor(sendOutputSchema),
+    output: outputFor(singleOrBatchOutputSchema(sendOutputSchema)),
     isConcurrencySafe: () => false,
-    async execute(args) {
+    async execute(args, exec) {
       const record = argsRecord(args, 'email_send')
-      const draftUid = optionalInteger(record, 'draftUid', 1)
-      const toRaw = optionalString(record, 'to')
-      const textRaw = optionalString(record, 'text')
-      const cc = optionalString(record, 'cc')
-      const bcc = optionalString(record, 'bcc')
-      const subject = optionalString(record, 'subject')
-      const attachments = parseAttachments(record['attachments'])
+      const sendOne = async (item: Record<string, unknown>) => {
+        const draftUid = optionalInteger(item, 'draftUid', 1)
+        const toRaw = optionalString(item, 'to')
+        const textRaw = optionalString(item, 'text')
+        const cc = optionalString(item, 'cc')
+        const bcc = optionalString(item, 'bcc')
+        const subject = optionalString(item, 'subject')
+        const attachments = parseAttachments(item['attachments'])
 
-      let input: SendInput
-      if (draftUid !== undefined && toRaw === undefined && textRaw === undefined) {
-        // 只给 draftUid：读取草稿箱里那封草稿的全量字段再发送；草稿不存在时 readDraft 抛 NOT_FOUND。
-        const folders = await service.listFolders()
-        const draftsFolder = folders.find(folder => folder.role === 'drafts')
-        if (draftsFolder === undefined) {
-          throw new EmailError('FOLDER_NOT_FOUND', '找不到草稿箱，无法读取并发送该草稿')
+        let input: SendInput
+        if (draftUid !== undefined && toRaw === undefined && textRaw === undefined) {
+          // 只给 draftUid：读取草稿箱里那封草稿的全量字段再发送；草稿不存在时 readDraft 抛 NOT_FOUND。
+          const folders = await service.listFolders()
+          const draftsFolder = folders.find(folder => folder.role === 'drafts')
+          if (draftsFolder === undefined) {
+            throw new EmailError('FOLDER_NOT_FOUND', '找不到草稿箱，无法读取并发送该草稿')
+          }
+          const draft = await service.readDraft(draftsFolder.path, draftUid)
+          const hasRecipient = draft.to.trim() !== ''
+            || (draft.cc ?? '').trim() !== ''
+            || (draft.bcc ?? '').trim() !== ''
+          if (!hasRecipient) {
+            throw new EmailError('INVALID_INPUT', '这封草稿没有收件人（收件人 / 抄送 / 密送都为空），无法发送')
+          }
+          const fromDraft: SendInput = {
+            to: draft.to,
+            text: draft.text,
+            ...(draft.cc === undefined ? {} : { cc: draft.cc }),
+            ...(draft.bcc === undefined ? {} : { bcc: draft.bcc }),
+            ...(draft.subject === undefined ? {} : { subject: draft.subject }),
+            ...(draft.attachments.length > 0 ? { attachments: draft.attachments } : {}),
+            inReplyTo: draft.inReplyTo,
+            references: draft.references,
+            draftUid,
+          }
+          input = {
+            ...fromDraft,
+            ...(cc === undefined ? {} : { cc }),
+            ...(bcc === undefined ? {} : { bcc }),
+            ...(subject === undefined ? {} : { subject }),
+            ...(attachments === undefined ? {} : { attachments }),
+          }
+        } else {
+          if (toRaw === undefined || toRaw.trim() === '') {
+            throw new EmailError('INVALID_INPUT', '缺少收件人 to；如果发送已有草稿，只传 draftUid 即可')
+          }
+          if (textRaw === undefined) {
+            throw new EmailError('INVALID_INPUT', '缺少正文 text；如果发送已有草稿，只传 draftUid 即可')
+          }
+          input = {
+            to: toRaw,
+            text: textRaw,
+            ...(cc === undefined ? {} : { cc }),
+            ...(bcc === undefined ? {} : { bcc }),
+            ...(subject === undefined ? {} : { subject }),
+            ...(attachments === undefined ? {} : { attachments }),
+            ...(draftUid === undefined ? {} : { draftUid }),
+          }
         }
-        const draft = await service.readDraft(draftsFolder.path, draftUid)
-        const hasRecipient = draft.to.trim() !== ''
-          || (draft.cc ?? '').trim() !== ''
-          || (draft.bcc ?? '').trim() !== ''
-        if (!hasRecipient) {
-          throw new EmailError('INVALID_INPUT', '这封草稿没有收件人（收件人 / 抄送 / 密送都为空），无法发送')
-        }
-        const fromDraft: SendInput = {
-          to: draft.to,
-          text: draft.text,
-          ...(draft.cc === undefined ? {} : { cc: draft.cc }),
-          ...(draft.bcc === undefined ? {} : { bcc: draft.bcc }),
-          ...(draft.subject === undefined ? {} : { subject: draft.subject }),
-          ...(draft.attachments.length > 0 ? { attachments: draft.attachments } : {}),
-          inReplyTo: draft.inReplyTo,
-          references: draft.references,
-          draftUid,
-        }
-        input = {
-          ...fromDraft,
-          ...(cc === undefined ? {} : { cc }),
-          ...(bcc === undefined ? {} : { bcc }),
-          ...(subject === undefined ? {} : { subject }),
-          ...(attachments === undefined ? {} : { attachments }),
-        }
-      } else {
-        if (toRaw === undefined || toRaw.trim() === '') {
-          throw new EmailError('INVALID_INPUT', '缺少收件人 to；如果发送已有草稿，只传 draftUid 即可')
-        }
-        if (textRaw === undefined) {
-          throw new EmailError('INVALID_INPUT', '缺少正文 text；如果发送已有草稿，只传 draftUid 即可')
-        }
-        input = {
-          to: toRaw,
-          text: textRaw,
-          ...(cc === undefined ? {} : { cc }),
-          ...(bcc === undefined ? {} : { bcc }),
-          ...(subject === undefined ? {} : { subject }),
-          ...(attachments === undefined ? {} : { attachments }),
-          ...(draftUid === undefined ? {} : { draftUid }),
-        }
+        return service.send(input)
       }
-      return service.send(input)
+      const items = parseBatchItems(record, 'email_send', SEND_PARAM_KEYS)
+      if (items !== undefined) return runBatch(items, exec.signal, sendOne)
+      return sendOne(record)
+    },
+  }
+
+  const updateMessageProperties: Record<string, JsonSchemaNode> = {
+    folder: folderParam(false),
+    uid: uidParam,
+    action: {
+      type: 'string',
+      enum: [...UPDATE_ACTIONS],
+      description: 'markRead 标记已读；markUnread 标记未读；flag 加星标；unflag 取消星标；delete 删除（移入垃圾箱）；move 移动到 targetFolder。',
+    },
+    targetFolder: {
+      type: 'string',
+      description: 'action=move 时必填：目标文件夹路径（email_list_folders 返回的 path）。',
     },
   }
 
@@ -787,43 +875,42 @@ function createToolDefinitions(service: MailOperations, contacts: ContactOperati
     parameters: {
       type: 'object',
       additionalProperties: false,
-      required: ['folder', 'uid', 'action'],
       properties: {
-        folder: folderParam(false),
-        uid: uidParam,
-        action: {
-          type: 'string',
-          enum: [...UPDATE_ACTIONS],
-          description: 'markRead 标记已读；markUnread 标记未读；flag 加星标；unflag 取消星标；delete 删除（移入垃圾箱）；move 移动到 targetFolder。',
-        },
-        targetFolder: {
-          type: 'string',
-          description: 'action=move 时必填：目标文件夹路径（email_list_folders 返回的 path）。',
-        },
+        ...updateMessageProperties,
+        items: batchItemsSchema(
+          updateMessageProperties,
+          ['folder', 'uid', 'action'],
+          `批量更新项数组（最多 ${MAX_BATCH_ITEMS} 项；每项 { folder, uid, action, targetFolder? }，可跨文件夹）；与单条参数互斥。`,
+        ),
       },
     },
-    output: outputFor(updateMessageOutputSchema),
+    output: outputFor(singleOrBatchOutputSchema(updateMessageOutputSchema)),
     isConcurrencySafe: () => false,
-    async execute(args) {
+    async execute(args, exec) {
       const record = argsRecord(args, 'email_update_message')
-      const folder = requiredString(record, 'folder', '文件夹路径')
-      const uid = requiredUid(record)
-      const actionRaw = optionalString(record, 'action')
-      if (actionRaw === undefined || !(UPDATE_ACTIONS as readonly string[]).includes(actionRaw)) {
-        throw new EmailError('INVALID_INPUT', `参数 action 必填，只能是 ${UPDATE_ACTIONS.join(' / ')}`)
+      const updateOne = (item: Record<string, unknown>) => {
+        const folder = requiredString(item, 'folder', '文件夹路径')
+        const uid = requiredUid(item)
+        const actionRaw = optionalString(item, 'action')
+        if (actionRaw === undefined || !(UPDATE_ACTIONS as readonly string[]).includes(actionRaw)) {
+          throw new EmailError('INVALID_INPUT', `参数 action 必填，只能是 ${UPDATE_ACTIONS.join(' / ')}`)
+        }
+        const action = actionRaw as UpdateAction
+        const targetFolder = optionalString(item, 'targetFolder')
+        if (action === 'move' && (targetFolder === undefined || targetFolder.trim() === '')) {
+          throw new EmailError('INVALID_INPUT', 'action=move 时必须提供 targetFolder（目标文件夹路径）')
+        }
+        const input: UpdateMessageInput = {
+          folder,
+          uid,
+          action,
+          ...(action === 'move' && targetFolder !== undefined ? { targetFolder } : {}),
+        }
+        return service.updateMessage(input)
       }
-      const action = actionRaw as UpdateAction
-      const targetFolder = optionalString(record, 'targetFolder')
-      if (action === 'move' && (targetFolder === undefined || targetFolder.trim() === '')) {
-        throw new EmailError('INVALID_INPUT', 'action=move 时必须提供 targetFolder（目标文件夹路径）')
-      }
-      const input: UpdateMessageInput = {
-        folder,
-        uid,
-        action,
-        ...(action === 'move' && targetFolder !== undefined ? { targetFolder } : {}),
-      }
-      return service.updateMessage(input)
+      const items = parseBatchItems(record, 'email_update_message', UPDATE_MESSAGE_PARAM_KEYS)
+      if (items !== undefined) return runBatch(items, exec.signal, updateOne)
+      return updateOne(record)
     },
   }
 
@@ -897,15 +984,112 @@ export function registerEmailTools(
   }
 }
 
+type EmailApprovalNotice = {
+  readonly reason: string
+  readonly displayReason: { readonly en: string; readonly zh: string }
+}
+
+/** 批量 `items` 数组的长度（不是数组或未提供时返回 undefined）。 */
+function batchItemCount(args: unknown): number | undefined {
+  if (!isRecord(args)) return undefined
+  const items = args['items']
+  return Array.isArray(items) ? items.length : undefined
+}
+
 /**
- * 注册宿主级 `tools/pre-execute` 审批监听：敏感写工具返回 `{ kind: 'ask', reason, displayReason }`，
- * 由 DSH 的审批通道交给用户确认（审批服务缺席时 DSH 自身 fail-closed）；其它工具原样放行。
+ * 一次 `email_update_message` 调用是否包含删除动作，以及批量时的数量信息。
+ * 兼容单条 `{ action: 'delete' }` 与批量 `{ items: [{ action: 'delete', ... }] }`；
+ * 参数畸形时按「可能删除」处理，宁可多问一次也不漏掉删除审批。
+ */
+function deleteRequestSummary(args: unknown): { deleteCount: number; batchSize?: number } | undefined {
+  if (!isRecord(args)) return undefined
+  const items = args['items']
+  if (Array.isArray(items)) {
+    const deleteCount = items.filter(item => isRecord(item) && item['action'] === 'delete').length
+    if (deleteCount > 0) return { deleteCount, batchSize: items.length }
+    return args['action'] === 'delete' ? { deleteCount: 1, batchSize: items.length } : undefined
+  }
+  return args['action'] === 'delete' ? { deleteCount: 1 } : undefined
+}
+
+/**
+ * 该次工具调用是否需要用户审批：只有 `email_send`（发送邮件）与
+ * `email_update_message` 的 delete 动作（含批量项里的 delete）需要；
+ * 其它工具与动作返回 undefined 直接放行。审批 reason 会说明批量数量与影响范围。
+ */
+function emailApprovalNotice(name: string, args: unknown): EmailApprovalNotice | undefined {
+  if (name === 'email_send') {
+    const prompt = EMAIL_APPROVAL_PROMPTS.email_send
+    const batchSize = batchItemCount(args)
+    if (batchSize !== undefined && batchSize > 0) {
+      return {
+        reason: `${prompt.reason} (batch request: ${batchSize} item(s) in one approval, sent sequentially)`,
+        displayReason: {
+          en: `${prompt.displayReason.en} This batch has ${batchSize} item(s); one approval covers the whole batch.`,
+          zh: `${prompt.displayReason.zh} 本次批量发送共 ${batchSize} 项，一次确认覆盖整批并逐项顺序发送。`,
+        },
+      }
+    }
+    return prompt
+  }
+  if (name === 'email_update_message') {
+    const summary = deleteRequestSummary(args)
+    if (summary === undefined) return undefined
+    const prompt = EMAIL_APPROVAL_PROMPTS.email_update_message
+    if (summary.batchSize === undefined) return prompt
+    const { deleteCount, batchSize } = summary
+    return {
+      reason: `${prompt.reason} (batch request: ${deleteCount} delete action(s) among ${batchSize} item(s) in one approval)`,
+      displayReason: {
+        en: `${prompt.displayReason.en} This batch deletes ${deleteCount} email(s) among ${batchSize} item(s); one approval covers the whole batch.`,
+        zh: `${prompt.displayReason.zh} 本次批量调用共 ${batchSize} 项，其中 ${deleteCount} 项为删除邮件；一次确认覆盖整批。`,
+      },
+    }
+  }
+  return undefined
+}
+
+/**
+ * 判断调用所属 Agent 的会话当前是否处于 DSH 完全权限：
+ * 生效沙箱模式解析为 `danger-full-access` 且生效审批策略为 `never`
+ * （与 `@deepseek-ai/dsh-permission-presets` 的 danger-full-access 预设一致）。
+ * 只读取该 Agent 的 session 在宿主服务里的生效值；缺少 Agent、缺少任一服务、
+ * 服务抛错或值缺失一律按「非完全权限」fail-closed 处理。
+ */
+function isFullPermissionSession(ctx: Context, agent: ToolExecution['agent']): boolean {
+  if (agent === undefined) return false
+  try {
+    const session = agent.session
+    if (session === undefined || session === null) return false
+    const sandboxPolicy = ctx.get('sandboxPolicy')
+    if (sandboxPolicy === undefined || sandboxPolicy === null || typeof sandboxPolicy.resolve !== 'function') {
+      return false
+    }
+    if (sandboxPolicy.resolve({ session }).mode !== 'danger-full-access') return false
+    const approval = ctx.get('approval')
+    if (approval === undefined || approval === null || typeof approval.overrideOf !== 'function') return false
+    const policy = approval.overrideOf(session) ?? approval.config?.policy ?? 'ask'
+    return policy === 'never'
+  } catch {
+    return false
+  }
+}
+
+/**
+ * 注册宿主级 `tools/pre-execute` 审批监听：
+ * - 只有 `email_send` 与 `email_update_message` 的 delete 动作（含批量含 delete）
+ *   在非完全权限会话返回 `{ kind: 'ask', reason, displayReason }`；
+ * - 所属 Agent 会话处于 DSH 完全权限（sandbox danger-full-access + approval never）时，
+ *   上述操作也直接交还 `next()` 放行；
+ * - 其它工具 / 动作（草稿、回复、非 delete 更新、联系人读写等）以及无 Agent 的
+ *   非审批调用一律原样 `next()`；无 Agent 的发送 / 删除调用仍返回 ask（由 DSH fail-closed）。
  */
 function registerEmailApproval(ctx: Context): () => void {
   return ctx.on('tools/pre-execute', async (exec, next) => {
-    const prompt = EMAIL_APPROVAL_PROMPTS[exec.name]
-    if (prompt === undefined) return await next()
-    return { kind: 'ask' as const, reason: prompt.reason, displayReason: prompt.displayReason }
+    const notice = emailApprovalNotice(exec.name, exec.arguments)
+    if (notice === undefined) return await next()
+    if (isFullPermissionSession(ctx, exec.agent)) return await next()
+    return { kind: 'ask' as const, reason: notice.reason, displayReason: notice.displayReason }
   })
 }
 

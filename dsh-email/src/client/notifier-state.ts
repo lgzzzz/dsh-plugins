@@ -9,10 +9,7 @@ import type { InboxEvent } from './mail-events.ts'
 import { fill } from './locale.ts'
 import type { Translate } from './locale.ts'
 
-/** 通知自动消失时间（毫秒）。 */
-export const NOTIFY_AUTO_DISMISS_MS = 8_000
-
-/** 当前显示的通知内容；`serial` 在每次新邮件事件递增以重置自动消失计时器。 */
+/** 当前显示的通知内容；`serial` 在每次新邮件事件递增，用于标识通知已更新。 */
 export interface MailNotice {
   /** 事件里的 INBOX 邮件总数。 */
   count: number

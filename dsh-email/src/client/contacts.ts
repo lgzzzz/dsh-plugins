@@ -21,8 +21,10 @@ export const CONTACT_PAGE_LIMIT = DEFAULT_CONTACT_PAGE_SIZE
 
 /**
  * 与服务端 `src/host/contacts.ts` 的字段上限保持一致（客户端不 import 宿主模块）：
- * name 200、firstName/lastName 100、company/title 200、birthday 100、note 5000、
+ * name 200、company/title 200、birthday 100、note 5000、
  * 单个 email 320、单个 phone 60、emails/phones 各最多 20 个。
+ * 宿主仍保留 firstName / lastName（上限 100）；详情表单已不再展示这两个字段，
+ * 编辑已有联系人时原样透传，这里保留上限常量供兼容参考。
  */
 export const MAX_CONTACT_NAME_LENGTH = 200
 export const MAX_CONTACT_FIRST_NAME_LENGTH = 100
@@ -36,11 +38,12 @@ export const MAX_CONTACT_EMAIL_LENGTH = 320
 export const MAX_CONTACT_PHONES = 20
 export const MAX_CONTACT_PHONE_LENGTH = 60
 
-/** 联系人编辑表单：邮箱 / 电话用多行文本编辑，提交时再拆分。 */
+/**
+ * 联系人编辑表单：只包含详情页可编辑的字段（姓名 / 邮箱 / 电话 / 公司 / 职位 / 生日 / 备注）。
+ * 邮箱 / 电话用多行文本编辑，提交时再拆分；名 / 姓不再出现在表单中，更新时从原记录透传。
+ */
 export interface ContactForm {
   name: string
-  firstName: string
-  lastName: string
   emailsText: string
   phonesText: string
   company: string
@@ -85,6 +88,8 @@ export interface ContactsState {
   hasMore: boolean
   loaded: boolean
   listLoading: boolean
+  /** 后台刷新进行中：保留已显示的列表并允许继续搜索 / 编辑，不进入整块 Loading。 */
+  listRefreshing: boolean
   loadingMore: boolean
   listError: string | null
   selectedId: string | null
@@ -109,6 +114,7 @@ export type ContactsAction =
   | { type: 'queryInput'; value: string }
   | { type: 'search'; query: string }
   | { type: 'refresh' }
+  | { type: 'backgroundRefresh' }
   | { type: 'loadMore' }
   | { type: 'listLoaded'; result: ContactListResult; append: boolean }
   | { type: 'listFailed'; message: string; append: boolean }
@@ -155,8 +161,6 @@ export function contactDisplayName(contact: ContactRecord): string {
 export function emptyContactForm(): ContactForm {
   return {
     name: '',
-    firstName: '',
-    lastName: '',
     emailsText: '',
     phonesText: '',
     company: '',
@@ -174,8 +178,6 @@ export function emptyContactForm(): ContactForm {
 export function contactFormFromRecord(record: ContactRecord): ContactForm {
   return {
     name: record.name,
-    firstName: record.firstName,
-    lastName: record.lastName,
     emailsText: record.emails.join('\n'),
     phonesText: record.phones.join('\n'),
     company: record.company,
@@ -187,7 +189,7 @@ export function contactFormFromRecord(record: ContactRecord): ContactForm {
 
 /** 表单字段顺序，供脏检查与整体比较使用。 */
 const CONTACT_FORM_FIELDS: readonly ContactFormField[] = [
-  'name', 'firstName', 'lastName', 'emailsText', 'phonesText', 'company', 'title', 'note', 'birthday',
+  'name', 'emailsText', 'phonesText', 'company', 'title', 'note', 'birthday',
 ]
 
 /**
@@ -249,12 +251,6 @@ export function validateContactForm(form: ContactForm): ContactFormValidation {
   if (name === '') errors.name = 'contacts.error.nameRequired'
   else if (name.length > MAX_CONTACT_NAME_LENGTH) errors.name = 'contacts.error.nameTooLong'
 
-  if (form.firstName.trim().length > MAX_CONTACT_FIRST_NAME_LENGTH) {
-    errors.firstName = 'contacts.error.firstNameTooLong'
-  }
-  if (form.lastName.trim().length > MAX_CONTACT_LAST_NAME_LENGTH) {
-    errors.lastName = 'contacts.error.lastNameTooLong'
-  }
   if (form.company.trim().length > MAX_CONTACT_COMPANY_LENGTH) {
     errors.company = 'contacts.error.companyTooLong'
   }
@@ -287,15 +283,13 @@ export function validateContactForm(form: ContactForm): ContactFormValidation {
 }
 
 /**
- * 把表单转成新建联系人的请求体。
+ * 把表单转成新建联系人的请求体；名 / 姓不在表单中，新建联系人时留空（不传该字段）。
  * @param form - 已通过校验的表单。
  * @returns ContactInput。
  */
 export function contactInputFromForm(form: ContactForm): ContactInput {
   return {
     name: form.name.trim(),
-    firstName: form.firstName.trim(),
-    lastName: form.lastName.trim(),
     emails: splitContactValues(form.emailsText),
     phones: splitContactValues(form.phonesText),
     company: form.company.trim(),
@@ -306,19 +300,18 @@ export function contactInputFromForm(form: ContactForm): ContactInput {
 }
 
 /**
- * 把表单转成更新联系人的请求体（带原记录 id 与 etag）。
+ * 把表单转成更新联系人的请求体（带原记录 id、etag，以及原记录带有的 firstName / lastName）。
+ * 详情表单不再编辑名 / 姓，原记录的值原样透传，避免保存时清空或丢失已有数据。
  * @param form - 当前表单。
- * @param record - 正在编辑的记录（提供 id 与 etag）。
+ * @param record - 正在编辑的记录（提供 id、etag，以及可选的 firstName / lastName）。
  * @returns ContactUpdateInput。
  */
 export function contactUpdateInputFromForm(
   form: ContactForm,
-  record: Pick<ContactRecord, 'id' | 'etag'>,
+  record: Pick<ContactRecord, 'id' | 'etag'> & Partial<Pick<ContactRecord, 'firstName' | 'lastName'>>,
 ): ContactUpdateInput {
   const input: ContactUpdateInput = {
     id: record.id,
-    firstName: form.firstName.trim(),
-    lastName: form.lastName.trim(),
     emails: splitContactValues(form.emailsText),
     phones: splitContactValues(form.phonesText),
     company: form.company.trim(),
@@ -326,6 +319,10 @@ export function contactUpdateInputFromForm(
     note: form.note.trim(),
     birthday: form.birthday.trim(),
   }
+  // 详情表单不再展示名 / 姓：原记录带这两个字段时原样透传，避免保存时把已有数据清空或丢失。
+  // 更新入参是部分更新，记录未提供这些字段时省略（宿主保持原值）。
+  if (record.firstName !== undefined) input.firstName = record.firstName
+  if (record.lastName !== undefined) input.lastName = record.lastName
   const name = form.name.trim()
   if (name !== '') input.name = name
   if (record.etag !== '') input.etag = record.etag
@@ -394,6 +391,7 @@ export function initialContactsState(): ContactsState {
     hasMore: false,
     loaded: false,
     listLoading: false,
+    listRefreshing: false,
     loadingMore: false,
     listError: null,
     selectedId: null,
@@ -473,6 +471,7 @@ export function contactsReducer(state: ContactsState, action: ContactsAction): C
         hasMore: false,
         loaded: true,
         listLoading: true,
+        listRefreshing: false,
         loadingMore: false,
         listError: null,
         ...clearedSelection(),
@@ -481,10 +480,15 @@ export function contactsReducer(state: ContactsState, action: ContactsAction): C
     }
 
     case 'refresh':
-      return { ...state, listLoading: true, loadingMore: false, listError: null }
+      return { ...state, listLoading: true, listRefreshing: false, loadingMore: false, listError: null }
+
+    // 后台刷新：已有缓存列表在屏时不清空列表、不锁搜索 / 编辑，只挂轻量刷新标记。
+    case 'backgroundRefresh':
+      return { ...state, listRefreshing: true, listError: null }
 
     case 'loadMore':
-      if (!state.hasMore || state.listLoading || state.loadingMore || state.saving || state.deleting) return state
+      if (!state.hasMore || state.listLoading || state.listRefreshing || state.loadingMore
+        || state.saving || state.deleting) return state
       return { ...state, loadingMore: true, listError: null }
 
     case 'listLoaded': {
@@ -500,6 +504,7 @@ export function contactsReducer(state: ContactsState, action: ContactsAction): C
         hasMore: action.result.hasMore,
         loaded: true,
         listLoading: false,
+        listRefreshing: false,
         loadingMore: false,
         listError: null,
       }
@@ -510,6 +515,7 @@ export function contactsReducer(state: ContactsState, action: ContactsAction): C
         ...state,
         loaded: true,
         listLoading: false,
+        listRefreshing: false,
         loadingMore: false,
         listError: action.message,
       }

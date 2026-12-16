@@ -98,6 +98,13 @@
   outline-offset: -1px;
 }
 
+.refreshStatus {
+  flex: none;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
 .searchIcon {
   display: inline-flex;
   flex: none;

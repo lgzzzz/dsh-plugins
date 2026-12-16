@@ -353,12 +353,18 @@ importers:
       '@deepseek-ai/dsh-host-webserver':
         specifier: ^0.3.0-rc.1
         version: 0.3.0-rc.1(@deepseek-ai/cordis@4.2.0)
+      '@deepseek-ai/dsh-sandbox-policy':
+        specifier: ^0.3.0-rc.1
+        version: 0.3.0-rc.1(fd60a1c45be5ae52500927ae5c97beef)
       '@deepseek-ai/dsh-session':
         specifier: ^0.3.0-rc.1
         version: 0.3.0-rc.1(@deepseek-ai/cordis@4.2.0)(@deepseek-ai/dsh-llm@0.3.0-rc.1(@deepseek-ai/cordis@4.2.0)(@deepseek-ai/dsh-error@0.3.0-rc.1(@deepseek-ai/cordis@4.2.0)))
       '@deepseek-ai/dsh-skill':
         specifier: ^0.3.0-rc.1
         version: 0.3.0-rc.1(@deepseek-ai/cordis@4.2.0)(@deepseek-ai/dsh-error@0.3.0-rc.1(@deepseek-ai/cordis@4.2.0))(@deepseek-ai/dsh-llm@0.3.0-rc.1(@deepseek-ai/cordis@4.2.0)(@deepseek-ai/dsh-error@0.3.0-rc.1(@deepseek-ai/cordis@4.2.0)))(@deepseek-ai/dsh-scope@0.3.0-rc.1(@deepseek-ai/cordis@4.2.0))
+      '@deepseek-ai/dsh-user-approval':
+        specifier: ^0.3.0-rc.1
+        version: 0.3.0-rc.1(e3529a30b2c4c4d1d03666697845454b)
       '@types/mailparser':
         specifier: ^3.10.0
         version: 3.10.0

@@ -152,6 +152,11 @@ export function MessageList(props: MessageListProps) {
             <span>{t('list.unreadOnly')}</span>
           </button>
           <span className={css['spacer']} />
+          {loading && result !== null ? (
+            <span className={css['refreshStatus']} role="status" aria-live="polite">
+              {t('list.refreshing')}
+            </span>
+          ) : null}
           <Button
             variant="icon"
             size="small"

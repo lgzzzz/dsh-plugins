@@ -186,6 +186,84 @@ test('sanitizeMailHtml：危险协议 / 事件 / 样式 / 标签，以及无附�
   assert.equal(sanitizeMailHtml(123), '')
 })
 
+test('sanitizeMailHtml：新增布局属性不放宽安全边界，危险值/定位属性仍被拒绝', () => {
+  const dangerous = [
+    'background: url(https://evil.example/x.png)',
+    "background: url('https://evil.example/x.png')",
+    "background: image-set('https://evil.example/x.png' 1x)",
+    "background: -webkit-image-set('https://evil.example/x.png' 1x)",
+    "background: image('https://evil.example/x.png')",
+    "background: cross-fade(url(https://evil.example/x.png), red)",
+    'background: element(#x)',
+    'background: paint(foo)',
+    "background: URL('https://evil.example/x.png')",
+    'background: u\\72l(//evil.example/x.png)',
+    'background: url/**/(//evil.example/x.png)',
+    // 值里的换行不能绕过黑名单扫描（旧实现用 `.*` 不跨行）。
+    "background: linear-gradient(\nred, blue), url(//evil.example/x.png)",
+    "background: linear-gradient(\nred, blue), image-set('//evil.example/x.png' 1x)",
+    "background: linear-gradient(red, blue),\nurl(//evil.example/x.png)",
+    'flex: expression(alert(1))',
+    'align-items: url(https://evil.example/x.png)',
+    'flex-direction: var(--x, url(https://evil.example/x.png))',
+    'text-overflow: url(https://evil.example/x.png)',
+    'box-sizing: url(https://evil.example/x.png)',
+    'behavior: url(https://evil.example/x.htc)',
+    '-moz-binding: url(https://evil.example/x.xml#x)',
+    'padding-left: 8px; background: url(https://evil.example/x.png)',
+  ]
+  for (const style of dangerous) {
+    const out = sanitizeMailHtml(`<div style="${style}">x</div>`)
+    assert.equal(
+      /url\s*\(|image-set|image\(|cross-fade|element\(|paint\(|expression\(|javascript:|evil\.example/i.test(out),
+      false,
+      `危险样式应被拒绝: ${style} -> ${out}`,
+    )
+  }
+
+  // 定位/层级/变换属性仍不在白名单中，避免邮件内容覆盖或劫持宿主界面。
+  const positioned = sanitizeMailHtml(
+    '<div style="position: fixed; top: 0; left: 0; right: 0; bottom: 0; z-index: 9999; inset: 0; transform: translate(10px); pointer-events: none; opacity: 0; display: flex !important;">x</div>',
+  )
+  assert.equal(positioned, '<div style="display:flex !important">x</div>')
+
+  // 新增的布局属性在安全值时正常保留。
+  const safe = sanitizeMailHtml(
+    '<div style="flex: 1 0 auto; flex-direction: row; flex-wrap: wrap; flex-grow: 1; flex-shrink: 0; flex-basis: 50%; order: 2; align-items: center; align-self: flex-start; justify-content: space-between; gap: 8px 12px; text-overflow: ellipsis; box-sizing: border-box; background: #fff linear-gradient(180deg, #fff, #f2fbff); border-top-left-radius: 8px;">x</div>',
+  )
+  for (const declaration of [
+    'flex:1 0 auto',
+    'flex-direction:row',
+    'flex-wrap:wrap',
+    'flex-grow:1',
+    'flex-shrink:0',
+    'flex-basis:50%',
+    'order:2',
+    'align-items:center',
+    'align-self:flex-start',
+    'justify-content:space-between',
+    'gap:8px 12px',
+    'text-overflow:ellipsis',
+    'box-sizing:border-box',
+    'background:#fff linear-gradient(180deg, #fff, #f2fbff)',
+    'border-top-left-radius:8px',
+  ]) {
+    assert.ok(safe.includes(declaration), `安全样式应保留 ${declaration} -> ${safe}`)
+  }
+
+  // 不新增外部资源请求面：只有正常的 img src 能留下外部地址，样式里的外部引用全部消失。
+  const mixed = sanitizeMailHtml([
+    '<div style="background: url(https://evil.example/a.png)">1</div>',
+    '<div style="background: image-set(\'https://evil.example/b.png\' 1x)">2</div>',
+    '<div style="flex: 1; background-color: #fff">3</div>',
+    '<img src="https://cdn.example/ok.png" alt="" style="flex-shrink: 0">',
+  ].join(''))
+  assert.equal(/evil\.example/.test(mixed), false)
+  assert.deepEqual(mixed.match(/https?:\/\/[^"' ]+/g), ['https://cdn.example/ok.png'])
+  assert.match(mixed, /style="flex:1;background-color:#fff"/)
+  assert.match(mixed, /<img src="https:\/\/cdn\.example\/ok\.png"[^>]*style="flex-shrink:0"/)
+})
+
 test('htmlToPlainText：保留换行与实体解码，删除脚本与危险链接文本内容', () => {
   const text = htmlToPlainText(
     '<h1>标题</h1><p>第一段 &amp; &lt;tag&gt; &#x4e2d;&#25991;</p><script>bad()</script>'
