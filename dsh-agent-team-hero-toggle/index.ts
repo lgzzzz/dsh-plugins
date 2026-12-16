@@ -1,12 +1,14 @@
 /**
- * 宿主半部：让新会话行上的「团队协作」开关成为跨会话的持久默认。
+ * 宿主半部：让新会话行上的「团队协作」开关成为跨会话的持久默认，并在团队模式开启时注入分工提示词。
  *
- * 只有两条行为，真源都是会话日志里的 `team/mode` 事件：
+ * 前两条行为真源都是会话日志里的 `team/mode` 事件：
  *
  *   - **记住选择**：任何根会话写入 `team/mode`（hero 开关、⌘⌥U 菜单、输入框模型菜单里的
  *     团队协作项写的是同一个事件），就把同一个值写进本插件的 `defaultEnabled` 配置；
  *   - **新会话沿用**：`agent/created` 里，新建（`startup`）与恢复后仍空白的会话，
- *     在默认值为真且自己还没有模式选择时补一条 `team/mode: true`。
+ *     在默认值为真且自己还没有模式选择时补一条 `team/mode: true`；
+ *   - **角色提示词**：团队模式开启时注入 `agent-team-hero-toggle:team-role` 区段，要求 Lead 只负责调度、实际任务
+ *     由其他团队成员执行；模式关闭时区段文本为空。
  *
  * 配置字段标了 `volatile()`：写回时运行中的实例直接读到新值，不重挂本插件、也不动
  * 浏览器半部。写回走 `configEditor`（改 profile patch）；没有 `configEditor` 的
@@ -25,7 +27,10 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-agent-team'
 // 仅类型：`team/mode` 的负载声明（`shouldEnableDefault` 与 `teamModeOf` 用到）。
 import type {} from '@deepseek-ai/dsh-agent-team/types'
+// 仅类型：`systemPrompt` 服务与组装上下文上的 `agent`。
+import type {} from '@deepseek-ai/dsh-system-prompt'
 import { shouldEnableDefault, teamModeOf } from './src/team-default.ts'
+import { TEAM_ROLE_PROMPT, TEAM_ROLE_SECTION } from './src/team-prompt.ts'
 
 /** 插件 id：patch 行、日志前缀、配置命名空间与客户端 bundle 名都用它。 */
 export const name = 'dsh-agent-team-hero-toggle'
@@ -141,5 +146,24 @@ export function apply(ctx: Context, config: HostConfig): void {
       // 这一层兜住整个监听：会话创建不能被本插件的默认值逻辑拖垮。
       ctx.logger.warn(`[${name}] 按默认值开启团队协作失败：${reasonOf(error)}`)
     }
+  })
+
+  // 团队模式开启时，为根与整个会话树内每个成员注入同一段分工提示词；关闭时区段文本为空，
+  // 不进入系统提示词。模式切换在每次组装时重新读取，无需重挂插件。
+  ctx.inject(['systemPrompt'], (scope) => {
+    scope.effect(() => scope.systemPrompt.section({
+      name: TEAM_ROLE_SECTION,
+      order: scope.systemPrompt.getSectionOrder('TEAM_POLICY') + 1,
+      retirement: 'The team role guidance is no longer available.',
+      text: ({ agent }) => {
+        if (agent === undefined) return ''
+        try {
+          return ctx.get('agentTeams')?.isEnabled(agent) === true ? TEAM_ROLE_PROMPT : ''
+        } catch {
+          // 独立恢复的子代理没有活跃根，读不到模式时不注入。
+          return ''
+        }
+      },
+    }), `${name}: team role prompt`)
   })
 }

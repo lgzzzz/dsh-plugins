@@ -1,10 +1,12 @@
 # dsh-agent-team-hero-toggle
 
-在空白新会话行的「新建工作树」右侧加一个「团队协作」开关，并让这个开关**跨会话持久**：
+在空白新会话行的「新建工作树」右侧加一个「团队协作」开关，并让这个开关**跨会话持久**；
+同时在团队模式开启时注入一段要求 Lead 只调度、成员执行实际任务的提示词：
 
 - 浏览器半部只做控件：状态读会话的 `agentTeam` 投影，写入走
   `remote.agentTeams.setEnabled(sessionId, enabled)`；
-- 宿主半部只做默认值：把每次模式写入记成新会话的默认值，并在下一个新会话上补写开启。
+- 宿主半部做默认值与提示词：把每次模式写入记成新会话的默认值，在下一个新会话上补写开启，
+  并在团队模式开启时注入 `agent-team-hero-toggle:team-role` 提示词区段。
 
 **不遮掉**模型菜单里原有的「启用智能体团队协作」行（方案 A2）—— 首轮前用这个快捷开关，
 会话开始后仍可回到模型菜单修改（含上游的停用确认弹窗）。上游产物一行未改，从 profile
@@ -26,6 +28,7 @@
 | 状态 | `useProjection('agentTeam').enabled`，不做乐观更新；点击后只加 pending 锁，等投影追上 |
 | 写入 | 注册项 `inject(sessionId)` 交出的 `setEnabled`，最终调 `remote.agentTeams.setEnabled` |
 | 默认值 | 每次写入同时成为**新会话的默认值**（宿主半部，见下一节）；开关本身的即时行为不变 |
+| 团队模式提示词 | 团队模式开启时注入 `agent-team-hero-toggle:team-role` 区段（排在 `TEAM_POLICY` 后一位，顺序 601）：要求组建团队执行任务、Team Lead 只负责调度、实际任务由其他团队成员完成；关闭时区段文本为空不占提示词；根与所有成员看到同一段 |
 | 隐藏条件 | 子代理会话（血缘或会话目录 `origin === 'subagent'` 任一成立）、`agentTeam` 投影缺席、`remote.agentTeams` 链路缺席（整项不注册） |
 | 手机端 | 宽度 ≤767px（与上游窄标题栏、左栏抽屉同一档）时整颗芯片 `display: none`：这一行在手机上本来就窄，28px 芯片会把工作区名挤掉；桌面与平板（≥768）保持原样。只隐藏显示，组件照常挂载，写默认值的宿主半部不受影响。同一断点下「新建工作树」芯片由 `dsh-ui-layout-pins` 隐藏，开始页这一行只剩工作区名 |
 | 失败反馈 | 开关旁出现红色 `!`，`title` 变成 `mode.failed` 同款文案，Console 打一次 `[dsh-agent-team-hero-toggle]` 告警；勾选态保持在投影值上，不假装成功 |
@@ -85,9 +88,10 @@
 | [`src/registration.ts`](../dsh-agent-team-hero-toggle/src/registration.ts) | 槽键 / 注册 id / `order` 与注册选项（纯模块，测试可直接 import） |
 | [`src/logic.ts`](../dsh-agent-team-hero-toggle/src/logic.ts) | 可见性、失败文案、异常收敛 |
 | [`src/team-default.ts`](../dsh-agent-team-hero-toggle/src/team-default.ts) | 宿主半部的纯逻辑：哪些会话该按默认值补写、`team/mode` 事件识别（测试可直接 import） |
+| [`src/team-prompt.ts`](../dsh-agent-team-hero-toggle/src/team-prompt.ts) | 团队模式提示词的区段名与正文常量 |
 | [`src/styles.ts`](../dsh-agent-team-hero-toggle/src/styles.ts) | 插件前缀的芯片样式（挂一张 `<style>`，不依赖上游 primitives） |
 | [`src/locales.ts`](../dsh-agent-team-hero-toggle/src/locales.ts) | 本插件字典（zh / en） |
-| [`index.ts`](../dsh-agent-team-hero-toggle/index.ts) | 宿主半部：`defaultEnabled` 配置、跟随 `team/mode` 保存、在 `agent/created` 上补写 |
+| [`index.ts`](../dsh-agent-team-hero-toggle/index.ts) | 宿主半部：`defaultEnabled` 配置、跟随 `team/mode` 保存、在 `agent/created` 上补写、注册 `agent-team-hero-toggle:team-role` 提示词区段 |
 | [`test/default.test.mjs`](../dsh-agent-team-hero-toggle/test/default.test.mjs) | 宿主半部：判定矩阵、事件识别、保存与补写的装配（假 Context） |
 | [`check-css.mjs`](../scripts/check-css.mjs) + [`css-contract.json`](../dsh-agent-team-hero-toggle/css-contract.json) | 上游槽位 / 注册 / 投影 / 端点 / 令牌的静态契约 |
 

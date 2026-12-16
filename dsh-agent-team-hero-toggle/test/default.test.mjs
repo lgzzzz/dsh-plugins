@@ -8,6 +8,7 @@
  */
 import { Config, apply, name } from '../index.ts'
 import { shouldEnableDefault, teamModeOf } from '../src/team-default.ts'
+import { TEAM_ROLE_PROMPT, TEAM_ROLE_SECTION } from '../src/team-prompt.ts'
 import { check, checkTrue, finish, settle } from './helpers.mjs'
 
 console.log('--- D① 新会话判定：只有「新建」与「恢复后仍空白」沿用默认 ---')
@@ -58,9 +59,13 @@ function fakeContext(options = {}) {
     teamCalls: [],
     edits: [],
     warnings: [],
+    sections: [],
   }
   const teams = {
-    isEnabled: () => state.enabled,
+    isEnabled: () => {
+      if (options.teamThrows === true) throw new Error('root unavailable')
+      return state.enabled
+    },
     setEnabled: async (...args) => {
       if (options.failTeam === true) throw new Error('flush failed')
       state.teamCalls.push(args)
@@ -93,6 +98,23 @@ function fakeContext(options = {}) {
     },
     fiber: { entry: state.entry },
     logger: { warn: (message) => { state.warnings.push(String(message)) } },
+    inject: (deps, callback) => {
+      if (options.noSystemPrompt === true) return
+      const scope = {
+        systemPrompt: {
+          section: (definition) => {
+            state.sections.push({ deps, definition })
+            return () => {}
+          },
+          getSectionOrder: (anchor) => (anchor === 'TEAM_POLICY' ? 600 : 0),
+        },
+        effect: (fn) => {
+          const dispose = fn()
+          return () => { if (typeof dispose === 'function') dispose() }
+        },
+      }
+      callback(scope)
+    },
   }
   apply(ctx, { defaultEnabled: { get: () => state.preference } })
   return { handlers, state }
@@ -208,6 +230,36 @@ console.log('--- D⑥ 失败只记日志，不冒泡 ---')
   noEntry.handlers.get('session/event').callback(undefined, { type: 'team/mode', data: { enabled: true } })
   await settle()
   check('没有 loader 行时同样只提醒', noEntry.state.warnings.length, 1)
+}
+
+console.log('--- D⑦ 团队模式开启时注入 Lead 分工提示词 ---')
+{
+  const fixture = fakeContext({ enabled: true })
+  check('注册了一个提示词区段', fixture.state.sections.length, 1)
+  const { deps, definition } = fixture.state.sections[0]
+  check('只现取 systemPrompt 服务', deps, ['systemPrompt'])
+  check('区段名', definition.name, TEAM_ROLE_SECTION)
+  check('紧跟在 TEAM_POLICY 之后', definition.order, 601)
+  check('有退役提示', definition.retirement, 'The team role guidance is no longer available.')
+  check('开启时返回分工提示词', definition.text({ agent: fakeAgent(undefined) }), TEAM_ROLE_PROMPT)
+  checkTrue('提示词要求组建团队', TEAM_ROLE_PROMPT.includes('组建团队'))
+  checkTrue('提示词限定 Lead 只调度', TEAM_ROLE_PROMPT.includes('Team Lead 只负责调度'))
+  checkTrue('提示词要求成员执行实际任务', TEAM_ROLE_PROMPT.includes('实际任务由其他团队成员完成'))
+
+  const off = fakeContext({ enabled: false })
+  check('关闭时区段文本为空', off.state.sections[0].definition.text({ agent: fakeAgent(undefined) }), '')
+
+  const noAgent = fakeContext({ enabled: true })
+  check('没有调用者时不注入', noAgent.state.sections[0].definition.text({}), '')
+
+  const noTeams = fakeContext({ enabled: true, noTeams: true })
+  check('团队服务缺席时不注入', noTeams.state.sections[0].definition.text({ agent: fakeAgent(undefined) }), '')
+
+  const threw = fakeContext({ enabled: true, teamThrows: true })
+  check('读不到模式时不注入', threw.state.sections[0].definition.text({ agent: fakeAgent('subagent') }), '')
+
+  const noPrompt = fakeContext({ enabled: true, noSystemPrompt: true })
+  check('没有 systemPrompt 服务时静默跳过', noPrompt.state.sections, [])
 }
 
 finish()
