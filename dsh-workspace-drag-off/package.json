@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "engines": {
-    "dsh": ">=0.3.0-rc.1 <0.3.1-0"
+    "dsh": ">=0.3.0-rc.3 <0.3.1-0"
   },
   "description": "左侧栏工作区行拖不动：工作区顺序固定为宿主顺序，不能手动拖动改序。",
   "type": "module",
@@ -46,7 +46,7 @@
     "test": "node test/run-all.mjs"
   },
   "devDependencies": {
-    "@deepseek-ai/cordis": "~4.2.0",
+    "@deepseek-ai/cordis": "~4.2.1",
     "tsdown": "^0.23.5",
     "typescript": "^5.9.3"
   }

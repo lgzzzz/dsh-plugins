@@ -79,6 +79,14 @@
 `approval/decided: rejected`（策略自动拒绝、历史重放）绝不触发停止。记录在 `turn/end` 时清空，
 避免结果没写成事件时留下残留。
 
+0.3 起共享授权卡多了可选的 `rejectCountdown`（拒绝按钮显示倒计时，由 CUA
+`ApplicationApproval` 从阻塞提问的 `autoReject` 传入；普通工具审批的 `ApprovalPanel` 不传，
+工具审批卡没有倒计时）。它属于 **question** 域：CUA 的应用授权、首次使用提示与系统输入授权
+直接经 `userQuestions.ask()` 提问（带 `timeoutMs`），超时以 `ASK_TIMED_OUT` 结束问题，不经过
+`approval/request`，也不会写出 `approval/decided: rejected`。所以倒计时到期 / 自动拒绝不会被
+本插件当成「用户亲手拒绝」，不会停回合；只有工具审批应答链返回 `rejected` 并落成
+`approval/decided` 时才停。
+
 ### 3.5 停回合用的语义
 
 `Agent.cancel({ kind: 'user' }, { keepInbox: true })` 与用户点「停止」、或宿主
@@ -101,6 +109,7 @@
 | `dsh-keyboard-bridge` 的 `Esc` 代答拒绝 | 同上（同一条 `rejected` 通路） |
 | 点「允许一次」「总是允许」 | 不变，不停回合 |
 | `approval: 'never'` 策略自动拒绝 | 不停（没有交互式记录） |
+| CUA 应用授权 / 首次使用提示 / 系统输入的倒计时自动拒绝（`timeoutMs` + `autoReject`） | 不停：走 `user-questions` 提问链，以 `ASK_TIMED_OUT` 结束，没有 `approval/request` 与 `approval/decided`；普通工具审批卡不显示倒计时 |
 | 无应答者、请求被撤（`unavailable` / `cancelled`） | 不停 |
 | 用户先点「停止」再点拒绝（或反之） | `cancel` 幂等；回合已中止时重复取消无副作用 |
 | 子智能体的审批被拒 | 停止该子会话的回合；父会话观察到子回合被中止 |

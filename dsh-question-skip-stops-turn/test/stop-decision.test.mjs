@@ -69,8 +69,20 @@ function feed(harness, sessionId, event) {
   feed(harness, 's1', failure('c1', 'ASK_ABORTED'))
   feed(harness, 's1', call('c2'))
   feed(harness, 's1', result('c2', { pending: true, callId: 'c2' }))
+  feed(harness, 's1', call('c3'))
+  feed(harness, 's1', failure('c3', 'ASK_TIMED_OUT'))
   await flushMicrotasks()
   assert.equal(agent.calls.length, 0)
+}
+
+// 阻塞提问的 Host 超时（ASK_TIMED_OUT）不是用户跳过或取消，不停回合。
+{
+  const harness = createHarness()
+  const agent = harness.agent('s1')
+  feed(harness, 's1', call('c-timeout'))
+  feed(harness, 's1', failure('c-timeout', 'ASK_TIMED_OUT'))
+  await flushMicrotasks()
+  assert.equal(agent.calls.length, 0, '阻塞提问超时不停回合')
 }
 
 // 别的工具的结果即使同形也不停回合。

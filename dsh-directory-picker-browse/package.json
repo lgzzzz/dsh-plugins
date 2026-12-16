@@ -3,7 +3,7 @@
   "version": "1.1.0",
   "private": true,
   "engines": {
-    "dsh": ">=0.3.0-rc.1 <0.3.1-0"
+    "dsh": ">=0.3.0-rc.3 <0.3.1-0"
   },
   "description": "目录选择器固定为应用内浏览模式：停用自适应行，挂载浏览后端并占用三个目录流位置。",
   "type": "module",
@@ -35,11 +35,11 @@
     "test": "node test/run-all.mjs"
   },
   "devDependencies": {
-    "@deepseek-ai/cordis": "~4.2.0",
-    "@deepseek-ai/dsh-client-ui-directory-picker-browse": "^0.3.0-rc.1",
-    "@deepseek-ai/dsh-client-ui-renderer": "^0.3.0-rc.1",
-    "@deepseek-ai/dsh-client-ui-slots": "^0.3.0-rc.1",
-    "@deepseek-ai/dsh-client-ui-workspace": "^0.3.0-rc.1",
+    "@deepseek-ai/cordis": "~4.2.1",
+    "@deepseek-ai/dsh-client-ui-directory-picker-browse": "^0.3.0-rc.3",
+    "@deepseek-ai/dsh-client-ui-renderer": "^0.3.0-rc.3",
+    "@deepseek-ai/dsh-client-ui-slots": "^0.3.0-rc.3",
+    "@deepseek-ai/dsh-client-ui-workspace": "^0.3.0-rc.3",
     "tsdown": "^0.23.5",
     "typescript": "^5.9.3"
   }

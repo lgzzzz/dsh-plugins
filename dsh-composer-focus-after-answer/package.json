@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "engines": {
-    "dsh": ">=0.3.0-rc.1 <0.3.1-0"
+    "dsh": ">=0.3.0-rc.3 <0.3.1-0"
   },
   "description": "作答审批或提问后把焦点交回输入框，鼠标与键盘作答都生效。",
   "type": "module",
@@ -35,12 +35,12 @@
     "test": "node test/run-all.mjs"
   },
   "devDependencies": {
-    "@deepseek-ai/cordis": "~4.2.0",
-    "@deepseek-ai/dsh-api-session-controller": "^0.3.0-rc.1",
-    "@deepseek-ai/dsh-client-ui-approval": "^0.3.0-rc.1",
-    "@deepseek-ai/dsh-client-ui-conversation": "^0.3.0-rc.1",
-    "@deepseek-ai/dsh-client-ui-session": "^0.3.0-rc.1",
-    "@deepseek-ai/dsh-client-ui-user-questions": "^0.3.0-rc.1",
+    "@deepseek-ai/cordis": "~4.2.1",
+    "@deepseek-ai/dsh-api-session-controller": "^0.3.0-rc.3",
+    "@deepseek-ai/dsh-client-ui-approval": "^0.3.0-rc.3",
+    "@deepseek-ai/dsh-client-ui-conversation": "^0.3.0-rc.3",
+    "@deepseek-ai/dsh-client-ui-session": "^0.3.0-rc.3",
+    "@deepseek-ai/dsh-client-ui-user-questions": "^0.3.0-rc.3",
     "tsdown": "^0.23.5",
     "typescript": "^5.9.3"
   }

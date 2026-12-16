@@ -6,7 +6,8 @@
 - 浏览器半部只做控件：状态读会话的 `agentTeam` 投影，写入走
   `remote.agentTeams.setEnabled(sessionId, enabled)`；
 - 宿主半部做默认值与提示词：把每次模式写入记成新会话的默认值，在下一个新会话上补写开启，
-  并在团队模式开启时注入 `agent-team-hero-toggle:team-role` 提示词区段。
+  并只在当前会话的团队模式（`agentTeams.isEnabled(agent)`）开启时注入
+  `agent-team-hero-toggle:team-role` 提示词区段；关闭时区段文本为空，不进入系统提示词。
 
 **不遮掉**模型菜单里原有的「启用智能体团队协作」行（方案 A2）—— 首轮前用这个快捷开关，
 会话开始后仍可回到模型菜单修改（含上游的停用确认弹窗）。上游产物一行未改，从 profile
@@ -28,7 +29,7 @@
 | 状态 | `useProjection('agentTeam').enabled`，不做乐观更新；点击后只加 pending 锁，等投影追上 |
 | 写入 | 注册项 `inject(sessionId)` 交出的 `setEnabled`，最终调 `remote.agentTeams.setEnabled` |
 | 默认值 | 每次写入同时成为**新会话的默认值**（宿主半部，见下一节）；开关本身的即时行为不变 |
-| 团队模式提示词 | 团队模式开启时注入 `agent-team-hero-toggle:team-role` 区段（排在 `TEAM_POLICY` 后一位，顺序 601）：要求组建团队执行任务、Team Lead 只负责调度、实际任务由其他团队成员完成；关闭时区段文本为空不占提示词；根与所有成员看到同一段 |
+| 团队模式提示词 | 是否注入只看当前会话的团队协作状态（`agentTeams.isEnabled(agent)`，即 hero 开关、`⌘⌥U` 菜单与模型菜单共用的同一份 `team/mode`）：开启时注入 `agent-team-hero-toggle:team-role` 区段（排在 `TEAM_POLICY` 后一位，顺序 601），要求组建团队执行任务、Team Lead 只负责调度、实际任务由其他团队成员完成；关闭时区段文本为空、不进入系统提示词（此前已注入的由上游追加失效说明），仅「新会话默认值」为开启不会让当前会话注入；根与所有成员看到同一段，子代理按根会话的模式判定，读不到模式（没有 `agentTeams`、独立恢复的子代理）时同样不注入 |
 | 隐藏条件 | 子代理会话（血缘或会话目录 `origin === 'subagent'` 任一成立）、`agentTeam` 投影缺席、`remote.agentTeams` 链路缺席（整项不注册） |
 | 手机端 | 宽度 ≤767px（与上游窄标题栏、左栏抽屉同一档）时整颗芯片 `display: none`：这一行在手机上本来就窄，28px 芯片会把工作区名挤掉；桌面与平板（≥768）保持原样。只隐藏显示，组件照常挂载，写默认值的宿主半部不受影响。同一断点下「新建工作树」芯片由 `dsh-ui-layout-pins` 隐藏，开始页这一行只剩工作区名 |
 | 失败反馈 | 开关旁出现红色 `!`，`title` 变成 `mode.failed` 同款文案，Console 打一次 `[dsh-agent-team-hero-toggle]` 告警；勾选态保持在投影值上，不假装成功 |
@@ -64,6 +65,9 @@
 同一个 `agentTeams.setEnabled`，跟随事件只维护一处；代价是任何代码写入 `team/mode` 都会更新
 默认值，这与「最新选择即默认」的语义一致。
 
+提示词注入与默认值互不代劳：`defaultEnabled` 只决定新会话是否自动补写 `team/mode: true`；
+当前会话是否注入分工提示词只看该会话树此刻的团队模式，关闭时区段文本为空。
+
 -----
 
 ## 为什么是这个方案
@@ -92,7 +96,7 @@
 | [`src/styles.ts`](../dsh-agent-team-hero-toggle/src/styles.ts) | 插件前缀的芯片样式（挂一张 `<style>`，不依赖上游 primitives） |
 | [`src/locales.ts`](../dsh-agent-team-hero-toggle/src/locales.ts) | 本插件字典（zh / en） |
 | [`index.ts`](../dsh-agent-team-hero-toggle/index.ts) | 宿主半部：`defaultEnabled` 配置、跟随 `team/mode` 保存、在 `agent/created` 上补写、注册 `agent-team-hero-toggle:team-role` 提示词区段 |
-| [`test/default.test.mjs`](../dsh-agent-team-hero-toggle/test/default.test.mjs) | 宿主半部：判定矩阵、事件识别、保存与补写的装配（假 Context） |
+| [`test/default.test.mjs`](../dsh-agent-team-hero-toggle/test/default.test.mjs) | 宿主半部：判定矩阵、事件识别、保存与补写的装配，以及提示词注入条件（开启 / 关闭 / 动态切换 / 子代理跟随根 / 服务缺席 / 抛错，假 Context） |
 | [`check-css.mjs`](../scripts/check-css.mjs) + [`css-contract.json`](../dsh-agent-team-hero-toggle/css-contract.json) | 上游槽位 / 注册 / 投影 / 端点 / 令牌的静态契约 |
 
 `dsh.client.platform = web`、`immediately: true`：页面加载即挂，不等某个页面打开。宿主半部
@@ -112,6 +116,7 @@
 | 首轮开始后的会话 | hero 行消失，开关不可见；模型菜单里的旧行仍可改（A2），改动同样成为新默认 |
 | 子代理会话 | 不渲染、不补写（Host 端也会以 `TEAM_LEAD_REQUIRED` 拒绝子代理写入） |
 | 未挂团队服务的部署 | `remote.agentTeams` 等不到，开关整项不注册；宿主半部读不到 `agentTeams` 时静默跳过，不报错 |
+| 团队模式提示词 | 只在当前会话团队模式开启时注入；关闭时区段文本为空不注入，即使 `defaultEnabled` 为真也一样 |
 | 投影尚未加载 | 不渲染，投影到达后自动出现 |
 | 停用团队协作 | 直接写入，不弹确认：hero 阶段正常没有 `modelSelection.lastUsed`，上游确认条件不成立；极端情况下（已有 lastUsed 但仍处于 blank）会跳过确认，这是已知边界 |
 | 窄窗口 | 可见标签用短文案「团队协作」，全称在 `aria-label` 与 `title`；若仍挤压左侧控件，行本身是上游布局，本插件不改 |
@@ -202,5 +207,6 @@ dsh plugin --profile web add /Users/lz/dsh-plugins/dsh-agent-team-hero-toggle
 
 宿主半部依赖的上游面由类型检查与 `test/default.test.mjs` 守住：`agent/created` 的
 `source`（`startup` / `resume`）、`team/mode` 事件负载、`agentTeams.isEnabled/setEnabled`、
-`ctx.fiber.entry` 与 `configEditor.edit`。任一改名都会在 `pnpm typecheck` 或测试装配里显式失败；
+提示词区段 `text` 回调拿到的 `AssembleContext.agent`、`ctx.fiber.entry` 与 `configEditor.edit`。
+任一改名都会在 `pnpm typecheck` 或测试装配里显式失败；
 运行时找不到槽/链路时本插件静默不装，不冒泡异常。

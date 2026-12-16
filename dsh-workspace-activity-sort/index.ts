@@ -8,7 +8,8 @@
  *
  * 触发与动作：
  *   - `api-session/activity`：该会话所属工作区上浮到最前；
- *   - `approval/request` / `user-questions/request`：会话开始等用户（工具审批、提问、计划确认），
+ *   - `approval/request` / `user-questions/request`：会话开始等用户（工具审批、提问、计划确认；
+ *     0.3 起还包括带 Host 超时的阻塞提问，其请求走 AskUserQuestionRequestEvent 的 timeout 分支），
  *     它所属工作区上浮到最前；两条都是 waterfall 事件，插件只观察、原样调用 `next()` 交还请求；
  *   - `session/created`：登记非 subagent 且此刻还没有工作区归属的新会话；
  *   - `domain/changed`（workspace 域、工作区表）：让登记的新会话认领工作区，认领到就上浮一次；
@@ -206,8 +207,9 @@ function mount(registry: WorkspaceRegistry, ctx: Context): void {
     return next()
   }, { prepend: true })
 
-  // 提问与计划确认：`ask_user_question` 与 `exit_plan_mode` 都经 `user-questions/request`
-  // 这条 waterfall 找应答者，观察方式同上；`agent` 缺席（非 agent 作用域的提问）时没有会话可上浮。
+  // 提问与计划确认：`ask_user_question`、`exit_plan_mode` 与带 Host 超时的阻塞提问都经
+  // `user-questions/request` 这条 waterfall 找应答者，观察方式同上；wait / timeout 两个分支都带
+  // `agent`，`agent` 缺席（非 agent 作用域的提问）时没有会话可上浮。
   ctx.on('user-questions/request', (request, next) => {
     noteUserWait(request.agent?.session)
     return next()

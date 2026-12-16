@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "engines": {
-    "dsh": ">=0.3.0-rc.1 <0.3.1-0"
+    "dsh": ">=0.3.0-rc.3 <0.3.1-0"
   },
   "description": "记录每次大模型请求的 Token 用量与费用，在会话面板显示今日与本月读数。",
   "type": "module",
@@ -35,12 +35,12 @@
     "test": "node test/run-all.mjs"
   },
   "devDependencies": {
-    "@deepseek-ai/cordis": "~4.2.0",
-    "@deepseek-ai/dsh-client-locale": "^0.3.0-rc.1",
-    "@deepseek-ai/dsh-client-ui-renderer": "^0.3.0-rc.1",
-    "@deepseek-ai/dsh-client-ui-session-panel": "^0.3.0-rc.1",
-    "@deepseek-ai/dsh-client-ui-slots": "^0.3.0-rc.1",
-    "@deepseek-ai/dsh-llm": "^0.3.0-rc.1",
+    "@deepseek-ai/cordis": "~4.2.1",
+    "@deepseek-ai/dsh-client-locale": "^0.3.0-rc.3",
+    "@deepseek-ai/dsh-client-ui-renderer": "^0.3.0-rc.3",
+    "@deepseek-ai/dsh-client-ui-session-panel": "^0.3.0-rc.3",
+    "@deepseek-ai/dsh-client-ui-slots": "^0.3.0-rc.3",
+    "@deepseek-ai/dsh-llm": "^0.3.0-rc.3",
     "@types/react": "~19.3",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",

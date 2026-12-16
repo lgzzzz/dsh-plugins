@@ -32,7 +32,7 @@
 
 ## 验证
 
-- 单元：`hover-gate.test.mjs` 覆盖归属、消费 / 放行、观察器兜底与卸载；`single-card.test.mjs` 覆盖四态、旧版升级、原文备份与跨「重启」恢复；`upstream.test.mjs` 直接对本机安装的 0.3.0-rc.1 产物校验锚点（找不到 DSH 时跳过）。
+- 单元：`hover-gate.test.mjs` 覆盖归属、消费 / 放行、观察器兜底与卸载；`single-card.test.mjs` 覆盖四态、旧版升级、原文备份与跨「重启」恢复；`upstream.test.mjs` 直接对本机安装的 0.3.0-rc.3 产物校验锚点（找不到 DSH 时跳过）。
 - 上游：`pnpm check:upstream`（等价于 `node --test test/upstream.test.mjs`）与 `pnpm check:css`。
 - 手工：指针停在改动文件行上不再出现 diff 浮层；单文件改动卡片显示「已编辑 1 个文件」与文件行，而不是紧凑形态。
 

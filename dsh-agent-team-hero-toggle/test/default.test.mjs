@@ -57,12 +57,14 @@ function fakeContext(options = {}) {
     enabled: options.enabled ?? false,
     blank: options.blank ?? true,
     teamCalls: [],
+    isEnabledCalls: [],
     edits: [],
     warnings: [],
     sections: [],
   }
   const teams = {
-    isEnabled: () => {
+    isEnabled: (caller) => {
+      state.isEnabledCalls.push(caller)
       if (options.teamThrows === true) throw new Error('root unavailable')
       return state.enabled
     },
@@ -241,16 +243,38 @@ console.log('--- D⑦ 团队模式开启时注入 Lead 分工提示词 ---')
   check('区段名', definition.name, TEAM_ROLE_SECTION)
   check('紧跟在 TEAM_POLICY 之后', definition.order, 601)
   check('有退役提示', definition.retirement, 'The team role guidance is no longer available.')
-  check('开启时返回分工提示词', definition.text({ agent: fakeAgent(undefined) }), TEAM_ROLE_PROMPT)
+  checkTrue('文本按组装时现算（函数而不是常量）', typeof definition.text === 'function')
+  const root = fakeAgent(undefined)
+  check('开启时返回分工提示词', definition.text({ agent: root }), TEAM_ROLE_PROMPT)
   checkTrue('提示词要求组建团队', TEAM_ROLE_PROMPT.includes('组建团队'))
   checkTrue('提示词限定 Lead 只调度', TEAM_ROLE_PROMPT.includes('Team Lead 只负责调度'))
   checkTrue('提示词要求成员执行实际任务', TEAM_ROLE_PROMPT.includes('实际任务由其他团队成员完成'))
+  check('模式取自 agentTeams.isEnabled(调用者)', fixture.state.isEnabledCalls, [root])
+
+  // 同一会话里模式先开后关再开：每次组装重新读取，区段文本随当前模式变化。
+  fixture.state.enabled = false
+  const closed = definition.text({ agent: root })
+  check('关闭后同一区段文本变空', closed, '')
+  checkTrue('关闭后不再包含分工提示词', !closed.includes(TEAM_ROLE_PROMPT))
+  fixture.state.enabled = true
+  check('重新开启后恢复提示词', definition.text({ agent: root }), TEAM_ROLE_PROMPT)
+
+  // 子代理跟随根模式：插件把调用者原样交给 isEnabled（上游按根会话判定）。
+  const child = fakeAgent('subagent')
+  check('根开启时子代理同样注入', definition.text({ agent: child }), TEAM_ROLE_PROMPT)
+  checkTrue('子代理也原样交给 isEnabled', fixture.state.isEnabledCalls.at(-1) === child)
+  fixture.state.enabled = false
+  check('根关闭时子代理也不注入', definition.text({ agent: child }), '')
 
   const off = fakeContext({ enabled: false })
   check('关闭时区段文本为空', off.state.sections[0].definition.text({ agent: fakeAgent(undefined) }), '')
 
+  const prefOn = fakeContext({ preference: true, enabled: false })
+  check('仅默认值开启但当前会话关闭时不注入', prefOn.state.sections[0].definition.text({ agent: fakeAgent(undefined) }), '')
+
   const noAgent = fakeContext({ enabled: true })
   check('没有调用者时不注入', noAgent.state.sections[0].definition.text({}), '')
+  check('没有调用者时不查模式', noAgent.state.isEnabledCalls, [])
 
   const noTeams = fakeContext({ enabled: true, noTeams: true })
   check('团队服务缺席时不注入', noTeams.state.sections[0].definition.text({ agent: fakeAgent(undefined) }), '')

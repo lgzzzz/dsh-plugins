@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "engines": {
-    "dsh": ">=0.3.0-rc.1 <0.3.1-0"
+    "dsh": ">=0.3.0-rc.3 <0.3.1-0"
   },
   "description": "给「新建会话」的创建请求加 1 秒超时：Host 不回包时提示并释放卡住的请求，不必刷新页面。",
   "type": "module",
@@ -35,9 +35,9 @@
     "test": "node test/run-all.mjs"
   },
   "devDependencies": {
-    "@deepseek-ai/cordis": "~4.2.0",
-    "@deepseek-ai/dsh-api-session-controller": "^0.3.0-rc.1",
-    "@deepseek-ai/dsh-client-locale": "^0.3.0-rc.1",
+    "@deepseek-ai/cordis": "~4.2.1",
+    "@deepseek-ai/dsh-api-session-controller": "^0.3.0-rc.3",
+    "@deepseek-ai/dsh-client-locale": "^0.3.0-rc.3",
     "tsdown": "^0.23.5",
     "typescript": "^5.9.3"
   }

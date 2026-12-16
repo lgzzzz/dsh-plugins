@@ -5,7 +5,7 @@
   "type": "module",
   "description": "需要 root 权限时在 DSH 里弹出密码输入框，支持本地与远程主机。",
   "engines": {
-    "dsh": ">=0.3.0-rc.1 <0.3.1-0"
+    "dsh": ">=0.3.0-rc.3 <0.3.1-0"
   },
   "main": "index.ts",
   "exports": {
@@ -44,15 +44,15 @@
     "test": "node test/run-all.mjs"
   },
   "dependencies": {
-    "@deepseek-ai/schemastery": "~3.20.0"
+    "@deepseek-ai/schemastery": "~3.20.1"
   },
   "devDependencies": {
-    "@deepseek-ai/cordis": "~4.2.0",
-    "@deepseek-ai/dsh-client-locale": "^0.3.0-rc.1",
-    "@deepseek-ai/dsh-client-ui-layout": "^0.3.0-rc.1",
-    "@deepseek-ai/dsh-client-ui-renderer": "^0.3.0-rc.1",
-    "@deepseek-ai/dsh-client-ui-slots": "^0.3.0-rc.1",
-    "@deepseek-ai/dsh-tools": "^0.3.0-rc.1",
+    "@deepseek-ai/cordis": "~4.2.1",
+    "@deepseek-ai/dsh-client-locale": "^0.3.0-rc.3",
+    "@deepseek-ai/dsh-client-ui-layout": "^0.3.0-rc.3",
+    "@deepseek-ai/dsh-client-ui-renderer": "^0.3.0-rc.3",
+    "@deepseek-ai/dsh-client-ui-slots": "^0.3.0-rc.3",
+    "@deepseek-ai/dsh-tools": "^0.3.0-rc.3",
     "@types/node": "^24.19.2",
     "@types/react": "~19.3",
     "react": "^19.3.1",

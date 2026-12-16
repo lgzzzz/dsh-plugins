@@ -14,9 +14,9 @@
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {
-    "@deepseek-ai/dsh-client-shortcuts": "^0.3.0-rc.1",
+    "@deepseek-ai/dsh-client-shortcuts": "^0.3.0-rc.3",
     "typescript": "^5.9.3",
-    "@deepseek-ai/dsh-api-session-controller": "^0.3.0-rc.1",
-    "@deepseek-ai/dsh-client-ui-session": "^0.3.0-rc.1"
+    "@deepseek-ai/dsh-api-session-controller": "^0.3.0-rc.3",
+    "@deepseek-ai/dsh-client-ui-session": "^0.3.0-rc.3"
   }
 }

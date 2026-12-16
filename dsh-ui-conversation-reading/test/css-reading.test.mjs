@@ -4,6 +4,7 @@
  *
  * 运行：`node test/css-reading.test.mjs`（或 pnpm test）。
  */
+import { readFileSync } from 'node:fs'
 import { CSS } from '../src/css-reading.ts'
 import { CONTROLS_ATTRIBUTE, CONTROLS_STACK_ATTRIBUTE, RAIL_QUERY, TOUCH_QUERY } from '../src/rail.ts'
 
@@ -26,6 +27,22 @@ for (const [label, needle] of [
   ['提问卡片热区', '[data-question-key]'],
   ['工具行体量后缀', '_summarySuffix'],
 ]) checkTrue(label, CSS.includes(needle))
+
+// 契约里的 question-header-structure 必须容忍 section 上新增的属性（DSH 0.3.0-rc.3 的
+// aria-labelledby 与 autoReject 三个事件处理器），同时仍锚住「根 div > section > header」。
+const contract = JSON.parse(readFileSync(new URL('../css-contract.json', import.meta.url), 'utf8'))
+const headerCheck = contract.checks.find((item) => item.id === 'question-header-structure')
+check('契约包含 question-header-structure', headerCheck !== undefined, true)
+if (headerCheck !== undefined) {
+  const pattern = new RegExp(headerCheck.pattern, 's')
+  const attrs = 'className:clsx(QuestionComposer_module_css_default.card,minimized&&QuestionComposer_module_css_default.cardMinimized),"aria-labelledby":`question-${pending.key}-${String(index)}`,onMouseMove:card.autoReject?.hold,onFocusCapture:card.autoReject?.hold,onKeyDownCapture:card.autoReject?.hold'
+  const current = `(0,react_jsx_runtime.jsx)(\`div\`,{className:QuestionComposer_module_css_default.frame,"data-question-key":pending.key,children:(0,react_jsx_runtime.jsxs)(\`section\`,{${attrs},children:[(0,react_jsx_runtime.jsxs)(\`header\`,{children:[]})]})})`
+  checkTrue('契约容忍 section 新增属性', pattern.test(current))
+  const noHeader = `(0,react_jsx_runtime.jsx)(\`div\`,{"data-question-key":pending.key,children:(0,react_jsx_runtime.jsxs)(\`section\`,{${attrs},children:[(0,react_jsx_runtime.jsx)(\`p\`,{children:[]})]})})`
+  check('契约仍要求 section 的 children 含 header', pattern.test(noHeader), false)
+  const siblingHeader = `(0,react_jsx_runtime.jsx)(\`div\`,{"data-question-key":pending.key,children:[(0,react_jsx_runtime.jsx)(\`section\`,{${attrs}}),(0,react_jsx_runtime.jsx)(\`header\`,{children:[]})]})`
+  check('契约不接受 header 挪出 section', pattern.test(siblingHeader), false)
+}
 
 checkTrue('过程组取消内层限高', declarations.includes('max-height: none'))
 checkTrue('不碰字号', !/font-size\s*:/.test(declarations))

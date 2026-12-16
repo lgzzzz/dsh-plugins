@@ -28,6 +28,11 @@
 计划确认（`exit_plan_mode` 的 `plan-review`）与带 `approval` 意图的提问不在此列：它们的
 「拒绝 / 不同意」是一个真实选项，属于作答而不是跳过，模型需要读到这个答案。
 
+0.3 起阻塞提问可以带 Host 超时（`timeoutMs`）：到期后 Host 结束等待，提问以
+`ASK_TIMED_OUT` 失败，这是自动超时而非用户跳过 / 取消，本插件不停回合。CUA 的首次使用提示、
+应用授权与系统输入授权虽然也用阻塞提问并带超时（`autoReject` 倒计时），但它们直接经
+`userQuestions.ask` 提问，不经过 `ask_user_question` 工具调用，本插件不跟踪这类提问。
+
 -----
 
 ## 2. 三种「拒绝回答」的形态
@@ -41,6 +46,7 @@
 定时提问（`mode: 'timed'`）的卡片以 callId 为键，关闭只把面板从 composer 座位收起
 （`hide`），请求仍然可答，所以关闭不算拒绝；超时后工具返回 `pending`，也不算拒绝——用户
 还能回答。此时若用户最后整批跳过，答案作为一条 steer 消息进来，插件按第三种形态停回合。
+阻塞提问的 Host 超时（`ASK_TIMED_OUT`）同样不算拒绝，见下一节。
 
 -----
 
@@ -57,7 +63,8 @@
 - 整批跳过：结果是单块文本 JSON，`answers` 非空且每一项 `selected` 为空、`custom` 缺省或
   只有空白。部分问题被跳过、其余有作答时不算拒绝——用户毕竟答了问题。
 - 取消：`tool/result` 的 `error.code` 是 `ASK_CANCELLED`。`ASK_ABORTED`（回合已经被停止）
-  与 `ASK_TIMED_OUT` 都不算。
+  与 `ASK_TIMED_OUT` 都不算；`ASK_TIMED_OUT` 既来自定时提问的本地超时，也来自 0.3 起阻塞
+  提问的 Host 超时（`timeoutMs`）。
 
 ### 3.3 停回合的时机
 
@@ -81,6 +88,7 @@
 | 正常选择选项或填写自定义答案 | 不变 |
 | 带 `approval` / `plan-review` 意图的提问里选「拒绝 / 不同意」 | 不停：那是作答 |
 | 定时提问超时 | 不停：工具返回 `pending`，问题仍可回答 |
+| 阻塞提问的 Host 超时（`timeoutMs`） | 不停：工具以 `ASK_TIMED_OUT` 失败，属自动超时；CUA 直接经 `ask()` 的提问不在本插件跟踪范围 |
 | 定时提问的超时答案整批跳过 | 停回合（消息 steer 进来时若回合已结束则无事发生） |
 | 用户先点「停止」再提交跳过（或反之） | `cancel` 幂等，回合已中止时重复取消无副作用 |
 | 同一批次还有别的并行工具 | 与「停止」一样中止已启动的兄弟调用 |
@@ -111,13 +119,15 @@
 -----
 
 <details>
-<summary>上游契约（contract.json 的 8 条）</summary>
+<summary>上游契约（contract.json 的 10 条）</summary>
 
 | 契约 | 位置 | 失效后果 |
 | --- | --- | --- |
 | `ask_user_question` 工具名 | `dsh-tool-ask-user/lib` | `tool/call` 里认不出提问，跳过不再停回合 |
 | `answers` / `selected` 字段 | `dsh-tool-ask-user/lib` | 跳过判定读不到空选择，停回合永不触发 |
 | `ASK_CANCELLED` 取消码 | `dsh-client-ui-user-questions/lib` | 关闭提问卡被当成普通失败，取消不再停回合 |
+| `ASK_TIMED_OUT` 超时码 | `dsh-user-questions/lib` | 阻塞提问超时改形：可能与用户取消混淆，或被当成空答案误停回合 |
+| 阻塞提问 `timeoutMs` | `dsh-user-questions/lib` | 超时入口改名或移除：需复核跳过 / 取消 / 超时三者的判定 |
 | `user-question-reply` 消息来源 | `dsh-user-questions/lib` | 迟到的跳过答案不再停回合 |
 | `answer_to_pending_question` payload kind | `dsh-user-questions/lib` | 认不出迟到答案 |
 | `session/event` 发布 | `dsh-session-store/lib` | 收不到工具事件，停回合永不触发 |

@@ -187,10 +187,14 @@ export function createHarness({ entities = [], insertFails = false } = {}) {
     waterfall,
     /** 一次工具审批请求（`approval/request`）。 */
     approval: (session, fallback) => waterfall('approval/request', { agent: { session } }, fallback),
-    /** 一次提问 / 计划确认请求（`user-questions/request`）。 */
-    question: (session, { fallback, questions } = {}) => waterfall(
+    /** 一次提问 / 计划确认请求（`user-questions/request`）；传入 `timeout` 时模拟阻塞提问的 timeout 分支。 */
+    question: (session, { fallback, questions, timeout } = {}) => waterfall(
       'user-questions/request',
-      questions === undefined ? { agent: { session } } : { agent: { session }, questions },
+      {
+        agent: { session },
+        ...(questions === undefined ? {} : { questions }),
+        ...(timeout === undefined ? {} : { timeout }),
+      },
       fallback,
     ),
     apply: (plugin) => plugin.apply(ctx),

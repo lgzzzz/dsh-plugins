@@ -176,6 +176,25 @@ assert.equal(plugin.Config, undefined, '没有配置项：策略只有「会话�
   harness.dispose()
 }
 
+// 阻塞提问的 timeout 分支（0.3 起 AskUserQuestionRequestEvent 联合类型）：照常上浮并原样交还
+
+{
+  const harness = createHarness({ entities: [ws('a', ['s-a']), ws('b', ['s-b'])] })
+  harness.apply(plugin)
+  await settle()
+  const timeout = { id: 'timeout-1' }
+  const asked = await harness.question(sessionFixture('s-b'), {
+    timeout,
+    fallback: async () => 'timed-out',
+  })
+  await settle()
+  assert.equal(asked, 'timed-out', 'timeout 分支请求原样交还下游应答者')
+  assert.deepEqual(harness.registry.order, ['b', 'a'], '阻塞提问等待期间所属工作区上浮')
+  assert.deepEqual(harness.registry.inserts, ['b→a前'], '带超时的提问只写一次注册表')
+  assert.deepEqual(harness.logs.warn, [], '没有告警')
+  harness.dispose()
+}
+
 // 已在最前 / subagent / Ungrouped / 没有 agent 的请求都不写盘
 
 {

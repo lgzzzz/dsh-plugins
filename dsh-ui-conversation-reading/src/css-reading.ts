@@ -63,7 +63,10 @@ export const CSS = `
    「花点时间」)抬到 z-index:1,仍在伪元素之上,关闭 / 继续等待先收到点击。
    锚点:[data-question-key] 只属于这张提问卡片(plan-review 卡片是 data-plan-review-key,且没有
    折叠按钮,不在范围;已定局回复气泡的 toggle 本来就是整宽,也不受影响),section > header 是上游
-   渲染结构,button[aria-expanded] 是折叠按钮的稳定语义属性。
+   渲染结构,button[aria-expanded] 是折叠按钮的稳定语义属性。上游 section 上的 aria-labelledby
+   与 autoReject 的 onMouseMove / onFocusCapture / onKeyDownCapture 事件处理器都只是属性,不改
+   「根 div > section > header」三层结构,选择器与热区不受影响;契约 pattern 只按 children 链
+   校验结构,不限制 section 属性数量。
    代价:标题文字被伪元素覆盖,鼠标不能再选中 / 复制;悬停整条 header 会触发箭头按钮的 :hover 与
    title 提示,这正好是「整条 header 即按钮」的反馈。计时卡上点 header 会让答案输入框失焦、倒计时
    恢复,与点箭头按钮完全一致。

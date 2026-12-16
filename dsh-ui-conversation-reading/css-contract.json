@@ -84,11 +84,11 @@
     },
     {
       "id": "question-header-structure",
-      "pattern": "\"data-question-key\":pending\\.key,children:[\\s\\S]{0,120}?`section`[\\s\\S]{0,240}?`header`",
+      "pattern": "\"data-question-key\":pending\\.key,children:[\\s\\S]{0,120}?`section`,{(?:(?!children:\\[)[\\s\\S])*?children:\\[[\\s\\S]{0,80}?`header`",
       "paths": [
         "dsh-client-ui-user-questions/lib"
       ],
-      "hint": "提问卡片不再是「根 div > section > header」：选择器 [data-question-key] > section > header 与绝对定位基准落空，热区不扩大",
+      "hint": "提问卡片不再是「根 div > section > header」：根 div 的 children 必须是 section，section 的 children 数组首项必须是 header（只约束结构、容忍 section 属性增删）；否则选择器 [data-question-key] > section > header 与绝对定位基准落空，热区不扩大",
       "plugin": "dsh-ui-conversation-reading"
     },
     {

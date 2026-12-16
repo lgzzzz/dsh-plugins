@@ -1,5 +1,5 @@
 {
-  "description": "dsh-question-skip-stops-turn 的契约：提问工具名、跳过答案的字段、取消错误码、迟到答案的消息来源与 payload kind、会话事件发布，以及 Agent 取消入口。",
+  "description": "dsh-question-skip-stops-turn 的契约：提问工具名、跳过答案的字段、取消与超时错误码、迟到答案的消息来源与 payload kind、会话事件发布，以及 Agent 取消入口。",
   "checks": [
     {
       "id": "ask-tool-name",
@@ -27,6 +27,24 @@
         "dsh-client-ui-user-questions/lib"
       ],
       "hint": "取消码改名：用户关闭提问卡被当成普通失败，取消不再停回合"
+    },
+    {
+      "id": "timed-out-code",
+      "plugin": "dsh-question-skip-stops-turn",
+      "token": "ASK_TIMED_OUT",
+      "paths": [
+        "dsh-user-questions/lib"
+      ],
+      "hint": "阻塞提问超时码改名或不再作为失败返回：超时结果可能与用户取消混淆，或被落成空答案而误停回合"
+    },
+    {
+      "id": "blocking-timeout",
+      "plugin": "dsh-question-skip-stops-turn",
+      "token": "timeoutMs",
+      "paths": [
+        "dsh-user-questions/lib"
+      ],
+      "hint": "阻塞提问的 timeoutMs 入口改名或移除：ASK_TIMED_OUT 的来源与触发条件改变，需复核跳过 / 取消 / 超时三者的判定"
     },
     {
       "id": "late-reply-source",

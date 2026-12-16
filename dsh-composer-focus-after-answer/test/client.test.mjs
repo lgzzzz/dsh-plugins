@@ -49,6 +49,24 @@ console.log('--- I③ 提问 / 计划确认作答 → 同样聚焦 ---')
   }
 }
 
+console.log('--- I③b 0.3 阻塞提问的 autoReject 倒计时：还在等答不聚焦，超时收尾后聚焦 ---')
+{
+  const composer = fakeComposer()
+  const pending = { key: 'question:timeout-1', kind: 'question', autoReject: { remainingMs: 30_000, hold() {} } }
+  const { uiSession } = harness({
+    scopes: { s1: scopeWith(composer) },
+    snapshot: pendingTable([['s1', pending]]),
+  })
+  // 倒计时每拍更新快照；请求仍在待答表里（key 未变），浮层还在，不聚焦。
+  uiSession.publish(pendingTable([
+    ['s1', { ...pending, autoReject: { remainingMs: 15_000, hold() {} } }],
+  ]))
+  check('倒计时进行中不聚焦', composer.focusCount, 0)
+  // Host 超时（ASK_TIMED_OUT）结束阻塞提问、卡片从待答表移除：按收尾处理。
+  uiSession.publish(pendingTable())
+  check('阻塞提问超时收尾后聚焦', composer.focusCount, 1)
+}
+
 console.log('--- I④ 还没作答的发布：同键、换请求、新请求都不聚焦 ---')
 {
   const composer = fakeComposer()

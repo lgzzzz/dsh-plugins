@@ -219,6 +219,7 @@ function installApprovalCapture(shortcuts, sessions, uiSession) {
   - **提问卡片（`kind === 'question'`）**：带工具调用线索的走 `hide`——只收起面板，请求继续等待、倒计时照跑，`ask_user_question` 的工具调用行能重新打开它；Host 未命名的阻塞式请求没有可返回的调用行，于是把整个等待拒绝为 `ASK_CANCELLED`（按钮自己的标签是「取消」/「放弃整组问题」/「Dismiss all questions」）。
   - **活着的 plan-review 卡片（`kind === 'plan-review'`，`exit_plan_mode` 的 Approve / Request changes）**：`dismiss()` 正是「Request changes（请求修改）」按钮的动词，结果与上面同一套——带工具调用线索时收起面板（计划仍在，可从工具调用行重开），Host 未命名时以 `ASK_CANCELLED` 结束等待并把 composer 交回给用户写反馈。
   - **只读 review 卡片（已定局的提问从它的 `ask_user_question` 工具调用行重新打开，`review !== undefined`）**：它是回看而不是待答，没有作答通道、没有倒计时，`dismiss()` 就是 `card.remove`（移除卡片）。它可以承载 `question` 或 `plan-review` 两种 `kind`，两种情形走的是同一个 `dismiss()`。
+- **0.3 起的阻塞提问超时与 CUA 卡片。** 阻塞提问可带 Host 超时（`timeoutMs`），其 `autoReject` 倒计时与 `rejectCountdown` 只由上游卡片/调用方展示；`QuestionComposer` 在 `section` 上挂的 `onMouseMove` / `onFocusCapture` / `onKeyDownCapture` 与 `ApprovalCard` 内层卡片的同组处理器只调用 `hold` 停倒计时，不 `preventDefault()` / `stopPropagation()`，也不改变 `data-question-key` / `data-plan-review-key` / `data-approval-key` 锚点。因此 `Esc` 仍先触发 hold、再照常冒泡到固定通道由提问桥 `dismiss()`（未命名的阻塞请求以 `ASK_CANCELLED` 取消）；CUA 的 `ApplicationApproval` 虽复用 `data-approval-key` 卡片，但待答交互类别是 `question`，`Esc` 归提问桥而不是审批桥——审批桥仍只认 `kind === 'approval'`。
 
 ## 5.11 全屏右栏关栏桥（`Esc`）：`src/fullscreen-dismiss.ts`
 

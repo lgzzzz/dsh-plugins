@@ -11,7 +11,7 @@
 - 在某个工作区里**发出一条用户消息**（新建会话后开始交互，或在已有会话里继续、steer），那个工作区立刻移到 Workspace 分组的最前。
 - **任务完成**：该工作区的回合正常答完（有最终回复），工作区同样移到最前。
 - **任务报错**：大模型请求重试到上限仍未成功、agent 因此停下时，工作区移到最前。
-- **等用户处理**：某个会话发起**工具审批**（`approval/request`）、**提问**或**计划确认**（`user-questions/request`）时，它所属的工作区立刻移到最前——这条请求常常来自一个你已经切走的会话，上浮后它才回到左侧栏最前面。
+- **等用户处理**：某个会话发起**工具审批**（`approval/request`）、**提问**或**计划确认**（`user-questions/request`）时，它所属的工作区立刻移到最前——这条请求常常来自一个你已经切走的会话，上浮后它才回到左侧栏最前面。0.3 起带 Host 超时的阻塞提问（`timeoutMs`，如 CUA 的首次使用提示与应用授权）也经 `user-questions/request` 派发，等待期间同样上浮。
 - **新建会话**：在某个工作区里点「新会话」、按 ⌘N，或由别的插件调用 `uiWorkspace.startSession` 时，那个工作区立刻移到最前——**与是否真的建出了新会话对象无关**：DSH 会优先复用这个工作区里已有的空白会话，复用命中时没有新会话、没有新的宿主事件，这条上浮请求由浏览器半部在动作入口上记。
 - **fork 与选择工作区**：fork 一个会话时按源会话所在的工作区上浮；在「新对话」里选择工作区（对话区的选择器）同样上浮。
 - **滚到左边栏顶部**：工作区被排到第一位的那一刻（宿主半部的上浮、别的客户端上的活动），会话活动落在某个工作区里时，以及一次新建会话 / fork / 选择工作区动作发生时——包括它本来就在最前面、宿主因此没有改写顺序的那一次，左侧栏的工作区区块都顶到左边栏顶部：列表回到第一行，把导航滚走的外层也推到尽头（树模式下第一名未必出现在第一行，见下文「边界」）。本地拖拽期间与刚结束时不滚，工作区分组不可见时也不滚，见[上浮后滚回最上面](#scroll-to-top)。
@@ -30,7 +30,7 @@
 | `api-session/activity`（用户消息提交） | 该会话所属的工作区上浮到最前 |
 | `session/event` 的 `turn/end`（任务完成 / 模型请求重试耗尽） | 该会话所属的工作区上浮到最前 |
 | `approval/request`（工具审批进入应答链） | 该会话所属的工作区上浮到最前；请求原样交还应答链 |
-| `user-questions/request`（提问 / 计划确认进入应答链） | 该会话所属的工作区上浮到最前；请求原样交还应答链 |
+| `user-questions/request`（提问 / 计划确认 / 带 Host 超时的阻塞提问进入应答链） | 该会话所属的工作区上浮到最前；请求原样交还应答链 |
 | `session/created`（新会话，非 subagent 且还没归属） | 登记，等它落位 |
 | `domain/changed`(workspace 域、`workspaces` 表) | 让登记的新会话认领工作区，认领到就上浮一次 |
 | `session/disposed` | 作废还没落位的登记与重试记录 |
@@ -68,6 +68,7 @@
 
 - **工具审批**：`dsh-user-approval` 在把 `approval/asked` 写进会话日志之后派发 `approval/request`，应答链就是浏览器里的审批卡片。
 - **提问与计划确认**：`ask_user_question` 与 `exit_plan_mode` 都经 `dsh-user-questions` 派发 `user-questions/request`；计划确认是带 `plan-review` 意图的那一种提问，和普通提问走同一条链。
+- **带 Host 超时的阻塞提问**：0.3 起 `AskUserQuestionRequestEvent` 是 `wait` / `timeout` 联合类型；CUA 的首次使用提示、应用授权与系统输入授权等以 `ask({ timeoutMs })` 提问，事件请求带 `timeout` 分支（没有 `wait`），但仍经同一条 `user-questions/request` waterfall 且带 `agent`。插件只读 `request.agent?.session`，两个分支都照常让工作区上浮并原样交还；超时由 Host 结束等待，不会产生新请求，也不额外上浮。
 
 插件在链上**只观察、不裁决**：调用 `next()` 把请求原样交给下游，应答者收到的参数与没有插件时完全一样，插件把应答链的结果原样返回。注册时带 `prepend`，排在真正的应答者之前——上游客户端的应答者命中后不会再调用 `next()`，排在它后面的观察者会被短路掉，观察不到请求。
 
@@ -126,6 +127,7 @@
 - **被复用的空白会话**：同一个工作区里再点一次「新建会话」而复用了已有空白会话时，没有新会话产生、行上的时间也没变，因此没有**会话活动**可判——但「新建会话」这个动作本身由浏览器半部记一次上浮，见[上浮后滚回最上面](#scroll-to-top)。
 - **Ungrouped 会话**：不属于任何工作区，没有可上浮的分组；它发起的审批 / 提问同样没有分组可浮。
 - **没有 agent 的提问**：非 agent 作用域的 `user-questions/request` 没有会话可定位，插件只把请求放行。
+- **阻塞提问超时后的收尾**：等待期间请求已经进入应答链，插件已经上浮过；`ASK_TIMED_OUT` / 取消结束等待本身不再触发上浮。
 - **审批策略为 `never` 的自动拒绝**：上游在进入应答链之前就返回拒绝，用户根本没收到卡片，插件也就不上浮。
 - **工作区自身的变化**（改名、拖拽）：不是会话活动，不上浮；拖拽的滚动行为见上一节。
 - **用户手动停止的回合**：`aborted` 的任一原因（用户取消、hook 取消、父级取消、会话销毁）既不算完成也不算报错。
@@ -172,7 +174,7 @@ pnpm install
 - **任务终点的判定在纯函数里**：`taskOutcome`（`src/bump.ts`）只接收回合号、终止原因、当前 step 的重试记录与「是否跑过 step」，返回 `'completed'` / `'error'` / undefined，全部终止原因都由它一处裁决。
 - **等待用户用 waterfall 观察，而不是读 `approval/asked`**：`approval/asked` 在策略 `never` 时也会落盘（随后被自动拒绝，用户没收到卡片），而 waterfall 只在请求真的交给应答链时才会被派发。观察者必须调用 `next()`，并且用 `prepend` 排在应答者前面，否则会被命中请求的应答者短路。
 - **`llm/retry` 按结构读取**：该事件由 `@deepseek-ai/dsh-llm-retry` 追加到会话日志，插件只 `import type` 它的 `LlmRetryEventData`，不引入运行时依赖；字段不完整时宁可不判定，也不误判。
-- **等待用户只用公开事件类型**：`approval/request` 与 `user-questions/request` 的类型来自两个 `import type` 依赖（`@deepseek-ai/dsh-user-approval/types`、`@deepseek-ai/dsh-user-questions/types`），运行时仍不需要这两个包。
+- **等待用户只用公开事件类型**：`approval/request` 与 `user-questions/request` 的类型来自两个 `import type` 依赖（`@deepseek-ai/dsh-user-approval/types`、`@deepseek-ai/dsh-user-questions/types`），运行时仍不需要这两个包。阻塞提问的 timeout 分支与 wait 分支共享 `agent` 字段，插件不按分支区分。
 - **重试记录跟着 step 走**：`step/start` 清空该会话的记录，`turn/end` 判定后清空，会话销毁时一并作废。
 - **归属查询用注册表自己的账**：会话属于哪个工作区，读注册表实体的 `sessionIds`，不做 cwd 字符串匹配。
 - **只用公开 API**：`workspaceRegistry.insertBefore(id, beforeId)` 语义同 DOM `insertBefore`（移到锚点之前）；「已经在最前」时它一次写盘都不做，插件也提前跳过，所以在同一个工作区里连续聊天不会反复写盘。
@@ -202,7 +204,7 @@ node node_modules/typescript/bin/tsc -p dsh-workspace-activity-sort/tsconfig.jso
 cd dsh-workspace-activity-sort
 pnpm build                                                                          # 构建 lib/client.js
 node test/run-all.mjs                                                              # 八个测试文件
-node ../scripts/check-css.mjs                                                       # 三个 data-* 锚点
+node ../scripts/check-css.mjs                                                       # 三个 data-* 锚点与两条等待用户事件契约
 ```
 
 | 测试文件 | 覆盖 |
@@ -211,7 +213,7 @@ node ../scripts/check-css.mjs                                                   
 | `test/scroll-plan.test.mjs` | 纯判定：重排到最前的三种位置（第二个、末尾、混合顺序）；基线 / 新建插到最前 / 删除第一名 / 清空 / 顺序没变都不算；滚动写入在有分组行、内层已在顶部但外层在半路或停在最上面（都推到尽头）、两级都已到位、外层缺席（rail）、单列表视图、侧栏未渲染、没有文档时的取舍；拖拽起点判定与两个静默窗口常量 |
 | `test/activity-plan.test.mjs` | 纯判定：会话目录快照到事实表的投影；用户消息（活动时间前进）与回合结束（运行中转空闲）算活动，活动时间没变、开始运行、新出现的行、消失的行都不算；待答交互首次出现或换成另一条请求算「开始等用户」，仍是同一条请求或交互消失都不算 |
 | `test/actions-plan.test.mjs` | 纯判定：`openWorkspace` / `forkSession` 被包住且参数、`this`、返回值原样透传；请求在调用原方法之前记下（同步抛错时也已经记下）；fork 按源会话的归属记、无归属不记；卸载还原自有属性与原型方法两种入口、重复卸载不抛错、期间被别的补丁包住时保留外层；重装不叠层（复用链顶那一层、只换 sink，先装的那一代卸载时不拆后装的）；卸载时被压住的那一层变哑（不再记请求但照常转发）；记请求抛错只告警、不打断主操作；入口不成形时是空操作 |
-| `test/plugin-apply.test.mjs` | 假 ctx + 假注册表(`insertBefore` 语义一致) + 假 waterfall：活动即上浮、任务完成与重试耗尽上浮、审批 / 提问 / 计划确认上浮且请求原样交还下游应答者、`prepend` 不被早注册的应答者短路、没有应答者时落到链尾兜底、subagent / Ungrouped / 无 agent 的请求不写盘、空回合 / 合成码 / 未到上限 / 跨 step / 取消 / 阻断 / 子会话都不上浮、已在最前不写盘、新会话落位才上浮、手动拖拽保留到下一次活动、改名不重排、突发活动逐个上浮（写入次数不放大）、注册表拒绝时降级、卸载停手 |
+| `test/plugin-apply.test.mjs` | 假 ctx + 假注册表(`insertBefore` 语义一致) + 假 waterfall：活动即上浮、任务完成与重试耗尽上浮、审批 / 提问 / 计划确认 / 阻塞提问 timeout 分支上浮且请求原样交还下游应答者、`prepend` 不被早注册的应答者短路、没有应答者时落到链尾兜底、subagent / Ungrouped / 无 agent 的请求不写盘、空回合 / 合成码 / 未到上限 / 跨 step / 取消 / 阻断 / 子会话都不上浮、已在最前不写盘、新会话落位才上浮、手动拖拽保留到下一次活动、改名不重排、突发活动逐个上浮（写入次数不放大）、注册表拒绝时降级、卸载停手 |
 | `test/client-apply.test.mjs` | 浏览器半部（假控制器 + 假会话目录 + 假待答交互表 + 假导航服务 + 假侧栏 DOM + 可控帧队列与时钟）：重排到最前时排一帧、帧跑到才写 `scrollTop`；工作区已在第一位时用户消息 / 回合结束 / 开始等用户也排帧并滚回顶部；没有工作区归属的活动、目录补齐的新行与目录的第一份完整投影都不排帧；活动与顺序同一帧只写一次；活动同样受拖拽静默窗口约束；同一帧多条增量只写一次；基线 / 新建插到最前 / 删除第一名 / 改名都不排帧；断线恢复的第一份顺序只当基线、恢复后照常滚；本地拖拽期间与结束后 300ms 内不滚、会话行拖拽不静默、丢失 `dragend` 的拖拽超时后不再静默；单列表视图不写；本来就在最上面不重复写；新建会话 / 选择工作区把目标工作区写回最前并滚、已在最前只滚、不在投影里不动作、创建失败也上浮、fork 按源会话归属上浮而 Ungrouped 不浮、动作受拖拽静默窗口约束、载体失联不写顺序、控制器暂时解析不到（插件重载窗口）时动作照常走完、卸载还原入口；卸载取消待排帧、退订三条订阅、移除 document 监听；没有 `document` 时帧跑空不抛错 |
 | `test/artifact-client.test.mjs` | 产物装配（需要先构建 `lib/client.js`）：模块 id / 插件名 / `inject` 与构建产物一致；工厂不请求任何外部模块；用产物装配后，重排到最前仍会滚回最上面，工作区已在第一位时的会话活动与新建会话动作也走产物里的通路，单列表视图与本地拖拽仍不滚 |
 | `test/cordis-integration.test.mjs` | 真实 `@deepseek-ai/cordis` 上下文：`inject` 等待语义、真实事件总线上的活动 / 任务终点 / 新会话落位 / 销毁、真实 waterfall 上的审批与提问观察及交还、卸载后停手 |

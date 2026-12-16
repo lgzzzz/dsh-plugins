@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "engines": {
-    "dsh": ">=0.3.0-rc.1 <0.3.1-0"
+    "dsh": ">=0.3.0-rc.3 <0.3.1-0"
   },
   "description": "输入框下方的上下文占用读数改为 300K/500K 形式的 Token 数。",
   "type": "module",
@@ -35,7 +35,7 @@
     "test": "node test/run-all.mjs"
   },
   "devDependencies": {
-    "@deepseek-ai/cordis": "~4.2.0",
+    "@deepseek-ai/cordis": "~4.2.1",
     "@types/node": "^24.19.2",
     "typescript": "^5.9.3"
   }
