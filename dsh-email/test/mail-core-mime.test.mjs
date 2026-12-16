@@ -108,7 +108,7 @@ test('htmlToPlainText 提取可读文本并解码实体', () => {
 
 test('normalizeAttachments 校验数量、大小、base64 并清洗文件名', () => {
   const ok = normalizeAttachments([
-    { filename: '../../路径/中文 附件.txt', contentType: 'text/plain', dataBase64: `data:text/plain;base64,${b64('hello')}` },
+    { filename: '../../路径/中文 附件.txt', contentType: 'text/plain', dataBase64: b64('hello') },
     { filename: 'C:\\temp\\bad<>:"|?*.bin', dataBase64: b64('x') },
   ])
   assert.equal(ok.length, 2)
@@ -124,6 +124,8 @@ test('normalizeAttachments 校验数量、大小、base64 并清洗文件名', (
 
   expectInvalid(() => normalizeAttachments([{ filename: 'x.txt', dataBase64: '!!!not base64!!!' }]), /base64/)
   expectInvalid(() => normalizeAttachments([{ filename: 'x.txt' }]), /base64/)
+  expectInvalid(() => normalizeAttachments([{ filename: 'x.txt', dataBase64: `data:text/plain;base64,${b64('hi')}` }]), /data:/)
+  expectInvalid(() => normalizeAttachments([{ filename: 'x.txt', dataBase64: 'aGVsbG8' }]), /base64/)
 
   const tooMany = Array.from({ length: MAX_ATTACHMENTS + 1 }, (_, i) => ({ filename: `f${i}.txt`, dataBase64: b64('x') }))
   expectInvalid(() => normalizeAttachments(tooMany), /不能超过/)
@@ -420,4 +422,32 @@ test('buildPreparedReply：reply / replyAll / forward 的收件人、主题去�
   // 没有日期时给可读占位
   const noDate = buildPreparedReply({ message: detail({ date: null }), mode: 'reply', locale: 'en' })
   assert.match(noDate.text, /Date: Unknown time/)
+})
+
+test('cid 内联判定：未显式 Content-Disposition: inline 但正文引用 cid 的图片按内联处理', async () => {
+  const raw = [
+    'From: sender@example.com',
+    'To: me@qq.com',
+    'Subject: cid without inline disposition',
+    'MIME-Version: 1.0',
+    'Content-Type: multipart/mixed; boundary="mix"',
+    '',
+    '--mix',
+    'Content-Type: text/html; charset=utf-8',
+    '',
+    '<p>正文</p><img src="cid:pic-no-disposition@x">',
+    '--mix',
+    'Content-Type: image/png',
+    'Content-ID: <pic-no-disposition@x>',
+    'Content-Transfer-Encoding: base64',
+    '',
+    'iVBORw0KGgo=',
+    '--mix--',
+    '',
+  ].join('\r\n')
+  const parsed = await parseRawMail(raw)
+  assert.equal(parsed.attachments.length, 1)
+  assert.equal(parsed.attachments[0].inline, true)
+  assert.match(parsed.html, /src="data:image\/png;base64,/i)
+  assert.equal(parsed.html.includes('cid:'), false)
 })

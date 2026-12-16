@@ -1,5 +1,5 @@
 /**
- * QA 独立验收：7 个邮件工具的行为契约。
+ * QA 独立验收：12 个工具（7 邮件 + 5 联系人）的行为契约。
  *
  * 真实 `installEmailTools()`（技能 + 门控 + 工具定义）+ 假 MailOperations：
  *   - 参数校验与错误码；
@@ -16,8 +16,9 @@ import { readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createFakeHost, fakeAgent } from '../qa-fake-host.mjs'
-import { createFakeMail, sampleDetail } from './fake-mail.mjs'
+import { createFakeContacts, createFakeMail, sampleDetail } from './fake-mail.mjs'
 import {
+  EMAIL_SKILL_MARKER,
   EMAIL_TOOL_NAMES,
   MAX_ATTACHMENTS,
   MAX_TOTAL_ATTACHMENT_BYTES,
@@ -29,22 +30,33 @@ import { installEmailTools } from '../../src/host/tools.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const HELLO_B64 = Buffer.from('hello attachment').toString('base64')
+const CONTACT_ID = Buffer.from('11111111-1111-4111-8111-111111111111.vcf', 'utf8').toString('base64url')
 
-/** 建一个已解锁的宿主 + 假服务 + 7 个工具定义。 */
+/** 建一个已解锁的宿主 + 假服务 + 12 个工具定义。 */
 function setup(handlers = {}) {
   const host = createFakeHost()
   const mail = createFakeMail({ handlers })
-  installEmailTools(host.ctx, mail)
+  const contacts = createFakeContacts()
+  installEmailTools(host.ctx, mail, contacts)
   const agent = fakeAgent()
-  // 通过真实事件解锁，确保工具真的在门控之后可用。
-  host.emit('tools/result', { name: 'skill', arguments: { name: SKILL_NAME }, agent }, { isError: false })
-  const tools = new Map(host.visible(agent).size === 7 ? host.included[0].getAll(agent).map((d) => [d.name, d]) : [])
+  // 通过用户显式 /email 注入（带唯一 marker）解锁，确保工具真的在门控之后可用。
+  host.agents.set(agent.id, agent)
+  host.emit('session/event', agent.session, {
+    type: 'user/message',
+    data: {
+      id: 'm-skill',
+      role: 'user',
+      content: [{ type: 'text', text: `<skill_content name="email">${EMAIL_SKILL_MARKER}</skill_content>` }],
+      source: { kind: 'skill-invocation', name: SKILL_NAME, form: 'instructions' },
+    },
+  })
+  const tools = new Map(host.visible(agent).size === 12 ? host.included[0].getAll(agent).map((d) => [d.name, d]) : [])
   const run = (name, args) => {
     const tool = tools.get(name)
     assert.ok(tool !== undefined, `工具 ${name} 未解锁 / 未注册`)
-    return tool.execute(args, { signal: new AbortController().signal })
+    return tool.execute(args, { signal: new AbortController().signal, agent })
   }
-  return { host, mail, agent, tools, run }
+  return { host, mail, contacts, agent, tools, run }
 }
 
 /** 断言 promise 以带指定 code 的 EmailError 拒绝。 */
@@ -58,8 +70,8 @@ async function rejectsWithCode(promise, code, message) {
   })
 }
 
-test('全部 7 个工具都调用注入的同一个 MailOperations 实例（不重复实现业务）', async () => {
-  const { mail, run } = setup()
+test('全部 12 个工具都调用注入的同一个服务实例（不重复实现业务）', async () => {
+  const { mail, contacts, run } = setup()
   await run('email_list_folders', {})
   await run('email_list_messages', {})
   await run('email_read_message', { folder: 'INBOX', uid: 42 })
@@ -67,10 +79,19 @@ test('全部 7 个工具都调用注入的同一个 MailOperations 实例（不�
   await run('email_compose', { to: 'a@qq.com', text: 'hi' })
   await run('email_send', { to: 'a@qq.com', text: 'hi' })
   await run('email_update_message', { folder: 'INBOX', uid: 42, action: 'flag' })
+  await run('email_list_contacts', {})
+  await run('email_get_contact', { id: CONTACT_ID })
+  await run('email_create_contact', { name: '新联系人' })
+  await run('email_update_contact', { id: CONTACT_ID, title: '新职位' })
+  await run('email_delete_contact', { id: CONTACT_ID })
 
   const called = new Set(mail.calls.map((call) => call.method))
   for (const method of ['listFolders', 'listMessages', 'readMessage', 'prepareReply', 'saveDraft', 'send', 'updateMessage']) {
     assert.ok(called.has(method), `应调用同一服务实例的 ${method}()`)
+  }
+  const contactCalled = new Set(contacts.calls.map((call) => call.method))
+  for (const method of ['listContacts', 'getContact', 'createContact', 'updateContact', 'deleteContact']) {
+    assert.ok(contactCalled.has(method), `应调用同一 ContactOperations 实例的 ${method}()`)
   }
   // 写入类工具没有绕过服务直接读写存储 / 网络：源码里不应有 IMAP/SMTP/MIME 依赖。
   const source = readFileSync(resolve(ROOT, 'src/host/tools.ts'), 'utf8')
@@ -161,11 +182,12 @@ test('email_read_message：正文截断、bodyLength/textTruncated、不返回 H
   ])
   assert.equal(result.attachments.some((a) => a.inline === true), false, '内联附件应被过滤')
 
-  // 服务调用：不带 markSeen（默认标已读）。
+  // 服务调用：显式 markSeen:false，读取工具必须真正只读。
   const call = mail.lastCall('readMessage')
-  assert.equal(call.args.length, 2)
+  assert.equal(call.args.length, 3)
   assert.equal(call.args[0], 'INBOX')
   assert.equal(call.args[1], 42)
+  assert.deepEqual(call.args[2], { markSeen: false })
 
   // 未超限：不截断，textTruncated=false。
   const short = setup({ readMessage: async (folder, uid) => sampleDetail({ folder, uid, text: '短正文' }) })
@@ -253,10 +275,16 @@ test('email_reply：replyAll / forward、无新文本、更新已有草稿与附
     folder: 'INBOX',
     uid: 43,
     mode: 'forward',
+    to: 'target@qq.com',
+    cc: 'cc@qq.com',
+    bcc: 'bcc@qq.com',
     draftUid: 77,
     attachments: [attachment],
   })
   const forwarded = mail.callsOf('saveDraft')[0].args[0]
+  assert.equal(forwarded.to, 'target@qq.com')
+  assert.equal(forwarded.cc, 'cc@qq.com')
+  assert.equal(forwarded.bcc, 'bcc@qq.com')
   assert.equal(forwarded.draftUid, 77)
   assert.equal(forwarded.subject, 'Fwd: 测试邮件主题')
   assert.deepEqual(forwarded.attachments, [attachment])
@@ -357,6 +385,10 @@ test('email_compose：保存/更新草稿与附件上限/格式校验', async ()
   const badAttachments = [
     [{ filename: 'x.txt', dataBase64: `data:text/plain;base64,${HELLO_B64}` }],
     [{ filename: 'x.txt', dataBase64: 'not base64 @@@' }],
+    [{ filename: 'x.txt', dataBase64: 'aGk' }],
+    [{ filename: 'x.txt', dataBase64: 'aGk==' }],
+    [{ filename: 'x.txt', dataBase64: 'a=Gk' }],
+    [{ filename: 'x.txt', contentType: null, dataBase64: HELLO_B64 }],
     [{ filename: '', dataBase64: HELLO_B64 }],
     [{ dataBase64: HELLO_B64 }],
     [{ filename: 'x.txt' }],
@@ -372,6 +404,21 @@ test('email_compose：保存/更新草稿与附件上限/格式校验', async ()
     )
     assert.equal(mail.callsOf('saveDraft').length, 0)
   }
+
+  // contentType 清洗与合法 base64（含填充）通过：非法/控制字符值不写入服务附件。
+  mail.reset()
+  await run('email_compose', {
+    to: 'a@qq.com',
+    text: 'x',
+    attachments: [
+      { filename: 'a.txt', contentType: ' text/plain ', dataBase64: 'aGk=' },
+      { filename: 'b.txt', contentType: 'text/plain\r\nX-Injected: 1', dataBase64: 'aGk=' },
+    ],
+  })
+  assert.deepEqual(mail.lastCall('saveDraft').args[0].attachments, [
+    { filename: 'a.txt', contentType: 'text/plain', dataBase64: 'aGk=' },
+    { filename: 'b.txt', dataBase64: 'aGk=' },
+  ])
 
   // 缺 to / 非法 draftUid / 非字符串字段。
   for (const bad of [
@@ -566,8 +613,8 @@ test('email_update_message：6 种 action 与 targetFolder 校验', async () => 
   assert.equal(mail.callsOf('updateMessage').length, 0)
 })
 
-test('工具名覆盖完整：解锁后正好 7 个 email_* 工具', () => {
+test('工具名覆盖完整：解锁后正好 12 个 email_* 工具', () => {
   const { tools } = setup()
   assert.deepEqual([...tools.keys()].sort(), [...EMAIL_TOOL_NAMES].sort())
-  assert.equal(tools.size, 7)
+  assert.equal(tools.size, 12)
 })

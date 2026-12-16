@@ -1,5 +1,5 @@
 /**
- * 7 个邮件工具的逻辑：参数校验、结果整形、两步回复、发送的两种路径、共享 MailOperations。
+ * 12 个工具（7 邮件 + 5 联系人）的逻辑：参数校验、结果整形、两步回复、发送的两种路径、共享服务实例。
  * 全部用假的 MailOperations 驱动，不连接真实 QQ 或 DSH。
  */
 
@@ -7,12 +7,11 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   EMAIL_TOOL_DESCRIPTIONS,
-  SEND_TOOL_TIMEOUT_MS,
-  TOOL_TIMEOUT_MS,
-  WRITE_TOOL_TIMEOUT_MS,
   installEmailTools,
 } from '../src/host/tools.ts'
+import { CONTACT_READ_TIMEOUT_MS, CONTACT_WRITE_TIMEOUT_MS } from '../src/host/contact-tools.ts'
 import { EmailError } from '../src/host/errors.ts'
+import { createFakeContacts } from './qa/fake-mail.mjs'
 import {
   EMAIL_TOOL_NAMES,
   MAX_ATTACHMENTS,
@@ -56,7 +55,7 @@ function createFakeHost() {
       register() { return () => {} },
     },
   }
-  return { ctx, tools, included, skills }
+  return { ctx, tools, included, skills, listeners }
 }
 
 const accountSummary = {
@@ -206,15 +205,26 @@ function createFakeService(overrides = {}) {
   return { service, calls }
 }
 
-function load(service) {
+function load(service, contacts = createFakeContacts()) {
   const host = createFakeHost()
-  installEmailTools(host.ctx, service)
+  installEmailTools(host.ctx, service, contacts)
+  // 单元测试用 resume/fork header 解锁门控；用户 /email 注入路径由门控测试覆盖。
+  const agent = {
+    id: 'tools-test-agent',
+    session: {
+      id: 'tools-test-agent',
+      requestHeader: () => ({
+        config: {},
+        tools: [{ name: 'email_list_folders', description: '', parameters: {} }],
+      }),
+    },
+  }
   const call = (name, args) => {
     const definition = host.tools.get(name)
     assert.ok(definition !== undefined, `缺少工具 ${name}`)
-    return definition.execute(args, { signal: new AbortController().signal })
+    return definition.execute(args, { signal: new AbortController().signal, agent })
   }
-  return { host, call, registry: host.included[0] ?? host.registry }
+  return { host, call, agent, contacts, registry: host.included[0] ?? host.registry }
 }
 
 const isInvalid = (pattern) => (error) => {
@@ -226,20 +236,39 @@ const isInvalid = (pattern) => (error) => {
 
 /* ------------------------------------------------------------- 定义与 schema */
 
-test('7 个工具按 EMAIL_TOOL_NAMES 顺序注册，schema / 描述 / 超时 / 并发标记正确', () => {
+test('12 个工具按 EMAIL_TOOL_NAMES 顺序注册，schema / 描述 / 超时 / 并发标记正确', () => {
   const { service } = createFakeService()
   const { host, registry } = load(service)
   assert.deepEqual(registry.getAll().map(definition => definition.name), [...EMAIL_TOOL_NAMES])
 
-  const readOnly = new Set(['email_list_folders', 'email_list_messages', 'email_read_message'])
+  const readOnly = new Set(['email_list_folders', 'email_list_messages', 'email_read_message', 'email_list_contacts', 'email_get_contact'])
+  const contactTools = new Set(['email_list_contacts', 'email_get_contact', 'email_create_contact', 'email_update_contact', 'email_delete_contact'])
   for (const definition of registry.getAll()) {
     assert.equal(definition.description, EMAIL_TOOL_DESCRIPTIONS[definition.name])
     assert.deepEqual(definition.parameters.type, 'object')
     assert.equal(definition.parameters.additionalProperties, false)
     assert.equal(definition.isConcurrencySafe({}), readOnly.has(definition.name), `${definition.name} 并发标记`)
-    if (definition.name === 'email_send') assert.equal(definition.timeoutMs, SEND_TOOL_TIMEOUT_MS)
-    else if (readOnly.has(definition.name)) assert.equal(definition.timeoutMs, TOOL_TIMEOUT_MS)
-    else assert.equal(definition.timeoutMs, WRITE_TOOL_TIMEOUT_MS)
+    if (contactTools.has(definition.name)) {
+      assert.equal(
+        definition.timeoutMs,
+        readOnly.has(definition.name) ? CONTACT_READ_TIMEOUT_MS : CONTACT_WRITE_TIMEOUT_MS,
+        `${definition.name} 联系人工具超时`,
+      )
+    } else {
+      assert.equal(definition.timeoutMs, undefined, `${definition.name} 邮件工具不应声明虚假 timeoutMs`)
+    }
+    const schema = definition.output.schema
+    assert.ok(schema !== undefined && typeof schema === 'object', `${definition.name} 应有输出 schema`)
+    if (definition.name === 'email_list_folders') {
+      assert.equal(schema.type, 'array')
+      assert.equal(schema.items.type, 'object')
+      assert.ok(Array.isArray(schema.items.required) && schema.items.required.length > 0)
+      assert.ok(Object.keys(schema.items.properties ?? {}).length > 0)
+    } else {
+      assert.equal(schema.type, 'object', `${definition.name} 输出应为 object schema`)
+      assert.ok(Object.keys(schema.properties ?? {}).length > 0, `${definition.name} 输出 schema 应有 properties`)
+      assert.ok(Array.isArray(schema.required) && schema.required.length > 0, `${definition.name} 输出 schema 应有 required`)
+    }
     const rendered = definition.output.render({}, { ok: true })
     assert.equal(rendered[0].type, 'text')
     assert.deepEqual(JSON.parse(rendered[0].text), { ok: true })
@@ -267,7 +296,7 @@ test('7 个工具按 EMAIL_TOOL_NAMES 顺序注册，schema / 描述 / 超时 / 
   assert.deepEqual(reply.properties.mode.enum, ['reply', 'replyAll', 'forward'])
   assert.deepEqual(
     Object.keys(reply.properties).sort(),
-    ['attachments', 'draftUid', 'folder', 'mode', 'text', 'uid'],
+    ['attachments', 'bcc', 'cc', 'draftUid', 'folder', 'mode', 'text', 'to', 'uid'],
   )
 
   const send = get('email_send').parameters
@@ -345,7 +374,7 @@ test('email_read_message：返回详情但不含 html；附件过滤 inline 并�
   const { call } = load(service)
 
   const result = await call('email_read_message', { folder: 'INBOX', uid: 101 })
-  assert.deepEqual(calls[0], { name: 'readMessage', args: ['INBOX', 101] })
+  assert.deepEqual(calls[0], { name: 'readMessage', args: ['INBOX', 101, { markSeen: false }] }, '读取工具必须真正只读')
   assert.equal('html' in result, false, '工具结果不应包含 HTML')
   assert.equal(result.text, '正文正文')
   assert.equal(result.textTruncated, false)
@@ -458,6 +487,11 @@ test('email_compose 参数与附件校验：to 必填、base64 合法、数量�
     call('email_compose', { to: 'a@qq.com', attachments: [{ filename: '', dataBase64: 'aGk=' }] }),
     isInvalid(/filename/),
   )
+  await assert.rejects(
+    call('email_compose', { to: 'a@qq.com', attachments: [{ filename: 'a.txt', contentType: null, dataBase64: 'aGk=' }] }),
+    isInvalid(/contentType/),
+    'contentType:null 应与 HTTP 一致被拒绝',
+  )
   assert.equal(calls.length, 0, '参数校验失败不应保存草稿')
 
   // 空白会被剥掉后再传给服务。
@@ -480,6 +514,48 @@ test('email_compose 参数与附件校验：to 必填、base64 合法、数量�
     isInvalid(/总大小/),
   )
   assert.equal(calls.length, 1, '只有空白剥离那次成功保存')
+})
+
+test('附件统一校验：拒绝 data:/非 4 倍数/非法字符/错误填充；合法 base64 与 contentType 清洗通过', async () => {
+  const { service, calls } = createFakeService()
+  const { call } = load(service)
+
+  const invalidBase64 = [
+    ['data:text/plain;base64,aGk=', /data:/],
+    ['  data:text/plain;base64,aGk=', /data:/],
+    ['aGk', /base64/], // 非 4 倍数
+    ['aGk==', /base64/], // 长度非 4 倍数
+    ['a===', /base64/], // 错误填充
+    ['a=Gk', /base64/], // 填充不在末尾
+    ['aGk*', /base64/], // 非法字符
+    ['***', /base64/],
+    ['aGk=AAA', /base64/],
+  ]
+  for (const [dataBase64, pattern] of invalidBase64) {
+    await assert.rejects(
+      call('email_compose', { to: 'a@qq.com', attachments: [{ filename: 'x.txt', dataBase64 }] }),
+      isInvalid(pattern),
+      dataBase64,
+    )
+  }
+  assert.equal(calls.length, 0, 'base64 非法时不得调用服务')
+
+  await call('email_compose', {
+    to: 'a@qq.com',
+    attachments: [
+      { filename: 'a.txt', contentType: ' text/plain ', dataBase64: 'aGk=' },
+      { filename: 'b.txt', dataBase64: 'aGVs bG8=\n' },
+      { filename: 'c.txt', contentType: 'text/plain\r\nX-Injected: 1', dataBase64: 'aGk=' },
+      { filename: 'd.txt', contentType: 'not a mime type', dataBase64: 'aGk=' },
+    ],
+  })
+  assert.equal(calls.length, 1)
+  assert.deepEqual(calls[0].args[0].attachments, [
+    { filename: 'a.txt', contentType: 'text/plain', dataBase64: 'aGk=' },
+    { filename: 'b.txt', dataBase64: 'aGVsbG8=' },
+    { filename: 'c.txt', dataBase64: 'aGk=' },
+    { filename: 'd.txt', dataBase64: 'aGk=' },
+  ], '合法 contentType 去空白保留；控制字符/非法 MIME 与 MailOperations 一样省略')
 })
 
 /* ------------------------------------------------------------- reply */
@@ -568,6 +644,59 @@ test('email_reply：attachments 与 draftUid 透传给 saveDraft，且返回 rep
   await assert.rejects(call('email_reply', { folder: 'INBOX', mode: 'reply' }), isInvalid(/uid/))
   await assert.rejects(call('email_reply', { uid: 101, mode: 'reply' }), isInvalid(/folder/))
   assert.equal(calls.length, before, '只有 mode=replyAll 那次成功，失败的校验不调用邮件服务')
+})
+
+test('email_reply(forward) 可指定 to/cc/bcc，随后 email_send({draftUid}) 使用该草稿收件人发送', async () => {
+  const drafts = new Map()
+  let nextDraftUid = 60
+  const { service, calls } = createFakeService({
+    prepareReply: (input) => ({
+      to: '',
+      cc: '',
+      bcc: '',
+      subject: 'Fwd: 原主题',
+      text: '引用原文\n> 内容',
+      inReplyTo: null,
+      references: [],
+      source: { folder: input.folder, uid: input.uid, messageId: '<m1@qq.com>' },
+    }),
+    saveDraft: (input) => {
+      const uid = nextDraftUid++
+      drafts.set(uid, { ...input, draftUid: uid, folder: 'Drafts', attachments: input.attachments ?? [] })
+      return { uid, folder: 'Drafts', replacedUid: null, warnings: [] }
+    },
+    readDraft: (folder, uid) => {
+      const draft = drafts.get(uid)
+      assert.ok(draft !== undefined, '应能读回刚保存的草稿')
+      return { ...draft, folder }
+    },
+  })
+  const { call } = load(service)
+
+  const forwarded = await call('email_reply', {
+    folder: 'INBOX',
+    uid: 101,
+    mode: 'forward',
+    to: 'target@qq.com',
+    cc: 'cc@qq.com',
+    bcc: 'bcc@qq.com',
+    text: '请转阅',
+  })
+  assert.equal(forwarded.to, 'target@qq.com')
+  assert.equal(forwarded.cc, 'cc@qq.com')
+  assert.equal(forwarded.bcc, 'bcc@qq.com')
+  const saved = calls.find((entry) => entry.name === 'saveDraft').args[0]
+  assert.equal(saved.to, 'target@qq.com')
+  assert.equal(saved.cc, 'cc@qq.com')
+  assert.equal(saved.bcc, 'bcc@qq.com')
+
+  const sent = await call('email_send', { draftUid: forwarded.uid })
+  const sendCall = calls.find((entry) => entry.name === 'send')
+  assert.equal(sendCall.args[0].to, 'target@qq.com')
+  assert.equal(sendCall.args[0].cc, 'cc@qq.com')
+  assert.equal(sendCall.args[0].bcc, 'bcc@qq.com')
+  assert.equal(sendCall.args[0].draftUid, forwarded.uid)
+  assert.equal(sent.messageId, sendResult.messageId)
 })
 
 /* ------------------------------------------------------------- send */
@@ -731,4 +860,40 @@ test('7 个工具都调用同一个 MailOperations 实例，错误原样传播',
       && error.code === 'NOT_CONFIGURED'
       && error.message === '尚未配置 QQ 邮箱，请在邮箱面板设置里填写地址与授权码',
   )
+})
+
+test('execute 二次校验：无 Agent/未解锁/其它 Agent 拒绝；已取消的 signal 在服务调用前生效', async () => {
+  const { service, calls } = createFakeService()
+  const host = createFakeHost()
+  installEmailTools(host.ctx, service, createFakeContacts())
+  const definition = host.tools.get('email_list_folders')
+  assert.ok(definition !== undefined)
+  const locked = {
+    id: 'locked-agent',
+    session: { id: 'locked-agent', requestHeader: () => undefined },
+  }
+  const unlocked = {
+    id: 'unlocked-agent',
+    session: {
+      id: 'unlocked-agent',
+      requestHeader: () => ({
+        config: {},
+        tools: [{ name: 'email_list_folders', description: '', parameters: {} }],
+      }),
+    },
+  }
+  const signal = new AbortController().signal
+  await assert.rejects(definition.execute({}, { signal }), /未解锁/)
+  await assert.rejects(definition.execute({}, { signal, agent: locked }), /未解锁/)
+  assert.equal(calls.length, 0, '未解锁或缺少 Agent 时不得调用服务')
+
+  const aborted = new AbortController()
+  aborted.abort()
+  await assert.rejects(
+    definition.execute({}, { signal: aborted.signal, agent: unlocked }),
+    (error) => error?.name === 'AbortError',
+  )
+  assert.equal(calls.length, 0, '已取消的 signal 不应调用服务')
+  await definition.execute({}, { signal, agent: unlocked })
+  assert.equal(calls.length, 1)
 })

@@ -6,6 +6,7 @@
  *     innerHTML / eval / document.write；无 allow-scripts / allow-same-origin；
  *   - 外部图片默认阻止，按钮显式放开；CSP 见 html-doc 的动态测试；
  *   - 只有 api.ts 发 fetch，路径走 API_PREFIX/API_ROUTES，credentials 同源；
+ *     只有 mail-events.ts 用 EventSource 连接同源 `${API_PREFIX}/events`（SSE），其它文件禁用网络 API；
  *   - 客户端不运行时 import @deepseek-ai/* 或 Node 内置模块；
  *   - 左侧栏与主面板使用同一 PANEL_ID（email），侧栏 order 50，词条命名空间注册 zh/en；
  *   - 没有 alert/confirm/prompt/localStorage/写入 document.body；
@@ -56,8 +57,12 @@ test('客户端入口：侧栏 sidebar.panellist 与主面板 main 共用 PANEL_
   assert.match(source, /name:\s*'main',\s*key:\s*PANEL_ID/, '主面板槽应使用与侧栏相同的 key: PANEL_ID')
   assert.match(source, /LocaleProvider/, '主面板应包在 LocaleProvider 内')
 
-  // 导出 inject 与 apply。
-  assert.match(source, /export const inject = \[[^\]]*'slots'[^\]]*'locale'[^\]]*\]/)
+  // 导出 inject 与 apply：通知器经 layout 服务打开邮箱。
+  assert.match(source, /export const inject = \[[^\]]*'slots'[^\]]*'locale'[^\]]*'layout'[^\]]*\]/)
+  assert.ok(source.includes('MailNotifier'), '入口应注册新邮件通知组件')
+  assert.ok(source.includes("ctx.slots.inject('shell.overlay'"), '通知器应注册到全局 shell.overlay 槽')
+  assert.match(source, /name:\s*'shell\.overlay',\s*id:\s*'email\.notifier'/, 'shell.overlay 使用稳定 id')
+  assert.ok(source.includes('ctx.layout.selectPanel(PANEL_ID as MainPanelId)'), '打开邮箱应调用 layout.selectPanel')
   assert.match(source, /export function apply\(ctx/)
 })
 
@@ -101,20 +106,64 @@ test('草稿新契约：编辑器保存草稿不要求收件人，发送仍要�
   const composer = codeOf({ source: sources.get('Composer.tsx') ?? '' })
   const saveDraft = /const doSaveDraft = async[\s\S]*?\n  \}/.exec(composer)
   assert.ok(saveDraft !== null, '应能找到 doSaveDraft')
-  assert.ok(!saveDraft[0].includes('parseRecipientTokens'), '保存草稿不应要求收件人（未写完的草稿也要能保存）')
+  assert.ok(
+    !saveDraft[0].includes('parseRecipientTokens') && !saveDraft[0].includes('validateComposeRecipients'),
+    '保存草稿不应要求收件人（未写完的草稿也要能保存）',
+  )
   const requestSend = /const requestSend = \(\)[\s\S]*?\n  \}/.exec(composer)
   assert.ok(requestSend !== null, '应能找到 requestSend')
-  assert.ok(requestSend[0].includes('parseRecipientTokens'), '发送仍要求至少一个收件人')
+  assert.ok(requestSend[0].includes('validateComposeRecipients'), '发送仍校验 To / Cc / Bcc 收件人')
+  assert.ok(requestSend[0].includes("t('compose.toRequired')"), '发送仍要求至少一个收件人')
   const htmlDoc = sources.get('html-doc.ts') ?? ''
   assert.ok(htmlDoc.includes('<base target="_blank">'), '隔离文档应有 base target=_blank 防御（配合 CSP base-uri none）')
 })
 
-test('网络：只有 api.ts 发 fetch，全部走同源 /email-api 且 credentials same-origin', () => {
+test('新邮件通知：shell.overlay 全局 SSE 只对 reason=new 提示，忽略快照，8 秒自动消失且系统通知不主动要权限', () => {
+  const client = codeOf({ source: sources.get('client.tsx') ?? '' })
+  assert.ok(client.includes('<MailNotifier onOpenMailbox='), 'MailNotifier 由入口以 LocaleProvider 包裹注册')
+  const notifier = codeOf({ source: sources.get('MailNotifier.tsx') ?? '' })
+  const state = codeOf({ source: sources.get('notifier-state.ts') ?? '' })
+  assert.ok(notifier.includes('subscribeMailEvents('), '通知器应建立全局 SSE 订阅')
+  assert.ok(notifier.includes('return () => { close() }'), '组件卸载应关闭 SSE')
+  assert.ok(notifier.includes("event.reason === 'new'"), '只对新邮件事件触发提示')
+  assert.ok(notifier.includes('dispatch({ type: \'inbox\', event })'), '事件交给 reducer 合并状态')
+  assert.ok(notifier.includes('role="status"') && notifier.includes('aria-live="polite"'), '通知应有 status/live region')
+  assert.ok(notifier.includes('NOTIFY_AUTO_DISMISS_MS') && notifier.includes('setTimeout') && notifier.includes('clearTimeout'), '应自动消失并清理计时器')
+  assert.match(notifier, /useEffect\(\(\) => \{[\s\S]*?setTimeout[\s\S]*?\}, \[notice\]\)/, '计时器 effect 依赖 notice 并在变化/卸载时清理')
+  assert.ok(notifier.includes("dispatch({ type: 'open' })") && notifier.includes("dispatch({ type: 'dismiss' })"))
+  assert.ok(notifier.includes("t('notify.openMailbox')") && notifier.includes("t('notify.close')"))
+  assert.ok(notifier.includes('deliverSystemNotification'), '已授权时可同步发系统通知')
+  assert.ok(state.includes("NotificationCtor.permission === 'granted'"), '系统通知仅在已授权时使用')
+  assert.ok(!state.includes('requestPermission') && !notifier.includes('requestPermission'), '不得主动请求通知权限')
+  assert.ok(state.includes('reason === \'new\'') || state.includes("reason === 'new'"), 'reducer 只接受 reason=new')
+  assert.ok(state.includes("action.type === 'inbox'") && state.includes("action.type === 'dismiss'"))
+  const css = stripComments(readFileSync(join(CLIENT, 'MailNotifier.module.css'), 'utf8'))
+  assert.ok(css.includes('pointer-events: auto'), '通知卡片仅自身接收指针事件')
+  assert.ok(css.includes('position: fixed'), '通知浮层固定在视口角落')
+})
+
+test('网络：只有 api.ts 发 fetch，全部走同源 /email-api 且 credentials same-origin；SSE 仅 mail-events.ts 同源订阅', () => {
   for (const file of tsFiles) {
     if (file.name === 'api.ts') continue
-    assert.ok(!/\bfetch\s*\(/.test(codeOf(file)), `${file.name} 不应直接 fetch（应经 api.ts）`)
-    assert.ok(!/XMLHttpRequest|WebSocket|EventSource/.test(codeOf(file)), `${file.name} 不应使用其它网络 API`)
+    const code = codeOf(file)
+    assert.ok(!/\bfetch\s*\(/.test(code), `${file.name} 不应直接 fetch（应经 api.ts）`)
+    if (file.name === 'mail-events.ts') {
+      assert.ok(!/XMLHttpRequest|WebSocket/.test(code), 'mail-events.ts 只允许用 EventSource 订阅 SSE，不应使用其它网络 API')
+      continue
+    }
+    assert.ok(!/XMLHttpRequest|WebSocket|EventSource/.test(code), `${file.name} 不应使用其它网络 API`)
   }
+  const events = codeOf({ source: sources.get('mail-events.ts') ?? '' })
+  assert.ok(events !== '', 'mail-events.ts 应存在（客户端 SSE 订阅模块）')
+  assert.match(events, /import\s*\{[^}]*\bAPI_PREFIX\b[^}]*\}\s*from\s*['"]\.\.\/protocol\.ts['"]/, 'SSE 端点应复用协议常量 API_PREFIX')
+  assert.match(events, /import\s*\{[^}]*\bAPI_ROUTES\b[^}]*\}\s*from\s*['"]\.\.\/protocol\.ts['"]/, 'SSE 路由应复用协议常量 API_ROUTES.events')
+  assert.ok(
+    events.includes('`${API_PREFIX}${API_ROUTES.events}`') || events.includes('`${API_PREFIX}/events`'),
+    'SSE 路径应同源拼接协议常量 API_PREFIX 与 API_ROUTES.events',
+  )
+  assert.ok(!/https?:\/\//.test(events), 'SSE 模块不得出现跨域绝对地址')
+  assert.ok(/\bEventSource\b/.test(events), 'mail-events.ts 应使用浏览器原生 EventSource')
+  assert.ok(!/new\s+EventSource\s*\(\s*['"`]?(?:https?:|\/\/)/.test(events), 'EventSource 不得连接跨域绝对地址')
   const api = codeOf({ source: sources.get('api.ts') ?? '' })
   assert.ok(api.includes("credentials: 'same-origin'"), 'fetch 应带 credentials: same-origin')
   assert.ok(api.includes('buildApiUrl'), 'URL 通过 buildApiUrl 生成')
@@ -185,6 +234,10 @@ test('构建产物 lib/client.js：入口 id、sandbox/CSP 痕迹、无宿主运
   assert.ok(bundle.includes('srcDoc'), '产物应包含 srcDoc 渲染')
   assert.ok(bundle.includes("script-src \\'none\\'") || bundle.includes("script-src 'none'"), '产物应保留 CSP 脚本禁止')
   assert.ok(bundle.includes('/email-api'), '产物应调用 /email-api')
+  assert.ok(bundle.includes('shell.overlay'), '产物应注册 shell.overlay 全局通知')
+  assert.ok(bundle.includes('email.notifier'), '产物应包含通知槽位 id')
+  assert.ok(bundle.includes('selectPanel'), '产物应包含 layout.selectPanel 打开邮箱调用')
+  assert.ok(bundle.includes('notify.title') && bundle.includes('notify.openMailbox'), '产物应包含通知词条')
   assert.ok(!bundle.includes('@deepseek-ai/dsh-client'), '产物不应夹带宿主客户端包的运行时引用')
   assert.ok(!/require\(["']node:/.test(bundle), '客户端产物不应 require Node 内置模块')
   assert.ok(!/\bdangerouslySetInnerHTML\s*:/.test(bundle), '业务代码不应向 React 传 dangerouslySetInnerHTML')

@@ -1,17 +1,27 @@
 /**
- * 给模型用的 7 个邮件工具：全部受 `email` 技能门控（见 `activation.ts`）。
+ * 给模型用的 12 个工具（7 个邮件工具 + 5 个联系人工具）：全部受 `email` 技能门控
+ * （见 `activation.ts`）。
  *
  * 工具只做参数校验与结果整形，所有邮件操作都调用注入的 `MailOperations` 实现 ——
- * 与浏览器面板经 `/email-api` 使用的是同一个服务实例、同一套方法，不在工具里重复实现
- * IMAP/SMTP 逻辑。同步的 `saveDraft` / `send` / `updateMessage` 等写操作一律建议先向
- * 用户确认，细节写在技能正文里。
+ * 邮件工具调用注入的 `MailOperations`，联系人工具调用注入的 `ContactOperations`；
+ * 与浏览器面板经 `/email-api` 使用的是同一套服务方法，不在工具里重复实现 IMAP/SMTP
+ * 或 CardDAV 逻辑。
+ *
+ * 权限：execute 会二次校验调用 Agent 存在且已被 `email` 技能门控解锁（仅用户显式
+ * `/email` 或 resume/fork header 恢复）；未解锁或无 Agent 的调用在触达服务前拒绝。
+ * 敏感写工具（回复 / 草稿 / 发送 / 更新邮件、联系人增删改）另由宿主
+ * `tools/pre-execute` 审批返回 `ask`，由 DSH 交给用户确认；审批服务缺席时由 DSH
+ * fail-closed。工具本身不实现审批 UI。
  *
  * schema 手写并内联、`additionalProperties: false`；`dsh-tools` 的 schema 子集不支持
  * `minimum` / `maximum` 之类的约束关键字，取值范围的校验放在 `execute` 里完成，并在
  * 参数描述里说明。
  *
- * 每个工具声明协作式超时（`timeoutMs`）：读操作 30 秒，草稿 / 更新 60 秒，发送 120 秒。
+ * `MailOperations` 不支持取消信号，因此 7 个邮件工具不声明 `timeoutMs`（避免虚假的
+ * 超时承诺），但 execute 会检查 `exec.signal`；联系人工具保留协作式 `timeoutMs`
+ * 并把 `exec.signal` 传给 `ContactOperations`。
  * 只读工具声明 `isConcurrencySafe: () => true`，写工具为 false。
+ * 每个工具都声明有意义的 `output.schema`（顶层类型、属性与必填字段）。
  */
 
 import type { Context } from '@deepseek-ai/cordis'
@@ -37,22 +47,21 @@ import {
   type UpdateMessageInput,
 } from '../protocol.ts'
 import { createSkillGatedTools, type SkillGatedTools } from './activation.ts'
+import {
+  CONTACT_TOOL_DESCRIPTIONS,
+  createContactToolDefinitions,
+} from './contact-tools.ts'
+import type { ContactOperations } from './contact-contract.ts'
 import { EmailError } from './errors.ts'
+import { decodeAttachmentBase64, sanitizeContentType } from './mime.ts'
 import type { MailOperations } from './service-contract.ts'
 import { emailSkill } from './skill.ts'
-
-/** 只读工具的协作式超时（毫秒）。 */
-export const TOOL_TIMEOUT_MS = 30_000
-/** 保存草稿 / 更新邮件等写操作的协作式超时（毫秒）。 */
-export const WRITE_TOOL_TIMEOUT_MS = 60_000
-/** 发送邮件的协作式超时（毫秒）；含 SMTP 上传与已发送副本追加。 */
-export const SEND_TOOL_TIMEOUT_MS = 120_000
 
 /** 全部工具名。 */
 export type EmailToolName = (typeof EMAIL_TOOL_NAMES)[number]
 
 /** 工具描述：测试与文档可以直接引用，保证与注册时一致。 */
-export const EMAIL_TOOL_DESCRIPTIONS: Readonly<Record<EmailToolName, string>> = {
+const MAIL_TOOL_DESCRIPTIONS = {
   email_list_folders:
     '列出邮箱的全部文件夹（收件箱、草稿箱、已发送、已删除、垃圾邮件、归档等），含每个文件夹的未读数与总数。只读。',
   email_list_messages:
@@ -60,18 +69,83 @@ export const EMAIL_TOOL_DESCRIPTIONS: Readonly<Record<EmailToolName, string>> = 
     + '支持未读筛选与按主题/发件人/正文搜索。只读。',
   email_read_message:
     '读取一封邮件：发件人/收件人/抄送、主题、时间、正文与附件清单（不返回 HTML；正文超过 20000 字符会截断并带 '
-    + 'textTruncated 与 bodyLength；附件只列非内联项并给出 index）。读取会把该邮件标记为已读。只读。',
+    + 'textTruncated 与 bodyLength；附件只列非内联项并给出 index）。只读，不会改变邮件已读/未读状态。',
   email_reply:
     '回复、全部回复或转发一封邮件并保存为草稿：自动生成收件人、Re:/Fwd: 主题与引用原文，把你新写的 text 放在引用之前；'
-    + '返回草稿 uid、收件人与主题。不会直接发送，需要发送请随后调用 email_send。写操作。',
+    + '转发可给 to/cc/bcc（转发需提供收件人），原非内联附件不自动带入。返回草稿 uid、收件人与主题；不会直接发送。写操作，宿主会要求用户审批。',
   email_compose:
     '写一封新邮件并保存为草稿（可带 base64 附件；带 draftUid 时替换旧草稿）。'
-    + '不会直接发送，需要发送请随后调用 email_send。写操作。',
+    + '不会直接发送，需要发送请随后调用 email_send。写操作，宿主会要求用户审批。',
   email_send:
     '发送邮件：只给 draftUid 时发送草稿箱里那封草稿（成功后删除该草稿）；'
-    + '或给 to/subject/text/cc/bcc/attachments 直接发送。发信前必须先把收件人、主题和正文要点给用户确认。写操作。',
+    + '或给 to/subject/text/cc/bcc/attachments 直接发送。发信前必须先把收件人、主题和正文要点给用户确认。写操作，宿主会要求用户审批。',
   email_update_message:
-    '更新一封邮件的状态：标记已读/未读、星标/取消星标、删除（移入垃圾箱）或移动到 targetFolder（move 时必填）。写操作。',
+    '更新一封邮件的状态：标记已读/未读、星标/取消星标、删除（移入垃圾箱）或移动到 targetFolder（move 时必填）。写操作，宿主会要求用户审批。',
+} as const
+
+/** 敏感写工具的宿主审批文案（`tools/pre-execute` 返回 `ask` 的 reason 与双语提示）。 */
+export const EMAIL_APPROVAL_PROMPTS: Readonly<Record<string, {
+  readonly reason: string
+  readonly displayReason: { readonly en: string; readonly zh: string }
+}>> = {
+  email_reply: {
+    reason: 'email_reply creates or updates a reply/forward draft in QQ Mail',
+    displayReason: {
+      en: 'Allow email_reply to create or update this reply/forward draft?',
+      zh: '允许 email_reply 创建或更新这封回复/转发草稿吗？',
+    },
+  },
+  email_compose: {
+    reason: 'email_compose creates or updates a draft in QQ Mail',
+    displayReason: {
+      en: 'Allow email_compose to create or update this draft?',
+      zh: '允许 email_compose 创建或更新这封草稿吗？',
+    },
+  },
+  email_send: {
+    reason: 'email_send sends an email through the user\'s QQ Mail account',
+    displayReason: {
+      en: 'Allow email_send to send this email? This cannot be unsent.',
+      zh: '允许 email_send 发送这封邮件吗？发送后无法撤回。',
+    },
+  },
+  email_update_message: {
+    reason: 'email_update_message changes flags, moves, or deletes a message',
+    displayReason: {
+      en: 'Allow email_update_message to change, move, or delete this message?',
+      zh: '允许 email_update_message 修改、移动或删除这封邮件吗？',
+    },
+  },
+  email_create_contact: {
+    reason: 'email_create_contact writes a new contact to QQ Mail CardDAV',
+    displayReason: {
+      en: 'Allow email_create_contact to create this contact?',
+      zh: '允许 email_create_contact 新建这个联系人吗？',
+    },
+  },
+  email_update_contact: {
+    reason: 'email_update_contact writes changes to a contact in QQ Mail CardDAV',
+    displayReason: {
+      en: 'Allow email_update_contact to update this contact?',
+      zh: '允许 email_update_contact 修改这个联系人吗？',
+    },
+  },
+  email_delete_contact: {
+    reason: 'email_delete_contact permanently deletes a contact from QQ Mail CardDAV',
+    displayReason: {
+      en: 'Allow email_delete_contact to delete this contact? This cannot be undone.',
+      zh: '允许 email_delete_contact 删除这个联系人吗？删除不可撤销。',
+    },
+  },
+}
+
+/** 需要宿主用户审批的敏感工具名（email_read_message 只读，不在其中）。 */
+export const EMAIL_APPROVAL_TOOLS: readonly string[] = Object.keys(EMAIL_APPROVAL_PROMPTS)
+
+/** 全部 12 个工具的描述（7 个邮件 + 5 个联系人）。 */
+export const EMAIL_TOOL_DESCRIPTIONS: Readonly<Record<EmailToolName, string>> = {
+  ...MAIL_TOOL_DESCRIPTIONS,
+  ...CONTACT_TOOL_DESCRIPTIONS,
 }
 
 const MIB = 1024 * 1024
@@ -87,7 +161,156 @@ function renderJson(_args: unknown, value: unknown): { type: 'text'; text: strin
   return [{ type: 'text', text: JSON.stringify(value, null, 2) }]
 }
 
-const output = { schema: {} as JsonSchemaNode, render: renderJson }
+/** 工具输出契约：schema 只使用 dsh-tools 支持的 JSON Schema 子集。 */
+function outputFor(schema: JsonSchemaNode): { schema: JsonSchemaNode; render: typeof renderJson } {
+  return { schema, render: renderJson }
+}
+
+const stringSchema: JsonSchemaNode = { type: 'string' }
+const stringArraySchema: JsonSchemaNode = { type: 'array', items: { type: 'string' } }
+const nullable = (schema: JsonSchemaNode): JsonSchemaNode => ({ oneOf: [schema, { type: 'null' }] })
+const addressSchema: JsonSchemaNode = {
+  type: 'object',
+  properties: {
+    name: { type: 'string' },
+    address: { type: 'string' },
+  },
+  required: ['name', 'address'],
+}
+const folderSchema: JsonSchemaNode = {
+  type: 'object',
+  properties: {
+    path: { type: 'string' },
+    name: { type: 'string' },
+    role: { type: 'string', enum: ['inbox', 'drafts', 'sent', 'trash', 'junk', 'archive', 'other'] },
+    delimiter: { type: 'string' },
+    unread: { type: 'integer' },
+    total: { type: 'integer' },
+  },
+  required: ['path', 'name', 'role', 'delimiter', 'unread', 'total'],
+}
+const messageSummarySchema: JsonSchemaNode = {
+  type: 'object',
+  properties: {
+    uid: { type: 'integer' },
+    folder: { type: 'string' },
+    subject: { type: 'string' },
+    from: { type: 'array', items: addressSchema },
+    to: { type: 'array', items: addressSchema },
+    date: nullable(stringSchema),
+    seen: { type: 'boolean' },
+    flagged: { type: 'boolean' },
+    answered: { type: 'boolean' },
+    hasAttachments: { type: 'boolean' },
+    size: nullable({ type: 'integer' }),
+  },
+  required: ['uid', 'folder', 'subject', 'from', 'to', 'date', 'seen', 'flagged', 'answered', 'hasAttachments', 'size'],
+}
+const readMessageOutputSchema: JsonSchemaNode = {
+  type: 'object',
+  properties: {
+    uid: { type: 'integer' },
+    folder: { type: 'string' },
+    subject: { type: 'string' },
+    from: { type: 'array', items: addressSchema },
+    to: { type: 'array', items: addressSchema },
+    cc: { type: 'array', items: addressSchema },
+    bcc: { type: 'array', items: addressSchema },
+    replyTo: { type: 'array', items: addressSchema },
+    date: nullable(stringSchema),
+    seen: { type: 'boolean' },
+    flagged: { type: 'boolean' },
+    answered: { type: 'boolean' },
+    hasAttachments: { type: 'boolean' },
+    size: nullable({ type: 'integer' }),
+    messageId: nullable(stringSchema),
+    inReplyTo: nullable(stringSchema),
+    references: stringArraySchema,
+    text: { type: 'string' },
+    textTruncated: { type: 'boolean' },
+    bodyLength: { type: 'integer' },
+    attachments: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          index: { type: 'integer' },
+          filename: { type: 'string' },
+          contentType: { type: 'string' },
+          size: { type: 'integer' },
+        },
+        required: ['index', 'filename', 'contentType', 'size'],
+      },
+    },
+  },
+  required: [
+    'uid', 'folder', 'subject', 'from', 'to', 'cc', 'bcc', 'replyTo', 'date', 'seen', 'flagged', 'answered',
+    'hasAttachments', 'size', 'messageId', 'inReplyTo', 'references', 'text', 'textTruncated', 'bodyLength', 'attachments',
+  ],
+}
+const messageListOutputSchema: JsonSchemaNode = {
+  type: 'object',
+  properties: {
+    folder: { type: 'string' },
+    total: { type: 'integer' },
+    matched: { type: 'integer' },
+    offset: { type: 'integer' },
+    limit: { type: 'integer' },
+    messages: { type: 'array', items: messageSummarySchema },
+  },
+  required: ['folder', 'total', 'matched', 'offset', 'limit', 'messages'],
+}
+const draftSaveOutputSchema: JsonSchemaNode = {
+  type: 'object',
+  properties: {
+    uid: { type: 'integer' },
+    folder: { type: 'string' },
+    replacedUid: nullable({ type: 'integer' }),
+    warnings: stringArraySchema,
+  },
+  required: ['uid', 'folder', 'replacedUid', 'warnings'],
+}
+const replyOutputSchema: JsonSchemaNode = {
+  type: 'object',
+  properties: {
+    uid: { type: 'integer' },
+    folder: { type: 'string' },
+    replacedUid: nullable({ type: 'integer' }),
+    warnings: stringArraySchema,
+    to: { type: 'string' },
+    cc: { type: 'string' },
+    bcc: { type: 'string' },
+    subject: { type: 'string' },
+    inReplyTo: nullable(stringSchema),
+    references: stringArraySchema,
+  },
+  required: ['uid', 'folder', 'replacedUid', 'warnings', 'to', 'cc', 'bcc', 'subject', 'inReplyTo', 'references'],
+}
+const sendOutputSchema: JsonSchemaNode = {
+  type: 'object',
+  properties: {
+    messageId: { type: 'string' },
+    accepted: stringArraySchema,
+    rejected: stringArraySchema,
+    response: { type: 'string' },
+    savedToSent: { type: 'boolean' },
+    sentFolder: nullable(stringSchema),
+    draftDeleted: { type: 'boolean' },
+    warnings: stringArraySchema,
+  },
+  required: ['messageId', 'accepted', 'rejected', 'response', 'savedToSent', 'sentFolder', 'draftDeleted', 'warnings'],
+}
+const updateMessageOutputSchema: JsonSchemaNode = {
+  type: 'object',
+  properties: {
+    action: { type: 'string', enum: ['markRead', 'markUnread', 'flag', 'unflag', 'delete', 'move'] },
+    folder: { type: 'string' },
+    uid: { type: 'integer' },
+    movedTo: nullable(stringSchema),
+    deleted: { type: 'boolean' },
+  },
+  required: ['action', 'folder', 'uid', 'movedTo', 'deleted'],
+}
 
 /** 附件数组的 JSON Schema（base64 原文，不带 data: 前缀）。 */
 function attachmentsSchema(): JsonSchemaNode {
@@ -155,11 +378,10 @@ function optionalBoolean(record: Record<string, unknown>, key: string): boolean 
   return value
 }
 
-function normalizedBase64(value: string): string {
-  return value.replace(/\s+/g, '')
-}
-
-/** 校验并归一附件入参（结构、数量、解码后大小）；文件名清洗与编码交给 MailOperations。 */
+/**
+ * 校验并归一附件入参（结构、数量、统一 base64 校验、解码后大小、contentType 清洗）；
+ * 文件名清洗与 MIME 编码仍交给 MailOperations。
+ */
 function parseAttachments(value: unknown): AttachmentInput[] | undefined {
   if (value === undefined) return undefined
   if (!Array.isArray(value)) throw new EmailError('INVALID_INPUT', '参数 attachments 必须是数组')
@@ -178,22 +400,30 @@ function parseAttachments(value: unknown): AttachmentInput[] | undefined {
       throw new EmailError('INVALID_INPUT', `附件[${index}] 缺少 filename`)
     }
     const contentType = item['contentType']
-    if (contentType !== undefined && contentType !== null && typeof contentType !== 'string') {
+    if (contentType !== undefined && typeof contentType !== 'string') {
       throw new EmailError('INVALID_INPUT', `附件[${index}].contentType 必须是字符串`)
     }
+    // 复用 mime 的统一 contentType 清洗：合法值原样通过（去首尾空白），非法/控制字符值
+    // 与 MailOperations.normalizeAttachments 一样省略该字段，而不是把畸形值写进 MIME 头。
+    const sanitizedContentType = contentType === undefined ? undefined : sanitizeContentType(contentType)
     const raw = item['dataBase64']
     if (typeof raw !== 'string') {
       throw new EmailError('INVALID_INPUT', `附件[${index}] 缺少 dataBase64（base64 原文，不带 data: 前缀）`)
     }
-    if (raw.trimStart().startsWith('data:')) {
-      throw new EmailError('INVALID_INPUT', `附件[${index}].dataBase64 不能带 data: 前缀，只给 base64 原文`)
-    }
-    const dataBase64 = normalizedBase64(raw)
-    // 不用分组的嵌套重复（对 27 MB 的 base64 会栈溢出）；线性字符类 + 长度 4 的倍数即可判定。
-    if (dataBase64.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(dataBase64)) {
+    let content: Buffer
+    try {
+      // 统一校验器：拒绝 data: 前缀、非 4 倍数、非法字符与错误填充；
+      // 外面保留原有的按附件序号报错文案，便于定位到具体附件。
+      content = decodeAttachmentBase64(raw, filename)
+    } catch (error) {
+      if (!(error instanceof EmailError)) throw error
+      if (raw.trimStart().startsWith('data:')) {
+        throw new EmailError('INVALID_INPUT', `附件[${index}].dataBase64 不能带 data: 前缀，只给 base64 原文`)
+      }
       throw new EmailError('INVALID_INPUT', `附件[${index}].dataBase64 不是合法的 base64`)
     }
-    const bytes = Buffer.byteLength(dataBase64, 'base64')
+    const dataBase64 = raw.replace(/\s+/g, '')
+    const bytes = content.length
     if (bytes > MAX_ATTACHMENT_BYTES) {
       throw new EmailError(
         'INVALID_INPUT',
@@ -206,7 +436,7 @@ function parseAttachments(value: unknown): AttachmentInput[] | undefined {
     }
     attachments.push({
       filename,
-      ...(contentType === undefined || contentType === null ? {} : { contentType }),
+      ...(sanitizedContentType === undefined ? {} : { contentType: sanitizedContentType }),
       dataBase64,
     })
   }
@@ -253,7 +483,7 @@ function toToolMessage(detail: MessageDetail): Record<string, unknown> {
 
 /* ------------------------------------------------------------ 工具定义 */
 
-function createToolDefinitions(service: MailOperations): ToolDefinition[] {
+function createToolDefinitions(service: MailOperations, contacts: ContactOperations): ToolDefinition[] {
   const folderParam = (optional: boolean): JsonSchemaNode => ({
     type: 'string',
     description: optional
@@ -269,8 +499,7 @@ function createToolDefinitions(service: MailOperations): ToolDefinition[] {
     name: 'email_list_folders',
     description: EMAIL_TOOL_DESCRIPTIONS.email_list_folders,
     parameters: { type: 'object', additionalProperties: false, properties: {} },
-    output,
-    timeoutMs: TOOL_TIMEOUT_MS,
+    output: outputFor({ type: 'array', items: folderSchema }),
     isConcurrencySafe: () => true,
     async execute(args) {
       argsRecord(args, 'email_list_folders')
@@ -292,8 +521,7 @@ function createToolDefinitions(service: MailOperations): ToolDefinition[] {
         query: { type: 'string', description: '搜索关键字：按主题、发件人、正文匹配。' },
       },
     },
-    output,
-    timeoutMs: TOOL_TIMEOUT_MS,
+    output: outputFor(messageListOutputSchema),
     isConcurrencySafe: () => true,
     async execute(args) {
       const record = argsRecord(args, 'email_list_messages')
@@ -328,14 +556,14 @@ function createToolDefinitions(service: MailOperations): ToolDefinition[] {
       required: ['folder', 'uid'],
       properties: { folder: folderParam(false), uid: uidParam },
     },
-    output,
-    timeoutMs: TOOL_TIMEOUT_MS,
+    output: outputFor(readMessageOutputSchema),
     isConcurrencySafe: () => true,
     async execute(args) {
       const record = argsRecord(args, 'email_read_message')
       const folder = requiredString(record, 'folder', '文件夹路径')
       const uid = requiredUid(record)
-      const detail = await service.readMessage(folder, uid)
+      // 工具读取必须真正只读：不改变已读/未读状态（HTTP 面板仍保持自身语义）。
+      const detail = await service.readMessage(folder, uid, { markSeen: false })
       return toToolMessage(detail)
     },
   }
@@ -359,6 +587,12 @@ function createToolDefinitions(service: MailOperations): ToolDefinition[] {
           type: 'string',
           description: '你新写的内容（不要包含引用原文）；仅转发时可以省略。引用原文由工具自动拼在后面。',
         },
+        to: {
+          type: 'string',
+          description: '覆盖草稿的收件人地址（多个用逗号或分号分隔）；forward 时需要提供收件人，确保随后 email_send 能发送。',
+        },
+        cc: { type: 'string', description: '覆盖草稿的抄送地址，多个用逗号或分号分隔。' },
+        bcc: { type: 'string', description: '覆盖草稿的密送地址，多个用逗号或分号分隔。' },
         attachments: attachmentsSchema(),
         draftUid: {
           type: 'integer',
@@ -366,8 +600,7 @@ function createToolDefinitions(service: MailOperations): ToolDefinition[] {
         },
       },
     },
-    output,
-    timeoutMs: WRITE_TOOL_TIMEOUT_MS,
+    output: outputFor(replyOutputSchema),
     isConcurrencySafe: () => false,
     async execute(args) {
       const record = argsRecord(args, 'email_reply')
@@ -379,6 +612,9 @@ function createToolDefinitions(service: MailOperations): ToolDefinition[] {
       }
       const mode = modeRaw as ReplyMode
       const text = optionalString(record, 'text') ?? ''
+      const toOverride = optionalString(record, 'to')
+      const ccOverride = optionalString(record, 'cc')
+      const bccOverride = optionalString(record, 'bcc')
       const attachments = parseAttachments(record['attachments'])
       const draftUid = optionalInteger(record, 'draftUid', 1)
 
@@ -386,10 +622,13 @@ function createToolDefinitions(service: MailOperations): ToolDefinition[] {
       // 再把用户新写的内容拼在引用原文之前保存为草稿。
       const prepared = await service.prepareReply({ folder, uid, mode })
       const bodyText = text.trim() === '' ? prepared.text : `${text.trimEnd()}\n\n${prepared.text}`
+      const finalTo = toOverride === undefined ? prepared.to : toOverride
+      const finalCc = ccOverride === undefined ? prepared.cc : ccOverride
+      const finalBcc = bccOverride === undefined ? prepared.bcc : bccOverride
       const input: DraftInput = {
-        to: prepared.to,
-        ...(prepared.cc === undefined ? {} : { cc: prepared.cc }),
-        ...(prepared.bcc === undefined ? {} : { bcc: prepared.bcc }),
+        to: finalTo,
+        ...(finalCc === undefined ? {} : { cc: finalCc }),
+        ...(finalBcc === undefined ? {} : { bcc: finalBcc }),
         subject: prepared.subject ?? '',
         text: bodyText,
         ...(attachments === undefined ? {} : { attachments }),
@@ -403,9 +642,9 @@ function createToolDefinitions(service: MailOperations): ToolDefinition[] {
         folder: saved.folder,
         replacedUid: saved.replacedUid,
         warnings: saved.warnings,
-        to: prepared.to,
-        cc: prepared.cc ?? '',
-        bcc: prepared.bcc ?? '',
+        to: finalTo,
+        cc: finalCc ?? '',
+        bcc: finalBcc ?? '',
         subject: prepared.subject ?? '',
         inReplyTo: prepared.inReplyTo,
         references: prepared.references,
@@ -433,8 +672,7 @@ function createToolDefinitions(service: MailOperations): ToolDefinition[] {
         },
       },
     },
-    output,
-    timeoutMs: WRITE_TOOL_TIMEOUT_MS,
+    output: outputFor(draftSaveOutputSchema),
     isConcurrencySafe: () => false,
     async execute(args) {
       const record = argsRecord(args, 'email_compose')
@@ -477,8 +715,7 @@ function createToolDefinitions(service: MailOperations): ToolDefinition[] {
         attachments: attachmentsSchema(),
       },
     },
-    output,
-    timeoutMs: SEND_TOOL_TIMEOUT_MS,
+    output: outputFor(sendOutputSchema),
     isConcurrencySafe: () => false,
     async execute(args) {
       const record = argsRecord(args, 'email_send')
@@ -565,8 +802,7 @@ function createToolDefinitions(service: MailOperations): ToolDefinition[] {
         },
       },
     },
-    output,
-    timeoutMs: WRITE_TOOL_TIMEOUT_MS,
+    output: outputFor(updateMessageOutputSchema),
     isConcurrencySafe: () => false,
     async execute(args) {
       const record = argsRecord(args, 'email_update_message')
@@ -591,34 +827,67 @@ function createToolDefinitions(service: MailOperations): ToolDefinition[] {
     },
   }
 
-  return [listFolders, listMessages, readMessage, reply, compose, send, updateMessage]
+  return [
+    listFolders,
+    listMessages,
+    readMessage,
+    reply,
+    compose,
+    send,
+    updateMessage,
+    ...createContactToolDefinitions(contacts),
+  ]
 }
 
 /**
- * 把 7 个邮件工具注册进门控的私有注册表。
+ * 把 12 个工具（7 个邮件 + 5 个联系人）注册进门控的私有注册表。
  *
  * `gate` 必填：所有工具都必须经过 `email` 技能门控，这里不提供直接挂到 `ctx.tools`
  * 的常驻路径。调用方随后必须调用 `gate.start()` 才会挂载和监听解锁。
  * @param ctx - 宿主 Context（保留统一签名；工具不直接注册进 `ctx.tools`）。
  * @param service - 邮件应用逻辑（与 HTTP API 共用同一实现）。
- * @param gate - `createSkillGatedTools()` 返回的门控句柄，其 `names` 必须覆盖全部 7 个工具。
- * @returns 注销 7 个工具定义的 disposer。
+ * @param contacts - 联系人应用逻辑（与 HTTP API 共用同一实现）。
+ * @param gate - `createSkillGatedTools()` 返回的门控句柄，其 `names` 必须覆盖全部 12 个工具。
+ * @returns 注销 12 个工具定义的 disposer。
  */
-export function registerEmailTools(ctx: Context, service: MailOperations, gate: SkillGatedTools): () => void {
+export function registerEmailTools(
+  ctx: Context,
+  service: MailOperations,
+  contacts: ContactOperations,
+  gate: SkillGatedTools,
+): () => void {
   void ctx
   const gated = new Set<string>(gate.names)
   const missing = EMAIL_TOOL_NAMES.filter(name => !gated.has(name))
   if (missing.length > 0) {
-    throw new Error(`门控名单缺少邮件工具：${missing.join(', ')}`)
+    throw new Error(`门控名单缺少工具：${missing.join(', ')}`)
   }
-  const definitions = createToolDefinitions(service)
+  const definitions = createToolDefinitions(service, contacts)
   const names = definitions.map(definition => definition.name)
   if (names.length !== EMAIL_TOOL_NAMES.length || names.some((name, index) => name !== EMAIL_TOOL_NAMES[index])) {
-    throw new Error(`邮件工具顺序必须与 EMAIL_TOOL_NAMES 一致：${names.join(', ')}`)
+    throw new Error(`工具顺序必须与 EMAIL_TOOL_NAMES 一致：${names.join(', ')}`)
   }
+  // execute 二次校验：每个工具都必须有调用 Agent 且该 Agent 已被门控解锁；
+  // 同时检查协作式取消信号（邮件服务不支持 signal，因此这里在调用前后各查一次）。
+  const guarded = definitions.map((definition): ToolDefinition => ({
+    ...definition,
+    async execute(args, exec) {
+      const agent = exec.agent
+      if (agent === undefined) {
+        throw new Error('email 工具未解锁：调用必须来自已显式输入 /email 的用户会话 Agent')
+      }
+      if (!gate.isUnlocked(agent)) {
+        throw new Error('email 工具尚未解锁：请由用户显式输入 /email 调用 email 技能')
+      }
+      exec.signal.throwIfAborted()
+      const result = await definition.execute(args, exec)
+      exec.signal.throwIfAborted()
+      return result
+    },
+  }))
   const disposers: (() => void)[] = []
   try {
-    for (const definition of definitions) disposers.push(gate.registry.register(definition))
+    for (const definition of guarded) disposers.push(gate.registry.register(definition))
   } catch (error) {
     for (const dispose of disposers.reverse()) dispose()
     throw error
@@ -629,34 +898,52 @@ export function registerEmailTools(ctx: Context, service: MailOperations, gate: 
 }
 
 /**
- * 统一装配入口：注册 `email` 技能、建立门控、注册 7 个工具并开始监听解锁事件。
+ * 注册宿主级 `tools/pre-execute` 审批监听：敏感写工具返回 `{ kind: 'ask', reason, displayReason }`，
+ * 由 DSH 的审批通道交给用户确认（审批服务缺席时 DSH 自身 fail-closed）；其它工具原样放行。
+ */
+function registerEmailApproval(ctx: Context): () => void {
+  return ctx.on('tools/pre-execute', async (exec, next) => {
+    const prompt = EMAIL_APPROVAL_PROMPTS[exec.name]
+    if (prompt === undefined) return await next()
+    return { kind: 'ask' as const, reason: prompt.reason, displayReason: prompt.displayReason }
+  })
+}
+
+/**
+ * 统一装配入口：注册 `email` 技能、建立门控、注册 12 个工具并开始监听解锁事件。
  *
  * 顺序很重要：技能必须先注册，解锁监听才能按名字 `email` 生效；工具必须先注册进
  * `gate.registry`，`gate.start()` 才能把它们挂进 `ctx.tools`。
  * @param ctx - 宿主 Context（需要 `tools`、`skills` 服务；`agents` 可选）。
  * @param service - 邮件应用逻辑。
- * @returns 逆序撤销全部注册的 disposer（监听 / include → 工具 → 技能）。
+ * @param contacts - 联系人应用逻辑。
+ * @returns 撤销全部注册的 disposer（门控监听 / include、工具、pre-execute 审批监听、技能）。
  */
-export function installEmailTools(ctx: Context, service: MailOperations): () => void {
-  // 1. 技能先注册：`email` 是 7 个工具的解锁条件。
+export function installEmailTools(ctx: Context, service: MailOperations, contacts: ContactOperations): () => void {
+  // 1. 技能先注册：`email` 是 12 个工具的解锁条件。
   const disposeSkill = ctx.skills.register(emailSkill)
+  let disposeApproval: (() => void) | undefined
   let disposeTools: (() => void) | undefined
   let disposeGate: (() => void) | undefined
   try {
-    // 2. 建立按 Agent 的门控（没有 'always' 旁路，7 个工具全部受控）。
+    // 2. 宿主审批监听：随本插件 disposer 一起拆除。
+    disposeApproval = registerEmailApproval(ctx)
+    // 3. 建立按 Agent 的门控（没有 'always' 旁路，12 个工具全部受控）。
     const gate = createSkillGatedTools(ctx, { skill: SKILL_NAME, tools: EMAIL_TOOL_NAMES })
-    // 3. 先把受控工具注册进私有注册表，再挂到 ctx.tools（include 与解锁监听都在 start 里）。
-    disposeTools = registerEmailTools(ctx, service, gate)
+    // 4. 先把受控工具注册进私有注册表，再挂到 ctx.tools（include 与解锁监听都在 start 里）。
+    disposeTools = registerEmailTools(ctx, service, contacts, gate)
     disposeGate = gate.start()
   } catch (error) {
     disposeGate?.()
     disposeTools?.()
+    disposeApproval?.()
     disposeSkill()
     throw error
   }
   return () => {
     disposeGate?.()
     disposeTools?.()
+    disposeApproval?.()
     disposeSkill()
   }
 }

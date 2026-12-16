@@ -43,6 +43,23 @@ export interface NormalizedAttachment {
   content: Buffer
 }
 
+const MIME_TOKEN = "[A-Za-z0-9!#$%&'*+.^_`|~-]+"
+const MIME_CONTENT_TYPE_PATTERN = new RegExp(
+  `^${MIME_TOKEN}/${MIME_TOKEN}(?:\\s*;\\s*${MIME_TOKEN}=(?:${MIME_TOKEN}|"(?:[^"\\\\]|\\\\.)*"))*$`,
+)
+
+/**
+ * 清洗附件 contentType：只接受合法的 `type/subtype`（可带安全参数），
+ * 含控制字符、换行或非法语法时返回 undefined，由调用方回退按文件名推断。
+ */
+export function sanitizeContentType(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined
+  const value = raw.trim()
+  if (value === '' || value.length > 255) return undefined
+  if (/[\u0000-\u001f\u007f]/.test(value)) return undefined
+  return MIME_CONTENT_TYPE_PATTERN.test(value) ? value : undefined
+}
+
 /** 清洗附件文件名：去路径、控制字符与 Windows 非法字符，保留中文。 */
 export function sanitizeAttachmentFilename(raw: unknown, index = 0): string {
   let name = typeof raw === 'string' ? raw : ''
@@ -58,22 +75,22 @@ export function sanitizeAttachmentFilename(raw: unknown, index = 0): string {
   return name || `attachment-${index + 1}`
 }
 
-function decodeBase64Attachment(raw: unknown, filename: string): Buffer {
+/**
+ * 统一的附件 base64 校验与解码：只接受标准 base64 原文（允许空白分隔），
+ * 拒绝 data: 前缀、非 4 倍数长度、非法字符与错误填充。
+ * tools / http 层后续可复用本函数，避免三处校验规则漂移。
+ */
+export function decodeAttachmentBase64(raw: unknown, filename = '附件'): Buffer {
   if (typeof raw !== 'string') throw new EmailError('INVALID_INPUT', `附件“${filename}”缺少 base64 数据`)
-  let data = raw.trim()
-  const prefix = /^data:[^,]*;base64,/i.exec(data)
-  if (prefix) data = data.slice(prefix[0].length)
-  data = data.replace(/\s+/g, '')
+  if (raw.trimStart().startsWith('data:')) {
+    throw new EmailError('INVALID_INPUT', `附件“${filename}”的 base64 不能带 data: 前缀`)
+  }
+  const data = raw.replace(/\s+/g, '')
   if (data.length === 0) return Buffer.alloc(0)
-  if (!/^[A-Za-z0-9+/]*={0,2}$/.test(data)) {
+  if (data.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(data)) {
     throw new EmailError('INVALID_INPUT', `附件“${filename}”不是有效的 base64 数据`)
   }
-  const body = data.replace(/=+$/, '')
-  if (body.length % 4 === 1) {
-    throw new EmailError('INVALID_INPUT', `附件“${filename}”不是有效的 base64 数据`)
-  }
-  const padded = body + '='.repeat((4 - (body.length % 4)) % 4)
-  return Buffer.from(padded, 'base64')
+  return Buffer.from(data, 'base64')
 }
 
 /** 校验并解码附件数组（数量、单个大小、总大小、文件名清洗）。 */
@@ -89,7 +106,7 @@ export function normalizeAttachments(input: unknown): NormalizedAttachment[] {
     const item: unknown = input[index]
     if (!isRecord(item)) throw new EmailError('INVALID_INPUT', `第 ${index + 1} 个附件格式不正确`)
     const filename = sanitizeAttachmentFilename(item.filename, index)
-    const content = decodeBase64Attachment(item.dataBase64, filename)
+    const content = decodeAttachmentBase64(item.dataBase64, filename)
     if (content.length > MAX_ATTACHMENT_BYTES) {
       throw new EmailError('INVALID_INPUT', `附件“${filename}”超过单个附件大小上限（${formatMiB(MAX_ATTACHMENT_BYTES)}）`)
     }
@@ -97,7 +114,7 @@ export function normalizeAttachments(input: unknown): NormalizedAttachment[] {
     if (totalBytes > MAX_TOTAL_ATTACHMENT_BYTES) {
       throw new EmailError('INVALID_INPUT', `附件总大小超过上限（${formatMiB(MAX_TOTAL_ATTACHMENT_BYTES)}）`)
     }
-    const contentType = typeof item.contentType === 'string' && item.contentType.trim() !== '' ? item.contentType.trim() : undefined
+    const contentType = sanitizeContentType(item.contentType)
     out.push({ filename, contentType, content })
   }
   return out
@@ -126,6 +143,9 @@ function cleanDisplayName(value: unknown): string {
 export function parseAddressInput(value: unknown, fieldLabel: string): EmailAddress[] {
   if (value === undefined || value === null) return []
   if (typeof value !== 'string') throw new EmailError('INVALID_INPUT', `${fieldLabel}格式不正确`)
+  if (/[\r\n\0]/.test(value)) {
+    throw new EmailError('INVALID_INPUT', `${fieldLabel}不能包含换行或控制字符`)
+  }
   const trimmed = value.trim()
   if (trimmed === '') return []
   let parsed: ReturnType<typeof addressparser>
@@ -485,14 +505,29 @@ export interface ParsedMailContent {
   attachments: ParsedAttachment[]
 }
 
-function attachmentIsInline(attachment: Attachment): boolean {
+function attachmentIsInline(
+  attachment: Attachment,
+  cid: string | null,
+  referencedCids: ReadonlySet<string>,
+): boolean {
   const disposition = typeof attachment.contentDisposition === 'string' ? attachment.contentDisposition.toLowerCase() : ''
   if (disposition === 'inline') return true
   if (attachment.related === true) return true
+  if (cid !== null && cid !== '') {
+    if (referencedCids.has(cid)) return true
+    try {
+      if (referencedCids.has(decodeURIComponent(cid))) return true
+    } catch {
+      // cid 不是合法百分号编码时按原样比较。
+    }
+  }
   return false
 }
 
-function toParsedAttachments(attachments: readonly Attachment[]): ParsedAttachment[] {
+function toParsedAttachments(
+  attachments: readonly Attachment[],
+  referencedCids: ReadonlySet<string>,
+): ParsedAttachment[] {
   return attachments.map((attachment, index) => {
     const content = Buffer.isBuffer(attachment.content) ? attachment.content : Buffer.from(attachment.content ?? '')
     const rawCid = attachment.cid ?? attachment.contentId
@@ -500,19 +535,38 @@ function toParsedAttachments(attachments: readonly Attachment[]): ParsedAttachme
     return {
       index,
       filename: sanitizeAttachmentFilename(attachment.filename, index),
-      contentType: attachment.contentType || 'application/octet-stream',
+      contentType: sanitizeContentType(attachment.contentType) ?? 'application/octet-stream',
       size: typeof attachment.size === 'number' ? attachment.size : content.length,
-      inline: attachmentIsInline(attachment),
+      inline: attachmentIsInline(attachment, cid, referencedCids),
       content,
       cid: cid && cid !== '' ? cid : null,
     }
   })
 }
 
+/** 收集 HTML 里 `cid:` 引用的内联资源 ID（原样与百分号解码两种形式）。 */
+function collectCidReferences(html: string): Set<string> {
+  const refs = new Set<string>()
+  if (typeof html !== 'string' || html === '') return refs
+  const pattern = /\bcid:([^"'\s<>)]+)/gi
+  let match: RegExpExecArray | null
+  while ((match = pattern.exec(html)) !== null) {
+    const raw = match[1].trim()
+    if (raw === '') continue
+    refs.add(raw)
+    try {
+      refs.add(decodeURIComponent(raw))
+    } catch {
+      // 保持原样。
+    }
+  }
+  return refs
+}
+
 /** 把 mailparser 的解析结果转成宿主内部结构（HTML 消毒、cid 内联、正文回退）。 */
 export function parsedMailToContent(parsed: ParsedMail): ParsedMailContent {
-  const attachments = toParsedAttachments(parsed.attachments ?? [])
   const rawHtml = typeof parsed.html === 'string' ? parsed.html : ''
+  const attachments = toParsedAttachments(parsed.attachments ?? [], collectCidReferences(rawHtml))
   const html = rawHtml !== '' ? sanitizeMailHtml(rawHtml, attachments) : null
   let text = typeof parsed.text === 'string' ? parsed.text.replace(/\r\n?/g, '\n') : ''
   if (text.trim() === '' && rawHtml !== '') text = htmlToPlainText(rawHtml)
@@ -597,11 +651,14 @@ export async function buildMimeMessage(input: BuildMimeInput): Promise<BuiltMime
   if (input.cc.length > 0) mail.cc = addressObjects(input.cc)
   if (input.bcc.length > 0) mail.bcc = addressObjects(input.bcc)
   if (input.attachments.length > 0) {
-    mail.attachments = input.attachments.map(attachment => ({
-      filename: attachment.filename,
-      content: attachment.content,
-      ...(attachment.contentType ? { contentType: attachment.contentType } : {}),
-    }))
+    mail.attachments = input.attachments.map(attachment => {
+      const contentType = sanitizeContentType(attachment.contentType)
+      return {
+        filename: attachment.filename,
+        content: attachment.content,
+        ...(contentType ? { contentType } : {}),
+      }
+    })
   }
   const inReplyTo = normalizeMessageId(input.inReplyTo)
   if (inReplyTo) mail.inReplyTo = inReplyTo

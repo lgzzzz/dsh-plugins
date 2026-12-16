@@ -1,10 +1,25 @@
 # dsh-email 的挂载行：随 dsh.profile.bundles 自动挂载。
-# 宿主半部注册 `/email-api` 同源 API、`email` 技能，并把邮件工具注册进按 Agent 的
-# 私有注册表（默认不可见；加载 `email` 技能后才对该 Agent 解锁）。
-# 浏览器半部在左侧栏注册「邮箱」入口，并在主面板里渲染邮箱客户端。
+# 宿主半部注册 `/email-api` 同源 API（含 `GET /events` 新邮件 SSE 与 `/contacts*` 联系人端点）、
+# `email` 技能，并把 12 个工具（7 个邮件 + 5 个联系人）注册进按 Agent 的私有注册表
+# （默认不可见）。技能仅用户可调用：模型不能自行加载；用户显式输入 `/email` 且注入带唯一
+# marker 的正文后，才对该 Agent 解锁 12 个工具；同名影子技能（无 marker）不解锁。
+# 7 个敏感写工具（email_reply / email_compose / email_send / email_update_message，以及联系人
+# email_create_contact / email_update_contact / email_delete_contact）经宿主 `tools/pre-execute`
+# 审批（`ask`）；用户未批准或宿主无审批服务时不执行。只读工具为 email_list_folders /
+# email_list_messages / email_read_message / email_list_contacts / email_get_contact。
+# 浏览器半部在左侧栏注册「邮箱」入口，在主面板里渲染邮箱客户端与「通讯录」视图，并在
+# `shell.overlay` 挂载全局新邮件通知器：DSH 页面打开期间始终保持同源 SSE 订阅（邮箱面板
+# 未打开时宿主 watcher 也保持运行），只在 `reason:'new'` 时显示应用内卡片（打开邮箱 / 关闭 /
+# 8 秒自动消失）；浏览器已授权系统通知时同时发系统通知，不主动请求权限。
 #
-# 没有可调配置项：QQ 邮箱地址与授权码在邮箱面板的「设置」里保存，授权码只进
-# DSH 的凭据服务（记录 `dsh-email/qq`），不写进 profile 配置。
+# 可调配置项只有 `pollIntervalMs`（新邮件监听轮询兜底间隔，毫秒）：默认 60000，
+# 范围 30000–600000，步进 1000（必须是 1000 的倍数），只影响轮询兜底，IDLE 始终自动开启。
+# 这里不写 `config` 即使用默认值；可在 profile 的 cordis.patch.yml 里用 `- id: dsh-email` +
+# `config` 覆盖，例如 `config: { pollIntervalMs: 120000 }`；取值非法时插件装配校验失败、不激活。
+# 联系人不另设配置项：使用 QQ 邮箱 CardDAV（固定 `https://dav.qq.com/card/`，HTTPS Basic 认证），
+# 复用已保存的 QQ 邮箱地址与授权码；需在 QQ 邮箱网页版开启 CardDAV 服务。
+# QQ 邮箱地址与授权码在邮箱面板的「设置」里保存，授权码只进 DSH 的凭据服务
+# （记录 `dsh-email/qq`），不写进 profile 配置。
 - insert:
     - id: dsh-email
       name: dsh-email

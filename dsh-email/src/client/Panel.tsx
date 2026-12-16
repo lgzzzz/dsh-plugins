@@ -2,11 +2,12 @@
  * 邮箱主面板：账户引导 / 设置、三栏邮箱（文件夹、列表、阅读）与写邮件视图的编排。
  *
  * 所有数据都经同源 `/email-api/*` 取；本文件只持有状态、发请求并把结果分发给子组件。
- * 取数用递增序号丢弃过期响应；页面没有轮询，唯一的定时器是提示条自动收起与附件
- * 下载后回收 Blob URL，二者都会在卸载时清理。
+ * 取数用递增序号丢弃过期响应；新邮件由同源 SSE 事件驱动刷新（见 mail-events.ts），
+ * 不做轮询；唯一的定时器是提示条自动收起与附件下载后回收 Blob URL，二者都会在卸载时清理。
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react'
+import type { KeyboardEvent } from 'react'
 import {
   DEFAULT_PAGE_SIZE,
   INBOX_PATH,
@@ -28,17 +29,25 @@ import type {
 import * as api from './api.ts'
 import { AccountSettings } from './AccountSettings.tsx'
 import { Composer } from './Composer.tsx'
-import { attachmentInputToComposer, emptyComposerInitial } from './compose.ts'
+import {
+  attachmentInputToComposer,
+  draftAttachmentsWithoutInline,
+  emptyComposerInitial,
+} from './compose.ts'
 import type { ComposerAttachment, ComposerInitial, ComposerKind } from './compose.ts'
+import { ContactsView } from './Contacts.tsx'
 import { errorText } from './error-text.ts'
 import { readFileAsBase64 } from './files.ts'
-import { folderLabel as labelFolder, sortFolders } from './format.ts'
+import { clampPageOffset, folderLabel as labelFolder, sortFolders } from './format.ts'
+import { localizeHostWarnings } from './host-messages.ts'
 import { fill } from './locale.ts'
 import { useTranslate, useUiLocale } from './locale-context.tsx'
 import { FolderNav } from './FolderNav.tsx'
 import { MessageList } from './MessageList.tsx'
 import { MessageReader } from './MessageReader.tsx'
 import type { ReaderUpdateAction } from './MessageReader.tsx'
+import { subscribeMailEvents } from './mail-events.ts'
+import type { InboxEvent } from './mail-events.ts'
 import { Banner, Button, ErrorState, Icon, Loading } from './ui.tsx'
 import css from './Panel.module.css'
 
@@ -88,6 +97,7 @@ export function MailPanel() {
   const locale = useUiLocale()
 
   const [screen, setScreen] = useState<Screen>('mailbox')
+  const [panelView, setPanelView] = useState<'mail' | 'contacts'>('mail')
   const [account, setAccount] = useState<AccountSummary | null>(null)
   const [accountPhase, setAccountPhase] = useState<'loading' | 'ready' | 'error'>('loading')
   const [accountError, setAccountError] = useState<string | null>(null)
@@ -120,6 +130,10 @@ export function MailPanel() {
   const composerKey = useRef(0)
   const lastSummaryRef = useRef<MessageSummary | null>(null)
   const downloadTimersRef = useRef<Map<ReturnType<typeof setTimeout>, string>>(new Map())
+  const mailTabRef = useRef<HTMLButtonElement>(null)
+  const contactsTabRef = useRef<HTMLButtonElement>(null)
+  const composerOpenerRef = useRef<HTMLElement | null>(null)
+  const prevComposerRef = useRef<ComposerState | null>(null)
 
   // 提示条自动收起：成功 / 提示 6 秒后收起；警告与错误保留到用户手动关闭，
   // 避免「部分收件人被拒绝」「副本未写入已发送」等关键提示一闪而过。
@@ -140,6 +154,21 @@ export function MailPanel() {
     timers.clear()
   }, [])
 
+  // 编辑器关闭后把焦点还给打开它的按钮；原按钮已被卸载时退回面板 tab。
+  useEffect(() => {
+    const wasOpen = prevComposerRef.current !== null
+    prevComposerRef.current = composer
+    if (!wasOpen || composer !== null) return
+    const opener = composerOpenerRef.current
+    composerOpenerRef.current = null
+    if (opener !== null && opener.isConnected && !opener.hasAttribute('disabled')) {
+      opener.focus()
+      return
+    }
+    const fallback = mailTabRef.current ?? contactsTabRef.current
+    fallback?.focus()
+  }, [composer])
+
   const loadAccount = useCallback(async (): Promise<void> => {
     setAccountPhase('loading')
     setAccountError(null)
@@ -149,10 +178,10 @@ export function MailPanel() {
       setScreen(summary.configured ? 'mailbox' : 'onboarding')
       setAccountPhase('ready')
     } catch (caught) {
-      setAccountError(errorText(caught, t))
+      setAccountError(errorText(caught, t, locale))
       setAccountPhase('error')
     }
-  }, [t])
+  }, [t, locale])
 
   useEffect(() => {
     void loadAccount()
@@ -211,11 +240,38 @@ export function MailPanel() {
       }
     } catch (caught) {
       if (foldersSeq.current !== seq) return
-      setFoldersError(errorText(caught, t))
+      setFoldersError(errorText(caught, t, locale))
     } finally {
       if (foldersSeq.current === seq) setFoldersLoading(false)
     }
-  }, [t])
+  }, [t, locale])
+
+  const configured = account !== null && account.configured
+  const showContacts = configured && panelView === 'contacts'
+
+  // SSE 刷新回调放进 ref：订阅 effect 只依赖 configured，普通 state 更新不会重建连接。
+  const inboxRefreshRef = useRef<(event: InboxEvent | null) => void>(() => {})
+  inboxRefreshRef.current = (event: InboxEvent | null): void => {
+    if (!configured) return
+    // 始终刷新文件夹未读数；只重取当前列表（保留 offset / 搜索筛选），不清空阅读详情或编辑器。
+    void loadFolders(true)
+    const eventFolder = (event === null ? INBOX_PATH : event.folder).toUpperCase()
+    const currentFolderPath = paramsRef.current.folder
+    if (currentFolderPath !== null && currentFolderPath.toUpperCase() === eventFolder) {
+      setReloadToken(token => token + 1)
+    }
+  }
+
+  // 账户已配置时维持一条 SSE 订阅；卸载或账户变为未配置时关闭。
+  useEffect(() => {
+    if (!configured) return
+    return subscribeMailEvents((event) => { inboxRefreshRef.current(event) })
+  }, [configured])
+
+  // 账户未配置时隐藏通讯录入口并回退到邮件视图。
+  useEffect(() => {
+    if (!configured && panelView !== 'mail') setPanelView('mail')
+  }, [configured, panelView])
 
   // 进入邮箱（或从设置返回、账户变更）时加载文件夹；列表由下面的参数 / token 变更驱动。
   useEffect(() => {
@@ -250,15 +306,24 @@ export function MailPanel() {
       query: params.query === '' ? undefined : params.query,
     }).then(result => {
       if (listSeq.current !== seq) return
-      setList(result)
       setListError(null)
+      const pageLimit = result.limit > 0 ? result.limit : DEFAULT_PAGE_SIZE
+      const clamped = clampPageOffset(result.offset, result.matched, pageLimit)
+      if (clamped !== result.offset) {
+        setListParams(previous => {
+          if (previous.folder !== params.folder || previous.offset !== params.offset) return previous
+          return { ...previous, offset: clamped }
+        })
+        return
+      }
+      setList(result)
     }).catch((caught: unknown) => {
       if (listSeq.current !== seq) return
-      setListError(errorText(caught, t))
+      setListError(errorText(caught, t, locale))
     }).finally(() => {
       if (listSeq.current === seq) setListLoading(false)
     })
-  }, [listParams, reloadToken, t])
+  }, [listParams, reloadToken, t, locale])
 
   const currentFolder = folders?.find(folder => folder.path === listParams.folder) ?? null
   const currentRole = currentFolder?.role ?? null
@@ -338,7 +403,14 @@ export function MailPanel() {
       : previous.map(folder => folder.path === path ? { ...folder, unread: Math.max(0, folder.unread + delta) } : folder))
   }
 
+  const rememberComposerOpener = (): void => {
+    composerOpenerRef.current = typeof document !== 'undefined' && document.activeElement instanceof HTMLElement
+      ? document.activeElement
+      : null
+  }
+
   const openDraft = async (summary: MessageSummary, folderPath: string): Promise<void> => {
+    rememberComposerOpener()
     const seq = ++readerSeq.current
     setSelectedUid(summary.uid)
     setDetail(null)
@@ -350,6 +422,23 @@ export function MailPanel() {
     try {
       const draft = await api.readDraft({ folder: folderPath, uid: summary.uid })
       if (readerSeq.current !== seq) return
+      let inlineIndexes: number[] = []
+      if (draft.attachments.length > 0) {
+        try {
+          // 宿主 readDraft 会带回正文内联资源；用同一条邮件的附件 inline 标记按 index 排除。
+          const meta = await api.readMessage({ folder: folderPath, uid: summary.uid, markSeen: false })
+          if (readerSeq.current !== seq) return
+          inlineIndexes = meta.attachments
+            .filter(attachment => attachment.inline)
+            .map(attachment => attachment.index)
+        } catch {
+          if (readerSeq.current !== seq) return
+          // 无法取得内联标记时不阻塞草稿编辑，退回原附件清单。
+        }
+      }
+      if (readerSeq.current !== seq) return
+      const attachments = draftAttachmentsWithoutInline(draft.attachments, inlineIndexes)
+        .map(attachmentInputToComposer)
       setReaderLoading(false)
       setSelectedUid(null)
       lastSummaryRef.current = null
@@ -362,7 +451,7 @@ export function MailPanel() {
           bcc: draft.bcc ?? '',
           subject: draft.subject ?? '',
           text: draft.text,
-          attachments: draft.attachments.map(attachmentInputToComposer),
+          attachments,
           inReplyTo: draft.inReplyTo,
           references: draft.references,
           draftUid: draft.draftUid,
@@ -371,7 +460,7 @@ export function MailPanel() {
       })
     } catch (caught) {
       if (readerSeq.current !== seq) return
-      setReaderError(errorText(caught, t))
+      setReaderError(errorText(caught, t, locale))
     } finally {
       if (readerSeq.current === seq) setReaderLoading(false)
     }
@@ -407,7 +496,7 @@ export function MailPanel() {
       }
     } catch (caught) {
       if (readerSeq.current !== seq) return
-      setReaderError(errorText(caught, t))
+      setReaderError(errorText(caught, t, locale))
     } finally {
       if (readerSeq.current === seq) setReaderLoading(false)
     }
@@ -475,7 +564,7 @@ export function MailPanel() {
         setNotice({ kind: 'success', text: t('reader.notice.unflagged') })
       }
     } catch (caught) {
-      if (readerSeq.current === seq) setReaderError(errorText(caught, t))
+      if (readerSeq.current === seq) setReaderError(errorText(caught, t, locale))
     } finally {
       if (readerSeq.current === seq) setReaderBusy(null)
     }
@@ -483,6 +572,7 @@ export function MailPanel() {
 
   const handleReply = async (mode: ReplyMode): Promise<void> => {
     if (detail === null || readerBusy !== null) return
+    rememberComposerOpener()
     const seq = readerSeq.current
     const target = detail
     setReaderBusy(mode)
@@ -497,6 +587,7 @@ export function MailPanel() {
         let total = 0
         let skipped = false
         for (const attachment of target.attachments) {
+          if (readerSeq.current !== seq) return
           if (attachment.inline) continue
           if (
             forwardedAttachments.length >= MAX_ATTACHMENTS
@@ -511,13 +602,17 @@ export function MailPanel() {
               { folder: target.folder, uid: target.uid, index: attachment.index },
               attachment.filename,
             )
+            if (readerSeq.current !== seq) return
             if (blob.size > MAX_ATTACHMENT_BYTES || total + blob.size > MAX_TOTAL_ATTACHMENT_BYTES) {
               skipped = true
               continue
             }
             const dataBase64 = await readFileAsBase64(blob)
+            if (readerSeq.current !== seq) return
             forwardedAttachments.push({
-              filename: filename !== '' ? filename : attachment.filename,
+              filename: filename !== ''
+                ? filename
+                : attachment.filename !== '' ? attachment.filename : t('reader.unnamedAttachment'),
               contentType: attachment.contentType !== ''
                 ? attachment.contentType
                 : (blob.type !== '' ? blob.type : 'application/octet-stream'),
@@ -526,9 +621,11 @@ export function MailPanel() {
             })
             total += blob.size
           } catch {
+            if (readerSeq.current !== seq) return
             skipped = true
           }
         }
+        if (readerSeq.current !== seq) return
         if (skipped) setNotice({ kind: 'warn', text: t('compose.forwardAttachmentNotice') })
       }
       if (readerSeq.current !== seq) return
@@ -547,7 +644,7 @@ export function MailPanel() {
         },
       })
     } catch (caught) {
-      if (readerSeq.current === seq) setReaderError(errorText(caught, t))
+      if (readerSeq.current === seq) setReaderError(errorText(caught, t, locale))
     } finally {
       if (readerSeq.current === seq) setReaderBusy(null)
     }
@@ -567,7 +664,9 @@ export function MailPanel() {
       const url = URL.createObjectURL(blob)
       const anchor = document.createElement('a')
       anchor.href = url
-      anchor.download = filename !== '' ? filename : attachment.filename
+      anchor.download = filename !== ''
+        ? filename
+        : attachment.filename !== '' ? attachment.filename : t('reader.unnamedAttachment')
       anchor.rel = 'noopener'
       anchor.style.display = 'none'
       anchor.click()
@@ -577,13 +676,14 @@ export function MailPanel() {
       }, 30_000)
       downloadTimersRef.current.set(timer, url)
     } catch (caught) {
-      if (readerSeq.current === seq) setReaderError(errorText(caught, t))
+      if (readerSeq.current === seq) setReaderError(errorText(caught, t, locale))
     } finally {
       if (readerSeq.current === seq) setDownloadingIndex(null)
     }
   }
 
   const openCompose = (): void => {
+    rememberComposerOpener()
     setComposer({ key: ++composerKey.current, kind: 'new', initial: emptyComposerInitial() })
   }
 
@@ -595,7 +695,7 @@ export function MailPanel() {
     }
     if (!result.savedToSent) warnings.push(t('compose.notSavedToSent'))
     if (sentFromDraft && !result.draftDeleted) warnings.push(t('compose.draftNotDeleted'))
-    for (const warning of result.warnings) if (warning !== '') warnings.push(warning)
+    for (const warning of localizeHostWarnings(result.warnings, t, locale)) warnings.push(warning)
     const unique = warnings.filter((item, index) => warnings.indexOf(item) === index)
     setNotice(unique.length === 0
       ? { kind: 'success', text: t('compose.sendSuccess') }
@@ -606,7 +706,7 @@ export function MailPanel() {
   }
 
   const handleDraftSaved = (result: DraftSaveResult): void => {
-    const warnings = result.warnings.filter(warning => warning !== '')
+    const warnings = localizeHostWarnings(result.warnings, t, locale)
     setNotice(warnings.length === 0
       ? { kind: 'success', text: t('compose.draftSaved') }
       : { kind: 'warn', text: `${t('compose.draftSaved')}\n${warnings.join('\n')}` })
@@ -646,7 +746,28 @@ export function MailPanel() {
     setScreen('settings')
   }
 
+  const switchPanelView = (view: 'mail' | 'contacts', focusTab = false): void => {
+    setPanelView(view)
+    if (!focusTab) return
+    if (view === 'mail') mailTabRef.current?.focus()
+    else contactsTabRef.current?.focus()
+  }
+
+  const handleViewTabKeys = (event: KeyboardEvent<HTMLDivElement>): void => {
+    if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+      event.preventDefault()
+      switchPanelView(showContacts ? 'mail' : 'contacts', true)
+    } else if (event.key === 'Home') {
+      event.preventDefault()
+      switchPanelView('mail', true)
+    } else if (event.key === 'End') {
+      event.preventDefault()
+      switchPanelView('contacts', true)
+    }
+  }
+
   const accountReady = accountPhase === 'ready' && account !== null
+  const showViewTabs = accountReady && configured
   const listPanelError = listError ?? (currentFolder === null ? foldersError : null)
   // 切换文件夹的同一帧里 list 还是旧文件夹的结果：按文件夹路径过滤掉，避免把旧邮件显示在新文件夹标题下。
   const listForDisplay = list !== null && listParams.folder !== null && list.folder === listParams.folder
@@ -657,6 +778,43 @@ export function MailPanel() {
     <div className={css['root']}>
       <header className={css['topbar']}>
         <h1 className={css['title']}>{t('panel')}</h1>
+        {showViewTabs ? (
+          <div
+            className={css['viewTabs']}
+            role="tablist"
+            aria-label={t('panel.views')}
+            onKeyDown={handleViewTabKeys}
+          >
+            <button
+              ref={mailTabRef}
+              id="dsh-email-mail-tab"
+              type="button"
+              role="tab"
+              className={css['viewTab']}
+              aria-selected={!showContacts}
+              aria-controls="dsh-email-mail-panel"
+              tabIndex={showContacts ? -1 : 0}
+              onClick={() => { switchPanelView('mail') }}
+            >
+              <Icon name="mail" size={13} />
+              <span>{t('panel.viewMail')}</span>
+            </button>
+            <button
+              ref={contactsTabRef}
+              id="dsh-email-contacts-tab"
+              type="button"
+              role="tab"
+              className={css['viewTab']}
+              aria-selected={showContacts}
+              aria-controls="dsh-email-contacts-panel"
+              tabIndex={showContacts ? 0 : -1}
+              onClick={() => { switchPanelView('contacts') }}
+            >
+              <Icon name="contact" size={13} />
+              <span>{t('panel.viewContacts')}</span>
+            </button>
+          </div>
+        ) : null}
         <div className={css['accountInfo']}>
           {account !== null && account.configured ? (
             <>
@@ -672,7 +830,7 @@ export function MailPanel() {
           )}
         </div>
         <div className={css['topbarActions']}>
-          {screen === 'mailbox' && composer === null ? (
+          {!showContacts && screen === 'mailbox' && composer === null ? (
             <>
               <Button
                 variant="icon"
@@ -698,7 +856,7 @@ export function MailPanel() {
               </Button>
             </>
           ) : null}
-          {screen === 'settings' ? (
+          {!showContacts && screen === 'settings' ? (
             <Button icon={<Icon name="chevronLeft" size={14} />} onClick={enterMailbox}>
               {t('common.back')}
             </Button>
@@ -706,7 +864,7 @@ export function MailPanel() {
         </div>
       </header>
 
-      {notice !== null ? (
+      {notice !== null && !showContacts ? (
         <div className={css['noticeWrap']}>
           <Banner severity={notice.kind} onDismiss={() => { setNotice(null) }}>{notice.text}</Banner>
         </div>
@@ -730,7 +888,15 @@ export function MailPanel() {
 
       {accountReady ? (
         <div className={css['content']}>
-          {screen === 'onboarding' ? (
+          <div
+            id="dsh-email-mail-panel"
+            className={css['viewPane']}
+            data-hidden={showContacts}
+            hidden={showContacts}
+            role={showViewTabs ? 'tabpanel' : undefined}
+            aria-labelledby={showViewTabs ? 'dsh-email-mail-tab' : undefined}
+          >
+            {screen === 'onboarding' ? (
             <AccountSettings
               key="onboarding"
               mode="onboarding"
@@ -739,9 +905,9 @@ export function MailPanel() {
               onCleared={handleCleared}
               onEnterMailbox={enterMailbox}
             />
-          ) : null}
+            ) : null}
 
-          {screen === 'settings' ? (
+            {screen === 'settings' ? (
             <AccountSettings
               key="settings"
               mode="settings"
@@ -750,9 +916,9 @@ export function MailPanel() {
               onCleared={handleCleared}
               onEnterMailbox={enterMailbox}
             />
-          ) : null}
+            ) : null}
 
-          {screen === 'mailbox' ? (
+            {screen === 'mailbox' ? (
             composer !== null ? (
               <Composer
                 key={composer.key}
@@ -777,7 +943,7 @@ export function MailPanel() {
                 <MessageList
                   folder={currentFolder}
                   result={listForDisplay}
-                  loading={listLoading || (currentFolder === null && (foldersLoading || folders === null))}
+                  loading={listLoading || (currentFolder === null && folders === null && foldersError === null)}
                   error={listPanelError}
                   searchInput={searchInput}
                   appliedQuery={listParams.query}
@@ -819,6 +985,19 @@ export function MailPanel() {
                 />
               </div>
             )
+            ) : null}
+          </div>
+          {configured && account !== null ? (
+            <div
+              id="dsh-email-contacts-panel"
+              className={css['viewPane']}
+              data-hidden={!showContacts}
+              hidden={!showContacts}
+              role={showViewTabs ? 'tabpanel' : undefined}
+              aria-labelledby={showViewTabs ? 'dsh-email-contacts-tab' : undefined}
+            >
+              <ContactsView key={account.address} active={showContacts} />
+            </div>
           ) : null}
         </div>
       ) : null}

@@ -8,7 +8,13 @@ import assert from 'node:assert/strict'
 import { createServer, request as httpRequest } from 'node:http'
 import { BODY_READ_TIMEOUT_MS, registerApi } from '../src/host/http.ts'
 import { EmailError } from '../src/host/errors.ts'
-import { API_PREFIX, API_ROUTES, MAX_PAGE_SIZE } from '../src/protocol.ts'
+import {
+  API_PREFIX,
+  API_ROUTES,
+  MAX_ATTACHMENTS,
+  MAX_ATTACHMENT_BYTES,
+  MAX_PAGE_SIZE,
+} from '../src/protocol.ts'
 
 /* ------------------------------------------------------------- 夹具 */
 
@@ -302,8 +308,8 @@ test('owner-only：无 peer 或非 owner 一律 403，请求不进入服务', as
   }
 })
 
-test('跨站防护：Sec-Fetch-Site 为 cross-site / same-site 拒绝，same-origin / none / 缺省放行', async () => {
-  const { service } = createService()
+test('跨站防护：Sec-Fetch-Site 拒绝；缺失时 Origin/Referer 回退；同源与非浏览器缺省放行', async () => {
+  const { service, calls } = createService()
   const api = await startApi(service)
   try {
     for (const value of ['cross-site', 'same-site']) {
@@ -314,6 +320,50 @@ test('跨站防护：Sec-Fetch-Site 为 cross-site / same-site 拒绝，same-ori
       const response = await api.request(routePath(API_ROUTES.folders), { headers: { 'sec-fetch-site': value } })
       await expectOkJson(response)
     }
+    // 缺少 Sec-Fetch-Site 时：Origin / Referer 存在但跨源、null、畸形或 scheme 不同均拒绝。
+    const origin = api.base
+    const crossSiteHeaders = [
+      { origin: 'https://evil.example' },
+      { origin: 'null' },
+      { origin: `${origin}.evil.example` },
+      { origin: origin.replace('127.0.0.1', 'localhost') },
+      { origin: origin.replace(/^http:/, 'https:') },
+      { origin: 'not a url' },
+      { referer: 'https://evil.example/page' },
+      { referer: 'null' },
+      { referer: 'not a url' },
+      { referer: origin.replace('127.0.0.1', 'localhost') + '/page' },
+      { origin, referer: 'https://evil.example/page' },
+      { origin: 'https://evil.example', referer: `${origin}/page` },
+    ]
+    for (const headers of crossSiteHeaders) {
+      await expectFailure(
+        await api.request(routePath(API_ROUTES.folders), { headers }),
+        403,
+        'FORBIDDEN',
+      )
+    }
+    const callsBeforePost = calls.length
+    await expectFailure(
+      await api.request(routePath(API_ROUTES.accountClear), {
+        method: 'POST',
+        body: {},
+        headers: { origin: 'https://evil.example' },
+      }),
+      403,
+      'FORBIDDEN',
+    )
+    assert.equal(calls.length, callsBeforePost, '跨源 Origin 的 POST 不应触达服务')
+
+    // 同源 Origin / Referer 放行；两者同时存在时以 Origin 为准。
+    for (const headers of [
+      { origin },
+      { referer: `${origin}/panel` },
+      { origin, referer: `${origin}/panel` },
+    ]) {
+      await expectOkJson(await api.request(routePath(API_ROUTES.folders), { headers }))
+    }
+    // 非浏览器客户端（Origin 与 Referer 都缺失）保持兼容。
     await expectOkJson(await api.request(routePath(API_ROUTES.folders)))
   } finally {
     api.dispose()
@@ -707,6 +757,69 @@ test('GET /attachment：参数校验、NOT_FOUND 错误信封与响应头注入�
   }
 })
 
+test('GET /attachment：Content-Type 仅保留合法 MIME type/subtype，异常值回退 octet-stream 且不 500', async () => {
+  let current
+  const { service } = createService({
+    readAttachment: () => ({
+      filename: 'a.bin',
+      contentType: current,
+      content: Buffer.from('ok'),
+    }),
+  })
+  const api = await startApi(service)
+  try {
+    const valid = [
+      'application/pdf',
+      'image/png',
+      'image/jpeg',
+      'IMAGE/WEBP',
+      'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      '  application/octet-stream  ',
+    ]
+    for (const raw of valid) {
+      current = raw
+      const response = await api.request(routePath(API_ROUTES.attachment, '?folder=INBOX&uid=1&index=0'))
+      assert.equal(response.status, 200, raw)
+      assert.equal(response.headers.get('content-type'), raw.trim(), raw)
+      assert.equal(response.headers.get('x-injected'), null, raw)
+      assert.equal(response.headers.get('cache-control'), 'no-store', raw)
+      assert.equal(response.headers.get('x-content-type-options'), 'nosniff', raw)
+      assert.equal(await response.text(), 'ok', raw)
+    }
+
+    const invalid = [
+      '',
+      '   ',
+      'text/plain; charset=utf-8',
+      'text/html\r\nX-Injected: yes',
+      'application/pdf\n',
+      'text/plain\u0000',
+      'text',
+      'text/',
+      '/plain',
+      'text/pl ain',
+      'text/plain, text/html',
+      'text/plain"quoted"',
+      'text/plain\\evil',
+      `${'a'.repeat(256)}/plain`,
+      null,
+      undefined,
+      42,
+    ]
+    for (const raw of invalid) {
+      current = raw
+      const response = await api.request(routePath(API_ROUTES.attachment, '?folder=INBOX&uid=1&index=0'))
+      assert.equal(response.status, 200, `应回退而不是 500：${String(raw)}`)
+      assert.equal(response.headers.get('content-type'), 'application/octet-stream', String(raw))
+      assert.equal(response.headers.get('x-injected'), null, String(raw))
+      assert.equal(await response.text(), 'ok', String(raw))
+    }
+  } finally {
+    api.dispose()
+    await api.close()
+  }
+})
+
 /* ------------------------------------------------------------- 草稿 / 回复 / 发送 */
 
 test('POST /drafts：保存草稿字段透传、draftUid 更新、校验与附件结构', async () => {
@@ -793,6 +906,110 @@ test('POST /drafts：保存草稿字段透传、draftUid 更新、校验与附�
       )
     }
     assert.equal(calls.length, 4)
+  } finally {
+    api.dispose()
+    await api.close()
+  }
+})
+
+test('POST /drafts 与 /send：附件 base64 走 mime 统一校验器，数量/大小上限与 contentType 清洗生效', async () => {
+  const { service, calls } = createService()
+  const api = await startApi(service)
+  try {
+    // 合法 base64（含空白）归一化后通过；合法 contentType 保留，非法 contentType 省略。
+    const payload = {
+      to: '',
+      text: 'x',
+      attachments: [
+        { filename: 'a.txt', contentType: ' text/plain ', dataBase64: 'aGVs\nbG8=' },
+        { filename: 'b.png', contentType: 'image/png; name="a.png"', dataBase64: 'aGk=' },
+        { filename: 'c.bin', contentType: 'text/plain\r\nX-Injected: 1', dataBase64: 'aGVsbG8=' },
+      ],
+    }
+    await expectOkJson(await api.request(routePath(API_ROUTES.drafts), { method: 'POST', body: payload }))
+    assert.deepEqual(calls.at(-1).args[0].attachments, [
+      { filename: 'a.txt', contentType: 'text/plain', dataBase64: 'aGVsbG8=' },
+      { filename: 'b.png', contentType: 'image/png; name="a.png"', dataBase64: 'aGk=' },
+      { filename: 'c.bin', dataBase64: 'aGVsbG8=' },
+    ])
+
+    // data: 前缀、非 4 倍数、非法字符、错误填充：/drafts 与 /send 都在 HTTP 层 400 INVALID_INPUT，不调用服务。
+    const badBase64 = [
+      ['data: 前缀', 'data:text/plain;base64,aGk='],
+      ['非 4 倍数', 'aGVsbG8'],
+      ['非法字符', 'aGVsbG8*'],
+      ['非法填充位置', 'aGk=AA=='],
+      ['全等号填充', '===='],
+    ]
+    for (const [label, dataBase64] of badBase64) {
+      const before = calls.length
+      for (const route of [API_ROUTES.drafts, API_ROUTES.send]) {
+        const body = route === API_ROUTES.drafts
+          ? { to: '', text: 'x', attachments: [{ filename: 'a.txt', dataBase64 }] }
+          : { to: 'a@qq.com', text: 'x', attachments: [{ filename: 'a.txt', dataBase64 }] }
+        const failure = await expectFailure(
+          await api.request(routePath(route), { method: 'POST', body }),
+          400,
+          'INVALID_INPUT',
+        )
+        assert.match(failure.error.message, /base64|data:/, `${label}（${route}）`)
+      }
+      assert.equal(calls.length, before, `非法 base64 不应调用服务：${label}`)
+    }
+
+    // 数量上限：超过 MAX_ATTACHMENTS 在 HTTP 层拒绝，不调用服务。
+    const tooMany = Array.from({ length: MAX_ATTACHMENTS + 1 }, (_, index) => ({
+      filename: `f${index}.txt`,
+      dataBase64: 'aGk=',
+    }))
+    const beforeCount = calls.length
+    await expectFailure(
+      await api.request(routePath(API_ROUTES.drafts), {
+        method: 'POST',
+        body: { to: '', text: 'x', attachments: tooMany },
+      }),
+      400,
+      'INVALID_INPUT',
+      /附件/,
+    )
+    assert.equal(calls.length, beforeCount, '超过附件数量上限不应调用服务')
+
+    // 单附件大小上限：合法 base64 但解码后 20 MiB + 4 字节，HTTP 层拒绝且不调用服务。
+    const oversized = 'A'.repeat(27_962_032)
+    assert.ok(Buffer.from(oversized, 'base64').length > MAX_ATTACHMENT_BYTES)
+    const beforeSize = calls.length
+    await expectFailure(
+      await api.request(routePath(API_ROUTES.drafts), {
+        method: 'POST',
+        body: { to: '', text: 'x', attachments: [{ filename: 'big.bin', dataBase64: oversized }] },
+      }),
+      400,
+      'INVALID_INPUT',
+      /上限/,
+    )
+    assert.equal(calls.length, beforeSize, '超过单附件大小上限不应调用服务')
+
+    // 合计大小上限：两个各 10.5 MB（未超过单件上限）合计超过 20 MiB，HTTP 层拒绝。
+    const halfish = 'A'.repeat(14_000_000)
+    assert.equal(Buffer.from(halfish, 'base64').length, 10_500_000)
+    const beforeTotal = calls.length
+    await expectFailure(
+      await api.request(routePath(API_ROUTES.drafts), {
+        method: 'POST',
+        body: {
+          to: '',
+          text: 'x',
+          attachments: [
+            { filename: 'p1.bin', dataBase64: halfish },
+            { filename: 'p2.bin', dataBase64: halfish },
+          ],
+        },
+      }),
+      400,
+      'INVALID_INPUT',
+      /总大小|上限/,
+    )
+    assert.equal(calls.length, beforeTotal, '超过附件合计大小上限不应调用服务')
   } finally {
     api.dispose()
     await api.close()
@@ -977,7 +1194,7 @@ test('EmailError 按 status 返回错误信封；未知错误 500 且不回显�
     [new EmailError('SMTP_ERROR', 'SMTP 发送失败：连接超时'), 502, 'SMTP_ERROR'],
     [new EmailError('NOT_FOUND', '找不到这封邮件'), 404, 'NOT_FOUND'],
     [new EmailError('FOLDER_NOT_FOUND', '找不到文件夹'), 400, 'FOLDER_NOT_FOUND'],
-    [new EmailError('ACCOUNT_CONFLICT', '账户被占用'), 409, 'ACCOUNT_CONFLICT'],
+    [new EmailError('CONTACT_CONFLICT', '联系人冲突'), 409, 'CONTACT_CONFLICT'],
     [new EmailError('INVALID_INPUT', '输入不合法', 422), 422, 'INVALID_INPUT'],
   ]
   for (const [error, status, code] of cases) {

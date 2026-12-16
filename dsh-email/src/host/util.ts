@@ -10,13 +10,39 @@ export function isValidEmailAddress(value: string): boolean {
   return /^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$/.test(value)
 }
 
-/** 把文本里出现的秘密值（可能是授权码）替换成 `***`。 */
+/**
+ * 把文本里出现的秘密值（可能是授权码）替换成 `***`。
+ *
+ * 除原值 / 去首尾空白值外，也覆盖 URL 编码与 base64 / base64url 形式，避免上游错误
+ * 或存储错误把授权码编码后再带出。变体按长度从长到短替换，避免短串先替换破坏长串。
+ */
 export function redactSecret(text: string, secret: string | undefined | null): string {
   if (typeof secret !== 'string' || secret.length === 0) return text
-  let out = text
-  if (out.includes(secret)) out = out.split(secret).join('***')
+  const variants = new Set<string>()
+  const add = (value: string): void => {
+    if (value !== '') variants.add(value)
+  }
+  add(secret)
   const trimmed = secret.trim()
-  if (trimmed.length > 0 && trimmed !== secret && out.includes(trimmed)) out = out.split(trimmed).join('***')
+  add(trimmed)
+  for (const value of [...variants]) {
+    try {
+      add(encodeURIComponent(value))
+    } catch {
+      // 非合法 UTF-16 文本时跳过 URL 编码变体。
+    }
+    try {
+      const bytes = Buffer.from(value, 'utf8')
+      add(bytes.toString('base64'))
+      add(bytes.toString('base64url'))
+    } catch {
+      // 编码失败时保留原值替换。
+    }
+  }
+  let out = text
+  for (const variant of [...variants].sort((a, b) => b.length - a.length)) {
+    if (out.includes(variant)) out = out.split(variant).join('***')
+  }
   return out
 }
 

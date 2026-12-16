@@ -3,7 +3,7 @@
  * 外部图片开关、附件下载与回复 / 星标 / 已读 / 删除操作。
  */
 
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { AttachmentMeta, MessageDetail, ReplyMode } from '../protocol.ts'
 import { addressParts, formatAddressList, formatFileSize, formatFullDate, initialsOf } from './format.ts'
 import { buildHtmlDocument, hasExternalImages } from './html-doc.ts'
@@ -62,6 +62,23 @@ export function MessageReader(props: MessageReaderProps) {
   const [allowImages, setAllowImages] = useState(false)
   const [detailsOpen, setDetailsOpen] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
+  const deleteButtonRef = useRef<HTMLButtonElement | null>(null)
+  const cancelDeleteRef = useRef<HTMLButtonElement | null>(null)
+  const prevConfirmRef = useRef(confirmDelete)
+  const restoreFocusOnCancelRef = useRef(false)
+
+  useEffect(() => {
+    const wasConfirming = prevConfirmRef.current
+    prevConfirmRef.current = confirmDelete
+    if (confirmDelete && !wasConfirming) {
+      cancelDeleteRef.current?.focus()
+      return
+    }
+    if (!confirmDelete && wasConfirming && restoreFocusOnCancelRef.current) {
+      restoreFocusOnCancelRef.current = false
+      deleteButtonRef.current?.focus()
+    }
+  }, [confirmDelete])
 
   const external = html !== null && hasExternalImages(html)
   const document = useMemo(
@@ -160,6 +177,7 @@ export function MessageReader(props: MessageReaderProps) {
           variant="ghost"
           size="small"
           className={css['dangerAction']}
+          buttonRef={deleteButtonRef}
           icon={<Icon name="trash" size={14} />}
           loading={busy === 'delete'}
           disabled={busyNow}
@@ -177,10 +195,14 @@ export function MessageReader(props: MessageReaderProps) {
           <span className={css['deleteConfirmText']}>{t('reader.deleteForeverConfirm')}</span>
           <div className={css['deleteConfirmActions']}>
             <Button
+              buttonRef={cancelDeleteRef}
               size="small"
               variant="ghost"
               disabled={busyNow}
-              onClick={() => { setConfirmDelete(false) }}
+              onClick={() => {
+                restoreFocusOnCancelRef.current = true
+                setConfirmDelete(false)
+              }}
             >
               {t('common.cancel')}
             </Button>
@@ -267,8 +289,13 @@ export function MessageReader(props: MessageReaderProps) {
           </div>
         ) : null}
 
-        {html !== null && external ? (
-          <div className={css['externalBar']} data-allowed={allowImages}>
+        {html !== null && external && !showPlain ? (
+          <div
+            className={css['externalBar']}
+            data-allowed={allowImages}
+            role="status"
+            aria-live="polite"
+          >
             <span className={css['externalText']}>
               {allowImages ? t('reader.externalAllowed') : t('reader.externalBlocked')}
             </span>

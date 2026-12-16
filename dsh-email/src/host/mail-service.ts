@@ -21,6 +21,7 @@ import type {
   EmailAddress,
   FolderInfo,
   FolderRole,
+  InboxWatchEvent,
   MessageDetail,
   MessageListQuery,
   MessageListResult,
@@ -46,8 +47,15 @@ import {
 import { createAccountStore } from './account.ts'
 import type { AccountStore, CredentialStore, ResolvedAccount } from './account.ts'
 import { EmailError, messageOf } from './errors.ts'
+import {
+  DEFAULT_WATCH_AUTO_IDLE_DELAY_MS,
+  DEFAULT_WATCH_POLL_INTERVAL_MS,
+  DEFAULT_WATCH_RECONNECT_BASE_MS,
+  DEFAULT_WATCH_RECONNECT_MAX_MS,
+  InboxWatcher,
+} from './inbox-watcher.ts'
 import type { AttachmentDownload, MailOperations } from './service-contract.ts'
-import { pickFolderPath, sortFolders, toFolderInfo } from './folders.ts'
+import { isSelectableMailbox, pickFolderPath, sortFolders, toFolderInfo } from './folders.ts'
 import type { MailboxEntry } from './folders.ts'
 import {
   buildMimeMessage,
@@ -57,7 +65,7 @@ import {
   normalizeComposeFields,
   parseRawMail,
 } from './mime.ts'
-import type { ParsedMailContent } from './mime.ts'
+import type { NormalizedComposeFields, ParsedMailContent } from './mime.ts'
 import { defaultImapFactory, defaultSmtpFactory } from './transport.ts'
 import type {
   ImapAppendResult,
@@ -73,12 +81,19 @@ import type {
   SmtpConnectionLike,
   SmtpMailInfo,
 } from './transport.ts'
-import { isValidEmailAddress, redactSecret, sanitizeErrorText } from './util.ts'
+import { formatMiB, isValidEmailAddress, redactSecret, sanitizeErrorText } from './util.ts'
 
 /** 空闲多久后主动断开 IMAP 连接（毫秒）。 */
 const DEFAULT_IDLE_TIMEOUT_MS = 60_000
 /** 文件夹用途缓存时间：避免每次发送 / 存草稿都重新 LIST。 */
 const FOLDER_CACHE_TTL_MS = 60_000
+/** 主连接等待 LOGOUT 的最长时间；超时后强制 close，避免半开连接阻塞串行队列。 */
+export const DEFAULT_IMAP_LOGOUT_TIMEOUT_MS = 3_000
+/** 单封入站邮件（原始 MIME）读取/解析的安全上限，避免一次拉入超大内容占满内存。 */
+export const DEFAULT_MAX_INBOUND_MESSAGE_BYTES = 50 * 1024 * 1024
+/** 搜索不可用时本地降级扫描的邮件数与原始字节上限，避免大文件夹无上限拉入内存。 */
+export const DEFAULT_SEARCH_FALLBACK_MAX_MESSAGES = 2_000
+export const DEFAULT_SEARCH_FALLBACK_MAX_SOURCE_BYTES = 64 * 1024 * 1024
 
 /** 列表 / 摘要需要的 IMAP FETCH 项（不拉正文）。 */
 const SUMMARY_FETCH_QUERY: ImapFetchQuery = {
@@ -102,6 +117,22 @@ export interface MailServiceOptions {
   imapFactory?: (config: ImapConnectionConfig) => ImapConnection
   smtpFactory?: (config: SmtpConnectionConfig) => SmtpConnectionLike
   idleTimeoutMs?: number
+  /** 新邮件 watcher 的轮询兜底间隔（毫秒）；默认 60_000，插件配置可调。 */
+  pollIntervalMs?: number
+  /** 测试缝：watcher 连接的 autoIdleDelay（毫秒），默认 1_000。 */
+  watchAutoIdleDelayMs?: number
+  /** 测试缝：watcher 重连退避基数（毫秒），默认 1_000。 */
+  watchReconnectBaseMs?: number
+  /** 测试缝：watcher 重连退避上限（毫秒），默认 30_000。 */
+  watchReconnectMaxMs?: number
+  /** 等待主连接 LOGOUT 的最长时间（毫秒）；默认 3_000，超时后强制 close。 */
+  logoutTimeoutMs?: number
+  /** 单封入站邮件读取/解析的安全上限（字节）；默认 50 MiB。 */
+  maxInboundMessageBytes?: number
+  /** 搜索降级本地扫描的邮件数上限；默认 2_000。 */
+  searchFallbackMaxMessages?: number
+  /** 搜索降级本地扫描的原始邮件总字节上限；默认 64 MiB。 */
+  searchFallbackMaxSourceBytes?: number
 }
 
 interface FolderCache {
@@ -118,6 +149,11 @@ export class MailService implements MailOperations {
   private readonly imapFactory: (config: ImapConnectionConfig) => ImapConnection
   private readonly smtpFactory: (config: SmtpConnectionConfig) => SmtpConnectionLike
   private readonly idleTimeoutMs: number
+  private readonly inboxWatcher: InboxWatcher
+  private readonly logoutTimeoutMs: number
+  private readonly maxInboundMessageBytes: number
+  private readonly searchFallbackMaxMessages: number
+  private readonly searchFallbackMaxSourceBytes: number
 
   private tail: Promise<void> = Promise.resolve()
   private imap: ImapConnection | null = null
@@ -136,6 +172,20 @@ export class MailService implements MailOperations {
     this.imapFactory = options.imapFactory ?? defaultImapFactory
     this.smtpFactory = options.smtpFactory ?? defaultSmtpFactory
     this.idleTimeoutMs = typeof options.idleTimeoutMs === 'number' && options.idleTimeoutMs >= 0 ? options.idleTimeoutMs : DEFAULT_IDLE_TIMEOUT_MS
+    this.logoutTimeoutMs = positiveOption(options.logoutTimeoutMs, DEFAULT_IMAP_LOGOUT_TIMEOUT_MS)
+    this.maxInboundMessageBytes = positiveOption(options.maxInboundMessageBytes, DEFAULT_MAX_INBOUND_MESSAGE_BYTES)
+    this.searchFallbackMaxMessages = positiveOption(options.searchFallbackMaxMessages, DEFAULT_SEARCH_FALLBACK_MAX_MESSAGES)
+    this.searchFallbackMaxSourceBytes = positiveOption(options.searchFallbackMaxSourceBytes, DEFAULT_SEARCH_FALLBACK_MAX_SOURCE_BYTES)
+    this.inboxWatcher = new InboxWatcher({
+      imapFactory: this.imapFactory,
+      resolveAccount: () => this.accounts.resolve(),
+      now: this.now,
+      onWarn: this.onWarn,
+      pollIntervalMs: options.pollIntervalMs ?? DEFAULT_WATCH_POLL_INTERVAL_MS,
+      autoIdleDelayMs: options.watchAutoIdleDelayMs ?? DEFAULT_WATCH_AUTO_IDLE_DELAY_MS,
+      reconnectBaseMs: options.watchReconnectBaseMs ?? DEFAULT_WATCH_RECONNECT_BASE_MS,
+      reconnectMaxMs: options.watchReconnectMaxMs ?? DEFAULT_WATCH_RECONNECT_MAX_MS,
+    })
   }
 
   // -------------------------------------------------------------------------
@@ -151,6 +201,7 @@ export class MailService implements MailOperations {
       const summary = await this.accounts.save(input)
       await this.disconnectImap()
       this.closeSmtp()
+      await this.inboxWatcher.refresh()
       return summary
     })
   }
@@ -160,6 +211,7 @@ export class MailService implements MailOperations {
       const summary = await this.accounts.clear()
       await this.disconnectImap()
       this.closeSmtp()
+      await this.inboxWatcher.refresh()
       return summary
     })
   }
@@ -211,7 +263,7 @@ export class MailService implements MailOperations {
       if (client) {
         if (connected && client.usable !== false) {
           try {
-            await client.logout()
+            await this.logoutWithTimeout(client)
           } catch {
             // 测试连接的收尾失败不影响结果。
           }
@@ -277,14 +329,22 @@ export class MailService implements MailOperations {
         // 部分服务器不支持 LIST-STATUS：退回普通 LIST，再逐个 STATUS。
         entries = await client.list()
       }
+      // 用这次最新 LIST 结果刷新角色缓存，避免 60 秒内继续使用改名 / 删除前的旧路径。
+      this.folderCache = { key: this.imapKey ?? '', at: Date.now(), entries }
       const folders: FolderInfo[] = []
       for (const entry of entries) {
         if (!entry || typeof entry.path !== 'string' || entry.path === '') continue
-        if (hasFlag(entry.flags, '\\NonExistent')) continue
+        if (!isSelectableMailbox(entry)) continue
         let status = entry.status
         if (!status) {
-          const fetched = await client.status(entry.path, { messages: true, unseen: true })
-          status = fetched === false ? undefined : fetched
+          try {
+            const fetched = await client.status(entry.path, { messages: true, unseen: true })
+            status = fetched === false ? undefined : fetched
+          } catch (error) {
+            if (client.usable === false || isConnectionFailure(error)) throw error
+            // 单个文件夹 STATUS 失败（例如权限 / Noselect）不应拖垮整个文件夹列表。
+            status = undefined
+          }
         }
         folders.push(toFolderInfo(entry, status))
       }
@@ -292,14 +352,44 @@ export class MailService implements MailOperations {
     })
   }
 
-  private async resolveRolePath(client: ImapConnection, role: FolderRole): Promise<string | null> {
+  private invalidateFolderCache(): void {
+    this.folderCache = null
+  }
+
+  private async resolveRolePath(client: ImapConnection, role: FolderRole, refresh = false): Promise<string | null> {
     const key = this.imapKey ?? ''
     const nowMs = Date.now()
-    if (!this.folderCache || this.folderCache.key !== key || nowMs - this.folderCache.at > FOLDER_CACHE_TTL_MS) {
+    if (refresh || !this.folderCache || this.folderCache.key !== key || nowMs - this.folderCache.at > FOLDER_CACHE_TTL_MS) {
       const entries = await client.list()
       this.folderCache = { key, at: nowMs, entries }
     }
     return pickFolderPath(this.folderCache.entries, role)
+  }
+
+  /**
+   * 用角色路径执行一次操作；若命中缓存里的旧路径导致“邮件箱不存在”，
+   * 失效并刷新一次角色缓存后重试。
+   */
+  private async withFreshRolePath<T>(
+    client: ImapConnection,
+    role: FolderRole,
+    run: (path: string) => Promise<T>,
+  ): Promise<{ path: string; result: T } | null> {
+    let path = await this.resolveRolePath(client, role)
+    if (!path) return null
+    try {
+      return { path, result: await run(path) }
+    } catch (error) {
+      if (error instanceof EmailError) {
+        if (error.code !== 'FOLDER_NOT_FOUND') throw error
+      } else if (!isMissingFolderError(error)) {
+        throw error
+      }
+      this.invalidateFolderCache()
+      path = await this.resolveRolePath(client, role)
+      if (!path) return null
+      return { path, result: await run(path) }
+    }
   }
 
   // -------------------------------------------------------------------------
@@ -363,33 +453,78 @@ export class MailService implements MailOperations {
       const messages = pageUids.length === 0 ? [] : await this.fetchSummariesByUid(client, folder, pageUids)
       return { matched: sorted.length, messages }
     }
-    // 搜索不可用时的降级：扫描整个文件夹在本地过滤，保证 matched 精确。
-    const query = searchText === '' ? SUMMARY_FETCH_QUERY : SOURCE_FETCH_QUERY
-    const all = await this.collect(client.fetch('1:*', query))
     const needle = searchText.toLowerCase()
-    const matched: MessageSummary[] = []
-    for (const message of all) {
-      let summary = summaryFromMessage(message, folder)
-      let parsed: ParsedMailContent | null = null
-      if (searchText !== '') {
-        parsed = await this.tryParseMessageSource(message)
-        if (parsed) {
-          if (summary.subject === '' && parsed.subject !== '') summary = { ...summary, subject: parsed.subject }
-          if (summary.from.length === 0 && parsed.from.length > 0) summary = { ...summary, from: parsed.from }
-        }
+    const label = searchText === '' ? '本地筛选降级失败' : '本地搜索降级失败'
+    const fromMatches = (from: EmailAddress[], value: string): boolean =>
+      from.some(address => address.name.toLowerCase().includes(value) || address.address.toLowerCase().includes(value))
+    // 搜索不可用时的降级：流式扫描整个文件夹，先只取摘要并受邮件数上限约束，
+    // 正文检索再按候选 UID 分批流式拉取 source，任何时刻只保留一封原始邮件。
+    const entries: Array<{ summary: MessageSummary; headerHit: boolean }> = []
+    let scanned = 0
+    for await (const message of client.fetch('1:*', SUMMARY_FETCH_QUERY)) {
+      scanned += 1
+      if (scanned > this.searchFallbackMaxMessages) {
+        throw new EmailError('IMAP_ERROR', `${label}：文件夹邮件数超过上限（${this.searchFallbackMaxMessages} 封）`)
       }
+      const summary = summaryFromMessage(message, folder)
       if (unreadOnly && summary.seen) continue
-      if (needle !== '') {
-        const subjectHit = summary.subject.toLowerCase().includes(needle)
-        const fromHit = summary.from.some(address => address.name.toLowerCase().includes(needle) || address.address.toLowerCase().includes(needle))
-        let bodyHit = false
-        if (!subjectHit && !fromHit && parsed) {
-          bodyHit = parsed.text.toLowerCase().includes(needle)
-          if (!bodyHit && parsed.html) bodyHit = htmlToPlainText(parsed.html).toLowerCase().includes(needle)
-        }
-        if (!subjectHit && !fromHit && !bodyHit) continue
+      const headerHit = needle !== '' && (summary.subject.toLowerCase().includes(needle) || fromMatches(summary.from, needle))
+      entries.push({ summary, headerHit })
+    }
+    let matched: MessageSummary[]
+    if (needle === '') {
+      matched = entries.map(entry => entry.summary)
+    } else {
+      const matchedByUid = new Map<number, MessageSummary>()
+      const bodyCandidates = new Map<number, MessageSummary>()
+      for (const entry of entries) {
+        if (entry.headerHit) matchedByUid.set(entry.summary.uid, entry.summary)
+        else bodyCandidates.set(entry.summary.uid, entry.summary)
       }
-      matched.push(summary)
+      if (bodyCandidates.size > 0) {
+        let advertisedBytes = 0
+        for (const summary of bodyCandidates.values()) {
+          if (summary.size === null) continue
+          if (summary.size > this.maxInboundMessageBytes) {
+            throw new EmailError('IMAP_ERROR', `${label}：邮件过大，超过读取上限（${formatMiB(this.maxInboundMessageBytes)}）`)
+          }
+          advertisedBytes += summary.size
+        }
+        if (advertisedBytes > this.searchFallbackMaxSourceBytes) {
+          throw new EmailError('IMAP_ERROR', `${label}：需扫描的邮件内容总大小超过上限（${formatMiB(this.searchFallbackMaxSourceBytes)}）`)
+        }
+        const uids = [...bodyCandidates.keys()].sort((a, b) => a - b)
+        let processedBytes = 0
+        for (let start = 0; start < uids.length; start += 100) {
+          const batch = uids.slice(start, start + 100)
+          for await (const message of client.fetch(batch.join(','), SOURCE_FETCH_QUERY, { uid: true })) {
+            const original = typeof message.uid === 'number' ? bodyCandidates.get(message.uid) : undefined
+            if (!original) continue
+            const source = message.source
+            if (!source || !Buffer.isBuffer(source) || source.length === 0) continue
+            processedBytes += source.length
+            if (source.length > this.maxInboundMessageBytes) {
+              throw new EmailError('IMAP_ERROR', `${label}：邮件过大，超过读取上限（${formatMiB(this.maxInboundMessageBytes)}）`)
+            }
+            if (processedBytes > this.searchFallbackMaxSourceBytes) {
+              throw new EmailError('IMAP_ERROR', `${label}：需扫描的邮件内容总大小超过上限（${formatMiB(this.searchFallbackMaxSourceBytes)}）`)
+            }
+            const parsed = await this.tryParseMessageSource(message)
+            if (!parsed) continue
+            let summary = original
+            if (summary.subject === '' && parsed.subject !== '') summary = { ...summary, subject: parsed.subject }
+            if (summary.from.length === 0 && parsed.from.length > 0) summary = { ...summary, from: parsed.from }
+            const subjectHit = summary.subject.toLowerCase().includes(needle)
+            const fromHit = fromMatches(summary.from, needle)
+            const bodyHit = !subjectHit && !fromHit && (
+              parsed.text.toLowerCase().includes(needle)
+              || (parsed.html !== null && htmlToPlainText(parsed.html).toLowerCase().includes(needle))
+            )
+            if (subjectHit || fromHit || bodyHit) matchedByUid.set(summary.uid, summary)
+          }
+        }
+      }
+      matched = [...matchedByUid.values()]
     }
     matched.sort((a, b) => b.uid - a.uid)
     return { matched: matched.length, messages: matched.slice(offset, offset + limit) }
@@ -444,12 +579,13 @@ export class MailService implements MailOperations {
     markSeen: boolean,
   ): Promise<MessageDetail> {
     return this.withFolder(client, folder, async () => {
-      const message = await client.fetchOne(
-        String(uid),
+      const message = await this.fetchMessageWithinLimit(
+        client,
+        uid,
         { ...SUMMARY_FETCH_QUERY, source: true },
         { uid: true },
+        `找不到邮件（${folder} #${uid}）`,
       )
-      if (!message) throw new EmailError('NOT_FOUND', `找不到邮件（${folder} #${uid}）`)
       const parsed = await this.parseMessageSource(message)
       const summary = summaryFromMessage(message, folder)
       const detail: MessageDetail = {
@@ -490,11 +626,43 @@ export class MailService implements MailOperations {
     if (!source || !Buffer.isBuffer(source) || source.length === 0) {
       throw new EmailError('IMAP_ERROR', '无法读取邮件内容：服务器没有返回原始邮件')
     }
+    if (source.length > this.maxInboundMessageBytes) throw this.messageTooLargeError(source.length)
     try {
       return await parseRawMail(source)
     } catch (error) {
       throw new EmailError('IMAP_ERROR', `邮件内容解析失败：${sanitizeErrorText(messageOf(error), undefined, 160)}`)
     }
+  }
+
+  private messageTooLargeError(size: number): EmailError {
+    return new EmailError(
+      'IMAP_ERROR',
+      `邮件过大（${formatMiB(size)}），超过读取上限（${formatMiB(this.maxInboundMessageBytes)}）`,
+    )
+  }
+
+  /**
+   * 先以轻量元数据 FETCH 校验邮件大小，再拉取完整内容；避免服务器上超大邮件被整封拉入内存。
+   * 元数据未提供 size 或实际内容超限时，在拉取后再次校验并拒绝解析。
+   */
+  private async fetchMessageWithinLimit(
+    client: ImapConnection,
+    uid: number,
+    query: ImapFetchQuery,
+    options: { uid?: boolean },
+    notFoundMessage: string,
+  ): Promise<ImapMessage> {
+    const meta = await client.fetchOne(String(uid), { uid: true, size: true }, options)
+    if (!meta) throw new EmailError('NOT_FOUND', notFoundMessage)
+    if (typeof meta.size === 'number' && Number.isFinite(meta.size) && meta.size > this.maxInboundMessageBytes) {
+      throw this.messageTooLargeError(meta.size)
+    }
+    const message = await client.fetchOne(String(uid), query, options)
+    if (!message) throw new EmailError('NOT_FOUND', notFoundMessage)
+    if (message.source && Buffer.isBuffer(message.source) && message.source.length > this.maxInboundMessageBytes) {
+      throw this.messageTooLargeError(message.source.length)
+    }
+    return message
   }
 
   async readAttachment(folder: string, uid: number, index: number): Promise<AttachmentDownload> {
@@ -503,8 +671,13 @@ export class MailService implements MailOperations {
     const indexValue = normalizeAttachmentIndex(index)
     return this.withImap(async client => {
       return this.withFolder(client, folderPath, async () => {
-        const message = await client.fetchOne(String(uidValue), { uid: true, source: true }, { uid: true })
-        if (!message) throw new EmailError('NOT_FOUND', `找不到邮件（${folderPath} #${uidValue}）`)
+        const message = await this.fetchMessageWithinLimit(
+          client,
+          uidValue,
+          { uid: true, source: true },
+          { uid: true },
+          `找不到邮件（${folderPath} #${uidValue}）`,
+        )
         const parsed = await this.parseMessageSource(message)
         const attachment = parsed.attachments[indexValue]
         if (!attachment) throw new EmailError('NOT_FOUND', '找不到该附件')
@@ -533,12 +706,13 @@ export class MailService implements MailOperations {
 
   private async readDraftInternal(client: ImapConnection, folder: string, uid: number): Promise<DraftContent> {
     return this.withFolder(client, folder, async () => {
-      const message = await client.fetchOne(
-        String(uid),
+      const message = await this.fetchMessageWithinLimit(
+        client,
+        uid,
         { uid: true, flags: true, envelope: true, internalDate: true, size: true, bodyStructure: true, source: true },
         { uid: true },
+        `找不到草稿（${folder} #${uid}）`,
       )
-      if (!message) throw new EmailError('NOT_FOUND', `找不到草稿（${folder} #${uid}）`)
       const parsed = await this.parseMessageSource(message)
       return {
         draftUid: uid,
@@ -561,11 +735,6 @@ export class MailService implements MailOperations {
 
   async saveDraft(input: DraftInput): Promise<DraftSaveResult> {
     if (!isRecord(input)) throw new EmailError('INVALID_INPUT', '草稿参数格式不正确')
-    normalizeOptionalUid(input.draftUid)
-    return this.withImap(async (client, account) => this.saveDraftInternal(client, account, input))
-  }
-
-  private async saveDraftInternal(client: ImapConnection, account: ResolvedAccount, input: DraftInput): Promise<DraftSaveResult> {
     const draftUid = normalizeOptionalUid(input.draftUid)
     const fields = normalizeComposeFields({
       to: input.to,
@@ -577,8 +746,15 @@ export class MailService implements MailOperations {
       inReplyTo: input.inReplyTo,
       references: input.references,
     })
-    const draftsPath = await this.resolveRolePath(client, 'drafts')
-    if (!draftsPath) throw new EmailError('FOLDER_NOT_FOUND', '未找到草稿箱文件夹（Drafts）')
+    return this.withImap(async (client, account) => this.saveDraftInternal(client, account, fields, draftUid))
+  }
+
+  private async saveDraftInternal(
+    client: ImapConnection,
+    account: ResolvedAccount,
+    fields: NormalizedComposeFields,
+    draftUid: number | null,
+  ): Promise<DraftSaveResult> {
     const built = await buildMimeMessage({
       account: { address: account.address, displayName: account.displayName },
       to: fields.to,
@@ -592,8 +768,20 @@ export class MailService implements MailOperations {
       date: this.now(),
       keepBcc: true,
     })
-    const appended = await client.append(draftsPath, built.raw, ['\\Draft'], this.now())
-    if (!appended) throw new EmailError('IMAP_ERROR', '保存草稿失败：服务器拒绝了 APPEND 请求')
+    let target: { path: string; result: ImapAppendResult } | null
+    try {
+      target = await this.withFreshRolePath(client, 'drafts', async (draftsPath) => {
+        const appended = await client.append(draftsPath, built.raw, ['\\Draft', '\\Seen'], this.now())
+        if (!appended) throw new EmailError('IMAP_ERROR', '保存草稿失败：服务器拒绝了 APPEND 请求')
+        return appended
+      })
+    } catch (error) {
+      if (isMissingFolderError(error)) throw new EmailError('FOLDER_NOT_FOUND', '未找到草稿箱文件夹（Drafts）')
+      throw error
+    }
+    if (!target) throw new EmailError('FOLDER_NOT_FOUND', '未找到草稿箱文件夹（Drafts）')
+    const draftsPath = target.path
+    const appended = target.result
     const newUid = await this.resolveAppendedUid(client, draftsPath, appended)
     const warnings: string[] = []
     let replacedUid: number | null = null
@@ -602,12 +790,26 @@ export class MailService implements MailOperations {
         warnings.push(`新旧草稿 UID 相同（${newUid}），已跳过旧草稿删除`)
       } else {
         try {
-          const deleted = await this.withFolder(client, draftsPath, async () => {
-            const result = await client.messageDelete(String(draftUid), { uid: true })
-            return result !== false
+          const deletion = await this.withFreshRolePath(client, 'drafts', async (currentDraftsPath) => {
+            return await this.withFolder(client, currentDraftsPath, async () => {
+              const existing = await client.fetchOne(String(draftUid), { uid: true, flags: true }, { uid: true })
+              if (!existing) return 'missing' as const
+              if (!hasFlag(flagsOf(existing), '\\Draft')) return 'notDraft' as const
+              const result = await client.messageDelete(String(draftUid), { uid: true })
+              return result === false ? 'failed' as const : 'deleted' as const
+            })
           })
-          if (deleted) replacedUid = draftUid
-          else this.warn(warnings, `新草稿已保存，但旧草稿（UID ${draftUid}）未能删除，请手动清理`)
+          if (!deletion) {
+            this.warn(warnings, `新草稿已保存，但未找到草稿箱，旧草稿（UID ${draftUid}）未能删除`)
+          } else if (deletion.result === 'deleted') {
+            replacedUid = draftUid
+          } else if (deletion.result === 'missing') {
+            this.warn(warnings, `新草稿已保存，但旧草稿（UID ${draftUid}）已不存在，无需删除`)
+          } else if (deletion.result === 'notDraft') {
+            this.warn(warnings, `新草稿已保存，但旧草稿（UID ${draftUid}）未带 \\Draft 标记，已跳过删除以防误删`)
+          } else {
+            this.warn(warnings, `新草稿已保存，但旧草稿（UID ${draftUid}）未能删除，请手动清理`)
+          }
         } catch (error) {
           if (isConnectionFailure(error) || (this.imap && this.imap.usable === false)) await this.disconnectImap()
           this.warn(warnings, `新草稿已保存，但旧草稿（UID ${draftUid}）删除失败：${this.friendlyError(error, account)}`)
@@ -620,13 +822,20 @@ export class MailService implements MailOperations {
   private async resolveAppendedUid(client: ImapConnection, folder: string, appended: ImapAppendResult): Promise<number> {
     if (typeof appended.uid === 'number' && Number.isInteger(appended.uid) && appended.uid > 0) return appended.uid
     return this.withFolder(client, folder, async () => {
+      const mailboxUidValidity = typeof client.mailbox === 'object' && client.mailbox !== null
+        ? client.mailbox.uidValidity
+        : undefined
+      if (appended.uidValidity !== undefined && mailboxUidValidity !== undefined
+        && String(appended.uidValidity) !== String(mailboxUidValidity)) {
+        throw new EmailError('IMAP_ERROR', '新草稿已追加，但服务器返回的 UIDVALIDITY 与草稿箱不一致，无法安全确定新草稿 UID；旧草稿未删除')
+      }
       if (typeof appended.seq === 'number' && appended.seq > 0) {
         const message = await client.fetchOne(String(appended.seq), { uid: true })
         if (message && typeof message.uid === 'number') return message.uid
       }
       const latest = await client.fetchOne('*', { uid: true })
       if (latest && typeof latest.uid === 'number') return latest.uid
-      throw new EmailError('IMAP_ERROR', '无法确定新草稿的 UID')
+      throw new EmailError('IMAP_ERROR', '新草稿已追加，但无法确定其 UID；请刷新草稿箱确认（旧草稿未删除）')
     })
   }
 
@@ -636,10 +845,6 @@ export class MailService implements MailOperations {
 
   async prepareReply(input: ReplyInput): Promise<PreparedReply> {
     if (!isRecord(input)) throw new EmailError('INVALID_INPUT', '回复参数格式不正确')
-    return this.withImap(async (client, account) => this.prepareReplyInternal(client, account, input))
-  }
-
-  private async prepareReplyInternal(client: ImapConnection, account: ResolvedAccount, input: ReplyInput): Promise<PreparedReply> {
     const folder = requireFolderPath(input.folder)
     const uid = normalizeUid(input.uid)
     const mode = normalizeReplyMode(input.mode)
@@ -649,31 +854,16 @@ export class MailService implements MailOperations {
     if (input.text !== undefined && input.text !== null && typeof input.text !== 'string') {
       throw new EmailError('INVALID_INPUT', '回复正文格式不正确')
     }
-    const detail = await this.readMessageInternal(client, account, folder, uid, false)
-    return buildPreparedReply({
-      message: detail,
-      mode,
-      locale: input.locale === 'en' ? 'en' : 'zh',
-      accountAddress: account.address,
-      userText: typeof input.text === 'string' ? input.text : '',
-    })
-  }
-
-  async createReplyDraft(input: ReplyInput): Promise<DraftSaveResult> {
-    if (!isRecord(input)) throw new EmailError('INVALID_INPUT', '回复参数格式不正确')
-    const draftUid = normalizeOptionalUid(input.draftUid)
+    const locale = input.locale === 'en' ? 'en' : 'zh'
+    const userText = typeof input.text === 'string' ? input.text : ''
     return this.withImap(async (client, account) => {
-      const prepared = await this.prepareReplyInternal(client, account, input)
-      return this.saveDraftInternal(client, account, {
-        to: prepared.to,
-        cc: prepared.cc,
-        bcc: prepared.bcc,
-        subject: prepared.subject,
-        text: prepared.text,
-        attachments: input.attachments,
-        inReplyTo: prepared.inReplyTo,
-        references: prepared.references,
-        draftUid: draftUid === null ? undefined : draftUid,
+      const detail = await this.readMessageInternal(client, account, folder, uid, false)
+      return buildPreparedReply({
+        message: detail,
+        mode,
+        locale,
+        accountAddress: account.address,
+        userText,
       })
     })
   }
@@ -683,10 +873,29 @@ export class MailService implements MailOperations {
   // -------------------------------------------------------------------------
 
   async send(input: SendInput): Promise<SendResult> {
+    if (!isRecord(input)) throw new EmailError('INVALID_INPUT', '发送参数格式不正确')
+    const draftUid = normalizeOptionalUid(input.draftUid)
+    const providedRecipients = [input.to, input.cc, input.bcc].some(value => typeof value === 'string' && value.trim() !== '')
+    let prevalidated: NormalizedComposeFields | null = null
+    if (draftUid === null || providedRecipients) {
+      prevalidated = normalizeComposeFields({
+        to: input.to,
+        cc: input.cc,
+        bcc: input.bcc,
+        subject: input.subject,
+        text: input.text,
+        attachments: input.attachments,
+        inReplyTo: input.inReplyTo,
+        references: input.references,
+      })
+      if (prevalidated.to.length + prevalidated.cc.length + prevalidated.bcc.length === 0) {
+        throw new EmailError('INVALID_INPUT', '请至少填写一个收件人')
+      }
+    }
     return this.runExclusive(async () => {
       const account = await this.requireAccount()
       try {
-        return await this.sendInternal(account, input)
+        return await this.sendInternal(account, input, draftUid, prevalidated)
       } catch (error) {
         if (error instanceof EmailError) throw error
         this.closeSmtp()
@@ -698,45 +907,36 @@ export class MailService implements MailOperations {
     })
   }
 
-  private async sendInternal(account: ResolvedAccount, input: SendInput): Promise<SendResult> {
-    if (!isRecord(input)) throw new EmailError('INVALID_INPUT', '发送参数格式不正确')
-    const draftUid = normalizeOptionalUid(input.draftUid)
-    let toRaw: unknown = input.to
-    let ccRaw: unknown = input.cc
-    let bccRaw: unknown = input.bcc
-    let subjectRaw: unknown = input.subject
-    let textRaw: unknown = input.text
-    let attachmentsRaw: unknown = input.attachments
-    let inReplyToRaw: unknown = input.inReplyTo
-    let referencesRaw: unknown = input.references
-    const providedRecipients = [input.to, input.cc, input.bcc].some(value => typeof value === 'string' && value.trim() !== '')
-    if (draftUid !== null && !providedRecipients) {
+  private async sendInternal(
+    account: ResolvedAccount,
+    input: SendInput,
+    draftUid: number | null,
+    prevalidated: NormalizedComposeFields | null,
+  ): Promise<SendResult> {
+    let fields: NormalizedComposeFields
+    if (prevalidated !== null) {
+      fields = prevalidated
+    } else {
+      if (draftUid === null) throw new EmailError('INVALID_INPUT', '发送参数格式不正确')
       // 只给 draftUid（例如 email_send 发草稿）：从服务器草稿箱读取内容再发送。
       const client = await this.getImap(account)
-      const draftsPath = await this.resolveRolePath(client, 'drafts')
-      if (!draftsPath) throw new EmailError('FOLDER_NOT_FOUND', '未找到草稿箱文件夹，无法发送该草稿')
-      const draft = await this.readDraftInternal(client, draftsPath, draftUid)
-      toRaw = draft.to
-      ccRaw = draft.cc ?? ''
-      bccRaw = draft.bcc ?? ''
-      if (typeof subjectRaw !== 'string' || subjectRaw.trim() === '') subjectRaw = draft.subject ?? ''
-      if (typeof textRaw !== 'string' || textRaw === '') textRaw = draft.text
-      if (attachmentsRaw === undefined || attachmentsRaw === null) attachmentsRaw = draft.attachments
-      if (inReplyToRaw === undefined || inReplyToRaw === null) inReplyToRaw = draft.inReplyTo
-      if (referencesRaw === undefined || referencesRaw === null) referencesRaw = draft.references
-    }
-    const fields = normalizeComposeFields({
-      to: toRaw,
-      cc: ccRaw,
-      bcc: bccRaw,
-      subject: subjectRaw,
-      text: textRaw,
-      attachments: attachmentsRaw,
-      inReplyTo: inReplyToRaw,
-      references: referencesRaw,
-    })
-    if (fields.to.length + fields.cc.length + fields.bcc.length === 0) {
-      throw new EmailError('INVALID_INPUT', '请至少填写一个收件人')
+      const draftTarget = await this.withFreshRolePath(client, 'drafts', async (draftsPath) =>
+        this.readDraftInternal(client, draftsPath, draftUid))
+      if (!draftTarget) throw new EmailError('FOLDER_NOT_FOUND', '未找到草稿箱文件夹，无法发送该草稿')
+      const draft = draftTarget.result
+      fields = normalizeComposeFields({
+        to: draft.to,
+        cc: draft.cc ?? '',
+        bcc: draft.bcc ?? '',
+        subject: typeof input.subject === 'string' && input.subject.trim() !== '' ? input.subject : draft.subject ?? '',
+        text: typeof input.text === 'string' && input.text !== '' ? input.text : draft.text,
+        attachments: input.attachments === undefined || input.attachments === null ? draft.attachments : input.attachments,
+        inReplyTo: input.inReplyTo === undefined || input.inReplyTo === null ? draft.inReplyTo : input.inReplyTo,
+        references: input.references === undefined || input.references === null ? draft.references : input.references,
+      })
+      if (fields.to.length + fields.cc.length + fields.bcc.length === 0) {
+        throw new EmailError('INVALID_INPUT', '请至少填写一个收件人')
+      }
     }
     const built = await buildMimeMessage({
       account: { address: account.address, displayName: account.displayName },
@@ -785,17 +985,15 @@ export class MailService implements MailOperations {
     if (input.saveToSent !== false) {
       try {
         const client = await this.getImap(account)
-        const sentPath = await this.resolveRolePath(client, 'sent')
-        if (!sentPath) {
+        const target = await this.withFreshRolePath(client, 'sent', async (sentPath) =>
+          client.append(sentPath, built.raw, ['\\Seen'], this.now()))
+        if (!target) {
           this.warn(warnings, '未找到已发送文件夹，邮件已发送但未保存发送副本')
+        } else if (!target.result) {
+          this.warn(warnings, '邮件已发送，但保存到已发送文件夹失败：服务器拒绝了 APPEND 请求')
         } else {
-          const appended = await client.append(sentPath, built.raw, ['\\Seen'], this.now())
-          if (!appended) {
-            this.warn(warnings, '邮件已发送，但保存到已发送文件夹失败：服务器拒绝了 APPEND 请求')
-          } else {
-            savedToSent = true
-            sentFolder = sentPath
-          }
+          savedToSent = true
+          sentFolder = target.path
         }
       } catch (error) {
         if (isConnectionFailure(error) || (this.imap && this.imap.usable === false)) await this.disconnectImap()
@@ -808,16 +1006,21 @@ export class MailService implements MailOperations {
     if (draftUid !== null) {
       try {
         const client = await this.getImap(account)
-        const draftsPath = await this.resolveRolePath(client, 'drafts')
-        if (!draftsPath) {
-          this.warn(warnings, `邮件已发送，但未找到草稿箱，未能删除草稿（UID ${draftUid}）`)
-        } else {
-          const deleted = await this.withFolder(client, draftsPath, async () => {
+        const target = await this.withFreshRolePath(client, 'drafts', async (draftsPath) =>
+          this.withFolder(client, draftsPath, async () => {
+            // 删除前确认目标仍带 \Draft：UID 可能已被重新分配；不能误删非草稿邮件。
+            const existing = await client.fetchOne(String(draftUid), { uid: true, flags: true }, { uid: true })
+            if (!existing) return 'missing' as const
+            if (!hasFlag(flagsOf(existing), '\\Draft')) return 'notDraft' as const
             const result = await client.messageDelete(String(draftUid), { uid: true })
-            return result !== false
-          })
-          if (deleted) draftDeleted = true
-          else this.warn(warnings, `邮件已发送，但服务器草稿未能删除（UID ${draftUid}），请手动清理`)
+            return result === false ? 'failed' as const : 'deleted' as const
+          }))
+        if (!target) {
+          this.warn(warnings, `邮件已发送，但未找到草稿箱，未能删除草稿（UID ${draftUid}）`)
+        } else if (target.result === 'deleted') {
+          draftDeleted = true
+        } else {
+          this.warn(warnings, `邮件已发送，但服务器草稿未能删除（UID ${draftUid}），请手动清理`)
         }
       } catch (error) {
         if (isConnectionFailure(error) || (this.imap && this.imap.usable === false)) await this.disconnectImap()
@@ -874,27 +1077,70 @@ export class MailService implements MailOperations {
           return this.moveMessage(client, uid, action, targetFolder)
         }
         // delete：优先移入垃圾箱，已在垃圾箱（或没有垃圾箱）时永久删除。
-        const trashPath = await this.resolveRolePath(client, 'trash')
-        if (trashPath && trashPath !== folder) {
-          let moved: { uidMap?: Map<number, number> } | false = false
-          try {
-            moved = await client.messageMove(String(uid), trashPath, { uid: true })
-          } catch (error) {
-            if (!isMissingFolderError(error)) throw error
-            moved = false
-          }
-          if (moved) {
-            const newUid = moved.uidMap?.get(uid) ?? uid
-            return { action, folder: trashPath, uid: newUid, movedTo: trashPath, deleted: false }
-          }
-          // 垃圾箱文件夹在服务器上已不可用（或移动被拒绝）：不冒险永久删除，直接报错。
-          throw new EmailError('IMAP_ERROR', '移入垃圾箱失败')
-        }
+        const movedToTrash = await this.moveToTrash(client, uid, folder)
+        if (movedToTrash) return movedToTrash
         const deleted = await client.messageDelete(String(uid), { uid: true })
         if (deleted === false) throw new EmailError('IMAP_ERROR', '删除邮件失败')
         return { action, folder, uid, movedTo: null, deleted: true }
       })
     })
+  }
+
+  /** 移动结果缺少 COPYUID 时返回 0（未知），绝不复用旧 UID 冒充目标文件夹的新 UID。 */
+  private movedUid(moved: { uidMap?: Map<number, number> } | false, uid: number): number {
+    if (!moved) return 0
+    const mapped = moved.uidMap?.get(uid)
+    return typeof mapped === 'number' && Number.isInteger(mapped) && mapped > 0 ? mapped : 0
+  }
+
+  private async tryMoveMessage(
+    client: ImapConnection,
+    uid: number,
+    destination: string,
+  ): Promise<{ uidMap?: Map<number, number> } | false> {
+    try {
+      return await client.messageMove(String(uid), destination, { uid: true })
+    } catch (error) {
+      if (isMissingFolderError(error)) return false
+      throw error
+    }
+  }
+
+  /** 目标文件夹是否存在；STATUS 返回 false 或 Missing 类错误视为不存在，连接错误照常抛出。 */
+  private async isFolderMissing(client: ImapConnection, folder: string): Promise<boolean> {
+    try {
+      const status = await client.status(folder, { messages: true })
+      return status === false
+    } catch (error) {
+      if (isMissingFolderError(error)) return true
+      throw error
+    }
+  }
+
+  private async moveToTrash(client: ImapConnection, uid: number, folder: string): Promise<UpdateMessageResult | null> {
+    let trashPath = await this.resolveRolePath(client, 'trash')
+    if (!trashPath) {
+      // 缓存（或刚拿到的列表）里没有垃圾箱时，刷新一次再决定是否真的没有；
+      // 避免 TTL 内新建的垃圾箱被忽略而走永久删除。
+      this.invalidateFolderCache()
+      trashPath = await this.resolveRolePath(client, 'trash', true)
+    }
+    if (!trashPath || trashPath === folder) return null
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const moved = await this.tryMoveMessage(client, uid, trashPath)
+      if (moved) {
+        return { action: 'delete', folder: trashPath, uid: this.movedUid(moved, uid), movedTo: trashPath, deleted: false }
+      }
+      if (attempt === 0) {
+        this.invalidateFolderCache()
+        const refreshed = await this.resolveRolePath(client, 'trash', true)
+        if (!refreshed || refreshed === trashPath) break
+        trashPath = refreshed
+        continue
+      }
+    }
+    // 垃圾箱文件夹在服务器上已不可用（或移动被拒绝）：不冒险永久删除，直接报错。
+    throw new EmailError('IMAP_ERROR', '移入垃圾箱失败')
   }
 
   private async moveMessage(
@@ -903,24 +1149,39 @@ export class MailService implements MailOperations {
     action: 'move' | 'delete',
     targetFolder: string,
   ): Promise<UpdateMessageResult> {
-    let moved: { uidMap?: Map<number, number> } | false
-    try {
-      moved = await client.messageMove(String(uid), targetFolder, { uid: true })
-    } catch (error) {
-      if (isMissingFolderError(error)) throw new EmailError('FOLDER_NOT_FOUND', `找不到目标文件夹：${targetFolder}`)
-      throw error
+    const moved = await this.tryMoveMessage(client, uid, targetFolder)
+    if (!moved) {
+      // 真实 ImapFlow 在目标文件夹不存在时返回 false 而不是抛错：补一次 STATUS 判定错误码。
+      if (await this.isFolderMissing(client, targetFolder)) {
+        throw new EmailError('FOLDER_NOT_FOUND', `找不到目标文件夹：${targetFolder}`)
+      }
+      throw new EmailError('IMAP_ERROR', `移动邮件失败：${targetFolder}`)
     }
-    if (!moved) throw new EmailError('IMAP_ERROR', `移动邮件失败：${targetFolder}`)
-    const newUid = moved.uidMap?.get(uid) ?? uid
-    return { action, folder: targetFolder, uid: newUid, movedTo: targetFolder, deleted: false }
+    return {
+      action,
+      folder: targetFolder,
+      uid: this.movedUid(moved, uid),
+      movedTo: targetFolder,
+      deleted: false,
+    }
   }
 
   // -------------------------------------------------------------------------
   // 关闭
   // -------------------------------------------------------------------------
 
+  /**
+   * 订阅 INBOX 新邮件事件。首个订阅者启动独立的 IDLE + 轮询兜底连接，
+   * 最后一个订阅者离开时停止并 logout / close；`close()` 也会停止。
+   */
+  watchInbox(listener: (event: InboxWatchEvent) => void): () => void {
+    if (typeof listener !== 'function') throw new TypeError('watchInbox 需要回调函数')
+    return this.inboxWatcher.subscribe(listener)
+  }
+
   async close(): Promise<void> {
     this.clearIdleTimer()
+    await this.inboxWatcher.close()
     await this.runExclusive(async () => {
       await this.disconnectImap()
       this.closeSmtp()
@@ -1017,7 +1278,7 @@ export class MailService implements MailOperations {
     this.folderCache = null
     if (!client) return
     try {
-      if (client.usable !== false) await client.logout()
+      if (client.usable !== false) await this.logoutWithTimeout(client)
     } catch {
       // 连接可能已经断开，logout 失败不需要上报。
     }
@@ -1025,6 +1286,21 @@ export class MailService implements MailOperations {
       client.close()
     } catch {
       // ignore
+    }
+  }
+
+  /** 等待 LOGOUT 最多 logoutTimeoutMs；超时后由调用方立即强制 client.close()。 */
+  private async logoutWithTimeout(client: ImapConnection): Promise<void> {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    try {
+      await Promise.race([
+        Promise.resolve().then(() => client.logout()),
+        new Promise<void>((resolve) => {
+          timer = setTimeout(resolve, this.logoutTimeoutMs)
+        }),
+      ])
+    } finally {
+      if (timer !== undefined) clearTimeout(timer)
     }
   }
 
@@ -1085,7 +1361,10 @@ export class MailService implements MailOperations {
     try {
       lock = await client.getMailboxLock(folder)
     } catch (error) {
-      if (isMissingFolderError(error)) throw new EmailError('FOLDER_NOT_FOUND', `找不到文件夹：${folder}`)
+      if (isMissingFolderError(error)) {
+        this.invalidateFolderCache()
+        throw new EmailError('FOLDER_NOT_FOUND', `找不到文件夹：${folder}`)
+      }
       throw error
     }
     try {
@@ -1328,10 +1607,21 @@ function isConnectionFailure(error: unknown): boolean {
   if (error instanceof EmailError) return false
   const record = error as { code?: unknown; message?: unknown; authenticationFailed?: unknown } | null
   const code = typeof record?.code === 'string' ? record.code : ''
-  if (['NoConnection', 'ECONNRESET', 'ECONNREFUSED', 'EPIPE', 'ETIMEDOUT', 'ENOTFOUND', 'EAI_AGAIN', 'ERR_STREAM_DESTROYED', 'ERR_SOCKET_CLOSED'].includes(code)) return true
+  if ([
+    'NoConnection', 'EConnectionClosed', 'StateLogout',
+    'CONNECT_TIMEOUT', 'GREETING_TIMEOUT', 'UPGRADE_TIMEOUT', 'ETIMEOUT',
+    'ECONNRESET', 'ECONNREFUSED', 'ECONNABORTED', 'EPIPE', 'ETIMEDOUT', 'EHOSTUNREACH', 'ENETUNREACH',
+    'ENOTFOUND', 'EAI_AGAIN', 'ERR_STREAM_DESTROYED', 'ERR_SOCKET_CLOSED',
+  ].includes(code)) return true
   if (record?.authenticationFailed === true) return true
   const text = typeof record?.message === 'string' ? record.message : ''
-  return /connection (?:closed|not available|lost)|socket (?:closed|ended|destroyed)|not connected|no connection/i.test(text)
+  return /connection (?:closed|not available|lost)|socket (?:closed|ended|destroyed|timeout)|idle was not acknowledged|not connected|no connection/i.test(text)
+}
+
+/** 把可选的正数配置项归一为正整数；无效时回退默认值。 */
+function positiveOption(value: unknown, fallback: number): number {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) return fallback
+  return Math.floor(value)
 }
 
 function isMissingFolderError(error: unknown): boolean {

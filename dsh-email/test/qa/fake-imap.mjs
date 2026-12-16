@@ -338,11 +338,8 @@ export function createFakeServer(options = {}) {
         const source = currentPath === null ? undefined : folders.get(currentPath)
         const target = folders.get(destination)
         if (source === undefined) return false
-        if (target === undefined) {
-          const error = new Error(`NONEXISTENT mailbox: ${destination}`)
-          error.mailboxMissing = true
-          throw error
-        }
+        // 与真实 ImapFlow 一致：MOVE 目标不存在时不抛错，而是返回 false（服务层再用 STATUS 判定）。
+        if (target === undefined) return false
         const uidMap = new Map()
         for (const uid of resolveRange(range, source, Boolean(storeOptions?.uid))) {
           const message = source.messages.get(uid)

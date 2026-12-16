@@ -11,6 +11,7 @@ import type {
   DraftInput,
   DraftSaveResult,
   FolderInfo,
+  InboxWatchEvent,
   MessageDetail,
   MessageListQuery,
   MessageListResult,
@@ -51,14 +52,20 @@ export interface MailOperations {
   readDraft(folder: string, uid: number): Promise<DraftContent>
   /** 预填回复 / 全部回复 / 转发的内容（不保存）。 */
   prepareReply(input: ReplyInput): Promise<PreparedReply>
-  /** 生成回复内容并保存为草稿。 */
-  createReplyDraft(input: ReplyInput): Promise<DraftSaveResult>
   /** 保存草稿（新建或替换旧草稿）。 */
   saveDraft(input: DraftInput): Promise<DraftSaveResult>
   /** 发送邮件（带 draftUid 时发送后删除草稿；默认把副本追加到已发送）。 */
   send(input: SendInput): Promise<SendResult>
-  /** 标记已读 / 未读、星标、删除（移入垃圾箱）或移动到其它文件夹。 */
+  /**
+   * 标记已读 / 未读、星标、删除（移入垃圾箱）或移动到其它文件夹。
+   * 服务器未返回 COPYUID（无 UIDPLUS）时，移动结果的 `uid` 为 0（未知），不冒充旧 UID。
+   */
   updateMessage(input: UpdateMessageInput): Promise<UpdateMessageResult>
+  /**
+   * 订阅 INBOX 新邮件事件（由独立的 IDLE 连接 + 轮询兜底驱动）。
+   * 首个订阅者启动 watcher，最后一个退订停止并关闭连接；返回幂等的退订函数。
+   */
+  watchInbox(listener: (event: InboxWatchEvent) => void): () => void
   /** 插件卸载时关闭 IMAP 连接与 SMTP 连接池（幂等）。 */
   close(): Promise<void>
 }

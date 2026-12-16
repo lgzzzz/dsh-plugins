@@ -13,8 +13,9 @@ import type { AccountInput, AccountSummary, ConnectionTestResult } from '../prot
 import * as api from './api.ts'
 import { errorText } from './error-text.ts'
 import { isEmailAddress } from './format.ts'
+import { localizeConnectionMessage } from './host-messages.ts'
 import { fill } from './locale.ts'
-import { useTranslate } from './locale-context.tsx'
+import { useTranslate, useUiLocale } from './locale-context.tsx'
 import { Banner, Button, Field, Icon, TextInput } from './ui.tsx'
 import css from './Settings.module.css'
 
@@ -33,6 +34,8 @@ export interface AccountSettingsProps {
 /** 在 IMAP / SMTP 两行里复用的一行测试结果。 */
 function TestRow({ label, part }: { label: string; part: { ok: boolean; message: string } }) {
   const t = useTranslate()
+  const locale = useUiLocale()
+  const message = localizeConnectionMessage(part.message, t, locale)
   return (
     <div className={css['testRow']}>
       <span className={part.ok ? css['okIcon'] : css['failIcon']} aria-hidden="true">
@@ -41,7 +44,7 @@ function TestRow({ label, part }: { label: string; part: { ok: boolean; message:
       <span className={css['testProto']}>{label}</span>
       <span className={css['testMsg']}>
         {part.ok ? t('settings.testOk') : t('settings.testFailed')}
-        {part.message !== '' ? ` · ${part.message}` : ''}
+        {message !== '' ? ` · ${message}` : ''}
       </span>
     </div>
   )
@@ -80,6 +83,7 @@ function sourceLabel(account: AccountSummary, t: (key: 'account.source.credentia
  */
 export function AccountSettings({ mode, account, onAccountChange, onCleared, onEnterMailbox }: AccountSettingsProps) {
   const t = useTranslate()
+  const locale = useUiLocale()
   const [address, setAddress] = useState(account.address)
   const [displayName, setDisplayName] = useState(account.displayName)
   const [authCode, setAuthCode] = useState('')
@@ -141,12 +145,12 @@ export function AccountSettings({ mode, account, onAccountChange, onCleared, onE
         try {
           setTest(await api.testAccount())
         } catch (testError) {
-          setError(errorText(testError, t))
+          setError(errorText(testError, t, locale))
         }
       }
       if (mode === 'onboarding' && !andTest) onEnterMailbox()
     } catch (saveError) {
-      setError(errorText(saveError, t))
+      setError(errorText(saveError, t, locale))
     } finally {
       setBusy(null)
     }
@@ -161,7 +165,7 @@ export function AccountSettings({ mode, account, onAccountChange, onCleared, onE
     try {
       setTest(await api.testAccount())
     } catch (testError) {
-      setError(errorText(testError, t))
+      setError(errorText(testError, t, locale))
     } finally {
       setBusy(null)
     }
@@ -185,7 +189,7 @@ export function AccountSettings({ mode, account, onAccountChange, onCleared, onE
         setNotice(t('settings.clearedEnv'))
       }
     } catch (caught) {
-      setClearError(errorText(caught, t))
+      setClearError(errorText(caught, t, locale))
     } finally {
       setBusy(null)
     }

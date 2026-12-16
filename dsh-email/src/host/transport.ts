@@ -19,6 +19,13 @@ export interface ImapConnectionConfig {
   secure: boolean
   user: string
   pass: string
+  /**
+   * 是否禁用 ImapFlow 的自动 IDLE。主连接 / 连接测试保持默认 true（空闲即断开）；
+   * 只有新邮件 watcher 会显式传 false。
+   */
+  disableAutoIdle?: boolean | undefined
+  /** 自动进入 IDLE 前的等待时间（毫秒）；只在 watcher 连接上设置。 */
+  autoIdleDelay?: number | undefined
 }
 
 export interface SmtpConnectionConfig {
@@ -109,6 +116,8 @@ export interface ImapMailbox extends MailboxEntry {
 export interface ImapAppendResult {
   uid?: number | undefined
   seq?: number | undefined
+  /** APPENDUID 携带的 UIDVALIDITY（若服务器提供）；用于判断返回 UID 是否属于当前 UID 世代。 */
+  uidValidity?: number | bigint | undefined
 }
 
 export interface ImapMoveResult {
@@ -122,11 +131,15 @@ export interface ImapMailboxLock {
 /** `MailService` 用到的 IMAP 连接能力（imapflow 的 ImapFlow 结构兼容）。 */
 export interface ImapConnection {
   usable: boolean
-  mailbox: { exists?: number } | false
+  mailbox: { exists?: number; uidValidity?: number | bigint | undefined } | false
   on(event: string, listener: (...args: any[]) => void): unknown
   connect(): Promise<void>
   logout(): Promise<void>
   close(): void
+  /** 选中一个邮箱（不发 FETCH / STATUS）。watcher 用它让 ImapFlow 自动进入 IDLE。 */
+  mailboxOpen(path: string): Promise<unknown>
+  /** 轻量 NOOP：让服务器回送期间的 EXISTS 计数变化。 */
+  noop(): Promise<void>
   list(options?: { statusQuery?: { messages?: boolean; unseen?: boolean } }): Promise<ImapMailbox[]>
   status(
     path: string,
@@ -164,7 +177,8 @@ export function defaultImapFactory(config: ImapConnectionConfig): ImapConnection
     secure: config.secure,
     auth: { user: config.user, pass: config.pass },
     logger: false,
-    disableAutoIdle: true,
+    disableAutoIdle: config.disableAutoIdle ?? true,
+    ...(typeof config.autoIdleDelay === 'number' ? { autoIdleDelay: config.autoIdleDelay } : {}),
     connectionTimeout: 15_000,
     greetingTimeout: 15_000,
     socketTimeout: 120_000,

@@ -335,7 +335,11 @@ test('HTML 隔离文档：默认仅 data: 图片、放开外图后仍禁脚本�
 })
 
 test('草稿/发送入参纯逻辑：地址拆分、附件限制、字段构造与协议一致', () => {
-  assert.deepEqual(parseRecipientTokens('a@qq.com, b@qq.com;c@qq.com；'), ['a@qq.com', 'b@qq.com', 'c@qq.com；'])
+  assert.deepEqual(parseRecipientTokens('a@qq.com, b@qq.com;c@qq.com；'), ['a@qq.com', 'b@qq.com', 'c@qq.com'])
+  assert.deepEqual(
+    parseRecipientTokens('a@qq.com，b@qq.com；c@qq.com、d@qq.com\ne@qq.com'),
+    ['a@qq.com', 'b@qq.com', 'c@qq.com', 'd@qq.com', 'e@qq.com'],
+  )
 
   assert.equal(checkAttachmentLimit([], 10), null)
   assert.deepEqual(checkAttachmentLimit(Array.from({ length: MAX_ATTACHMENTS }, () => 1), 1), {

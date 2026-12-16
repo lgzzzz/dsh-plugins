@@ -5,6 +5,7 @@
  * 传入翻译函数 `t`，这里不硬编码中文。
  */
 
+import { DEFAULT_PAGE_SIZE } from '../protocol.ts'
 import type { EmailAddress, FolderInfo, FolderRole } from '../protocol.ts'
 import type { LocaleKey, Translate } from './locale.ts'
 
@@ -174,6 +175,24 @@ export function pageRange(offset: number, count: number): { start: number; end: 
   if (count <= 0) return { start: 0, end: 0 }
   const start = Math.max(0, offset) + 1
   return { start, end: start + count - 1 }
+}
+
+/**
+ * 把越界的页 offset 钳制到最后一页。
+ *
+ * 发送、删除草稿或筛选后总数可能变小，继续按旧 offset 请求会拿到空页；调用方在拿到空页
+ * 结果时用本函数把 offset 收回到最后一页再重新请求。
+ * @param offset - 请求使用的 offset。
+ * @param matched - 服务端返回的匹配总数。
+ * @param limit - 服务端返回的页大小。
+ * @returns 不超过最后一页的 offset；无匹配时为 0。
+ */
+export function clampPageOffset(offset: number, matched: number, limit: number): number {
+  const safeLimit = Number.isFinite(limit) && limit > 0 ? Math.floor(limit) : DEFAULT_PAGE_SIZE
+  if (!Number.isFinite(matched) || matched <= 0) return 0
+  const lastOffset = Math.floor((Math.floor(matched) - 1) / safeLimit) * safeLimit
+  const current = Number.isFinite(offset) && offset > 0 ? Math.floor(offset) : 0
+  return current > lastOffset ? lastOffset : current
 }
 
 /**

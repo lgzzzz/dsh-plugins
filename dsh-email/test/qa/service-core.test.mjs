@@ -6,7 +6,7 @@
  *   - 文件夹用途与排序、列表分页/未读/搜索（含搜索不可用降级）、不拉正文；
  *   - 读取 MIME、附件、默认标已读与 markSeen=false；错误码；
  *   - 草稿新建/更新（先追加后删旧、失败 warning）、readDraft 还原附件与引用头；
- *   - 回复两步（prepareReply / createReplyDraft）；
+ *   - 回复两步（prepareReply / saveDraft）；
  *   - 发送：Bcc 只进信封、Sent 追加同一份 MIME 带 \Seen、失败 warning、草稿删除与失败、
  *     SMTP 失败脱敏；
  *   - 更新邮件 6 种 action；连接复用/空闲断开/重连/保存账户关闭旧连接；
@@ -392,7 +392,14 @@ test('listMessages：IMAP 搜索不可用（BAD / false）时本地降级，matc
     assert.equal(searched.matched, 2, `${mode}：正文命中 + 主题命中，matched 应准确`)
     assert.deepEqual(searched.messages.map((message) => message.uid), [3], `${mode}：最新在前并分页`)
     const fetchCalls = server.imapCalls.filter((call) => call.method === 'fetch')
-    assert.ok(fetchCalls.some((call) => call.query.source === true && call.range === '1:*'), `${mode}：降级需拉 source 扫描全文`)
+    assert.ok(
+      fetchCalls.some((call) => call.range === '1:*' && call.query.source === undefined),
+      `${mode}：降级先流式取摘要（不拉正文）`,
+    )
+    assert.ok(
+      fetchCalls.some((call) => call.query.source === true && call.uid === true),
+      `${mode}：正文候选按 UID 分批拉 source 扫描全文`,
+    )
 
     // unreadOnly + query 降级：只剩 UID 2。
     const unreadOnly = await app.service.listMessages({ folder: 'INBOX', unreadOnly: true, query: '报价' })
@@ -532,13 +539,14 @@ test('草稿：saveDraft 新建/更新（追加后删旧、失败 warning）；r
   const appendCalls = server.imapCalls.filter((call) => call.method === 'append')
   assert.equal(appendCalls.length, 1)
   assert.equal(appendCalls[0].path, 'Drafts')
-  assert.deepEqual(appendCalls[0].flags, ['\\Draft'])
+  assert.deepEqual(appendCalls[0].flags, ['\\Draft', '\\Seen'])
   assert.equal(server.smtpCalls.length, 0, '保存草稿不应走 SMTP')
 
   // 草稿留在服务器上：保留 Bcc 头以便再次编辑；附件中文名正确。
   const appended = server.messagesOf('Drafts').find((message) => message.uid === saved.uid)
   assert.ok(appended !== undefined)
   assert.equal(appended.flags.has('\\Draft'), true)
+  assert.equal(appended.flags.has('\\Seen'), true)
   const parsedRaw = await parseRawMail(appended.source)
   assert.equal(parsedRaw.subject, '草稿主题')
   assert.deepEqual(parsedRaw.bcc, [{ name: '', address: 'bcc@qq.com' }])
@@ -597,7 +605,7 @@ test('草稿：saveDraft 新建/更新（追加后删旧、失败 warning）；r
   assert.equal(typeof bare.uid, 'number')
 })
 
-test('回复：prepareReply 不保存/不标已读；createReplyDraft 把用户 text 拼在引用前并保存草稿', async () => {
+test('回复：prepareReply 不保存/不标已读；prepareReply + saveDraft 把用户 text 拼在引用前并保存草稿', async () => {
   const app = setup()
   const { server } = app
   await addMail(server, 'INBOX', {
@@ -637,15 +645,24 @@ test('回复：prepareReply 不保存/不标已读；createReplyDraft 把用户 
   assert.equal(server.imapCalls.filter((call) => call.method === 'append').length, 0, 'prepareReply 不保存草稿')
   assert.equal(server.imapCalls.filter((call) => call.method === 'messageFlagsAdd').length, 0, 'prepareReply 不应标记已读')
 
-  // createReplyDraft：用户新写内容在引用前，附件一起进草稿。
+  // prepareReply + saveDraft 两步：用户新写内容在引用前，附件一起进草稿。
   const attachment = { filename: '说明.txt', contentType: 'text/plain', dataBase64: Buffer.from('reply file').toString('base64') }
-  const saved = await app.service.createReplyDraft({
+  const replyPrepared = await app.service.prepareReply({
     folder: 'INBOX',
     uid: 42,
     mode: 'reply',
     text: '收到，马上处理。',
-    attachments: [attachment],
     locale: 'zh',
+  })
+  const saved = await app.service.saveDraft({
+    to: replyPrepared.to,
+    cc: replyPrepared.cc,
+    bcc: replyPrepared.bcc,
+    subject: replyPrepared.subject,
+    text: replyPrepared.text,
+    attachments: [attachment],
+    inReplyTo: replyPrepared.inReplyTo,
+    references: replyPrepared.references,
   })
   assert.equal(saved.folder, 'Drafts')
   assert.equal(saved.replacedUid, null)
@@ -662,11 +679,21 @@ test('回复：prepareReply 不保存/不标已读；createReplyDraft 把用户 
   assert.equal(parsed.inReplyTo, messageId)
 
   // 更新已有回复草稿：draftUid 生效。
-  const replaced = await app.service.createReplyDraft({
+  const forwardPrepared = await app.service.prepareReply({
     folder: 'INBOX',
     uid: 42,
     mode: 'forward',
     text: 'FYI',
+  })
+  const replaced = await app.service.saveDraft({
+    to: forwardPrepared.to,
+    cc: forwardPrepared.cc,
+    bcc: forwardPrepared.bcc,
+    subject: forwardPrepared.subject,
+    text: forwardPrepared.text,
+    attachments: forwardPrepared.attachments,
+    inReplyTo: forwardPrepared.inReplyTo,
+    references: forwardPrepared.references,
     draftUid: saved.uid,
   })
   assert.equal(replaced.replacedUid, saved.uid)

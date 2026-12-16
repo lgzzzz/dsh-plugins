@@ -70,6 +70,18 @@ function normalizeName(value: string): string {
   return value.replace(/\s+/g, ' ').trim().toLowerCase()
 }
 
+/** 是否为可选中（可打开、可承载邮件）的邮件箱；\Noselect / \NonExistent 不算。 */
+export function isSelectableMailbox(entry: MailboxEntry): boolean {
+  if (!entry || typeof entry.path !== 'string' || entry.path === '') return false
+  if (!entry.flags) return true
+  for (const rawFlag of entry.flags) {
+    if (typeof rawFlag !== 'string') continue
+    const flag = rawFlag.trim().toLowerCase()
+    if (flag === '\\noselect' || flag === '\\nonexistent') return false
+  }
+  return true
+}
+
 /** 识别一个文件夹的用途。 */
 export function detectFolderRole(entry: MailboxEntry): FolderRole {
   if (typeof entry.path === 'string' && entry.path.trim().toUpperCase() === 'INBOX') return 'inbox'
@@ -129,7 +141,7 @@ export function sortFolders(folders: readonly FolderInfo[]): FolderInfo[] {
 export function pickFolderPath(entries: readonly MailboxEntry[], role: FolderRole): string | null {
   const matched: FolderInfo[] = []
   for (const entry of entries) {
-    if (typeof entry.path !== 'string' || entry.path === '') continue
+    if (!isSelectableMailbox(entry)) continue
     const info = toFolderInfo(entry)
     if (info.role === role) matched.push(info)
   }

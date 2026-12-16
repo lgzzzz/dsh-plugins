@@ -20,14 +20,22 @@ import {
   buildDraftInput,
   buildSendInput,
   checkAttachmentLimit,
-  parseRecipientTokens,
+  checkInitialAttachments,
+  shouldRestoreConfirmFocus,
+  validateComposeRecipients,
 } from './compose.ts'
-import type { ComposerAttachment, ComposerForm, ComposerInitial, ComposerKind } from './compose.ts'
+import type {
+  ComposerAttachment,
+  ComposerForm,
+  ComposerInitial,
+  ComposerKind,
+  ConfirmDismissSource,
+} from './compose.ts'
 import { errorText } from './error-text.ts'
 import { readFileAsBase64 } from './files.ts'
 import { formatFileSize } from './format.ts'
 import { fill } from './locale.ts'
-import { useTranslate } from './locale-context.tsx'
+import { useTranslate, useUiLocale } from './locale-context.tsx'
 import { Banner, Button, Field, Icon, TextArea, TextInput } from './ui.tsx'
 import css from './Composer.module.css'
 
@@ -68,13 +76,17 @@ function titleKey(kind: ComposerKind):
  */
 export function Composer({ kind, initial, onClose, onSent, onDraftSaved, onDraftDeleted }: ComposerProps) {
   const t = useTranslate()
+  const locale = useUiLocale()
   const ids = useId()
+  const initialLimitsRef = useRef<ReturnType<typeof checkInitialAttachments> | null>(null)
+  if (initialLimitsRef.current === null) initialLimitsRef.current = checkInitialAttachments(initial.attachments)
+  const initialLimits = initialLimitsRef.current
   const [to, setTo] = useState(initial.to)
   const [cc, setCc] = useState(initial.cc)
   const [bcc, setBcc] = useState(initial.bcc)
   const [subject, setSubject] = useState(initial.subject)
   const [text, setText] = useState(initial.text)
-  const [attachments, setAttachments] = useState<ComposerAttachment[]>(initial.attachments)
+  const [attachments, setAttachments] = useState<ComposerAttachment[]>(initialLimits.accepted)
   const [inReplyTo] = useState<string | null>(initial.inReplyTo)
   const [references] = useState<string[]>(initial.references)
   const [draftUid, setDraftUid] = useState<number | undefined>(initial.draftUid)
@@ -83,13 +95,27 @@ export function Composer({ kind, initial, onClose, onSent, onDraftSaved, onDraft
   const [dirty, setDirty] = useState(false)
   const [busy, setBusy] = useState<'send' | 'draft' | 'delete' | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const [attachmentError, setAttachmentError] = useState<string | null>(null)
+  const [attachmentError, setAttachmentError] = useState<string | null>(
+    initialLimits.dropped > 0
+      ? fill(t('compose.initialAttachmentsDropped'), { count: String(initialLimits.dropped) })
+      : null,
+  )
   const [toError, setToError] = useState<string | null>(null)
+  const [ccError, setCcError] = useState<string | null>(null)
+  const [bccError, setBccError] = useState<string | null>(null)
   const [pendingConfirm, setPendingConfirm] = useState<'close' | 'send-empty' | 'delete-draft' | null>(null)
   const [readingFiles, setReadingFiles] = useState(false)
   const toRef = useRef<HTMLInputElement | null>(null)
+  const ccRef = useRef<HTMLInputElement | null>(null)
+  const bccRef = useRef<HTMLInputElement | null>(null)
   const bodyRef = useRef<HTMLTextAreaElement | null>(null)
   const fileRef = useRef<HTMLInputElement | null>(null)
+  const sectionRef = useRef<HTMLElement | null>(null)
+  const keepEditingRef = useRef<HTMLButtonElement | null>(null)
+  const sendButtonRef = useRef<HTMLButtonElement | null>(null)
+  const confirmReturnFocusRef = useRef<HTMLElement | null>(null)
+  const restoreConfirmFocusRef = useRef(false)
+  const prevConfirmRef = useRef<'close' | 'send-empty' | 'delete-draft' | null>(null)
 
   const replyLike = kind === 'reply' || kind === 'replyAll' || kind === 'forward'
 
@@ -104,6 +130,28 @@ export function Composer({ kind, initial, onClose, onSent, onDraftSaved, onDraft
     // eslint-disable-next-line react-hooks/exhaustive-deps -- 只在打开时定位一次焦点
   }, [])
 
+  // 内联确认出现时聚焦「继续编辑」；仅显式取消关闭确认后才把焦点还给触发按钮（不可用时退回编辑器区域）。
+  useEffect(() => {
+    const previous = prevConfirmRef.current
+    prevConfirmRef.current = pendingConfirm
+    if (pendingConfirm !== null && previous !== pendingConfirm) {
+      keepEditingRef.current?.focus()
+      return
+    }
+    if (pendingConfirm === null && previous !== null) {
+      const restoreFocus = restoreConfirmFocusRef.current
+      restoreConfirmFocusRef.current = false
+      const target = confirmReturnFocusRef.current
+      confirmReturnFocusRef.current = null
+      if (!restoreFocus) return
+      if (target !== null && target.isConnected && !target.hasAttribute('disabled')) {
+        target.focus()
+      } else {
+        sectionRef.current?.focus()
+      }
+    }
+  }, [pendingConfirm])
+
   const form: ComposerForm = { to, cc, bcc, subject, text, attachments, inReplyTo, references, draftUid }
   const locked = busy !== null
   const actionsLocked = locked || readingFiles
@@ -113,12 +161,30 @@ export function Composer({ kind, initial, onClose, onSent, onDraftSaved, onDraft
   const totalAttachmentSize = attachmentSizes.reduce((sum, size) => sum + size, 0)
   const atAttachmentLimit = attachments.length >= MAX_ATTACHMENTS
 
+  /** 打开内联确认条并记录关闭后是否允许归还焦点（默认不归还）。 */
+  const openConfirm = (
+    kind: 'close' | 'send-empty' | 'delete-draft',
+    trigger: HTMLElement | null,
+  ): void => {
+    restoreConfirmFocusRef.current = false
+    confirmReturnFocusRef.current = trigger
+    setPendingConfirm(kind)
+  }
+
+  /** 清除内联确认条；只有显式继续编辑 / 取消才允许随后归还焦点。 */
+  const dismissConfirm = (source: ConfirmDismissSource): void => {
+    restoreConfirmFocusRef.current = shouldRestoreConfirmFocus(source)
+    setPendingConfirm(null)
+  }
+
   /** 修改任一字段：标脏、清掉旧错误。 */
   const touch = (): void => {
     setDirty(true)
     setError(null)
     setAttachmentError(null)
-    setPendingConfirm(null)
+    setCcError(null)
+    setBccError(null)
+    dismissConfirm('touch')
   }
 
   /** 读取用户选中的本地文件；超限的跳过并给出提示。 */
@@ -175,7 +241,7 @@ export function Composer({ kind, initial, onClose, onSent, onDraftSaved, onDraft
     if (added.length > 0) {
       setAttachments(previous => [...previous, ...added])
       setDirty(true)
-      setPendingConfirm(null)
+      dismissConfirm('attachments')
     }
     if (limitMessage !== null) setAttachmentError(limitMessage)
   }
@@ -190,7 +256,7 @@ export function Composer({ kind, initial, onClose, onSent, onDraftSaved, onDraft
   /** 保存草稿；成功后把新 uid 记到本地并通知面板刷新。 */
   const doSaveDraft = async (): Promise<void> => {
     if (busy !== null || readingFiles) return
-    setPendingConfirm(null)
+    dismissConfirm('save')
     setBusy('draft')
     setError(null)
     try {
@@ -200,7 +266,7 @@ export function Composer({ kind, initial, onClose, onSent, onDraftSaved, onDraft
       setDirty(false)
       onDraftSaved(result)
     } catch (caught) {
-      setError(errorText(caught, t))
+      setError(errorText(caught, t, locale))
     } finally {
       setBusy(null)
     }
@@ -211,12 +277,12 @@ export function Composer({ kind, initial, onClose, onSent, onDraftSaved, onDraft
     if (busy !== null || readingFiles) return
     setBusy('send')
     setError(null)
-    setPendingConfirm(null)
+    dismissConfirm('send')
     try {
       const result = await api.send(buildSendInput(form))
       onSent(result, draftUid !== undefined)
     } catch (caught) {
-      setError(errorText(caught, t))
+      setError(errorText(caught, t, locale))
     } finally {
       setBusy(null)
     }
@@ -225,14 +291,20 @@ export function Composer({ kind, initial, onClose, onSent, onDraftSaved, onDraft
   /** 发送入口：先检查收件人，再对空正文做一次可继续的内联确认。 */
   const requestSend = (): void => {
     if (busy !== null || readingFiles) return
-    if (parseRecipientTokens(to).length === 0) {
-      setToError(t('compose.toRequired'))
-      toRef.current?.focus()
+    const recipients = validateComposeRecipients(to, cc, bcc)
+    setToError(recipients.toInvalid
+      ? t('compose.toInvalid')
+      : !recipients.hasRecipient ? t('compose.toRequired') : null)
+    setCcError(recipients.ccInvalid ? t('compose.ccInvalid') : null)
+    setBccError(recipients.bccInvalid ? t('compose.bccInvalid') : null)
+    if (!recipients.valid) {
+      if (recipients.toInvalid || !recipients.hasRecipient) toRef.current?.focus()
+      else if (recipients.ccInvalid) ccRef.current?.focus()
+      else if (recipients.bccInvalid) bccRef.current?.focus()
       return
     }
-    setToError(null)
     if (text.trim() === '') {
-      setPendingConfirm('send-empty')
+      openConfirm('send-empty', sendButtonRef.current)
       return
     }
     void doSend()
@@ -243,7 +315,7 @@ export function Composer({ kind, initial, onClose, onSent, onDraftSaved, onDraft
     if (busy !== null || readingFiles || draftUid === undefined) return
     setBusy('delete')
     setError(null)
-    setPendingConfirm(null)
+    dismissConfirm('delete')
     try {
       let folder = draftFolder
       if (folder === undefined || folder === '') {
@@ -255,17 +327,17 @@ export function Composer({ kind, initial, onClose, onSent, onDraftSaved, onDraft
       await api.updateMessage({ folder, uid: draftUid, action: 'delete' })
       onDraftDeleted()
     } catch (caught) {
-      setError(errorText(caught, t))
+      setError(errorText(caught, t, locale))
     } finally {
       setBusy(null)
     }
   }
 
   /** 关闭入口：有未保存改动时先给内联确认。 */
-  const requestClose = (): void => {
+  const requestClose = (trigger?: HTMLElement | null): void => {
     if (actionsLocked) return
     if (dirty) {
-      setPendingConfirm('close')
+      openConfirm('close', trigger ?? null)
       return
     }
     onClose()
@@ -278,7 +350,7 @@ export function Composer({ kind, initial, onClose, onSent, onDraftSaved, onDraft
   const bodyId = `${ids}-body`
 
   return (
-    <section className={css['composer']} aria-label={t(titleKey(kind))}>
+    <section className={css['composer']} aria-label={t(titleKey(kind))} tabIndex={-1} ref={sectionRef}>
       <div className={css['header']}>
         <h2 className={css['title']}>{t(titleKey(kind))}</h2>
         <Button
@@ -287,7 +359,7 @@ export function Composer({ kind, initial, onClose, onSent, onDraftSaved, onDraft
           aria-label={t('compose.close')}
           title={t('compose.close')}
           disabled={actionsLocked}
-          onClick={requestClose}
+          onClick={(event) => { requestClose(event.currentTarget) }}
         >
           <Icon name="close" size={15} />
         </Button>
@@ -341,30 +413,36 @@ export function Composer({ kind, initial, onClose, onSent, onDraftSaved, onDraft
 
           {showCcBcc ? (
             <>
-              <Field label={t('compose.cc')} htmlFor={ccId}>
+              <Field label={t('compose.cc')} htmlFor={ccId} error={ccError}>
                 <TextInput
+                  inputRef={ccRef}
                   id={ccId}
                   value={cc}
                   onChange={(event) => {
                     setCc(event.currentTarget.value)
+                    setCcError(null)
                     touch()
                   }}
                   placeholder={t('compose.toPlaceholder')}
                   autoComplete="off"
                   disabled={locked}
+                  aria-invalid={ccError !== null}
                 />
               </Field>
-              <Field label={t('compose.bcc')} htmlFor={bccId}>
+              <Field label={t('compose.bcc')} htmlFor={bccId} error={bccError}>
                 <TextInput
+                  inputRef={bccRef}
                   id={bccId}
                   value={bcc}
                   onChange={(event) => {
                     setBcc(event.currentTarget.value)
+                    setBccError(null)
                     touch()
                   }}
                   placeholder={t('compose.toPlaceholder')}
                   autoComplete="off"
                   disabled={locked}
+                  aria-invalid={bccError !== null}
                 />
               </Field>
             </>
@@ -474,7 +552,7 @@ export function Composer({ kind, initial, onClose, onSent, onDraftSaved, onDraft
           <div className={css['confirm']} role="alert">
             <span className={css['confirmText']}>{t('compose.unsavedClose')}</span>
             <div className={css['confirmActions']}>
-              <Button variant="ghost" disabled={locked} onClick={() => { setPendingConfirm(null) }}>
+              <Button variant="ghost" buttonRef={keepEditingRef} disabled={locked} onClick={() => { dismissConfirm('keep-editing') }}>
                 {t('compose.keepEditing')}
               </Button>
               <Button variant="danger" disabled={locked} onClick={onClose}>
@@ -488,7 +566,7 @@ export function Composer({ kind, initial, onClose, onSent, onDraftSaved, onDraft
           <div className={css['confirm']} role="alert">
             <span className={css['confirmText']}>{t('compose.emptyBodyConfirm')}</span>
             <div className={css['confirmActions']}>
-              <Button variant="ghost" disabled={locked} onClick={() => { setPendingConfirm(null) }}>
+              <Button variant="ghost" buttonRef={keepEditingRef} disabled={locked} onClick={() => { dismissConfirm('keep-editing') }}>
                 {t('compose.keepEditing')}
               </Button>
               <Button variant="primary" loading={busy === 'send'} disabled={locked} onClick={() => { void doSend() }}>
@@ -502,7 +580,7 @@ export function Composer({ kind, initial, onClose, onSent, onDraftSaved, onDraft
           <div className={css['confirm']} role="alert">
             <span className={css['confirmText']}>{t('compose.deleteDraftConfirm')}</span>
             <div className={css['confirmActions']}>
-              <Button variant="ghost" disabled={locked} onClick={() => { setPendingConfirm(null) }}>
+              <Button variant="ghost" buttonRef={keepEditingRef} disabled={locked} onClick={() => { dismissConfirm('keep-editing') }}>
                 {t('compose.keepEditing')}
               </Button>
               <Button variant="danger" loading={busy === 'delete'} disabled={locked} onClick={() => { void doDeleteDraft() }}>
@@ -514,12 +592,16 @@ export function Composer({ kind, initial, onClose, onSent, onDraftSaved, onDraft
 
         <div className={css['footer']}>
           <div className={css['footerLeft']}>
-            <Button disabled={actionsLocked} onClick={requestClose}>{t('compose.close')}</Button>
+            <Button disabled={actionsLocked} onClick={(event) => { requestClose(event.currentTarget) }}>
+              {t('compose.close')}
+            </Button>
             {draftUid !== undefined ? (
               <Button
                 variant="danger"
                 disabled={actionsLocked}
-                onClick={() => { setPendingConfirm('delete-draft') }}
+                onClick={(event) => {
+                  openConfirm('delete-draft', event.currentTarget)
+                }}
               >
                 {t('compose.deleteDraft')}
               </Button>
@@ -539,6 +621,7 @@ export function Composer({ kind, initial, onClose, onSent, onDraftSaved, onDraft
               loading={busy === 'send'}
               disabled={actionsLocked}
               onClick={requestSend}
+              buttonRef={sendButtonRef}
             >
               {busy === 'send' ? t('compose.sending') : t('compose.send')}
             </Button>

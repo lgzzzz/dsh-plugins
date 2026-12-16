@@ -14,10 +14,13 @@ export function statusForCode(code: EmailErrorCode): number {
       return 400
     case 'NOT_FOUND':
       return 404
-    case 'ACCOUNT_CONFLICT':
+    case 'CONTACT_CONFLICT':
       return 409
+    case 'CONTACT_NOT_FOUND':
+      return 404
     case 'IMAP_ERROR':
     case 'SMTP_ERROR':
+    case 'CONTACTS_UNAVAILABLE':
       return 502
     case 'STORAGE_ERROR':
     case 'INTERNAL':

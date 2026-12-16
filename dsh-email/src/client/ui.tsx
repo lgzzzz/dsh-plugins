@@ -6,6 +6,7 @@
  * 与 `aria-*` 表达，类名走 CSS Modules 哈希。
  */
 
+import { cloneElement, isValidElement, useEffect, useId, useRef } from 'react'
 import type {
   ButtonHTMLAttributes,
   InputHTMLAttributes,
@@ -19,6 +20,7 @@ import { useTranslate } from './locale-context.tsx'
 /** 图标名。 */
 export type IconName =
   | 'mail'
+  | 'contact'
   | 'refresh'
   | 'edit'
   | 'settings'
@@ -54,6 +56,12 @@ const ICON_PATHS: Record<IconName, ReactNode> = {
     <>
       <rect x="3" y="5" width="18" height="14" rx="2.2" />
       <path d="M3.8 7.2L12 13l8.2-5.8" />
+    </>
+  ),
+  contact: (
+    <>
+      <circle cx="12" cy="8" r="3.8" />
+      <path d="M4.5 20c0-3.8 3.4-5.8 7.5-5.8s7.5 2 7.5 5.8" />
     </>
   ),
   refresh: <path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7" />,
@@ -228,6 +236,8 @@ export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   size?: 'default' | 'small'
   loading?: boolean
   icon?: ReactNode
+  /** 需要从外部移动焦点时传给内部按钮的 ref。 */
+  buttonRef?: Ref<HTMLButtonElement>
 }
 
 /**
@@ -240,6 +250,7 @@ export function Button({
   size = 'default',
   loading = false,
   icon,
+  buttonRef,
   className,
   children,
   disabled,
@@ -249,6 +260,7 @@ export function Button({
   const classes = className === undefined ? css['button'] : `${css['button'] ?? ''} ${className}`
   return (
     <button
+      ref={buttonRef}
       type={type ?? 'button'}
       className={classes}
       data-variant={variant}
@@ -329,6 +341,31 @@ export interface FieldProps {
  * @returns 字段容器。
  */
 export function Field({ label, htmlFor, required = false, trailing, hint, error, children }: FieldProps) {
+  const generatedId = useId()
+  const hintId = `${generatedId}-hint`
+  const errorId = `${generatedId}-error`
+  const describedBy = [
+    hint !== undefined ? hintId : null,
+    error !== undefined && error !== null ? errorId : null,
+  ].filter((value): value is string => value !== null).join(' ')
+  let control: ReactNode = children
+  if (isValidElement<Record<string, unknown>>(children)) {
+    const childProps = children.props
+    const existingDescribedBy = typeof childProps['aria-describedby'] === 'string' ? childProps['aria-describedby'] : ''
+    const mergedDescribedBy = [existingDescribedBy, describedBy].filter(value => value !== '').join(' ')
+    const injected: Record<string, unknown> = {}
+    if (mergedDescribedBy !== '') injected['aria-describedby'] = mergedDescribedBy
+    if (error !== undefined && error !== null) {
+      const existingErrorMessage = typeof childProps['aria-errormessage'] === 'string'
+        ? childProps['aria-errormessage']
+        : ''
+      injected['aria-errormessage'] = existingErrorMessage !== '' ? existingErrorMessage : errorId
+      if (childProps['aria-invalid'] === undefined) injected['aria-invalid'] = true
+    }
+    if (Object.keys(injected).length > 0) {
+      control = cloneElement(children, injected)
+    }
+  }
   return (
     <div className={css.field}>
       <div className={css.fieldLabelRow}>
@@ -338,9 +375,9 @@ export function Field({ label, htmlFor, required = false, trailing, hint, error,
         </label>
         {trailing}
       </div>
-      {children}
-      {hint === undefined ? null : <p className={css.hint}>{hint}</p>}
-      {error === undefined || error === null ? null : <p className={css.fieldError} role="alert">{error}</p>}
+      {control}
+      {hint === undefined ? null : <p id={hintId} className={css.hint}>{hint}</p>}
+      {error === undefined || error === null ? null : <p id={errorId} className={css.fieldError} role="alert">{error}</p>}
     </div>
   )
 }
@@ -433,16 +470,22 @@ export interface ErrorStateProps {
  */
 export function ErrorState({ title, message, onRetry }: ErrorStateProps) {
   const t = useTranslate()
+  const ref = useRef<HTMLDivElement | null>(null)
+  useEffect(() => {
+    ref.current?.focus()
+  }, [])
   return (
-    <EmptyState
-      icon="alert"
-      title={title}
-      hint={message}
-      action={onRetry === undefined ? undefined : (
-        <Button size="small" icon={<Icon name="refresh" size={12} />} onClick={onRetry}>
-          {t('common.retry')}
-        </Button>
-      )}
-    />
+    <div className={css['errorState']} role="alert" tabIndex={-1} ref={ref}>
+      <EmptyState
+        icon="alert"
+        title={title}
+        hint={message}
+        action={onRetry === undefined ? undefined : (
+          <Button size="small" icon={<Icon name="refresh" size={12} />} onClick={onRetry}>
+            {t('common.retry')}
+          </Button>
+        )}
+      />
+    </div>
   )
 }

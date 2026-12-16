@@ -21,6 +21,7 @@ import {
   parseAddressInput,
   parseRawMail,
   sanitizeAttachmentFilename,
+  sanitizeContentType,
   sanitizeMailHtml,
 } from '../../src/host/mime.ts'
 import { EmailError } from '../../src/host/errors.ts'
@@ -282,7 +283,7 @@ test('sanitizeAttachmentFilename：中文保留、路径与控制字符清洗、
 test('normalizeAttachments：base64 校验、数量与大小上限、文件名清洗与内容类型缺省', () => {
   const ok = normalizeAttachments([
     { filename: '../目录/测试.txt', contentType: ' text/plain ', dataBase64: b64('hello') },
-    { filename: '无类型.bin', dataBase64: `data:application/octet-stream;base64,${b64('abc')}` },
+    { filename: '无类型.bin', dataBase64: b64('abc') },
   ])
   assert.equal(ok.length, 2)
   assert.equal(ok[0].filename, '测试.txt')
@@ -297,6 +298,8 @@ test('normalizeAttachments：base64 校验、数量与大小上限、文件名�
     'not-array',
     [{ filename: 'x.txt', dataBase64: 'not base64 @@@' }],
     [{ filename: 'x.txt', dataBase64: 'a' }],
+    [{ filename: 'x.txt', dataBase64: `data:application/octet-stream;base64,${b64('abc')}` }],
+    [{ filename: 'x.txt', dataBase64: 'aGVsbG8' }],
     [null],
     Array.from({ length: MAX_ATTACHMENTS + 1 }, (_, i) => ({ filename: `a${i}.txt`, dataBase64: b64('x') })),
   ]
@@ -316,6 +319,33 @@ test('normalizeAttachments：base64 校验、数量与大小上限、文件名�
   )
 })
 
+test('sanitizeContentType：清洗非法 MIME 类型与控制字符，构造时不污染邮件头', async () => {
+  assert.equal(sanitizeContentType(' text/plain '), 'text/plain')
+  assert.equal(sanitizeContentType('application/pdf; name="a.pdf"'), 'application/pdf; name="a.pdf"')
+  assert.equal(sanitizeContentType('text/plain\r\nX-Inject: yes'), undefined)
+  assert.equal(sanitizeContentType('text/plain\0'), undefined)
+  assert.equal(sanitizeContentType('not a mime type'), undefined)
+  assert.equal(sanitizeContentType(''), undefined)
+
+  const [cleaned] = normalizeAttachments([
+    { filename: 'a.txt', contentType: 'text/plain\r\nX-Evil: 1', dataBase64: b64('x') },
+  ])
+  assert.equal(cleaned.contentType, undefined)
+  const built = await buildMimeMessage({
+    account: { address: 'me@qq.com', displayName: '' },
+    to: [{ name: '', address: 'a@example.com' }],
+    cc: [],
+    bcc: [],
+    subject: 's',
+    text: 'b',
+    attachments: [{ filename: 'a.txt', contentType: 'text/plain\r\nX-Evil: 1', content: Buffer.from('x') }],
+    keepBcc: false,
+  })
+  const raw = built.raw.toString('utf8')
+  assert.equal(raw.includes('X-Evil'), false)
+  assert.equal(/^X-Evil:/mi.test(raw), false)
+})
+
 test('parseAddressInput / normalizeComposeFields：中英文地址、分号/逗号、非法地址报错', () => {
   const list = parseAddressInput('张三 <a@qq.com>, b@qq.com; c@qq.com', '收件人')
   assert.deepEqual(list, [
@@ -332,10 +362,20 @@ test('parseAddressInput / normalizeComposeFields：中英文地址、分号/逗�
       return true
     })
   }
-  // 显示名里的 CRLF 被清洗，避免头部注入。
-  assert.deepEqual(parseAddressInput('"恶意\r\nX-Evil: 1" <a@qq.com>', '收件人'), [
-    { name: '恶意 X-Evil: 1', address: 'a@qq.com' },
-  ])
+  // 地址输入含 CR / LF / NUL 在入口直接拒绝，避免 addressparser 重组成错误收件人。
+  for (const bad of [
+    '"恶意\r\nX-Evil: 1" <a@qq.com>',
+    'a@qq.com\r\nBcc: evil@example.com',
+    'a@qq.com\nBcc: evil@example.com',
+    'a@qq.com\0b@qq.com',
+  ]) {
+    assert.throws(() => parseAddressInput(bad, '收件人'), (error) => {
+      assert.ok(error instanceof EmailError)
+      assert.equal(error.code, 'INVALID_INPUT')
+      assert.match(error.message, /换行|控制字符/)
+      return true
+    })
+  }
 
   const fields = normalizeComposeFields({
     to: 'a@qq.com',

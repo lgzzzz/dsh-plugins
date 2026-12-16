@@ -274,12 +274,12 @@
   min-width: 180px;
 }
 
-/* 邮件正文 iframe：固定约 64% 视口高度，内容区白底是需求允许的例外。 */
+/* 邮件正文 iframe：随视口高度自适应（含下限/上限），避免矮视口或窄屏下固定高度溢出；内容区白底是需求允许的例外。 */
 .frame {
   display: block;
   width: 100%;
-  height: 64vh;
-  min-height: 320px;
+  height: clamp(220px, 52vh, 680px);
+  min-height: 0;
   border: 0.5px solid var(--dsw-alias-border-l1);
   border-radius: 10px;
   background: #ffffff;
@@ -368,8 +368,8 @@
   }
 
   .frame {
-    height: 60vh;
-    min-height: 260px;
+    height: clamp(200px, 46vh, 480px);
+    min-height: 0;
   }
 
   .actions {

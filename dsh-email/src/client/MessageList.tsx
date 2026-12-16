@@ -2,9 +2,12 @@
  * 中栏邮件列表：搜索、未读筛选、刷新、分页与空态 / 错误态。
  */
 
+import { useEffect, useRef, useState } from 'react'
+import type { KeyboardEvent } from 'react'
 import { DEFAULT_PAGE_SIZE } from '../protocol.ts'
 import type { FolderInfo, MessageListResult, MessageSummary } from '../protocol.ts'
 import { formatDate, formatFullDate, folderLabel, pageRange, senderDisplay } from './format.ts'
+import { isListSelectKey, moveListOption } from './list-nav.ts'
 import { fill } from './locale.ts'
 import { useTranslate, useUiLocale } from './locale-context.tsx'
 import { Banner, Button, EmptyState, ErrorState, Icon, Loading } from './ui.tsx'
@@ -51,6 +54,46 @@ export function MessageList(props: MessageListProps) {
   const hasPrev = result !== null && result.offset > 0
   const hasNext = result !== null && result.offset + pageLimit < result.matched
   const range = result === null ? null : pageRange(result.offset, result.messages.length)
+  const messages = result?.messages ?? []
+
+  // roving tabindex：选中项优先，否则记住上次键盘/焦点位置；列表变化时把索引钳制在范围内。
+  const [activeIndex, setActiveIndex] = useState(0)
+  const rowRefs = useRef<Array<HTMLButtonElement | null>>([])
+  useEffect(() => {
+    const current = result?.messages ?? []
+    const selectedIndex = current.findIndex(message => message.uid === selectedUid)
+    setActiveIndex(previous => {
+      if (selectedIndex >= 0) return selectedIndex
+      return Math.min(Math.max(0, previous), Math.max(0, current.length - 1))
+    })
+  }, [selectedUid, result])
+  const activeOptionIndex = messages.length === 0
+    ? 0
+    : Math.min(Math.max(0, activeIndex), messages.length - 1)
+
+  const focusOption = (index: number): void => {
+    if (messages.length === 0) return
+    const next = Math.min(Math.max(0, index), messages.length - 1)
+    setActiveIndex(next)
+    rowRefs.current[next]?.focus()
+  }
+
+  const handleOptionKeyDown = (
+    event: KeyboardEvent<HTMLButtonElement>,
+    index: number,
+    message: MessageSummary,
+  ): void => {
+    if (isListSelectKey(event.key)) {
+      event.preventDefault()
+      setActiveIndex(index)
+      onSelect(message)
+      return
+    }
+    const next = moveListOption(event.key, index, messages.length)
+    if (next === null) return
+    event.preventDefault()
+    focusOption(next)
+  }
 
   /** 无结果时按「搜索 / 未读筛选 / 空文件夹 / 其它」给出具体说明。 */
   const emptyTitle = (): string => {
@@ -149,8 +192,8 @@ export function MessageList(props: MessageListProps) {
         ) : null}
 
         {result !== null && result.messages.length > 0 ? (
-          <div className={css['rows']} role="listbox" aria-label={title}>
-            {result.messages.map(message => {
+          <div className={css['rows']} role="listbox" aria-label={title} aria-orientation="vertical">
+            {result.messages.map((message, index) => {
               const dateLabel = formatDate(message.date, locale)
               const fullDate = formatFullDate(message.date, locale)
               const subject = message.subject.trim() === '' ? t('list.noSubject') : message.subject.trim()
@@ -162,11 +205,18 @@ export function MessageList(props: MessageListProps) {
                   type="button"
                   role="option"
                   aria-selected={selected}
+                  tabIndex={index === activeOptionIndex ? 0 : -1}
                   className={css['row']}
                   data-selected={selected}
                   data-unread={!message.seen}
                   title={fullDate === '' ? subject : `${subject}\n${fullDate}`}
-                  onClick={() => { onSelect(message) }}
+                  ref={(element) => { rowRefs.current[index] = element }}
+                  onFocus={() => { setActiveIndex(index) }}
+                  onKeyDown={(event) => { handleOptionKeyDown(event, index, message) }}
+                  onClick={() => {
+                    setActiveIndex(index)
+                    onSelect(message)
+                  }}
                 >
                   <span className={css['rowTop']}>
                     <span
@@ -195,14 +245,16 @@ export function MessageList(props: MessageListProps) {
         ) : null}
       </div>
 
-      {result !== null && range !== null && result.messages.length > 0 ? (
+      {result !== null && range !== null && (result.messages.length > 0 || result.offset > 0) ? (
         <div className={css['pager']}>
           <span className={css['pagerRange']}>
-            {fill(t('list.range'), {
-              start: String(range.start),
-              end: String(range.end),
-              total: String(result.matched),
-            })}
+            {result.messages.length > 0
+              ? fill(t('list.range'), {
+                start: String(range.start),
+                end: String(range.end),
+                total: String(result.matched),
+              })
+              : t('list.emptyPage')}
           </span>
           <span className={css['pagerButtons']}>
             <Button

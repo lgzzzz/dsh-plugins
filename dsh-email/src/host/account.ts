@@ -74,12 +74,37 @@ function parseRecord(record: CredentialRecord | undefined): StoredAccount | unde
   return { address, authCode, displayName, updatedAt }
 }
 
-function storageError(prefix: string, error: unknown, secret?: string): EmailError {
-  return new EmailError('STORAGE_ERROR', `${prefix}：${redactSecret(sanitizeStorageMessage(error), secret)}`)
+/**
+ * 存储层错误归一：能用已知授权码脱敏时保留脱敏后的短摘要；没有任何已知授权码时只给
+ * 固定通用文案，绝不透传可能包含凭据记录的原始存储错误。
+ */
+function storageError(
+  prefix: string,
+  error: unknown,
+  secrets: readonly (string | null | undefined)[] = [],
+): EmailError {
+  const knownSecrets = normalizeSecrets(secrets)
+  if (knownSecrets.length === 0) {
+    return new EmailError('STORAGE_ERROR', `${prefix}，请稍后重试`)
+  }
+  return new EmailError('STORAGE_ERROR', `${prefix}：${sanitizeStorageMessage(error, knownSecrets)}`)
 }
 
-function sanitizeStorageMessage(error: unknown): string {
-  const raw = messageOf(error).replace(/[\u0000-\u001f\u007f]+/g, ' ').trim()
+/** 去重、过滤空值并按长度从长到短排列，避免短 secret 先替换破坏长 secret。 */
+function normalizeSecrets(secrets: readonly (string | null | undefined)[]): string[] {
+  const known = new Set<string>()
+  for (const secret of secrets) {
+    if (typeof secret !== 'string' || secret.trim() === '') continue
+    known.add(secret)
+  }
+  return [...known].sort((a, b) => b.length - a.length)
+}
+
+function sanitizeStorageMessage(error: unknown, secrets: readonly string[]): string {
+  // 先脱敏再截断，避免长错误在截断边界处只留下授权码的一部分而绕过替换。
+  let raw = messageOf(error)
+  for (const secret of secrets) raw = redactSecret(raw, secret)
+  raw = raw.replace(/[\u0000-\u001f\u007f]+/g, ' ').trim()
   return raw.length > 200 ? `${raw.slice(0, 199)}…` : raw || '未知错误'
 }
 
@@ -104,6 +129,7 @@ export class AccountStore {
     try {
       return parseRecord(await this.credentials.readRecord(ACCOUNT_CREDENTIAL_KEY))
     } catch (error) {
+      // 读取失败时无法知道已保存记录里的授权码，绝不透传存储层原始错误。
       throw storageError('读取邮箱账户失败', error)
     }
   }
@@ -157,14 +183,20 @@ export class AccountStore {
       if (displayName.length > 120) throw new EmailError('INVALID_INPUT', '显示名不能超过 120 个字符')
     }
     const envAuthCode = this.envValue(ENV_EMAIL_AUTH_CODE)
-    let previousAuthCode = ''
+    const previousAuthCodes = new Set<string>()
+    let mutateInvoked = false
+    let unknownPreviousSecret = false
+    let validationError: EmailError | undefined
     try {
       await this.credentials.modifyRecord(ACCOUNT_CREDENTIAL_KEY, async (current) => {
+        mutateInvoked = true
         const previous = parseRecord(current)
-        previousAuthCode = previous?.authCode ?? ''
+        if (current !== undefined && previous === undefined) unknownPreviousSecret = true
+        if (previous?.authCode) previousAuthCodes.add(previous.authCode)
         const authCode = rawAuthCode || previous?.authCode || ''
         if (!authCode && !envAuthCode) {
-          throw new EmailError('INVALID_INPUT', '请填写 QQ 邮箱授权码')
+          validationError = new EmailError('INVALID_INPUT', '请填写 QQ 邮箱授权码')
+          throw validationError
         }
         const next: StoredAccount = {
           address,
@@ -175,8 +207,22 @@ export class AccountStore {
         return { kind: 'grant', payload: next }
       })
     } catch (error) {
-      if (error instanceof EmailError) throw error
-      throw storageError('保存邮箱账户失败', error, rawAuthCode || previousAuthCode || envAuthCode)
+      if (validationError !== undefined && error === validationError) throw validationError
+      if (!mutateInvoked) {
+        // modifyRecord 在 mutate 之前就失败时拿不到 previousAuthCode；只要已有旧记录，
+        // 就不能确认旧授权码是否也随错误回显，直接使用固定通用文案最保守。
+        let hasPreviousRecord = true
+        try {
+          hasPreviousRecord = await this.credentials.readRecord(ACCOUNT_CREDENTIAL_KEY) !== undefined
+        } catch {
+          // 连旧记录是否存在都无法确认时，同样按“可能有旧授权码”处理。
+          hasPreviousRecord = true
+        }
+        if (hasPreviousRecord) throw storageError('保存邮箱账户失败', error, [])
+      }
+      if (unknownPreviousSecret) throw storageError('保存邮箱账户失败', error, [])
+      // 旧授权码可能已随 mutate 回显，新授权码与环境变量回退也可能同时出现在错误里。
+      throw storageError('保存邮箱账户失败', error, [rawAuthCode, envAuthCode, ...previousAuthCodes])
     }
     return this.summary()
   }
@@ -186,6 +232,7 @@ export class AccountStore {
     try {
       await this.credentials.deleteRecord(ACCOUNT_CREDENTIAL_KEY)
     } catch (error) {
+      // 清除失败时同样可能回显记录内容，只返回固定通用文案。
       throw storageError('清除邮箱账户失败', error)
     }
     return this.summary()

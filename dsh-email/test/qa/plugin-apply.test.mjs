@@ -2,7 +2,7 @@
  * QA 独立验收：插件装配（真实 `apply()`）与授权码安全边界。
  *
  * 用自建替身宿主 + 内存凭据服务跑真实装配：不触碰真实 QQ、不连网络。
- *   - apply 注册技能、门控 7 个工具、/email-api 路由；初始无工具可见，无 always 旁路；
+ *   - apply 注册技能、门控 12 个工具（7 邮件 + 5 联系人）、/email-api 路由；初始无工具可见，无 always 旁路；
  *   - HTTP 与工具经真实 MailService 共用同一入口：未配置账户时都得到 NOT_CONFIGURED；
  *   - 授权码写入凭据记录 `dsh-email/qq`（kind grant），响应 / 错误 / 日志都不回显；
  *   - authCode 留空沿用旧值；环境变量回退；clear 删除记录；
@@ -12,7 +12,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createFakeHost, fakeAgent, startApiServer, request } from '../qa-fake-host.mjs'
-import { API_PREFIX, API_ROUTES, EMAIL_TOOL_NAMES, SKILL_NAME } from '../../src/protocol.ts'
+import { API_PREFIX, API_ROUTES, EMAIL_SKILL_MARKER, EMAIL_TOOL_NAMES, SKILL_NAME } from '../../src/protocol.ts'
 import { apply } from '../../index.ts'
 
 /** 内存凭据服务：结构满足 ctx.credentials（readRecord / modifyRecord / deleteRecord）。 */
@@ -107,12 +107,38 @@ test('apply 装配：技能、门控工具、/email-api 路由；初始不可见
     assert.equal(folders.json.error.code, 'NOT_CONFIGURED')
     assert.ok(!Object.hasOwn(folders.json.error, 'stack'))
 
-    // 工具解锁后调用真实 MailService：同样得到 NOT_CONFIGURED（证明工具与 HTTP 共用同一服务）。
+    // 模型调用 skill 不解锁；只有用户显式 /email 注入带 marker 的正文才解锁。
     app.host.emit('tools/result', { name: 'skill', arguments: { name: SKILL_NAME }, agent: fresh }, { isError: false })
-    assert.equal(app.host.visible(fresh).size, 7)
+    assert.equal(app.host.visible(fresh).size, 0, '模型不能自行加载 email 技能')
+    app.host.agents.set(fresh.id, fresh)
+    app.host.emit('session/event', fresh.session, {
+      type: 'user/message',
+      data: {
+        id: 'm-skill',
+        role: 'user',
+        content: [{ type: 'text', text: `<skill_content name="email">${EMAIL_SKILL_MARKER}</skill_content>` }],
+        source: { kind: 'skill-invocation', name: SKILL_NAME, form: 'instructions' },
+      },
+    })
+    assert.equal(app.host.visible(fresh).size, 12)
     const listFolders = app.host.included[0].getAll(fresh).find((definition) => definition.name === 'email_list_folders')
     await assert.rejects(
-      listFolders.execute({}, { signal: new AbortController().signal }),
+      listFolders.execute({}, { signal: new AbortController().signal, agent: fresh }),
+      (error) => {
+        assert.equal(error.name, 'EmailError')
+        assert.equal(error.code, 'NOT_CONFIGURED')
+        return true
+      },
+    )
+
+    // 联系人 HTTP 与联系人工具走同一套真实 ContactService：未配置账户也得到 NOT_CONFIGURED（不访问网络）。
+    const contacts = await app.call(API_ROUTES.contacts)
+    assert.equal(contacts.status, 400)
+    assert.equal(contacts.json.ok, false)
+    assert.equal(contacts.json.error.code, 'NOT_CONFIGURED')
+    const listContacts = app.host.included[0].getAll(fresh).find((definition) => definition.name === 'email_list_contacts')
+    await assert.rejects(
+      listContacts.execute({}, { signal: new AbortController().signal, agent: fresh }),
       (error) => {
         assert.equal(error.name, 'EmailError')
         assert.equal(error.code, 'NOT_CONFIGURED')

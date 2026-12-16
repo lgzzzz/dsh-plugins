@@ -18,6 +18,13 @@
  * - POST   /drafts/read          → DraftReadResponse（{ folder?, uid }）
  * - POST   /reply/prepare        → ReplyPrepareResponse（{ folder, uid, mode, locale? }）
  * - POST   /send                 → SendResponse（{ draftUid?, …ComposeFields }）
+ * - GET    /events               → SSE（text/event-stream；每帧 `data: InboxWatchEvent`，
+ *                                   `reason: 'snapshot' | 'new'` 区分初始/重连快照与新邮件）
+ * - GET    /contacts             → ContactsResponse（?query=&limit=&offset=）
+ * - POST   /contacts             → ContactResponse（ContactInput）
+ * - GET    /contacts/detail      → ContactDetailResponse（?id=）
+ * - POST   /contacts/update      → ContactResponse（ContactUpdateInput）
+ * - POST   /contacts/delete      → ContactDeleteResponse（{ id, etag? }）
  * 错误统一为 `{ ok: false, error: { code, message } }`，除附件外的成功响应都是 `{ ok: true, … }`。
  */
 
@@ -41,10 +48,22 @@ export const API_ROUTES = {
   draftRead: '/drafts/read',
   replyPrepare: '/reply/prepare',
   send: '/send',
+  events: '/events',
+  contacts: '/contacts',
+  contactDetail: '/contacts/detail',
+  contactUpdate: '/contacts/update',
+  contactDelete: '/contacts/delete',
 } as const
 
-/** 手动加载后才暴露邮件工具的技能名。 */
+/** 必须由用户显式 `/email` 调用后才暴露邮件与联系人工具的技能名。 */
 export const SKILL_NAME = 'email'
+
+/**
+ * `email` 技能正文里的唯一宿主校验 marker。
+ * 门控只在 `skill-invocation` 用户注入消息的文本里看到它时才解锁工具；
+ * 同名影子技能没有这个 marker，不能解锁。
+ */
+export const EMAIL_SKILL_MARKER = '[dsh-email-skill:v1:9f3a7c2e]'
 
 /** 凭据服务里的记录 key（`<owner>/<id>`）。 */
 export const ACCOUNT_RECORD_KEY = 'dsh-email/qq'
@@ -64,6 +83,13 @@ export const QQ_SMTP_PORT = 465
 export const INBOX_PATH = 'INBOX'
 export const DEFAULT_PAGE_SIZE = 25
 export const MAX_PAGE_SIZE = 100
+/** 新邮件监听轮询兜底间隔：默认 60 秒，可配置范围 30 秒到 10 分钟。 */
+export const DEFAULT_INBOX_POLL_INTERVAL_MS = 60_000
+export const MIN_INBOX_POLL_INTERVAL_MS = 30_000
+export const MAX_INBOX_POLL_INTERVAL_MS = 600_000
+/** 联系人列表分页：默认 100，最大 200。 */
+export const DEFAULT_CONTACT_PAGE_SIZE = 100
+export const MAX_CONTACT_PAGE_SIZE = 200
 /** 工具返回正文时的字符上限；超出部分标记 truncated 并提示用界面查看全文。 */
 export const TOOL_BODY_CHAR_LIMIT = 20_000
 /** 附件数量与体积上限（解码后的原始字节；QQ SMTP 总上限通常为 50 MiB，这里留足余量）。 */
@@ -82,6 +108,11 @@ export const EMAIL_TOOL_NAMES = [
   'email_compose',
   'email_send',
   'email_update_message',
+  'email_list_contacts',
+  'email_get_contact',
+  'email_create_contact',
+  'email_update_contact',
+  'email_delete_contact',
 ] as const
 
 /** 文件夹用途；界面按它排固定入口、挑选「已发送 / 草稿箱 / 已删除」。 */
@@ -261,7 +292,13 @@ export interface UpdateMessageInput {
 export interface UpdateMessageResult {
   action: UpdateAction
   folder: string
+  /**
+   * 结果邮件在新位置的 UID：普通更新为原 UID；`move` 时为服务器通过 COPYUID 返回的新 UID。
+   * 若服务器未返回 COPYUID / 新 UID（例如真实库不支持或返回未知），此处为 0（未知），
+   * 不代表旧 UID，调用方不应把它当作有效邮件 UID 使用。
+   */
   uid: number
+  /** `move` 后所在的目标文件夹 path；未移动时为 null（注意不是 UID 字段）。 */
   movedTo: string | null
   deleted: boolean
 }
@@ -293,13 +330,29 @@ export interface ConnectionTestResult {
   smtp: { ok: boolean; message: string }
 }
 
+/**
+ * 新邮件监听事件：SSE `data:` 帧里的 JSON 载荷，也是 `MailService.watchInbox` 回调的参数。
+ * 只报告 INBOX 的当前邮件总数，不包含任何邮件内容；`at` 是 ISO 8601 时间戳。
+ * `reason` 区分事件含义：`'snapshot'` 是首次连接或重连成功后的当前计数快照（不是新邮件），
+ * `'new'` 是运行期间由 EXISTS 事件或轮询 NOOP 检测到计数增加的新邮件到达。
+ */
+export interface InboxWatchEvent {
+  type: 'inbox'
+  folder: string
+  count: number
+  at: string
+  reason: 'snapshot' | 'new'
+}
+
 /** 错误码；界面按它区分「未配置」「输入有误」「上游失败」。 */
 export type EmailErrorCode =
   | 'NOT_CONFIGURED'
   | 'INVALID_INPUT'
   | 'NOT_FOUND'
   | 'FOLDER_NOT_FOUND'
-  | 'ACCOUNT_CONFLICT'
+  | 'CONTACTS_UNAVAILABLE'
+  | 'CONTACT_NOT_FOUND'
+  | 'CONTACT_CONFLICT'
   | 'IMAP_ERROR'
   | 'SMTP_ERROR'
   | 'STORAGE_ERROR'
@@ -354,6 +407,96 @@ export interface ReplyPrepareResponse extends ApiOk {
 
 export interface SendResponse extends ApiOk {
   result: SendResult
+}
+
+/** 一个联系人；字段全部必填，缺省用空串 / 空数组。`id` 不透明且 URL-safe，`etag` 原样来自 CardDAV。 */
+export interface ContactRecord {
+  id: string
+  name: string
+  firstName: string
+  lastName: string
+  emails: string[]
+  phones: string[]
+  company: string
+  title: string
+  note: string
+  birthday: string
+  etag: string
+}
+
+/** 新建联系人的入参；`name` 必填且不能为空白。 */
+export interface ContactInput {
+  name: string
+  firstName?: string
+  lastName?: string
+  emails?: string[]
+  phones?: string[]
+  company?: string
+  title?: string
+  note?: string
+  birthday?: string
+}
+
+/**
+ * 更新联系人的入参（部分更新）：省略或 undefined 表示不改；空串 / 空数组表示清空；
+ * `name` 如果提供必须非空字符串。`etag` 可选，提供时用于乐观并发校验。
+ */
+export interface ContactUpdateInput {
+  id: string
+  etag?: string
+  name?: string
+  firstName?: string
+  lastName?: string
+  emails?: string[]
+  phones?: string[]
+  company?: string
+  title?: string
+  note?: string
+  birthday?: string
+}
+
+/** 删除联系人的入参；`etag` 可选，提供时作为 If-Match 条件。 */
+export interface ContactDeleteInput {
+  id: string
+  etag?: string
+}
+
+/** 删除联系人的结果。 */
+export interface ContactDeleteResult {
+  id: string
+}
+
+/** 联系人列表 / 搜索查询。`query` 大小写不敏感匹配姓名、邮箱、电话、公司、职位、备注。 */
+export interface ContactListQuery {
+  query?: string
+  limit?: number
+  offset?: number
+}
+
+/** 联系人列表结果；`total` 是过滤后的总数，`hasMore` 表示后面还有。 */
+export interface ContactListResult {
+  contacts: ContactRecord[]
+  total: number
+  offset: number
+  limit: number
+  hasMore: boolean
+}
+
+export interface ContactsResponse extends ApiOk {
+  result: ContactListResult
+}
+
+export interface ContactDetailResponse extends ApiOk {
+  contact: ContactRecord
+}
+
+/** 新建 / 更新联系人的响应。 */
+export interface ContactResponse extends ApiOk {
+  contact: ContactRecord
+}
+
+export interface ContactDeleteResponse extends ApiOk {
+  result: ContactDeleteResult
 }
 
 /** 任一 JSON 端点的响应联合。 */

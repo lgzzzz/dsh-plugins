@@ -172,7 +172,7 @@ test('仅 owner：非 owner 与无 peer 一律 403 信封，且不调用服务',
   }
 })
 
-test('跨站 Sec-Fetch-Site 拒绝；same-origin / none 放行', async () => {
+test('跨站 Sec-Fetch-Site 拒绝；缺失时 Origin/Referer 回退；same-origin / none / 无头放行', async () => {
   const api = await setup()
   try {
     for (const value of ['cross-site', 'same-site']) {
@@ -183,14 +183,44 @@ test('跨站 Sec-Fetch-Site 拒绝；same-origin / none 放行', async () => {
     }
     assert.equal(api.mail.calls.length, 0, '跨站请求不应调用服务')
 
+    const base = api.server.base
+    for (const headers of [
+      { origin: 'https://evil.example' },
+      { origin: 'null' },
+      { origin: `${base}.evil.example` },
+      { referer: 'https://evil.example/page' },
+      { referer: 'null' },
+      { referer: 'not a url' },
+      { origin: base.replace(/^http:/, 'https:') },
+    ]) {
+      const response = await api.call(API_ROUTES.account, { headers })
+      assert.equal(response.status, 403, JSON.stringify(headers))
+      assert.equal(response.json?.ok, false)
+      assert.equal(response.json?.error?.code, 'FORBIDDEN')
+      assert.equal(response.headers.get('cache-control'), 'no-store')
+    }
+    assert.equal(api.mail.calls.length, 0, '跨源 Origin / Referer 不应调用服务')
+
     for (const value of ['same-origin', 'none']) {
       const response = await api.call(API_ROUTES.account, { headers: { 'sec-fetch-site': value } })
       assert.equal(response.status, 200, value)
       assert.equal(response.json?.ok, true)
     }
+    for (const headers of [
+      { origin: base },
+      { referer: `${base}/index.html` },
+    ]) {
+      const response = await api.call(API_ROUTES.account, { headers })
+      assert.equal(response.status, 200, JSON.stringify(headers))
+      assert.equal(response.json?.ok, true)
+    }
     // POST 同样受跨站保护。
     const post = await api.call(API_ROUTES.accountClear, { method: 'POST', body: {}, headers: { 'sec-fetch-site': 'cross-site' } })
     assert.equal(post.status, 403)
+    const postOrigin = await api.call(API_ROUTES.accountClear, { method: 'POST', body: {}, headers: { origin: 'https://evil.example' } })
+    assert.equal(postOrigin.status, 403)
+    const postReferer = await api.call(API_ROUTES.accountClear, { method: 'POST', body: {}, headers: { referer: 'https://evil.example/' } })
+    assert.equal(postReferer.status, 403)
   } finally {
     await api.close()
   }
@@ -212,7 +242,7 @@ test('错误信封：EmailError 按 status 映射，未知错误 500 且不回�
         throw new EmailError('NOT_FOUND', '找不到这封邮件')
       },
       saveAccount: async () => {
-        throw new EmailError('ACCOUNT_CONFLICT', '账户保存冲突')
+        throw new EmailError('CONTACT_CONFLICT', '联系人冲突')
       },
     },
   })
@@ -234,7 +264,7 @@ test('错误信封：EmailError 按 status 映射，未知错误 500 且不回�
 
     const conflict = await api.call(API_ROUTES.account, { method: 'POST', body: { address: 'a@qq.com' } })
     assert.equal(conflict.status, 409)
-    assert.equal(conflict.json.error.code, 'ACCOUNT_CONFLICT')
+    assert.equal(conflict.json.error.code, 'CONTACT_CONFLICT')
 
     const attachmentMissing = await api.call(`${API_ROUTES.attachment}?folder=INBOX&uid=1&index=0`)
     assert.equal(attachmentMissing.status, 404)
@@ -466,4 +496,42 @@ test('HTTP 层默认引用 MAX_API_BODY_BYTES，不以更小上限误伤合法�
   assert.ok(source.includes('MAX_API_BODY_BYTES'), 'http.ts 应使用协议里的 MAX_API_BODY_BYTES 作为默认上限')
   assert.ok(MAX_API_BODY_BYTES >= 30 * 1024 * 1024, '协议上限应足够容纳 20 MiB 附件的 base64')
   // 不走 options.maxBodyBytes 时的默认值：静态读取不可避免，但真实行为已由小上限测试覆盖。
+})
+
+test('HTTP 附件 base64 统一校验：data: 前缀/非 4 倍数/非法字符/错误填充 400，合法值归一空白后透传', async () => {
+  const api = await setup()
+  try {
+    for (const dataBase64 of [
+      'data:text/plain;base64,aGk=',
+      'aGVsbG8',
+      'aGVsbG8*',
+      'aGk=AA==',
+      '====',
+    ]) {
+      const response = await api.call(API_ROUTES.drafts, {
+        method: 'POST',
+        body: { to: '', text: 'x', attachments: [{ filename: 'a.txt', dataBase64 }] },
+      })
+      assert.equal(response.status, 400, dataBase64)
+      assert.equal(response.json?.ok, false, dataBase64)
+      assert.equal(response.json?.error?.code, 'INVALID_INPUT', dataBase64)
+    }
+    assert.equal(api.mail.calls.length, 0, '非法 base64 在 HTTP 层拒绝，不应调用服务')
+
+    const accepted = await api.call(API_ROUTES.drafts, {
+      method: 'POST',
+      body: {
+        to: '',
+        text: 'x',
+        attachments: [{ filename: 'a.txt', contentType: 'text/plain', dataBase64: 'aGVs\nbG8=' }],
+      },
+    })
+    assert.equal(accepted.status, 200)
+    const call = api.mail.lastCall('saveDraft')
+    assert.deepEqual(call.args[0].attachments, [
+      { filename: 'a.txt', contentType: 'text/plain', dataBase64: 'aGVsbG8=' },
+    ])
+  } finally {
+    await api.close()
+  }
 })

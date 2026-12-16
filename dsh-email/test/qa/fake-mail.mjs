@@ -201,3 +201,73 @@ export function createFakeMail(options = {}) {
   }
   return fake
 }
+
+/** 一条示例联系人记录（字段与 ContactRecord 一致）。 */
+export function sampleContact(overrides = {}) {
+  return {
+    id: 'contact-1',
+    name: '张三',
+    firstName: '三',
+    lastName: '张',
+    emails: ['zhangsan@example.com'],
+    phones: ['13800000000'],
+    company: '示例公司',
+    title: '工程师',
+    note: '备注',
+    birthday: '1990-01-01',
+    etag: '"etag-1"',
+    ...overrides,
+  }
+}
+
+/** 假 `ContactOperations` 的默认处理器。 */
+export function defaultContactHandlers() {
+  return {
+    listContacts: async (query) => ({
+      contacts: [sampleContact()],
+      total: 1,
+      offset: query?.offset ?? 0,
+      limit: query?.limit ?? 100,
+      hasMore: false,
+    }),
+    getContact: async (id) => sampleContact({ id }),
+    createContact: async (input) => ({
+      ...sampleContact(),
+      ...input,
+      id: 'contact-new',
+      etag: '"etag-new"',
+    }),
+    updateContact: async (input) => ({
+      ...sampleContact(),
+      ...input,
+      etag: '"etag-2"',
+    }),
+    deleteContact: async (input) => ({ id: input.id }),
+  }
+}
+
+/**
+ * 建一个假 `ContactOperations`：每个方法先记录 `{ method, args }` 再执行处理器。
+ * @param options - `handlers` 覆盖部分方法的实现。
+ */
+export function createFakeContacts(options = {}) {
+  const calls = []
+  const handlers = { ...defaultContactHandlers(), ...(options.handlers ?? {}) }
+  const fake = { calls, handlers }
+  for (const method of Object.keys(handlers)) {
+    fake[method] = async (...args) => {
+      calls.push({ method, args })
+      if (typeof handlers[method] !== 'function') throw new Error(`fake ContactOperations 没实现 ${method}`)
+      return await handlers[method](...args)
+    }
+  }
+  fake.callsOf = (method) => calls.filter((call) => call.method === method)
+  fake.reset = () => {
+    calls.length = 0
+  }
+  fake.lastCall = (method) => {
+    const list = fake.callsOf(method)
+    return list[list.length - 1]
+  }
+  return fake
+}

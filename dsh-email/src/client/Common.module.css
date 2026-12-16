@@ -279,6 +279,13 @@
   font-size: 13px;
 }
 
+.errorState {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  min-width: 0;
+}
+
 .emptyIcon {
   display: flex;
   align-items: center;

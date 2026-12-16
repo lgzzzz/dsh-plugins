@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createMailService } from '../src/host/mail-service.ts'
 import { EmailError } from '../src/host/errors.ts'
+import { isSelectableMailbox, pickFolderPath } from '../src/host/folders.ts'
 import { parseRawMail } from '../src/host/mime.ts'
 import { ACCOUNT_RECORD_KEY } from '../src/protocol.ts'
 
@@ -107,7 +108,15 @@ class FakeImap {
     this.moveError = null
     this.flagAddReturnsFalse = false
     this.omitAppendUid = false
+    this.omitAppendUidAndSeq = false
+    this.appendUidOnly = false
+    this.appendUidValidity = undefined
+    this.mailboxUidValidity = 7n
     this.appendReturnsFalse = false
+    this.logoutImpl = null
+    this.statusThrowFor = new Set()
+    this.moveMissingReturnsFalse = false
+    this.omitMoveUid = false
     this.activeOps = 0
     this.maxActiveOps = 0
   }
@@ -188,6 +197,10 @@ class FakeImap {
   async logout() {
     this.calls.push('logout')
     this.logoutCount += 1
+    if (typeof this.logoutImpl === 'function') {
+      await this.logoutImpl()
+      return
+    }
     this.usable = false
     this.selected = null
     this.mailbox = false
@@ -233,6 +246,7 @@ class FakeImap {
 
   async status(path, query) {
     this.calls.push(['status', path, query])
+    if (this.statusThrowFor.has(path)) throw new Error(`STATUS failed: ${path}`)
     const folder = this.folders.get(path)
     if (!folder) return false
     return { path, messages: folder.messages.size, unseen: countUnseen(folder) }
@@ -247,7 +261,7 @@ class FakeImap {
       throw error
     }
     this.selected = path
-    this.mailbox = { exists: folder.messages.size }
+    this.mailbox = { exists: folder.messages.size, uidValidity: this.mailboxUidValidity }
     let released = false
     return {
       path,
@@ -356,7 +370,15 @@ class FakeImap {
       source: raw,
       bodyText: undefined,
     })
-    return this.omitAppendUid ? { seq: folder.messages.size } : { uid, uidValidity: 1n }
+    if (this.omitAppendUidAndSeq) return {}
+    if (this.omitAppendUid) {
+      return {
+        seq: folder.messages.size,
+        ...(this.appendUidValidity === undefined ? {} : { uidValidity: this.appendUidValidity }),
+      }
+    }
+    if (this.appendUidOnly) return { uid }
+    return { uid, uidValidity: 1n }
   }
 
   targetMessage(folder, range, options) {
@@ -409,6 +431,7 @@ class FakeImap {
     const source = this.selectedFolder()
     const dest = this.folders.get(destination)
     if (!dest) {
+      if (this.moveMissingReturnsFalse) return false
       const error = new Error(`NONEXISTENT mailbox ${destination}`)
       error.mailboxMissing = true
       error.responseText = `NONEXISTENT ${destination}`
@@ -421,7 +444,7 @@ class FakeImap {
     const newUid = dest.uidNext
     dest.uidNext += 1
     dest.messages.set(newUid, { ...message, uid: newUid, flags: new Set(message.flags) })
-    return { uidMap: new Map([[uid, newUid]]) }
+    return this.omitMoveUid ? {} : { uidMap: new Map([[uid, newUid]]) }
   }
 }
 
@@ -481,6 +504,10 @@ function createHarness(options = {}) {
     now: options.now ?? (() => new Date('2026-01-02T03:04:05.000Z')),
     onWarn: message => state.warnings.push(message),
     idleTimeoutMs: options.idleTimeoutMs ?? 60_000,
+    ...(options.logoutTimeoutMs === undefined ? {} : { logoutTimeoutMs: options.logoutTimeoutMs }),
+    ...(options.maxInboundMessageBytes === undefined ? {} : { maxInboundMessageBytes: options.maxInboundMessageBytes }),
+    ...(options.searchFallbackMaxMessages === undefined ? {} : { searchFallbackMaxMessages: options.searchFallbackMaxMessages }),
+    ...(options.searchFallbackMaxSourceBytes === undefined ? {} : { searchFallbackMaxSourceBytes: options.searchFallbackMaxSourceBytes }),
     imapFactory: config => {
       let imap
       if (!primaryImapUsed) {
@@ -1189,19 +1216,30 @@ test('prepareReply：reply / replyAll / forward 收件人与引用头，markSeen
   await expectEmailError(h.service.prepareReply({ folder: 'Nope', uid: 10, mode: 'reply' }), 'FOLDER_NOT_FOUND', 400)
 })
 
-test('createReplyDraft：用户新写内容拼在引用前并保存真实 IMAP 草稿（支持更新）', async () => {
+test('回复两步：prepareReply + saveDraft 把用户新写内容拼在引用前并保存真实 IMAP 草稿（支持更新）', async () => {
   const h = createHarness()
   seedDraftFolders(h.imap)
   h.imap.addMessage('INBOX', { uid: 10, flags: [], source: Buffer.from(richMime({ replyTo: null }), 'utf8') })
 
-  const saved = await h.service.createReplyDraft({ folder: 'INBOX', uid: 10, mode: 'reply', text: '收到，我来处理。' })
+  assert.equal(h.service.createReplyDraft, undefined, '未使用的 createReplyDraft 应已移除')
+  const reply = await h.service.prepareReply({ folder: 'INBOX', uid: 10, mode: 'reply', text: '收到，我来处理。' })
+  const saved = await h.service.saveDraft({
+    to: reply.to,
+    cc: reply.cc,
+    bcc: reply.bcc,
+    subject: reply.subject,
+    text: reply.text,
+    attachments: reply.attachments,
+    inReplyTo: reply.inReplyTo,
+    references: reply.references,
+  })
   assert.equal(saved.folder, 'Drafts')
   assert.equal(typeof saved.uid, 'number')
   assert.equal(saved.replacedUid, null)
   assert.deepEqual(saved.warnings, [])
   assert.equal(h.imap.appendCalls.length, 1)
   assert.equal(h.imap.appendCalls[0].path, 'Drafts')
-  assert.deepEqual(h.imap.appendCalls[0].flags, ['\\Draft'])
+  assert.deepEqual(h.imap.appendCalls[0].flags, ['\\Draft', '\\Seen'])
   const rawText = h.imap.appendCalls[0].raw.toString('utf8')
   assert.match(rawText, /^In-Reply-To: <orig@example\.com>/mi)
   assert.match(rawText, /^References: <root@example\.com> <parent@example\.com> <orig@example\.com>/mi)
@@ -1212,12 +1250,18 @@ test('createReplyDraft：用户新写内容拼在引用前并保存真实 IMAP �
   // 原邮件仍未读
   assert.equal(h.imap.messages('INBOX').find(message => message.uid === 10).flags.has('\\Seen'), false)
 
-  const updated = await h.service.createReplyDraft({
-    folder: 'INBOX',
-    uid: 10,
-    mode: 'forward',
-    text: '转发一下',
-    locale: 'en',
+  const forward = await h.service.prepareReply({
+    folder: 'INBOX', uid: 10, mode: 'forward', text: '转发一下', locale: 'en',
+  })
+  const updated = await h.service.saveDraft({
+    to: forward.to,
+    cc: forward.cc,
+    bcc: forward.bcc,
+    subject: forward.subject,
+    text: forward.text,
+    attachments: forward.attachments,
+    inReplyTo: forward.inReplyTo,
+    references: forward.references,
     draftUid: saved.uid,
   })
   assert.equal(updated.replacedUid, saved.uid)
@@ -1503,6 +1547,58 @@ test('send：带 draftUid 只发草稿内容并在成功后删除草稿；删除
   assert.equal(h3.smtp.sent.length, 0)
 })
 
+test('send：draftUid 目标无 \\Draft 时跳过删除并返回现有 warning；带 \\Draft 才删除', async () => {
+  // 无 \Draft 标记：发送成功但不得删除该消息，使用现有 warning 文案。
+  const h = createHarness()
+  seedDraftFolders(h.imap)
+  const notDraftUid = 5000
+  h.imap.addMessage('Drafts', {
+    uid: notDraftUid,
+    flags: [],
+    envelope: envelope({ subject: '不是草稿' }),
+    source: Buffer.from(plainMime({
+      from: 'me@qq.com',
+      to: 'a@example.com',
+      subject: '不是草稿',
+      text: '正文',
+    }), 'utf8'),
+  })
+  const skipped = await h.service.send({ draftUid: notDraftUid })
+  assert.equal(skipped.savedToSent, true)
+  assert.equal(skipped.draftDeleted, false)
+  assert.deepEqual(skipped.warnings, [
+    `邮件已发送，但服务器草稿未能删除（UID ${notDraftUid}），请手动清理`,
+  ])
+  assert.equal(h.smtp.sent.length, 1)
+  assert.equal(h.imap.messages('Drafts').some(message => message.uid === notDraftUid), true)
+  assert.equal(h.imap.deleteCalls.some(call => Number(call.range) === notDraftUid), false, '无 \\Draft 不得调用 messageDelete')
+  const checked = h.imap.calls.find(call =>
+    Array.isArray(call) && call[0] === 'fetchOne' && call[1] === String(notDraftUid)
+      && call[2]?.flags === true && call[2]?.source === undefined)
+  assert.ok(checked, '删除前应读取目标 flags 以校验 \\Draft')
+  assert.deepEqual(checked[2], { uid: true, flags: true })
+  assert.deepEqual(checked[3], { uid: true })
+
+  // 带 \Draft：删除前同样 fetchOne 校验，随后正常删除。
+  const ok = createHarness()
+  seedDraftFolders(ok.imap)
+  const draft = await ok.service.saveDraft({ to: 'a@example.com', subject: '草稿', text: '正文' })
+  ok.imap.calls.length = 0
+  ok.imap.deleteCalls.length = 0
+  const sent = await ok.service.send({ draftUid: draft.uid })
+  assert.equal(sent.draftDeleted, true)
+  assert.deepEqual(sent.warnings, [])
+  assert.equal(ok.imap.messages('Drafts').some(message => message.uid === draft.uid), false)
+  assert.equal(ok.imap.deleteCalls.length, 1)
+  const verified = ok.imap.calls.find(call =>
+    Array.isArray(call) && call[0] === 'fetchOne' && call[1] === String(draft.uid)
+      && call[2]?.flags === true && call[2]?.source === undefined)
+  assert.ok(verified, '删除草稿前应校验 \\Draft 标记')
+  const fetchIndex = ok.imap.calls.indexOf(verified)
+  const deleteIndex = ok.imap.calls.findIndex(call => Array.isArray(call) && call[0] === 'delete' && call[1] === String(draft.uid))
+  assert.ok(deleteIndex > fetchIndex, '先校验再删除')
+})
+
 // ---------------------------------------------------------------------------
 // 更新邮件
 // ---------------------------------------------------------------------------
@@ -1563,6 +1659,46 @@ test('updateMessage：标记已读/未读/星标，删除优先移入垃圾箱�
   const del = await noTrash.service.updateMessage({ folder: 'INBOX', uid: 1, action: 'delete' })
   assert.deepEqual(del, { action: 'delete', folder: 'INBOX', uid: 1, movedTo: null, deleted: true })
   assert.equal(noTrash.imap.messages('INBOX').length, 0)
+})
+
+test('delete：缓存里没有垃圾箱时刷新列表，TTL 内新建 Trash 会移入而不是永久删除', async () => {
+  const h = createHarness()
+  h.imap.addFolder('INBOX', { specialUse: '\\Inbox' })
+  h.imap.addMessage('INBOX', {
+    uid: 1,
+    flags: [],
+    envelope: envelope({ subject: 'one' }),
+    source: Buffer.from(plainMime({ from: 'a@example.com', to: 'me@qq.com', subject: 'one', text: 'one body' }), 'utf8'),
+  })
+  h.imap.addMessage('INBOX', {
+    uid: 2,
+    flags: [],
+    envelope: envelope({ subject: 'two' }),
+    source: Buffer.from(plainMime({ from: 'b@example.com', to: 'me@qq.com', subject: 'two', text: 'two body' }), 'utf8'),
+  })
+  // 先让文件夹缓存记录一个没有 Trash 的世界。
+  await h.service.listFolders()
+  assert.equal(h.imap.calls.some(call => Array.isArray(call) && call[0] === 'list' && call[1]?.statusQuery), true, 'listFolders 已建立缓存')
+
+  // TTL 内服务器新增垃圾箱；删除应刷新一次并移入，绝不能绕过垃圾箱永久删除。
+  h.imap.addFolder('Trash', { specialUse: '\\Trash', uidNext: 50 })
+  const moved = await h.service.updateMessage({ folder: 'INBOX', uid: 1, action: 'delete' })
+  assert.deepEqual(moved, { action: 'delete', folder: 'Trash', uid: 50, movedTo: 'Trash', deleted: false })
+  assert.equal(h.imap.messages('INBOX').some(message => message.uid === 1), false)
+  assert.equal(h.imap.messages('Trash').length, 1)
+  assert.equal(h.imap.messages('Trash')[0].uid, 50)
+  assert.deepEqual(h.imap.moveCalls, [{ range: '1', destination: 'Trash', options: { uid: true } }])
+  assert.equal(h.imap.deleteCalls.length, 0, '找到 Trash 后不得永久删除')
+
+  // 刷新后的缓存包含 Trash：TTL 内再次删除直接移入，无需重复 LIST。
+  const listCallsBefore = h.imap.calls.filter(call => Array.isArray(call) && call[0] === 'list').length
+  const movedAgain = await h.service.updateMessage({ folder: 'INBOX', uid: 2, action: 'delete' })
+  assert.equal(movedAgain.movedTo, 'Trash')
+  assert.equal(movedAgain.deleted, false)
+  assert.equal(h.imap.calls.filter(call => Array.isArray(call) && call[0] === 'list').length, listCallsBefore)
+  assert.equal(h.imap.messages('INBOX').length, 0)
+  assert.equal(h.imap.messages('Trash').length, 2)
+  assert.equal(h.imap.deleteCalls.length, 0)
 })
 
 // ---------------------------------------------------------------------------
@@ -1652,4 +1788,312 @@ test('close 关闭 IMAP 与 SMTP 连接且幂等', async () => {
   assert.equal(imap.logoutCount, 1)
   assert.equal(smtp.closeCount, 1)
   assert.equal(imap.usable, false)
+})
+
+// ---------------------------------------------------------------------------
+// task-22：可靠性 / 输入安全清理回归
+// ---------------------------------------------------------------------------
+
+test('listFolders：跳过 \\Noselect/\\NonExistent，单个 STATUS 失败不拖垮列表；pickFolderPath 排除不可选', async () => {
+  const h = createHarness()
+  seedFolders(h.imap)
+  h.imap.addFolder('Ghost', { flags: ['\\Noselect'] })
+  h.imap.addFolder('Gone', { flags: ['\\NonExistent'] })
+  h.imap.listStatusMode = 'omit'
+  h.imap.statusThrowFor.add('Archive')
+  const folders = await h.service.listFolders()
+  assert.equal(folders.some(folder => folder.path === 'Ghost' || folder.path === 'Gone'), false)
+  const archive = folders.find(folder => folder.path === 'Archive')
+  assert.ok(archive !== undefined)
+  assert.equal(archive.total, 0)
+  assert.equal(archive.unread, 0)
+  assert.equal(
+    h.imap.calls.some(call => Array.isArray(call) && call[0] === 'status' && call[1] === 'Ghost'),
+    false,
+    'Noselect 文件夹不应发 STATUS',
+  )
+  assert.equal(isSelectableMailbox({ path: 'X', flags: new Set(['\\Noselect']) }), false)
+  assert.equal(isSelectableMailbox({ path: 'X', flags: new Set(['\\NonExistent']) }), false)
+  assert.equal(isSelectableMailbox({ path: 'X', flags: new Set(['\\HasNoChildren']) }), true)
+  const entries = [
+    { path: 'Sent (noselect)', flags: ['\\Noselect'], specialUse: '\\Sent' },
+    { path: 'Sent Real', flags: [], specialUse: '\\Sent' },
+  ]
+  assert.equal(pickFolderPath(entries, 'sent'), 'Sent Real')
+})
+
+test('主连接 logout 挂起：空闲断开、close、保存/清除账户按超时有界完成并强制 close', async () => {
+  // close()
+  const h = createHarness({ logoutTimeoutMs: 25 })
+  seedFolders(h.imap)
+  await h.service.listFolders()
+  const first = h.imap
+  first.logoutImpl = () => new Promise(() => {})
+  const closeStarted = Date.now()
+  await h.service.close()
+  assert.ok(Date.now() - closeStarted < 500, 'close 不应被挂起的 logout 长时间拖住')
+  assert.ok(first.closeCount >= 1)
+  assert.equal(first.usable, false)
+
+  // saveAccount / clearAccount
+  const h2 = createHarness({ logoutTimeoutMs: 25 })
+  seedFolders(h2.imap)
+  await h2.service.listFolders()
+  const beforeSave = h2.imap
+  beforeSave.logoutImpl = () => new Promise(() => {})
+  const saveStarted = Date.now()
+  await h2.service.saveAccount({ address: 'me@qq.com', authCode: 'new-code', displayName: '我' })
+  assert.ok(Date.now() - saveStarted < 500, 'saveAccount 不应被挂起的 logout 拖住')
+  assert.ok(beforeSave.closeCount >= 1)
+  await h2.service.listFolders()
+  const beforeClear = h2.imap
+  beforeClear.logoutImpl = () => new Promise(() => {})
+  const clearStarted = Date.now()
+  await h2.service.clearAccount()
+  assert.ok(Date.now() - clearStarted < 500, 'clearAccount 不应被挂起的 logout 拖住')
+  assert.ok(beforeClear.closeCount >= 1)
+
+  // 空闲自动断开
+  const h3 = createHarness({ idleTimeoutMs: 25, logoutTimeoutMs: 25 })
+  seedFolders(h3.imap)
+  await h3.service.listFolders()
+  const idleImap = h3.imap
+  idleImap.logoutImpl = () => new Promise(() => {})
+  await delay(120)
+  assert.ok(idleImap.closeCount >= 1, '空闲断开应在 logout 超时后强制 close')
+  assert.equal(idleImap.usable, false)
+
+  // testConnection 的临时 IMAP 连接收尾同样有界
+  const h4 = createHarness({ logoutTimeoutMs: 25 })
+  const testImap = h4.imap
+  testImap.logoutImpl = () => new Promise(() => {})
+  const testStarted = Date.now()
+  const result = await h4.service.testConnection()
+  assert.equal(result.imap.ok, true)
+  assert.ok(Date.now() - testStarted < 500, 'testConnection 不应被挂起的 logout 拖住')
+  assert.ok(testImap.closeCount >= 1)
+})
+
+test('输入校验先于账户解析与 IMAP 连接：非法字段不建连接且错误码为 INVALID_INPUT', async () => {
+  const unconfigured = createHarness({ account: false })
+  await expectEmailError(unconfigured.service.saveDraft({ to: 'not-an-address', text: 'x' }), 'INVALID_INPUT', 400)
+  await expectEmailError(unconfigured.service.send({ to: 'not-an-address', text: 'x' }), 'INVALID_INPUT', 400)
+  await expectEmailError(
+    unconfigured.service.send({
+      to: 'a@example.com',
+      text: 'x',
+      attachments: [{ filename: 'a.txt', dataBase64: 'data:text/plain;base64,aGk=' }],
+    }),
+    'INVALID_INPUT',
+    400,
+  )
+  await expectEmailError(unconfigured.service.prepareReply({ folder: 'INBOX', uid: 1, mode: 'bogus' }), 'INVALID_INPUT', 400)
+  await expectEmailError(
+    unconfigured.service.prepareReply({ folder: 'INBOX', uid: 1, mode: 'reply', locale: 'fr' }),
+    'INVALID_INPUT',
+    400,
+  )
+  assert.equal(unconfigured.state.imaps.length, 0)
+
+  const configured = createHarness()
+  seedFolders(configured.imap)
+  await expectEmailError(configured.service.saveDraft({ to: 'not-an-address', text: 'x' }), 'INVALID_INPUT', 400)
+  await expectEmailError(
+    configured.service.send({
+      to: 'a@example.com',
+      text: 'x',
+      attachments: [{ filename: 'a.txt', dataBase64: 'not base64' }],
+    }),
+    'INVALID_INPUT',
+    400,
+  )
+  await expectEmailError(
+    configured.service.prepareReply({ folder: 'INBOX', uid: 1, mode: 'reply', text: 42 }),
+    'INVALID_INPUT',
+    400,
+  )
+  assert.equal(configured.state.imaps.length, 0, '非法输入不应建立 IMAP 连接')
+})
+
+test('角色缓存：listFolders 刷新缓存；缓存路径缺失时失效并重试新路径（草稿/已发送/垃圾箱）', async () => {
+  const h = createHarness()
+  seedDraftFolders(h.imap)
+  await h.service.saveDraft({ to: 'a@example.com', subject: 's', text: 't' })
+  // 草稿箱改名：不先调 listFolders，旧缓存路径失效时应刷新重试。
+  h.imap.folders.delete('Drafts')
+  h.imap.addFolder('Drafts New', { specialUse: '\\Drafts' })
+  const second = await h.service.saveDraft({ to: 'a@example.com', subject: 's2', text: 't2' })
+  assert.equal(second.folder, 'Drafts New')
+
+  // listFolders 刷新缓存后，发送不应再 LIST。
+  h.imap.folders.delete('Sent Messages')
+  h.imap.addFolder('Sent New', { specialUse: '\\Sent' })
+  await h.service.listFolders()
+  const listCallsAfterRefresh = h.imap.calls.filter(call => Array.isArray(call) && call[0] === 'list').length
+  const sent = await h.service.send({ to: 'a@example.com', text: 'hi' })
+  assert.equal(sent.savedToSent, true)
+  assert.equal(sent.sentFolder, 'Sent New')
+  assert.equal(
+    h.imap.calls.filter(call => Array.isArray(call) && call[0] === 'list').length,
+    listCallsAfterRefresh,
+    'listFolders 应已刷新角色缓存，发送无需再次 LIST',
+  )
+
+  // 垃圾箱路径缓存失效：迁移失败后刷新一次缓存并重试新垃圾箱路径。
+  const trash = createHarness()
+  seedUpdateFolders(trash.imap)
+  await trash.service.updateMessage({ folder: 'INBOX', uid: 1, action: 'delete' })
+  trash.imap.folders.delete('Deleted Messages')
+  trash.imap.addFolder('Trash New', { specialUse: '\\Trash' })
+  trash.imap.addMessage('INBOX', {
+    uid: 2,
+    flags: [],
+    envelope: envelope({ subject: 'two' }),
+    source: Buffer.from(plainMime({ from: 'b@example.com', to: 'me@qq.com', subject: 'two', text: 'two body' }), 'utf8'),
+  })
+  const moved = await trash.service.updateMessage({ folder: 'INBOX', uid: 2, action: 'delete' })
+  assert.equal(moved.movedTo, 'Trash New')
+})
+
+test('updateMessage 移动：ImapFlow 式返回 false 时映射 FOLDER_NOT_FOUND；缺 COPYUID 不伪造新 UID', async () => {
+  const h = createHarness()
+  seedUpdateFolders(h.imap)
+  h.imap.moveMissingReturnsFalse = true
+  await expectEmailError(
+    h.service.updateMessage({ folder: 'INBOX', uid: 3, action: 'move', targetFolder: 'Missing' }),
+    'FOLDER_NOT_FOUND',
+    400,
+  )
+  h.imap.omitMoveUid = true
+  const moved = await h.service.updateMessage({ folder: 'INBOX', uid: 2, action: 'move', targetFolder: 'Archive' })
+  assert.equal(moved.uid, 0)
+  assert.equal(moved.movedTo, 'Archive')
+  assert.equal(h.imap.messages('Archive').some(message => message.uid === 2), false)
+  const deleted = await h.service.updateMessage({ folder: 'INBOX', uid: 1, action: 'delete' })
+  assert.equal(deleted.uid, 0)
+  assert.equal(deleted.movedTo, 'Deleted Messages')
+})
+
+test('草稿替换边界：旧 UID 不存在或未带 \\Draft 不删、错误响应 warning；无 UID/UIDVALIDITY 的 APPEND 回退', async () => {
+  const h = createHarness()
+  seedDraftFolders(h.imap)
+  await h.service.saveDraft({ to: 'a@example.com', subject: 's', text: '1' })
+  const missingOld = await h.service.saveDraft({ to: 'a@example.com', subject: 's', text: '2', draftUid: 9999 })
+  assert.equal(missingOld.replacedUid, null)
+  assert.ok(missingOld.warnings.some(warning => warning.includes('已不存在')))
+  assert.equal(h.imap.messages('Drafts').length, 2)
+
+  h.imap.addMessage('Drafts', {
+    uid: 5000,
+    flags: [],
+    envelope: envelope({ subject: 'not a draft' }),
+    source: Buffer.from(plainMime({ from: 'a@example.com', to: 'me@qq.com', subject: 'not a draft', text: 'x' }), 'utf8'),
+  })
+  const notDraft = await h.service.saveDraft({ to: 'a@example.com', subject: 's', text: '3', draftUid: 5000 })
+  assert.equal(notDraft.replacedUid, null)
+  assert.ok(notDraft.warnings.some(warning => warning.includes('\\Draft')))
+  assert.equal(h.imap.messages('Drafts').some(message => message.uid === 5000), true)
+
+  // APPEND 只返回 seq：按 seq 回退解析 UID。
+  const bySeq = createHarness()
+  seedDraftFolders(bySeq.imap)
+  bySeq.imap.omitAppendUid = true
+  const savedBySeq = await bySeq.service.saveDraft({ to: 'a@example.com', subject: 's', text: 't' })
+  assert.ok(bySeq.imap.messages('Drafts').some(message => message.uid === savedBySeq.uid))
+
+  // APPEND 既无 uid 也无 seq：按草稿箱最新一封回退。
+  const byLatest = createHarness()
+  seedDraftFolders(byLatest.imap)
+  byLatest.imap.omitAppendUidAndSeq = true
+  const savedByLatest = await byLatest.service.saveDraft({ to: 'a@example.com', subject: 's', text: 't' })
+  assert.ok(byLatest.imap.messages('Drafts').some(message => message.uid === savedByLatest.uid))
+
+  // APPEND 有 uid 但无 uidValidity：仍接受 UID。
+  const uidOnly = createHarness()
+  seedDraftFolders(uidOnly.imap)
+  uidOnly.imap.appendUidOnly = true
+  const savedUidOnly = await uidOnly.service.saveDraft({ to: 'a@example.com', subject: 's', text: 't' })
+  assert.ok(uidOnly.imap.messages('Drafts').some(message => message.uid === savedUidOnly.uid))
+
+  // APPEND 返回的 UIDVALIDITY 与草稿箱不一致：拒绝并说明新草稿已追加。
+  const mismatch = createHarness()
+  seedDraftFolders(mismatch.imap)
+  mismatch.imap.omitAppendUid = true
+  mismatch.imap.appendUidValidity = 8n
+  mismatch.imap.mailboxUidValidity = 7n
+  await assert.rejects(
+    mismatch.service.saveDraft({ to: 'a@example.com', subject: 's', text: 't' }),
+    error => error instanceof EmailError && error.code === 'IMAP_ERROR' && /UIDVALIDITY/.test(error.message),
+  )
+})
+
+test('入站大小上限：readMessage/readAttachment/readDraft 超限时在解析前拒绝；元数据缺失时拉取后复检', async () => {
+  const h = createHarness({ maxInboundMessageBytes: 100 })
+  seedRichInbox(h.imap)
+  await expectEmailError(h.service.readMessage('INBOX', 10), 'IMAP_ERROR', 502)
+  await expectEmailError(h.service.readAttachment('INBOX', 10, 0), 'IMAP_ERROR', 502)
+  await expectEmailError(h.service.readDraft('INBOX', 10), 'IMAP_ERROR', 502)
+  assert.equal(
+    h.imap.calls.filter(call => Array.isArray(call) && call[0] === 'fetchOne' && call[2]?.source === true).length,
+    0,
+    '元数据 size 已超限时不应再拉取整封 source',
+  )
+
+  // 服务器未给出可靠 size：拉取后按实际 source 长度拒绝解析。
+  const under = createHarness({ maxInboundMessageBytes: 100 })
+  under.imap.addFolder('INBOX', { specialUse: '\\Inbox' })
+  under.imap.addMessage('INBOX', {
+    uid: 1,
+    size: 10,
+    flags: [],
+    envelope: envelope({ subject: 'underreported' }),
+    source: Buffer.from(plainMime({ from: 'a@example.com', to: 'me@qq.com', subject: 'big', text: 'x'.repeat(200) }), 'utf8'),
+  })
+  await expectEmailError(under.service.readMessage('INBOX', 1), 'IMAP_ERROR', 502)
+})
+
+test('搜索降级上限：邮件数超限或需扫描正文总字节超限时报错，不把整文件夹拉入内存', async () => {
+  const many = createHarness({ searchFallbackMaxMessages: 2 })
+  many.imap.addFolder('INBOX', { specialUse: '\\Inbox' })
+  for (let uid = 1; uid <= 3; uid += 1) {
+    many.imap.addMessage('INBOX', {
+      uid,
+      flags: [],
+      envelope: envelope({ subject: `m${uid}` }),
+      source: Buffer.from(plainMime({ from: 'a@example.com', to: 'me@qq.com', subject: `m${uid}`, text: 'body' }), 'utf8'),
+    })
+  }
+  many.imap.searchResult = false
+  await assert.rejects(
+    many.service.listMessages({ query: 'nothing' }),
+    error => error instanceof EmailError && error.code === 'IMAP_ERROR' && /超过上限/.test(error.message),
+  )
+
+  const bytes = createHarness({ searchFallbackMaxSourceBytes: 100 })
+  bytes.imap.addFolder('INBOX', { specialUse: '\\Inbox' })
+  for (let uid = 1; uid <= 2; uid += 1) {
+    bytes.imap.addMessage('INBOX', {
+      uid,
+      flags: [],
+      envelope: envelope({ subject: `m${uid}` }),
+      source: Buffer.from(plainMime({ from: 'a@example.com', to: 'me@qq.com', subject: `m${uid}`, text: 'x'.repeat(200) }), 'utf8'),
+    })
+  }
+  bytes.imap.searchResult = false
+  await assert.rejects(
+    bytes.service.listMessages({ query: 'nothing' }),
+    error => error instanceof EmailError && error.code === 'IMAP_ERROR' && /总大小超过上限/.test(error.message),
+  )
+})
+
+test('isConnectionFailure 识别 ImapFlow 的 ETIMEOUT/EConnectionClosed 等错误码并重连', async () => {
+  const h = createHarness()
+  seedFolders(h.imap)
+  await h.service.listFolders()
+  const first = h.imap
+  first.failFetch = Object.assign(new Error('Socket timeout'), { code: 'ETIMEOUT' })
+  await expectEmailError(h.service.listMessages({ folder: 'INBOX' }), 'IMAP_ERROR', 502)
+  assert.ok(first.closeCount >= 1)
+  await h.service.listFolders()
+  assert.equal(h.state.imaps.length, 2)
 })
