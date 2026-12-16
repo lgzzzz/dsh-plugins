@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Context meter tokens",
-    "description": "Shows context occupancy under the composer as used/total tokens such as 300K/500K instead of a percentage. The ring stays, and the click-open breakdown panel keeps its percentage headline and exact token figures. No configuration: it takes effect when enabled in a web profile with HMR. Disabling or uninstalling while DSH is running restores the upstream client bundle; removing the plugin while DSH is stopped leaves the patched file in place. DSH re-applies the patch on each startup; if a DSH upgrade moves the anchor, the percentage stays and a warning is logged."
+    "description": "Shows context occupancy under the composer as used/total tokens such as 300K/500K instead of a percentage. The ring stays, and the click-open breakdown panel keeps its percentage headline and exact token figures. Pure client plugin: it renders its own meter in the composer dock slot and hides the upstream reading with CSS, without modifying the DSH installation. Disabling or uninstalling restores the upstream reading immediately. No configuration."
   }
 }

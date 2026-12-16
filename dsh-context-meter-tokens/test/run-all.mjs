@@ -1,8 +1,8 @@
 /**
- * 跑完 test/ 下所有 `*.test.mjs`，按主题顺序执行并汇总结果。
+ * 运行 test/ 下所有 `*.test.mjs`，按主题顺序执行并汇总结果。
  *
- *   node test/run-all.mjs                 # 全部
- *   node test/run-all.mjs <关键词>        # 只跑文件名匹配的测试
+ *   node test/run-all.mjs            # 全部
+ *   node test/run-all.mjs panel      # 只跑文件名/主题匹配 "panel" 的
  */
 import { spawnSync } from 'node:child_process'
 import { readdirSync } from 'node:fs'
@@ -10,15 +10,20 @@ import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
 
 const here = dirname(fileURLToPath(import.meta.url))
-const ORDER = [['patch.test.mjs', 'upstream.test.mjs']]
+
+const ORDER = [
+  'logic.test.mjs',
+  'panel.test.mjs',
+  'artifact-client.test.mjs',
+]
 
 const filters = process.argv.slice(2)
-const all = readdirSync(here).filter(name => name.endsWith('.test.mjs'))
+const all = readdirSync(here).filter((name) => name.endsWith('.test.mjs'))
 const ordered = [
-  ...ORDER.flat().filter(name => all.includes(name)),
-  ...all.filter(name => !ORDER.flat().includes(name)).sort(),
+  ...ORDER.filter((name) => all.includes(name)),
+  ...all.filter((name) => !ORDER.includes(name)).sort(),
 ]
-const files = filters.length === 0 ? ordered : ordered.filter(name => filters.some(filter => name.includes(filter)))
+const files = filters.length === 0 ? ordered : ordered.filter((name) => filters.some((filter) => name.includes(filter)))
 
 if (files.length === 0) {
   console.error(filters.length === 0 ? 'test/: 没有找到 *.test.mjs' : `test/: 没有匹配 ${filters.join(', ')} 的测试文件`)
@@ -36,9 +41,9 @@ if (files.length === 0) {
 
   console.log('')
   if (failed.length === 0) {
-    console.log(`全部通过（${files.length} 个测试文件）`)
+    console.log(`全部通过(${files.length} 个测试文件)`)
   } else {
-    console.log(`${failed.length}/${files.length} 个测试文件失败：${failed.join(', ')}`)
+    console.log(`${failed.length}/${files.length} 个测试文件失败:${failed.join(', ')}`)
   }
   process.exitCode = failed.length === 0 ? 0 : 1
 }

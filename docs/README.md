@@ -23,7 +23,7 @@
 | `dsh-skill-list-model-first` | `/` 技能列表按序号排位：技能 frontmatter 的整数 `order:` 优先，没写的按调用面分段（模型可见记 0、仅用户记 1）；同键保持宿主顺序，小序号能把仅用户技能提到前面、大序号能压到最后（`dsh-plugins-install` 用 `order: 999` 停在末尾），不改条目内容、搜索打分与模型侧目录 | [说明](dsh-skill-list-model-first.md) |
 | `dsh-trigger-fuzzy-search` | `@` 与 `/` 候选清单的宽松模糊搜索：浏览器半部给 `/` 命令、`/` 技能、`@` 插件补上「任意位置起跳的跳字母缩写」与描述子串命中（每次最多补 12 条），宿主半部把 `@` 文件与会话按更紧凑的对齐重排（文件名内匹配优先于路径散落命中，会话保留同工作区优先）；空查询、选择动作与分区不改，直接用上游本次已建好的索引，不额外遍历工作区或重新列会话 | [说明](dsh-trigger-fuzzy-search.md) |
 | `dsh-stats-ttft` | 在输入框下方的性能统计按钮上直接显示会话平均首 token 时长（只显示 `2.3秒` 这样的裸时长，不带标签）：按 id 遮蔽 `activity` 条目并只改写按钮第一段的译文 | [说明](dsh-stats-ttft.md) |
-| `dsh-context-meter-tokens` | 输入框下方的上下文占用读数从百分比改为「已用/总量」Token 数（如 `300K/500K`）：插件挂载时给上游 `ContextMeter` 的已构建客户端产物打两处补丁（文字读数与面板百分比槽），悬停提示与 `aria-label` 同步变成 Token 数，圆环与点开的明细面板保持原样；DSH 运行时停用 / 卸载恢复原文，停机移除不恢复 | [说明](dsh-context-meter-tokens.md) |
+| `dsh-context-meter-tokens` | 输入框下方的上下文占用读数从百分比改为「已用/总量」Token 数（如 `300K/500K`）：纯客户端插件，在 `conversation.composer.dock` 槽里渲染同款圆环控件，并用样式隐藏上游 `ContextMeter`；悬停提示与 `aria-label` 同步变成 Token 数，点开的明细面板标题仍为百分比、右侧是精确 Token 数；不改 DSH 安装产物，卸载即恢复上游读数 | [说明](dsh-context-meter-tokens.md) |
 | `dsh-agent-team-hero-toggle` | 空白新会话行的「新建工作树」右侧加「团队协作」开关：读 `agentTeam` 投影、写 `remote.agentTeams.setEnabled`，模型菜单旧入口保留（A2）；首轮后随 hero 行消失。宿主半部把每次开关写入记成新会话默认值（`volatile` 配置，写回 profile patch），之后新建与恢复后仍空白的会话自动带上，直到再次关闭 | [说明](dsh-agent-team-hero-toggle.md) |
 | `dsh-subagent-parent-nav` | 子智能体会话的会话面板里加两栏：「主智能体」按从上到下的上级链列出主智能体与各级上级（标题、运行状态），「同级智能体」按父会话面板「子智能体」一栏的同一套顺序（运行中优先、再按最近活跃）列出同一父会话下的全部子智能体（含当前会话，并标出选中态）；点一行把主视图切到该会话；三条依据认父会话，根会话整节隐藏 | [说明](dsh-subagent-parent-nav.md) |
 | `dsh-today-token-usage` | 会话面板里加「今日 Token 用量」一栏：一项指标一行（总用量 / 请求数 / 缓存命中 / 未缓存输入 / 缓存读取 / 缓存写入 / 输出 / 费用），数值只用无单位 / K / M；宿主半部拦截 `llm/stream`，把每一次模型调用按天记进 JSONL（长期保留、不清理），按 DeepSeek 官方峰谷价逐笔折成人民币（费用行只显示总额），维护当月累计并把每月汇总写进 `months/YYYY-MM.json`（同样长期保留，供以后读取）；浏览器半部经同源、owner-only 的 SSE 长连接一次收到当天 + 当月读数；首行「切换本月 / 切换今日」在今日与当月之间切换，分区标题随之变成「今日 Token 用量 / 本月 Token 用量」（没有单独的「本月合计」行），只切本地视图不发请求；Token 口径与输入框下方「用量」按钮一致 | [说明](dsh-today-token-usage.md) |
@@ -107,7 +107,7 @@
 | `dsh-turn-process-pin` | [`css-contract.json`](../dsh-turn-process-pin/css-contract.json) | 轮次过程标题 / 计数锚点 + 箭头图标与 `chevron` + fiber 的 `turnProcess` / `setTurnProcessOpen` + 主会话作用域（共 15 条） |
 | `dsh-turn-process-collapse` | [`css-contract.json`](../dsh-turn-process-collapse/css-contract.json) | 折叠目标 / 聊天行 / 轮次 / 跟随尾部 / 上游动画 / 封口 / 右栏会话页锚点（含与锁定包共用的 4 条，共 24 条） |
 | `dsh-stats-ttft` | [`contract.json`](../dsh-stats-ttft/contract.json) | `conversation.composer.dock` 槽与 `activity` 注册 / order + 同 id 遮蔽规则 + 渲染期读取条目 component + `stats.counts` 键与调用 + 两个时长单位与上游取整规则 + `sessionStats` 的 TTFT 字段 + `useProjection` / `useChat` 标准 props |
-| `dsh-context-meter-tokens` | [`contract.json`](../dsh-context-meter-tokens/contract.json) | `ContextMeter` 读数表达式与面板百分比槽（原写法 / 补丁后写法）+ `formatTokens` + 悬停提示 / `aria-label` 的共享读数 + 共享字典 `number.thousand` / `number.million`（共 6 条） |
+| `dsh-context-meter-tokens` | [`contract.json`](../dsh-context-meter-tokens/contract.json) | `conversation.composer.dock` 槽与 `data-composer-dock` 标记 + 上游 `ContextMeter` 根类名 / 圆环按钮结构 + `context.*` 字典键 + 共享字典 `number.thousand` / `number.million` + `formatTokens` 取整与占用口径 + 两个投影键与文档 Portal 标准 props（共 19 条） |
 | `dsh-agent-team-hero-toggle` | [`css-contract.json`](../dsh-agent-team-hero-toggle/css-contract.json) | `conversation.hero.options` 槽 + forge 工作树注册 id + `agentTeam` 投影 + `agentTeams/setEnabled` 端点 + 11 个 `--dsw-*` 令牌 |
 | `dsh-subagent-parent-nav` | [`css-contract.json`](../dsh-subagent-parent-nav/css-contract.json) | `conversation.session.panel.section` 槽 + 标准 props 的 `useSessions` / `useSessionStatus` + 父会话目录投影 `subagentCatalog` 与排序键 `subagentTiming` + 上游活动 `subagents` / `subagentActivities` / `groupActivityItems` 同序锚点 + `sessions.refreshProjections` 补读 + `uiWorkspace.openSession` + 原生面板行 DOM 契约（`data-session-panel-row` / `data-row-part` / 行悬停底色）+ 12 个 `--dsw-*` 令牌（共 24 条） |
 | `dsh-today-token-usage` | [`contract.json`](../dsh-today-token-usage/contract.json) | 会话面板分区槽与渲染 + 通用行标记（`data-session-panel-row` / `data-row-part` 的 trailing，以及 button body 的按压区域）+ `llm/stream` 与 `usage` 块 + `ctx.webServer.register(route)`、`webserver/authorize` 与浏览器 cookie 鉴权提供方 + SSE 不被 gzip 缓冲 + 「用量」按钮的数值口径（总用量算式、`number.thousand` / `number.million`、`formatCacheHitPercent`）（共 17 条） |
@@ -132,9 +132,9 @@
 | `dsh-proxy` | [`css-contract.json`](../dsh-proxy/css-contract.json) | `sidebar.panellist` / `main` / `conversation.session.panel.section` 三个槽的声明与渲染 + 会话面板行标记 `data-session-panel-row` 与六个 `data-row-part` 取值 + 12 个 `--dsw-alias-*` 令牌（共 25 条） |
 | `dsh-reverse-proxy` | [`css-contract.json`](../dsh-reverse-proxy/css-contract.json) | `sidebar.panellist` / `main` 两个槽的声明与渲染 + 12 个 `--dsw-alias-*` 令牌（共 16 条） |
 
-`dsh-changes-card-presentation` 与 `dsh-context-meter-tokens` 另有 `pnpm check:upstream`：直接对本机
-DSH 安装目录里的产物跑 `patchBundleText()`（已打补丁时用原文备份重放），把锚点漂移纳入校验；
-对应各自的 `test/upstream.test.mjs`，找不到 DSH 安装目录时跳过。
+`dsh-changes-card-presentation` 另有 `pnpm check:upstream`：直接对本机 DSH 安装目录里的产物跑
+`patchBundleText()`（已打补丁时用原文备份重放），把锚点漂移纳入校验；对应 `test/upstream.test.mjs`，
+找不到 DSH 安装目录时跳过。
 
 根目录 `pnpm check` 跑各插件产物的 lib 语法检查，`pnpm check:css` 跑上面 38 份契约清单
 （`pnpm -r --no-bail`：某个插件失败也照样跑完其余插件）。单个插件内也可 `pnpm check:css` 只跑契约。

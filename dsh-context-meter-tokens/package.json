@@ -11,20 +11,27 @@
     ".": {
       "default": "./index.ts"
     },
+    "./client": {
+      "default": "./lib/client.js"
+    },
     "./package.json": "./package.json",
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg"
   },
   "dsh": {
+    "client": {
+      "platform": "web",
+      "immediately": true
+    },
     "bundle": {
       "patch": "./cordis.patch.yml"
     }
   },
   "scripts": {
+    "build": "tsdown",
     "typecheck": "tsc --noEmit",
     "check:css": "node ../scripts/check-css.mjs",
-    "check:upstream": "node --test test/upstream.test.mjs",
-    "check": "node --check index.ts && node --check src/context-meter-patch.ts",
+    "check": "node --check lib/client.js && node --check index.ts",
     "test": "node test/run-all.mjs"
   },
   "devDependencies": {

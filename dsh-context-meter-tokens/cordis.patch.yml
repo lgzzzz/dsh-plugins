@@ -1,6 +1,8 @@
-# dsh-context-meter-tokens 的宿主挂载行：随 dsh.profile.bundles 自动挂载。
-# 本插件没有客户端半部：宿主启动时给上游 ui-conversation 的已构建客户端产物打一行补丁，
-# 把输入框下方的上下文占用读数从百分比改成 Token 数；改动与边界见 docs/dsh-context-meter-tokens.md。
+# dsh-context-meter-tokens 的 web bundle 挂载行：随 dsh.profile.bundles 自动挂载。
+# 宿主半部按 <name>/package.json 解析（空 apply）；客户端半部由 dsh.client.platform=web + immediately
+# 注册进浏览器 roster。补丁是纯客户端插件：在 conversation.composer.dock 槽里渲染自己的
+# 上下文占用读数，并用样式隐藏上游 ContextMeter；不修改 DSH 安装产物。
+# 包名 / patch id / patch name / 导出 name 五者的分工见 docs/plugin-naming.md。
 - insert:
     - id: dsh-context-meter-tokens
       name: dsh-context-meter-tokens

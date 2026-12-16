@@ -1,14 +1,19 @@
 {
-  // 无编译步骤：index.ts / src/**/*.ts 由 Node 22+ Type Stripping 直接加载，
-  // 本配置只服务 tsserver 与 pnpm typecheck。
+  // 仅类型检查(pnpm typecheck),不产出文件:index.ts 由 Node 22+ Type
+  // Stripping 直接加载;src/**/*.ts(x) 由 tsdown.config.mjs(tsdown)打包。
   "compilerOptions": {
     "target": "esnext",
     "module": "nodenext",
     "moduleResolution": "nodenext",
-    "lib": ["esnext"],
+    "lib": ["esnext", "dom", "dom.iterable"],
+    "jsx": "react-jsx",
 
     "noEmit": true,
+
+    // 相对 import 带显式 .ts 扩展名(Node Type Stripping 与 tsdown 均支持)
     "allowImportingTsExtensions": true,
+
+    // 仅可擦除语法 + 显式 import type,与 Node Type Stripping 一致
     "erasableSyntaxOnly": true,
     "verbatimModuleSyntax": true,
     "isolatedModules": true,
@@ -17,6 +22,6 @@
     "skipLibCheck": true,
     "forceConsistentCasingInFileNames": true
   },
-  "include": ["index.ts", "src/**/*.ts"],
+  "include": ["index.ts", "src/**/*.ts", "src/**/*.tsx"],
   "exclude": ["node_modules", "lib"]
 }
