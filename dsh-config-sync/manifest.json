@@ -33,54 +33,6 @@
       "sha256": "f7860e7efff935cc145a79ea4333700380f2e6c434a1c64bfd734a1c8ca3fe3a"
     },
     {
-      "path": "home/skills/scheduled-job-cancellation/references/export-apis.md",
-      "from": "skills/scheduled-job-cancellation/references/export-apis.md",
-      "tokenized": true,
-      "mode": 420,
-      "bytes": 8212,
-      "sha256": "550eef7008e1013a3e13d458b5299ddeb286db42edd9ddf34179987f7579ccc3"
-    },
-    {
-      "path": "home/skills/scheduled-job-cancellation/references/integration-points.md",
-      "from": "skills/scheduled-job-cancellation/references/integration-points.md",
-      "tokenized": true,
-      "mode": 420,
-      "bytes": 20093,
-      "sha256": "8c39aae09f87fc6c9711ae1f263fe79f9e408987206be858cefbc856a77a7089"
-    },
-    {
-      "path": "home/skills/scheduled-job-cancellation/references/job-runner.go.txt",
-      "from": "skills/scheduled-job-cancellation/references/job-runner.go.txt",
-      "tokenized": true,
-      "mode": 420,
-      "bytes": 3073,
-      "sha256": "efc35247a3af1894016dc2e76d516e553c29be3a8f340c1c8ea1da595f30f0b4"
-    },
-    {
-      "path": "home/skills/scheduled-job-cancellation/references/repo-contract.go.txt",
-      "from": "skills/scheduled-job-cancellation/references/repo-contract.go.txt",
-      "tokenized": true,
-      "mode": 420,
-      "bytes": 2555,
-      "sha256": "e731c7a930c6e7e945cdecf88ef488a9bcfb8f2e8a013a3b0b841a1adf990408"
-    },
-    {
-      "path": "home/skills/scheduled-job-cancellation/references/runner_test.go.txt",
-      "from": "skills/scheduled-job-cancellation/references/runner_test.go.txt",
-      "tokenized": true,
-      "mode": 420,
-      "bytes": 6354,
-      "sha256": "e91edf7f02d57e6c0cdfc2c0fa75a116db83022516a8d2605fc49ca9a9bb9095"
-    },
-    {
-      "path": "home/skills/scheduled-job-cancellation/SKILL.md",
-      "from": "skills/scheduled-job-cancellation/SKILL.md",
-      "tokenized": true,
-      "mode": 420,
-      "bytes": 15434,
-      "sha256": "9d2f3cab4b26ae6000a4051f1bf0ad335be7a99434ab0c676c681746ebdaf72b"
-    },
-    {
       "path": "home/profiles/web/package.json",
       "from": "profiles/web/package.json",
       "tokenized": true,
