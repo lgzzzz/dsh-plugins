@@ -1,0 +1,59 @@
+{
+  "description": "dsh-context-meter-tokens 的构建后契约：上下文占用读数、面板百分比槽、Token 格式化与悬停提示的共享读数锚点。",
+  "checks": [
+    {
+      "id": "context-reading-anchor",
+      "plugin": "dsh-context-meter-tokens",
+      "pattern": "const reading\\s*=\\s*(?:`\\$\\{percent\\}%`;|`\\$\\{formatTokens\\(context\\.usedTokens,t\\)\\}/\\$\\{formatTokens\\(context\\.contextWindow,t\\)\\}`;\\/\\*dsh-context-meter-tokens(?::v\\d+)?\\*\\/)",
+      "paths": [
+        "dsh-client-ui-conversation/lib"
+      ],
+      "hint": "ContextMeter 的读数表达式消失或结构变化：启动期补丁找不到锚点，读数会退回百分比"
+    },
+    {
+      "id": "context-panel-percent-anchor",
+      "plugin": "dsh-context-meter-tokens",
+      "pattern": "className:ContextMeter_module_css_default\\.percent,children:(?:reading|`\\$\\{percent\\}%`)",
+      "paths": [
+        "dsh-client-ui-conversation/lib"
+      ],
+      "hint": "面板标题的百分比槽消失：补丁无法避免标题与右侧精确 Token 数字重复"
+    },
+    {
+      "id": "context-format-tokens-anchor",
+      "plugin": "dsh-context-meter-tokens",
+      "token": "function formatTokens(value,t)",
+      "paths": [
+        "dsh-client-ui-conversation/lib"
+      ],
+      "hint": "formatTokens 函数改名或移走：补丁后的读数会找不到格式化函数"
+    },
+    {
+      "id": "context-aria-reading-anchor",
+      "plugin": "dsh-context-meter-tokens",
+      "pattern": "t\\(`context\\.aria`,\\{percent:reading\\}\\)",
+      "paths": [
+        "dsh-client-ui-conversation/lib"
+      ],
+      "hint": "悬停提示与 aria-label 不再读取共享读数：补丁只改按钮文字，提示仍会显示百分比"
+    },
+    {
+      "id": "context-token-locale-templates",
+      "plugin": "dsh-context-meter-tokens",
+      "token": "number.thousand",
+      "paths": [
+        "dsh-client-locale/lib"
+      ],
+      "hint": "共享数字单位的 number.thousand 模板消失：Token 数的 K 格式化会失效"
+    },
+    {
+      "id": "context-token-locale-million-template",
+      "plugin": "dsh-context-meter-tokens",
+      "token": "number.million",
+      "paths": [
+        "dsh-client-locale/lib"
+      ],
+      "hint": "共享数字单位的 number.million 模板消失：上下文窗口达到 1M 及以上时 Token 数的 M 格式化会失效"
+    }
+  ]
+}

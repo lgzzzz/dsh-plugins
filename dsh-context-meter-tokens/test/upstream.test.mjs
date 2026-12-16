@@ -1,0 +1,51 @@
+/**
+ * 真实上游校验：从本机安装的 DSH 解析 ui-conversation 客户端产物，在干净、已打补丁
+ * 两种状态下验证锚点仍能匹配。找不到 DSH 安装目录时跳过。
+ *
+ *   node test/upstream.test.mjs
+ */
+import assert from 'node:assert/strict'
+import { existsSync, readFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { join } from 'node:path'
+import test from 'node:test'
+import { resolveDshRoot } from '../../scripts/dsh-root.mjs'
+import {
+  MARKER,
+  UPSTREAM_ID,
+  backupPathFor,
+  patchBundleText,
+  validatePatchedText,
+} from '../src/context-meter-patch.ts'
+
+const dshRoot = resolveDshRoot()
+
+test(
+  '真实上游上下文占用产物仍能命中补丁锚点',
+  { skip: dshRoot === null ? '找不到 DSH 安装目录，跳过真实上游校验' : false },
+  () => {
+    const require = createRequire(join(dshRoot, 'package.json'))
+    let path
+    try {
+      path = require.resolve(`${UPSTREAM_ID}/client`)
+    } catch {
+      return
+    }
+    const source = readFileSync(path, 'utf8')
+
+    if (source.includes(`/*${MARKER}*/`)) {
+      assert.equal(validatePatchedText(source), undefined)
+      const backup = backupPathFor(path)
+      if (existsSync(backup)) {
+        const replay = patchBundleText(readFileSync(backup, 'utf8'))
+        assert.equal(replay.status, 'patched')
+        assert.equal(replay.text, source, '原文备份重打后应与当前产物一致')
+      }
+      return
+    }
+
+    const result = patchBundleText(source)
+    assert.equal(result.status, 'patched', result.issue)
+    assert.equal(validatePatchedText(result.text), undefined)
+  },
+)

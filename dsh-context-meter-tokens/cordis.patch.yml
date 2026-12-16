@@ -1,0 +1,6 @@
+# dsh-context-meter-tokens 的宿主挂载行：随 dsh.profile.bundles 自动挂载。
+# 本插件没有客户端半部：宿主启动时给上游 ui-conversation 的已构建客户端产物打一行补丁，
+# 把输入框下方的上下文占用读数从百分比改成 Token 数；改动与边界见 docs/dsh-context-meter-tokens.md。
+- insert:
+    - id: dsh-context-meter-tokens
+      name: dsh-context-meter-tokens

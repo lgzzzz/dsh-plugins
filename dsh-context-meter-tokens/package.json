@@ -1,0 +1,35 @@
+{
+  "name": "dsh-context-meter-tokens",
+  "version": "1.0.0",
+  "private": true,
+  "engines": {
+    "dsh": ">=0.3.0-rc.1 <0.3.1-0"
+  },
+  "description": "输入框下方的上下文占用读数改为 300K/500K 形式的 Token 数。",
+  "type": "module",
+  "exports": {
+    ".": {
+      "default": "./index.ts"
+    },
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "check:css": "node ../scripts/check-css.mjs",
+    "check:upstream": "node --test test/upstream.test.mjs",
+    "check": "node --check index.ts && node --check src/context-meter-patch.ts",
+    "test": "node test/run-all.mjs"
+  },
+  "devDependencies": {
+    "@deepseek-ai/cordis": "~4.2.0",
+    "@types/node": "^24.19.2",
+    "typescript": "^5.9.3"
+  }
+}
