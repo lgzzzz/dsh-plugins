@@ -65,16 +65,14 @@ async function writeClipboard(text: string): Promise<void> {
   }
 }
 
-/** 一行访问地址：分类、URL、打开与复制。 */
+/** 一行访问地址：分类、URL 与复制。 */
 function AddressRow({
   url,
   copied,
-  onOpen,
   onCopy,
 }: {
   url: string
   copied: string | null
-  onOpen: (url: string) => void
   onCopy: (url: string) => void
 }) {
   const t = useTranslate()
@@ -82,17 +80,6 @@ function AddressRow({
   return (
     <div className={css['addressRow']}>
       <span className={css['actions']}>
-        <button
-          type="button"
-          className={css['button']}
-          data-variant="primary"
-          aria-label={`${t('action.open')} ${url}`}
-          onClick={() => {
-            onOpen(url)
-          }}
-        >
-          {t('action.open')}
-        </button>
         <button
           type="button"
           className={css['button']}
@@ -475,10 +462,6 @@ export function ReverseProxyPanel() {
     }
   }, [copied])
 
-  const open = (url: string): void => {
-    window.open(url, '_blank', 'noopener,noreferrer')
-  }
-
   const copy = async (url: string): Promise<void> => {
     try {
       await writeClipboard(url)
@@ -618,7 +601,6 @@ export function ReverseProxyPanel() {
                   key={url}
                   url={url}
                   copied={copied}
-                  onOpen={open}
                   onCopy={(target) => {
                     void copy(target)
                   }}

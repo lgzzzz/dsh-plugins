@@ -89,6 +89,27 @@ export function rewriteOrigin(
 }
 
 /**
+ * 归一化 `Sec-Fetch-Site`：浏览器用它描述发起方与代理地址的关系，但上游看到的 Host / Origin
+ * 已被改写成同源。从外部页面进入局域网地址时浏览器会标成 `cross-site`，原样转发会让 DSH
+ * 的跨站栅栏把正常导航拒成 403 `forbidden`。只有不带跨源 Origin 的请求归一为 `same-origin`；
+ * 带跨源 Origin 的请求保留原值，仍由上游拒绝。
+ * @param site - 客户端 `Sec-Fetch-Site` 头。
+ * @param origin - 客户端原始 `Origin` 头。
+ * @param incomingHost - 客户端请求的 `host:port`。
+ * @returns 转发给上游的值；没有该头时为 undefined。
+ */
+export function rewriteFetchSite(
+  site: string | undefined,
+  origin: string | undefined,
+  incomingHost: string,
+): string | undefined {
+  if (site === undefined) return undefined
+  if (site.toLowerCase() !== 'cross-site') return site
+  if (origin !== undefined && !isSameAuthority(origin, incomingHost)) return site
+  return 'same-origin'
+}
+
+/**
  * 构造普通 HTTP 转发头。
  * @param headers - 客户端请求头。
  * @param context - 转发上下文。
@@ -101,7 +122,7 @@ export function requestHeaders(headers: IncomingHttpHeaders, context: ForwardCon
   for (const [name, value] of Object.entries(headers)) {
     if (value === undefined) continue
     const lower = name.toLowerCase()
-    if (lower === 'host' || lower === 'expect' || lower === 'origin') continue
+    if (lower === 'host' || lower === 'expect' || lower === 'origin' || lower === 'sec-fetch-site') continue
     if (HOP_BY_HOP.has(lower) || named.has(lower)) continue
     // 客户端自带的 Forwarded 头不可信：插件按真实链路重写这几个。
     if (lower.startsWith(FORWARDED_PREFIX)) continue
@@ -111,6 +132,8 @@ export function requestHeaders(headers: IncomingHttpHeaders, context: ForwardCon
   outgoing.host = context.targetAuthority
   const origin = first(headers.origin)
   if (origin !== undefined) outgoing.origin = rewriteOrigin(origin, context.incomingHost, context.targetOrigin)
+  const fetchSite = rewriteFetchSite(first(headers['sec-fetch-site']), origin, context.incomingHost)
+  if (fetchSite !== undefined) outgoing['sec-fetch-site'] = fetchSite
   if (context.remoteAddress !== undefined) outgoing['x-forwarded-for'] = context.remoteAddress
   outgoing['x-forwarded-host'] = context.incomingHost
   outgoing['x-forwarded-proto'] = context.incomingProtocol
@@ -186,6 +209,14 @@ export function buildUpgradeRequest(
     `Host: ${context.targetAuthority}`,
   ]
 
+  let rawOrigin: string | undefined
+  for (let index = 0; index < request.rawHeaders.length; index += 2) {
+    if (request.rawHeaders[index]?.toLowerCase() === 'origin') {
+      rawOrigin = request.rawHeaders[index + 1]
+      break
+    }
+  }
+
   for (let index = 0; index < request.rawHeaders.length; index += 2) {
     const name = request.rawHeaders[index]
     const value = request.rawHeaders[index + 1]
@@ -195,6 +226,11 @@ export function buildUpgradeRequest(
     if (lower.startsWith(FORWARDED_PREFIX)) continue
     if (lower === 'origin') {
       lines.push(`${name}: ${rewriteOrigin(value, context.incomingHost, context.targetOrigin) ?? value}`)
+      continue
+    }
+    if (lower === 'sec-fetch-site') {
+      const rewritten = rewriteFetchSite(value, rawOrigin, context.incomingHost)
+      if (rewritten !== undefined) lines.push(`${name}: ${rewritten}`)
       continue
     }
     lines.push(`${name}: ${value}`)

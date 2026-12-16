@@ -6,6 +6,7 @@ import {
   requestHeaders,
   requestTarget,
   responseHeaders,
+  rewriteFetchSite,
   rewriteLocation,
   rewriteOrigin,
 } from '../src/headers.ts'
@@ -84,6 +85,31 @@ test('跨源 Origin 不被洗白', () => {
   assert.equal(outgoing.origin, 'https://evil.example')
 })
 
+test('Sec-Fetch-Site：无跨源 Origin 的跨站导航归一为同源，跨源 Origin 保留跨站', () => {
+  assert.equal(rewriteFetchSite('cross-site', undefined, context.incomingHost), 'same-origin')
+  assert.equal(rewriteFetchSite('cross-site', 'https://192.168.1.20:8080', context.incomingHost), 'same-origin')
+  assert.equal(rewriteFetchSite('cross-site', 'https://evil.example', context.incomingHost), 'cross-site')
+  assert.equal(rewriteFetchSite('same-origin', undefined, context.incomingHost), 'same-origin')
+  assert.equal(rewriteFetchSite(undefined, undefined, context.incomingHost), undefined)
+
+  const crossSiteNavigation = requestHeaders({
+    host: '192.168.1.20:8080',
+    'sec-fetch-site': 'cross-site',
+    'sec-fetch-mode': 'navigate',
+    'sec-fetch-dest': 'document',
+  }, context)
+  assert.equal(crossSiteNavigation['sec-fetch-site'], 'same-origin')
+  assert.equal(crossSiteNavigation['sec-fetch-mode'], 'navigate')
+
+  const crossSiteFetch = requestHeaders({
+    host: '192.168.1.20:8080',
+    origin: 'https://evil.example',
+    'sec-fetch-site': 'cross-site',
+  }, context)
+  assert.equal(crossSiteFetch.origin, 'https://evil.example')
+  assert.equal(crossSiteFetch['sec-fetch-site'], 'cross-site')
+})
+
 test('伪造的 X-Forwarded-* 不转发', () => {
   const outgoing = requestHeaders({
     host: '192.168.1.20:8080',
@@ -136,6 +162,7 @@ test('Upgrade 握手：改写 Host / Origin，保留 Cookie 与 WebSocket 头', 
       'Sec-WebSocket-Key', 'abc',
       'Sec-WebSocket-Version', '13',
       'Origin', 'https://192.168.1.20:8080',
+      'Sec-Fetch-Site', 'cross-site',
       'Cookie', 'dsh-auth=a.b.c',
       'Proxy-Connection', 'keep-alive',
     ],
@@ -144,6 +171,7 @@ test('Upgrade 握手：改写 Host / Origin，保留 Cookie 与 WebSocket 头', 
   assert.match(raw, /^GET \/api\/remote\.mux\?x=1 HTTP\/1\.1\r\n/)
   assert.match(raw, /\r\nHost: 127\.0\.0\.1:3080\r\n/)
   assert.match(raw, /\r\nOrigin: https:\/\/127\.0\.0\.1:3080\r\n/)
+  assert.match(raw, /\r\nSec-Fetch-Site: same-origin\r\n/)
   assert.match(raw, /\r\nCookie: dsh-auth=a\.b\.c\r\n/)
   assert.match(raw, /\r\nSec-WebSocket-Key: abc\r\n/)
   assert.doesNotMatch(raw, /Proxy-Connection/i)
