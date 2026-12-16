@@ -268,8 +268,11 @@ test('静态契约：全局 shell.overlay 注册、layout 打开邮箱、单次 
     assert.ok(!notifier.includes(forbidden), `MailNotifier 不应出现 ${forbidden}`)
   }
 
-  // CSS：仅主题令牌（client-static 另行扫描全部 CSS）、定位右下角且不挡底层页面。
+  // CSS：仅主题令牌（client-static 另行扫描全部 CSS）、定位窗口顶部居中且不挡底层页面。
   assert.ok(css.includes('position: fixed'))
+  assert.ok(css.includes('top: 40px'))
+  assert.ok(css.includes('left: 50%'))
+  assert.ok(css.includes('transform: translateX(-50%)'))
   assert.ok(css.includes('pointer-events: auto'))
   assert.ok(css.includes('width: min(360px, calc(100vw - 32px))'))
   assert.ok(css.includes('--dsw-alias-bg-layer-2'))

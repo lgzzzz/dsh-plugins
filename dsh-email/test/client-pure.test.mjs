@@ -109,7 +109,7 @@ test('源码约束：可见文案不硬编码中文、不直接挂 HTML、不写
   assert.ok(tsx['MessageReader.tsx'].includes('srcDoc={document}'), '正文只经 iframe srcDoc 注入')
   assert.ok(
     /<MessageReader\s+key=\{/.test(tsx['Panel.tsx']),
-    'MessageReader 按邮件身份加 key：切换邮件时重挂载，重置外部图片授权 / 纯文本 / 详情展开状态',
+    'MessageReader 按邮件身份加 key：切换邮件时重新挂载，重置外部图片开关 / 纯文本 / 详情展开状态',
   )
   const composerSource = tsx['Composer.tsx']
   const saveDraftBody = composerSource.slice(

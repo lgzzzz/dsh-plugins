@@ -1,6 +1,6 @@
 /**
  * 右栏阅读窗格：邮件头、HTML 隔离渲染（sandbox iframe + CSP）、纯文本切换、
- * 外部图片开关、附件下载与回复 / 星标 / 已读 / 删除操作。
+ * 外部图片默认显示 / 可手动阻止、附件下载与回复 / 星标 / 已读 / 删除操作。
  */
 
 import { useEffect, useMemo, useRef, useState } from 'react'
@@ -59,7 +59,8 @@ export function MessageReader(props: MessageReaderProps) {
 
   const html = detail !== null && detail.html !== null && detail.html.trim() !== '' ? detail.html : null
   const [mode, setMode] = useState<'html' | 'text'>('html')
-  const [allowImages, setAllowImages] = useState(false)
+  // 外部图片默认显示；切换邮件时组件按 key 重挂载，恢复默认允许。
+  const [allowImages, setAllowImages] = useState(true)
   const [detailsOpen, setDetailsOpen] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
   const deleteButtonRef = useRef<HTMLButtonElement | null>(null)

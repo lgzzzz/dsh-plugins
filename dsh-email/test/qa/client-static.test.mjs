@@ -4,7 +4,7 @@
  * 源码级检查（UI 组件无法在 Node 里直接渲染，这里锁住安全不变量与槽位契约）：
  *   - 邮件 HTML 只经 sandbox（仅 allow-popups*，无脚本 / 同源 / 表单）iframe srcDoc 渲染；无 dangerouslySetInnerHTML /
  *     innerHTML / eval / document.write；无 allow-scripts / allow-same-origin；
- *   - 外部图片默认阻止，按钮显式放开；CSP 见 html-doc 的动态测试；
+ *   - 外部图片默认显示，按钮可显式阻止；CSP 见 html-doc 的动态测试；
  *   - 只有 api.ts 发 fetch，路径走 API_PREFIX/API_ROUTES，credentials 同源；
  *     只有 mail-events.ts 用 EventSource 连接同源 `${API_PREFIX}/events`（SSE），其它文件禁用网络 API；
  *   - 客户端不运行时 import @deepseek-ai/* 或 Node 内置模块；
@@ -91,14 +91,15 @@ test('HTML 渲染：只经仅放开弹窗的 sandbox iframe srcDoc；无直接 D
     }
   }
 
-  // 外部图片默认阻止，用户点击后才允许；HTML 文档由 buildHtmlDocument 生成。
+  // 外部图片默认显示，用户可点击阻止；HTML 文档由 buildHtmlDocument 生成。
   const htmlDoc = codeOf({ source: sources.get('html-doc.ts') ?? '' })
   assert.match(htmlDoc, /allowExternalImages/, 'HTML 文档应支持外部图片开关')
   assert.match(htmlDoc, /script-src 'none'/)
   assert.match(htmlDoc, /default-src 'none'/)
-  assert.match(reader, /const \[allowImages, setAllowImages\] = useState\(false\)/, '外部图片默认阻止')
+  assert.match(reader, /const \[allowImages, setAllowImages\] = useState\(true\)/, '外部图片默认显示')
   assert.match(reader, /buildHtmlDocument\(html, \{ allowExternalImages: allowImages \}\)/)
-  assert.match(reader, /setAllowImages\(true\)/, '应有显式「显示外部图片」按钮')
+  assert.match(reader, /setAllowImages\(false\)/, '应有显式「阻止外部图片」按钮')
+  assert.match(reader, /setAllowImages\(true\)/, '阻止后应可重新显示外部图片')
   assert.match(reader, /detail\.attachments\.filter\(attachment => !attachment\.inline\)/, '附件列表过滤内联资源')
 })
 
@@ -139,7 +140,11 @@ test('新邮件通知：shell.overlay 全局 SSE 只对 reason=new 提示，忽�
   assert.ok(state.includes("action.type === 'inbox'") && state.includes("action.type === 'dismiss'"))
   const css = stripComments(readFileSync(join(CLIENT, 'MailNotifier.module.css'), 'utf8'))
   assert.ok(css.includes('pointer-events: auto'), '通知卡片仅自身接收指针事件')
-  assert.ok(css.includes('position: fixed'), '通知浮层固定在视口角落')
+  assert.ok(css.includes('position: fixed'), '通知浮层固定在视口')
+  assert.ok(
+    css.includes('top: 40px') && css.includes('left: 50%') && css.includes('transform: translateX(-50%)'),
+    '通知浮层固定在窗口顶部居中（与宿主 toast 同位置）',
+  )
 })
 
 test('网络：只有 api.ts 发 fetch，全部走同源 /email-api 且 credentials same-origin；SSE 仅 mail-events.ts 同源订阅', () => {

@@ -1,8 +1,9 @@
 /**
  * 邮件 HTML 的隔离文档构造：正文只经 sandbox iframe 的 srcDoc 渲染。
  *
- * CSP：默认禁止一切外部资源；图片默认只允许 `data:`，用户显式点击「显示外部图片」
- * 后才放开 `https:` / `http:`。脚本、对象、表单、框架与 `<base>` 修改始终禁止。
+ * CSP：默认禁止一切外部资源；图片是否放开 `https:` / `http:` 由调用方的
+ * `allowExternalImages` 决定（阅读窗格默认放行，用户点「阻止外部图片」后收紧为只允许
+ * `data:`）。脚本、对象、表单、框架与 `<base>` 修改始终禁止。
  * 外层 iframe 只放开 `allow-popups` / `allow-popups-to-escape-sandbox`（让用户点击的链接能在
  * 新标签页打开），没有 allow-scripts / allow-same-origin / allow-forms，这是第二道锁。
  */
@@ -22,7 +23,7 @@ const BASE_STYLE = [
 
 /** 构造 srcDoc 的参数。 */
 export interface HtmlDocumentOptions {
-  /** 是否允许 https / http 外部图片；默认 false。 */
+  /** 是否允许 https / http 外部图片；阅读窗格默认 true，可手动阻止。 */
   allowExternalImages: boolean
 }
 
@@ -57,7 +58,7 @@ export function buildHtmlDocument(html: string, options: HtmlDocumentOptions): s
 /**
  * 判断 HTML 是否引用了外部图片（http / https 或协议相对的图片、背景图）。
  * @param html - 消毒后的邮件 HTML。
- * @returns 存在外部图片引用时为 true（用于决定是否显示「显示外部图片」按钮）。
+ * @returns 存在外部图片引用时为 true（用于决定是否显示外部图片提示与开关）。
  */
 export function hasExternalImages(html: string): boolean {
   if (html === '') return false
