@@ -342,7 +342,7 @@ const ZH = {
 
   // 全局新邮件通知（shell.overlay）
   'notify.title': '收到新邮件',
-  'notify.body': '收件箱共 {count} 封邮件',
+  'notify.body': '你有新邮件',
   'notify.openMailbox': '打开邮箱',
   'notify.close': '关闭通知',
 } as const
@@ -678,7 +678,7 @@ const EN: Record<LocaleKey, string> = {
   'error.badResponse': 'The server returned a response that could not be parsed.',
 
   'notify.title': 'New mail',
-  'notify.body': 'Inbox has {count} messages',
+  'notify.body': 'You have new mail',
   'notify.openMailbox': 'Open mailbox',
   'notify.close': 'Dismiss notification',
 }

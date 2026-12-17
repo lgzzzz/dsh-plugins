@@ -1,5 +1,5 @@
 /**
- * task-25 新邮件通知：reason 过滤、reducer（显示/更新/关闭/打开）、文案填充、
+ * task-25 新邮件通知：reason 过滤、reducer（显示/刷新/关闭/打开）、文案（不显示邮件数量）、
  * 可选系统通知（仅已授权、不请求权限、失败静默降级）、订阅清理与静态入口契约。
  */
 
@@ -18,7 +18,7 @@ import {
 } from '../src/client/notifier-state.ts'
 import * as notifierState from '../src/client/notifier-state.ts'
 import { parseInboxEvent, subscribeMailEvents } from '../src/client/mail-events.ts'
-import { dictionaries, fill } from '../src/client/locale.ts'
+import { dictionaries } from '../src/client/locale.ts'
 
 const CLIENT_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', 'src', 'client')
 const ZH = dictionaries().zh
@@ -65,18 +65,19 @@ test('notifierReducer：仅 reason=new 显示并更新，snapshot / 缺失 reaso
   assert.equal(shouldNotify(event({ reason: 'other' })), false)
 
   const shown = notifierReducer(initial, { type: 'inbox', event: fresh })
-  assert.deepEqual(shown, { serial: 1, notice: { count: 5, serial: 1 } })
+  assert.deepEqual(shown, { serial: 1, notice: { serial: 1 } })
 
-  // 显示期间再来一封新邮件：更新数量、递增 serial（标识通知更新），不叠加卡片。
+  // 显示期间再来一封新邮件：递增 serial（标识通知刷新），不叠加卡片，也不保存邮件数量。
   const updated = notifierReducer(shown, { type: 'inbox', event: event({ reason: 'new', count: 9 }) })
-  assert.deepEqual(updated, { serial: 2, notice: { count: 9, serial: 2 } })
+  assert.deepEqual(updated, { serial: 2, notice: { serial: 2 } })
+  assert.equal('count' in updated.notice, false, '通知状态不应保留邮件数量')
   // snapshot 不覆盖当前通知内容。
   assert.equal(
     notifierReducer(updated, { type: 'inbox', event: event({ reason: 'snapshot', count: 99 }) }),
     updated,
   )
   // 通知持续存在，只能由 dismiss / open 清除。
-  assert.deepEqual(updated.notice, { count: 9, serial: 2 })
+  assert.deepEqual(updated.notice, { serial: 2 })
 
   const dismissed = notifierReducer(updated, { type: 'dismiss' })
   assert.deepEqual(dismissed, { serial: 2, notice: null })
@@ -86,10 +87,10 @@ test('notifierReducer：仅 reason=new 显示并更新，snapshot / 缺失 reaso
   assert.deepEqual(opened, { serial: 2, notice: null }, '打开邮箱后清除通知并保留 serial')
 
   const next = notifierReducer(dismissed, { type: 'inbox', event: event({ reason: 'new', count: 12 }) })
-  assert.deepEqual(next, { serial: 3, notice: { count: 12, serial: 3 } })
+  assert.deepEqual(next, { serial: 3, notice: { serial: 3 } })
 })
 
-test('通知文案：中英词条齐全，数量占位通过 fill 填充', () => {
+test('通知文案：中英词条齐全，正文只提示有新邮件，不含数量占位与数字', () => {
   for (const key of ['notify.title', 'notify.body', 'notify.openMailbox', 'notify.close']) {
     assert.equal(typeof ZH[key], 'string')
     assert.equal(typeof EN[key], 'string')
@@ -97,14 +98,18 @@ test('通知文案：中英词条齐全，数量占位通过 fill 填充', () =>
   }
   assert.equal(ZH['notify.title'], '收到新邮件')
   assert.equal(EN['notify.title'], 'New mail')
-  assert.ok(ZH['notify.body'].includes('{count}'))
-  assert.ok(EN['notify.body'].includes('{count}'))
+  assert.equal(ZH['notify.body'], '你有新邮件')
+  assert.equal(EN['notify.body'], 'You have new mail')
+  for (const body of [ZH['notify.body'], EN['notify.body']]) {
+    assert.ok(!body.includes('{count}'), '通知正文不得含 {count} 占位')
+    assert.ok(!/\{\w+\}/.test(body), '通知正文不应含占位符')
+    assert.ok(!/\d/.test(body), '通知正文不得含数字邮件计数')
+  }
   assert.ok(!HAS_CJK.test(EN['notify.title']) && !HAS_CJK.test(EN['notify.body']))
 
-  assert.equal(notificationBody(1, tZh), fill(ZH['notify.body'], { count: '1' }))
-  assert.equal(notificationBody(12, tZh), '收件箱共 12 封邮件')
-  assert.equal(notificationBody(12, tEn), 'Inbox has 12 messages')
-  assert.ok(!notificationBody(0, tEn).includes('{'))
+  assert.equal(notificationBody(tZh), ZH['notify.body'])
+  assert.equal(notificationBody(tEn), EN['notify.body'])
+  assert.ok(!notificationBody(tEn).includes('{') && !/\d/.test(notificationBody(tEn)))
 })
 
 test('deliverSystemNotification：仅在 permission=granted 时构造系统通知，不授权/不可用/抛错静默降级', () => {
@@ -127,11 +132,11 @@ test('deliverSystemNotification：仅在 permission=granted 时构造系统通�
 
   FakeNotification.permission = 'granted'
   assert.equal(
-    deliverSystemNotification('New mail', 'Inbox has 3 messages', { Notification: FakeNotification }),
+    deliverSystemNotification('New mail', 'You have new mail', { Notification: FakeNotification }),
     true,
   )
   assert.deepEqual(FakeNotification.created, [
-    { title: 'New mail', options: { body: 'Inbox has 3 messages' } },
+    { title: 'New mail', options: { body: 'You have new mail' } },
   ])
 
   class ThrowingNotification {
@@ -186,7 +191,7 @@ test('通知事件流：SSE 的 reason=new 触发 reducer/系统通知，snapsho
     if (inboxEvent !== null && inboxEvent.reason === 'new') {
       deliverSystemNotification(
         tEn('notify.title'),
-        notificationBody(inboxEvent.count, tEn),
+        notificationBody(tEn),
         { Notification: FakeNotification },
       )
     }
@@ -202,14 +207,18 @@ test('通知事件流：SSE 的 reason=new 触发 reducer/系统通知，snapsho
   assert.deepEqual(created, [])
 
   source.emit('message', { data: JSON.stringify(event({ reason: 'new', count: 21 })) })
-  assert.deepEqual(state, { serial: 1, notice: { count: 21, serial: 1 } })
-  assert.deepEqual(created, [{ title: 'New mail', options: { body: 'Inbox has 21 messages' } }])
+  assert.deepEqual(state, { serial: 1, notice: { serial: 1 } })
+  assert.deepEqual(created, [{ title: 'New mail', options: { body: 'You have new mail' } }])
 
   // 重连 open 触发 null 刷新，不提示也不清掉当前通知。
   source.emit('open')
   source.emit('message', { data: JSON.stringify(event({ reason: 'new', count: 22 })) })
-  assert.deepEqual(state, { serial: 2, notice: { count: 22, serial: 2 } })
-  assert.equal(created.length, 2)
+  assert.deepEqual(state, { serial: 2, notice: { serial: 2 } })
+  assert.deepEqual(
+    created[1],
+    { title: 'New mail', options: { body: 'You have new mail' } },
+    '邮件总数变化不改变通知正文',
+  )
 
   state = notifierReducer(state, { type: 'open' })
   assert.deepEqual(state, { serial: 2, notice: null })
@@ -244,6 +253,8 @@ test('静态契约：全局 shell.overlay 注册、layout 打开邮箱、单次 
   assert.ok(notifier.includes("event !== null && event.reason === 'new'"))
   assert.ok(notifier.includes('notifierReducer') && notifier.includes('notificationBody'))
   assert.ok(notifier.includes('deliverSystemNotification'))
+  assert.ok(!notifier.includes('event.count') && !notifier.includes('notice.count'), '通知组件不应把邮件数量传进通知')
+  assert.ok(!state.includes('event.count') && !state.includes('notice.count'), '通知状态与正文不应读取或保存邮件数量')
   assert.ok(!notifier.includes('NOTIFY_AUTO_DISMISS_MS'), '组件不应引用自动消失常量')
   assert.ok(!notifier.includes('setTimeout') && !notifier.includes('clearTimeout'), '通知不得自动消失，不应有计时器')
   assert.ok(!state.includes('NOTIFY_AUTO_DISMISS_MS'), '状态模块不应再有自动消失常量')

@@ -1,18 +1,15 @@
 /**
- * 新邮件通知的纯逻辑：事件筛选、reducer 与文案填充（不依赖 React / DOM，便于测试）。
+ * 新邮件通知的纯逻辑：事件筛选、reducer 与文案（不依赖 React / DOM，便于测试）。
  *
  * 只有 `InboxEvent.reason === 'new'` 才显示通知；`snapshot`（首次连接/重连快照）、
  * 重连回调的 null 与旧宿主缺少 reason 的事件都忽略。
  */
 
 import type { InboxEvent } from './mail-events.ts'
-import { fill } from './locale.ts'
 import type { Translate } from './locale.ts'
 
 /** 当前显示的通知内容；`serial` 在每次新邮件事件递增，用于标识通知已更新。 */
 export interface MailNotice {
-  /** 事件里的 INBOX 邮件总数。 */
-  count: number
   serial: number
 }
 
@@ -44,7 +41,7 @@ export function shouldNotify(event: InboxEvent | null | undefined): boolean {
 /**
  * 新邮件通知 reducer。
  *
- * - `'inbox'`：只接受 `reason:'new'`；显示通知并更新数量与 serial（可刷新已显示的通知）。
+ * - `'inbox'`：只接受 `reason:'new'`；显示通知并递增 serial（可刷新已显示的通知）。
  * - `'dismiss'` / `'open'`：清除当前通知，保留 serial，供下一条新邮件继续递增。
  * - 已清除后重复 dismiss/open 返回同一个 state 引用。
  * @param state - 当前状态。
@@ -55,7 +52,7 @@ export function notifierReducer(state: NotifierState, action: NotifierAction): N
   if (action.type === 'inbox') {
     if (!shouldNotify(action.event) || action.event === null || action.event === undefined) return state
     const serial = state.serial + 1
-    return { serial, notice: { count: action.event.count, serial } }
+    return { serial, notice: { serial } }
   }
   if (action.type === 'dismiss' || action.type === 'open') {
     if (state.notice === null) return state
@@ -65,13 +62,12 @@ export function notifierReducer(state: NotifierState, action: NotifierAction): N
 }
 
 /**
- * 通知正文（包含 INBOX 当前数量），用于应用内卡片与系统通知。
- * @param count - 事件携带的收件箱总数。
+ * 通知正文（只提示有新邮件，不包含收件箱数量），用于应用内卡片与系统通知。
  * @param t - 翻译函数。
- * @returns 例如「收件箱共 12 封邮件」。
+ * @returns 当前语言的新邮件提示文案。
  */
-export function notificationBody(count: number, t: Translate): string {
-  return fill(t('notify.body'), { count: String(count) })
+export function notificationBody(t: Translate): string {
+  return t('notify.body')
 }
 
 /** 浏览器系统通知的最小构造器形状（可由测试注入）。 */

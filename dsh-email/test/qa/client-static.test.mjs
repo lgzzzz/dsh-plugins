@@ -314,6 +314,8 @@ test('构建产物 lib/client.js：入口 id、sandbox/CSP 痕迹、无宿主运
   assert.ok(bundle.includes('email.notifier'), '产物应包含通知槽位 id')
   assert.ok(bundle.includes('selectPanel'), '产物应包含 layout.selectPanel 打开邮箱调用')
   assert.ok(bundle.includes('notify.title') && bundle.includes('notify.openMailbox'), '产物应包含通知词条')
+  assert.ok(bundle.includes('你有新邮件') && bundle.includes('You have new mail'), '产物应包含只提示有新邮件的通知正文')
+  assert.ok(!bundle.includes('收件箱共') && !bundle.includes('Inbox has'), '产物不应包含显示邮件总数的旧通知正文')
   assert.ok(!bundle.includes('@deepseek-ai/dsh-client'), '产物不应夹带宿主客户端包的运行时引用')
   assert.ok(!/require\(["']node:/.test(bundle), '客户端产物不应 require Node 内置模块')
   assert.ok(!/\bdangerouslySetInnerHTML\s*:/.test(bundle), '业务代码不应向 React 传 dangerouslySetInnerHTML')

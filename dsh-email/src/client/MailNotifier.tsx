@@ -4,8 +4,8 @@
  * 始终建立一条同源 SSE 订阅（邮箱面板未打开时也让宿主 watcher 保持活动），只在
  * `reason === 'new'` 的事件上显示通知卡片；首次连接 / 重连的 `snapshot` 快照与重连
  * null 信号不提示。通知持续显示直到用户打开邮箱或手动关闭；新的新邮件事件会更新
- * 数量。卡片显示在窗口顶部居中。浏览器已授权系统通知时同步发一条系统通知，
- * 不主动请求权限。
+ * 通知（递增 serial，不叠加卡片，也不显示邮件数量）。卡片显示在窗口顶部居中。
+ * 浏览器已授权系统通知时同步发一条系统通知，不主动请求权限。
  */
 
 import { useEffect, useReducer, useRef } from 'react'
@@ -44,7 +44,7 @@ export function MailNotifier({ onOpenMailbox }: MailNotifierProps): ReactNode {
     const close = subscribeMailEvents((event) => {
       if (event !== null && event.reason === 'new') {
         const currentT = tRef.current
-        const body = notificationBody(event.count, currentT)
+        const body = notificationBody(currentT)
         deliverSystemNotification(currentT('notify.title'), body)
       }
       dispatch({ type: 'inbox', event })
@@ -61,7 +61,7 @@ export function MailNotifier({ onOpenMailbox }: MailNotifierProps): ReactNode {
     dispatch({ type: 'open' })
     onOpenMailbox()
   }
-  const body = notificationBody(notice.count, t)
+  const body = notificationBody(t)
 
   return (
     <div className={css['notifier']} role="status" aria-live="polite" aria-atomic="true">
