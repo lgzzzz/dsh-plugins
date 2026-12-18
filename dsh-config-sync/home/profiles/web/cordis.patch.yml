@@ -23,43 +23,50 @@
             input:
               - text
               - image
+            reasoningEfforts:
+              high: high
+              max: max
             compat:
               allowEmptySignature: true
         apiKeyEnv: OPENCODE_GO_API_KEY
         api: anthropic-messages
         baseURL: https://opencode.ai/inference/go/anthropic
+        reasoning: max
         retryPolicy:
           mode: always
-      command-code:
-        displayName: command-code
-        apiKeyEnv: COMMAND_CODE_API_KEY
+      ollma:
+        displayName: ollma
+        apiKeyEnv: OLLMA_API_KEY
         api: anthropic-messages
-        baseURL: https://api.commandcode.ai/provider
+        baseURL: https://ollama.com
         models:
-          - id: deepseek/deepseek-v4.1-flash
-            name: c-DeepSeek V4.1 Flash
+          - id: deepseek-v4.1-flash:1214
+            name: deepseek-v4.1-flash:1214
             contextWindow: 1000000
-            maxTokens: 256000
+            maxTokens: 384000
             input:
               - text
               - image
             reasoningEfforts:
-              low: low
               high: high
               max: max
             compat:
+              forceAdaptiveThinking: true
               allowEmptySignature: true
-        retryPolicy:
-          mode: always
+        reasoning: max
 # 0.2.2 起本 entry 不再接受 models：账号 /models 列表即目录，单个模型的差异
 # 改由 modelOverrides.<model id> 表达（字段与旧 models 条目相同）。
+# 账号路由的推理档位由 DSH 固定为 off/low/high/max，配置无法只保留 high/max；
+# 此处把默认档位设为 max，并设置上下文 1M、最大输出 384K。
 - id: llm-deepseek-account
   name: "@deepseek-ai/dsh-llm-deepseek-account"
   config:
+    reasoningEffort: max
     modelOverrides:
       deepseek-flash:
         name: DeepSeek-V41-Flash
         contextWindow: 1000000
+        maxTokens: 384000
         inputModalities:
           - text
           - image
@@ -101,14 +108,15 @@
     models:
       - provider: opencode-go
         model: deepseek-v4.1-flash
-      - provider: command-code
-        model: deepseek/deepseek-v4.1-flash
+      - provider: deepseek-account
+        model: deepseek-flash
+      - provider: ollma
+        model: deepseek-v4.1-flash:1214
 - id: agent-default-model
   name: "@deepseek-ai/dsh-agent-default-model"
   config:
-    provider: opencode-go
-    model: deepseek-v4.1-flash
-    reasoningEffort: max
+    provider: ollma
+    model: deepseek-v4.1-flash:1214
 - id: web
   name: "@deepseek-ai/dsh-web"
   config:
@@ -121,8 +129,12 @@
 - id: subagent-model-selection-settings
   name: "@deepseek-ai/dsh-tool-subagent/model-selection-settings"
   config:
-    enabled: false
-    allowedModels: []
+    enabled: true
+    allowedModels:
+      - provider: opencode-go
+        model: deepseek-v4.1-flash
+      - provider: ollma
+        model: deepseek-v4.1-flash:1214
 - id: action-cards
   name: "@deepseek-ai/dsh-action-cards"
   config:
@@ -140,7 +152,8 @@
 # 让会话内的 npm/pnpm 能写自己的缓存目录，避免 npm 把沙箱的 EPERM 误报成
 # 「cache 里有 root 属主文件」而反复执行无用的 sudo chown。
 # patch 整体替换 config，故 mode 与 workspaceRoot 必须原样重述。
-# 另加 /tmp（本机 Linux 的系统临时目录）。Go 缓存/配置按 Linux 路径纳入。
+# 另加 /private/tmp（macOS 上 /tmp 是指向它的符号链接，而这里只接受真实的物理
+# 绝对目录，写 /tmp 会被拒绝），让会话可以直接使用系统临时目录。
 # 桌面 lgz 文件夹按用户要求免授权读写：纳入额外可写根后，写操作不再触发提权。
 - id: sandbox-policy
   name: "@deepseek-ai/dsh-sandbox-policy"
@@ -149,13 +162,13 @@
     workspaceRoot: !!js process.cwd()
     additionalWritableRoots:
       - {{HOME}}/.npm
-      - /tmp
+      - /private/tmp
       - {{HOME}}/Desktop/lgz
       # Go 相关目录全部可写：GOCACHE、GOPATH（含 GOMODCACHE、GOBIN）、GOENV 与遥测。
       # GOROOT 只读（go build 不写它），故不纳入；GOTMPDIR 走 TMPDIR，已实测可写。
       - {{HOME}}/go
-      - {{HOME}}/.cache/go-build
-      - {{HOME}}/.config/go
+      - {{HOME}}/Library/Caches/go-build
+      - {{HOME}}/Library/Application Support/go
 
 # 文件读取保护（dsh-file-read-guard）：lz-code 下任意层级的 tmp 目录整棵子树受保护。
 # listing: allow 表示目录结构可列（ls / find / glob 看得到有哪些文件），只拒绝读文件内容；
@@ -186,3 +199,26 @@
 - insert:
     - id: tool-session-list
       name: "@deepseek-ai/dsh-tool-session-list"
+
+# 会话全文搜索：默认组合把索引放在 ':memory:'，每次搜索前要把全部历史重建成
+# 内存 FTS（本机 1086 个会话 / 解压后 1.19 GB，实测建库 35 s 以上），而工具默认
+# 30 s 就中止，事务回滚后进度清零，于是永远超时。这里改为落盘索引 + 放宽首次
+# 建库上限：第一次搜索花一两分钟建好，之后只对账增量。
+# patch 会整体替换该组的 config，故两个子条目须原样重述，只改 path 与超时。
+- id: optional-session-search
+  name: cordis:group
+  group: true
+  isolate:
+    sessionQuery: true
+  config:
+    - id: optional-session-query-sqlite
+      name: "@deepseek-ai/dsh-session-query-sqlite"
+      config:
+        path: {{DSH_HOME}}/storages/session-search.db
+        openAt: first-search
+    - id: optional-tool-session-query
+      name: "@deepseek-ai/dsh-tool-session-query"
+      config:
+        searchTimeoutMs: 300000
+- id: dsh-feishu-table-banner
+  disabled: true

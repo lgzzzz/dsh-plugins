@@ -4,23 +4,10 @@ packages:
 nodeLinker: hoisted
 autoInstallPeers: false
 minimumReleaseAgeExclude:
-  - '@deepseek-ai/dsh-brand@0.3.0-rc.2'
-  - '@deepseek-ai/dsh-client-ui-exec-host@0.3.0-rc.2'
-  - '@deepseek-ai/dsh-exec-host-ssh-config@0.3.0-rc.2'
-  - '@deepseek-ai/dsh-exec-host-ssh@0.3.0-rc.2'
-  - '@deepseek-ai/dsh-exec-host@0.3.0-rc.2'
-  - '@deepseek-ai/dsh-fs-exec-host@0.3.0-rc.2'
-  - '@deepseek-ai/dsh-fs-patch@0.3.0-rc.2'
-  - '@deepseek-ai/dsh-fs@0.3.0-rc.2'
-  - '@deepseek-ai/dsh-home-paths@0.3.0-rc.2'
-  - '@deepseek-ai/dsh-llm@0.3.0-rc.2'
-  - '@deepseek-ai/dsh-sandbox@0.3.0-rc.2'
-  - '@deepseek-ai/dsh-session-store@0.3.0-rc.2'
-  - '@deepseek-ai/dsh-timeout@0.3.0-rc.2'
-  - '@deepseek-ai/dsh-tool-exec-host@0.3.0-rc.2'
-  - '@deepseek-ai/dsh-tool-session-list@0.3.0-rc.2'
-  - '@deepseek-ai/dsh-typert-protocol@0.3.0-rc.2'
-  - '@deepseek-ai/dsh-util-bwrap@0.3.0-rc.2'
-  - '@deepseek-ai/dsh-util-crypto@0.3.0-rc.2'
-  - '@deepseek-ai/dsh-util-file-operations@0.3.0-rc.2'
-  - '@deepseek-ai/dsh-util-values@0.3.0-rc.2'
+  - '@deepseek-ai/dsh-brand@0.3.0-rc.3'
+  - '@deepseek-ai/dsh-feishu@0.3.0-rc.3'
+  - '@deepseek-ai/dsh-util-values@0.3.0-rc.3'
+  - '@deepseek-ai/dsh-wecom@0.3.0-rc.3'
+allowBuilds:
+  '@larksuite/cli': true
+  "@larksuite/cli@1.0.100": true
