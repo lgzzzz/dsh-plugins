@@ -1,6 +1,6 @@
 /**
- * 计价：模型价目表（官方名 / 旧名 / 带前缀写法）、峰谷判定（北京时间、周末、法定节假日）
- * 与逐请求计价（缓存命中、缓存写入、未知模型）。
+ * 计价：模型价目表（官方名 / 旧名 / 带前缀写法 / 包含变体）、峰谷判定（北京时间、周末、
+ * 法定节假日）与逐请求计价（缓存命中、缓存写入、未知模型）。
  *
  * 时间戳一律用 `beijing()` 构造（北京 = UTC+8），断言与跑测试的机器时区无关；最后再起两个
  * `TZ` 不同的子进程复算一次，钉住「峰谷只看北京时间」这条口径。
@@ -8,7 +8,7 @@
  * 运行：`node test/pricing.test.mjs`（或 pnpm test 跑全部）。直接 import `src/pricing.ts`。
  */
 import { execFileSync } from 'node:child_process'
-import { isPeakTime, normalizeModelId, priceUsage, resolveModelPrice } from '../src/pricing.ts'
+import { isPeakTime, matchModelPrice, normalizeModelId, priceUsage, resolveModelPrice } from '../src/pricing.ts'
 import { check, checkTrue, finish } from './helpers.mjs'
 
 /**
@@ -41,15 +41,37 @@ function checkClose(label, actual, expected, tolerance = 1e-12) {
   check(label, true, true)
 }
 
-console.log('--- P① 价目表：官方名、旧名与带前缀写法 ---')
+console.log('--- P① 价目表：官方名、旧名、带前缀写法与包含匹配 ---')
 check('官方名 deepseek-flash', resolveModelPrice('deepseek-flash')?.name, 'DeepSeek V4.1 Flash')
 check('用户常写的 v4.1 名', resolveModelPrice('deepseek-v4.1-flash')?.name, 'DeepSeek V4.1 Flash')
 check('旧名 deepseek-v4-flash', resolveModelPrice('deepseek-v4-flash')?.name, 'DeepSeek V4.1 Flash')
+check('旧名带版本号', resolveModelPrice('deepseek-v4-flash-1017')?.name, 'DeepSeek V4.1 Flash')
 check('带厂商前缀', resolveModelPrice('deepseek/deepseek-v4.1-flash')?.name, 'DeepSeek V4.1 Flash')
 check('大小写与空白', resolveModelPrice('  DeepSeek-V4.1-Flash  ')?.name, 'DeepSeek V4.1 Flash')
+check('ollma 标签后缀', resolveModelPrice('deepseek-v4.1-flash:1214')?.name, 'DeepSeek V4.1 Flash')
+check('厂商前缀 + 标签后缀', resolveModelPrice('deepseek/deepseek-v4.1-flash:1214')?.name, 'DeepSeek V4.1 Flash')
+check('fast 变体', resolveModelPrice('deepseek-v4.1-flash-fast')?.name, 'DeepSeek V4.1 Flash')
+check('ultrafast 变体', resolveModelPrice('deepseek-v4.1-flash-ultrafast')?.name, 'DeepSeek V4.1 Flash')
+check('任意前后缀（包含匹配）', resolveModelPrice('foo-deepseek-v4.1-flash-bar')?.name, 'DeepSeek V4.1 Flash')
 check('v4-pro', resolveModelPrice('deepseek-v4-pro')?.name, 'DeepSeek V4 Pro')
+check('v4-pro 带版本号', resolveModelPrice('deepseek-v4-pro-0813')?.name, 'DeepSeek V4 Pro')
 check('未知模型没有价目表', resolveModelPrice('gpt-5-nano'), undefined)
+check('近似但未包含价目表键的模型没有价目表', resolveModelPrice('deepseek-v4.2-flash'), undefined)
 check('规范化只取最后一个斜杠之后', normalizeModelId('openrouter/deepseek/deepseek-v4.1-flash'), 'deepseek-v4.1-flash')
+
+console.log('--- P①b 包含匹配：精确键优先，多个键命中取最长键 ---')
+{
+  const table = {
+    'deepseek-v4.1-flash': { name: '短键模型', peak: { cacheHit: 0.04, cacheMiss: 2, output: 8 } },
+    'deepseek-v4.1-flash-1017': { name: '长键模型', peak: { cacheHit: 0.3, cacheMiss: 9, output: 27 } },
+  }
+  check('精确键取精确行', matchModelPrice('deepseek-v4.1-flash', table)?.price.name, '短键模型')
+  check('精确长键取长键行', matchModelPrice('deepseek-v4.1-flash-1017', table)?.price.name, '长键模型')
+  check('仅短键命中', matchModelPrice('deepseek-v4.1-flash:1214', table)?.price.name, '短键模型')
+  check('短长键都命中取长键（价格不同）', matchModelPrice('foo-deepseek-v4.1-flash-1017-bar', table)?.price.name, '长键模型')
+  check('命中键为最长键', matchModelPrice('foo-deepseek-v4.1-flash-1017-bar', table)?.key, 'deepseek-v4.1-flash-1017')
+  check('自定义表未命中', matchModelPrice('gpt-5-nano', table), undefined)
+}
 
 console.log('--- P② 峰谷：工作日两个窗口，12:00 与 18:00 起算空闲 ---')
 // 2026-11-25 是周三。

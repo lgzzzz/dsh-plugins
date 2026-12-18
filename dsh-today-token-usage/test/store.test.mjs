@@ -44,13 +44,13 @@ async function readLines(path) {
 }
 
 /** 一行 journal 记录（可以直接写进日文件）。 */
-function journalLine({ day, time, inputTokens = 0, outputTokens = 0 }) {
+function journalLine({ day, time, inputTokens = 0, outputTokens = 0, model = 'deepseek-v4.1-flash' }) {
   return JSON.stringify({
     v: RECORD_VERSION,
     time,
     day,
     provider: 'p',
-    model: 'deepseek-v4.1-flash',
+    model,
     usage: { inputTokens, outputTokens, cacheReadTokens: 0, cacheWriteTokens: 0 },
   })
 }
@@ -402,7 +402,7 @@ console.log('--- S⑬ 隔天重启：checkpoint 与今天之间那天的记录�
     // 汇总停在 11-24：11-25 那几笔只落在日文件里。
     await mkdir(join(root, 'months'), { recursive: true })
     await writeFile(join(root, 'months', '2026-11.json'), JSON.stringify({
-      v: 1,
+      v: 2,
       month: '2026-11',
       totals: { requests: 1, uncachedInputTokens: 100, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, cost: costZero },
       checkpointDay: day24,
@@ -438,6 +438,44 @@ console.log('--- S⑭ 重建之后等过写入窗口：写回的是重建后的�
     const written = JSON.parse(await readFile(join(root, 'months', '2026-11.json'), 'utf8'))
     check('写回的是重建后的合计', [written.totals.requests, written.checkpointDay], [2, TODAY])
     await again.dispose()
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+}
+
+console.log('--- S⑮ 旧版 v1 月汇总：拒绝并按日文件重建，写回 v2 ---')
+{
+  const root = await tempRoot('month-v1-rebuild')
+  const day24 = '2026-11-24'
+  const day25 = '2026-11-25'
+  const oldCost = { total: 50, peak: 50, offPeak: 0, unpricedRequests: 4 }
+  try {
+    await writeFile(join(root, journalFileName(day24)), `${journalLine({ day: day24, time: NOW - 86_400_000, inputTokens: 100 })}\n`)
+    await writeFile(join(root, journalFileName(day25)), [
+      journalLine({ day: day25, time: NOW - 60_000, inputTokens: 200 }),
+      journalLine({ day: day25, time: NOW, inputTokens: 300, model: 'deepseek-v4.1-flash:1214' }),
+    ].join('\n') + '\n')
+    // v1 汇总按旧价目规则累计：漏了 11-24 与今天的部分记录，还带着未计价计数。若它被接受，
+    // 同一天 checkpoint 的差额对账会算出 7 次请求 / 5500 token，而不是日文件里的全部历史。
+    await mkdir(join(root, 'months'), { recursive: true })
+    await writeFile(join(root, 'months', '2026-11.json'), JSON.stringify({
+      v: 1,
+      month: '2026-11',
+      totals: { requests: 9, uncachedInputTokens: 9999, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, cost: oldCost },
+      checkpointDay: day25,
+      checkpoint: { requests: 6, uncachedInputTokens: 9000, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, cost: oldCost },
+    }))
+    const store = createTodayStore({ directory: root, now: () => NOW })
+    await store.load()
+    const month = store.snapshot().month
+    check('按日文件重建出全部历史', [month.requests, month.uncachedInputTokens], [3, 600])
+    check('重建用包含匹配计价', [month.cost.unpricedRequests, month.cost.total > 0], [0, true])
+    check('今天读数与日文件一致', [store.snapshot().requests, store.snapshot().uncachedInputTokens], [2, 500])
+    await store.dispose()
+    const written = JSON.parse(await readFile(join(root, 'months', '2026-11.json'), 'utf8'))
+    check('写回当前 v2 汇总', [written.v, written.totals.requests, written.totals.uncachedInputTokens], [2, 3, 600])
+    check('写回汇总的费用与 checkpoint', [written.totals.cost.unpricedRequests, written.totals.cost.total > 0, written.checkpointDay], [0, true, day25])
+    check('checkpoint 为重建后的今天', [written.checkpoint.requests, written.checkpoint.uncachedInputTokens], [2, 500])
   } finally {
     await rm(root, { recursive: true, force: true })
   }

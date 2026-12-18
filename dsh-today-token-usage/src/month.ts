@@ -5,7 +5,7 @@
  * （`<journal 目录>/months/YYYY-MM.json`），将来需要时可以直接读。月文件的形状：
  *
  * ```json
- * {"v":1,"month":"2026-11",
+ * {"v":2,"month":"2026-11",
  *  "totals":{"requests":1234,"uncachedInputTokens":1,"outputTokens":2,
  *            "cacheReadTokens":3,"cacheWriteTokens":4,
  *            "cost":{"total":0.12,"peak":0.08,"offPeak":0.04,"unpricedRequests":0}},
@@ -48,8 +48,13 @@ export interface MonthTotals extends BucketTotals {
   readonly month: string
 }
 
-/** 月度汇总文件的版本号；格式变化时加一，版本号不匹配的文件按损坏处理（回退为从日文件重建）。 */
-export const MONTH_SUMMARY_VERSION = 1
+/**
+ * 月度汇总文件的版本号；格式或计价规则变化时加一，版本号不匹配的文件按损坏处理
+ * （回退为从日文件重建）。
+ *
+ * v2 起计价含「规范化模型 id 包含价目表键」的匹配；v1 汇总按旧价目规则累计，必须从日文件重建。
+ */
+export const MONTH_SUMMARY_VERSION = 2
 
 /** 月度汇总文件的内容。 */
 export interface MonthSummary {

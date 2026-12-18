@@ -122,7 +122,7 @@ ctx.llm.stream(options)
 - 形状（`totals` 是整月累计，`checkpointDay` / `checkpoint` 是写入时刻当天的读数）：
 
 ```json
-{"v":1,"month":"2026-11",
+{"v":2,"month":"2026-11",
  "totals":{"requests":2871,"uncachedInputTokens":17555452,"outputTokens":5299489,
            "cacheReadTokens":725517815,"cacheWriteTokens":0,
            "cost":{"total":98.218137,"peak":89.925077,"offPeak":8.293059,"unpricedRequests":0}},
@@ -137,6 +137,9 @@ ctx.llm.stream(options)
 - **更早的 checkpoint 走重建**：`checkpointDay` 早于今天、没有 checkpoint、汇总损坏（版本不符、
   字段坏、JSON 坏）或月份对不上时，差额法补不回中间那些天，直接扫本月日文件重算一份并写回；
   当月日文件都在，31 个文件一遍读完。
+- **计价规则变更靠版本号触发重建**：提升 `MONTH_SUMMARY_VERSION` 后，旧版本月汇总会被当成损坏，
+  自动从日文件重算并写回新版本（旧日 JSONL 不动）。v2 起计价含包含匹配，v1 汇总按旧价目规则
+  累计，必须重建。
 - **今天的日文件读不出来时不覆盖**：月汇总里今天的读数无从核对，拿 0 去替换会把今天抹掉，写回
   偏低的 checkpoint 又会让下次重启重复计数。这种情形沿用汇总原值，本次进程不覆盖月文件（只告警）。
 - **重建不完整时不覆盖**：有日文件读不出来时，重建结果只在内存里用，不写回磁盘——避免用偏小的
@@ -164,9 +167,15 @@ ctx.llm.stream(options)
 - **峰谷按完成时刻**（journal 的 `time`）判定：跨 12:00 / 18:00 边界的请求整笔记在完成时段。
 - **缓存写入**按未命中输入价计。DeepSeek 不单独收这一桶（实际恒为 0），换别的提供方时这是
   不会漏算的保守近似。
-- **模型名归一**：`deepseek-flash`、`deepseek-v4.1-flash`、`deepseek-v4-flash`（旧名）、
-  `deepseek/deepseek-v4.1-flash`（带厂商前缀）都按同一行计价。
-- **不认识的模型**只计 Token、不计费用：当日 / 当月费用全是 0 时面板写「—」，不会把
+- **模型名归一与包含匹配**：模型 id 先规范化（去首尾空白、转小写、取最后一个 `/` 之后），
+  再查价目表：精确命中优先，否则只要规范化 id **包含**任意价目表键就命中，多个键命中取最长键，
+  不要求 `/`、`-`、`:` 等分隔符边界。因此 `deepseek-flash`、`deepseek-v4.1-flash`、
+  `deepseek-v4-flash`（旧名）、`deepseek/deepseek-v4.1-flash`（带厂商前缀）照旧同价，
+  ollma 的 `deepseek-v4.1-flash:1214`，以及 `deepseek-v4.1-flash-fast`、
+  `deepseek-v4.1-flash-ultrafast`、`foo-deepseek-v4.1-flash-bar` 等变体也按
+  DeepSeek V4.1 Flash 计价。
+- **不认识的模型**只计 Token、不计费用：规范化 id 既不等于也不包含任何价目表键时（如
+  `gpt-5-nano`、`deepseek-v4.2-flash`），当日 / 当月费用全是 0 时面板写「—」，不会把
   「没有价目表」显示成「免费」。
 - **节假日表**只收录政府已公布年份（当前 2026，来自
   [国办发明电〔2025〕7 号](https://www.gov.cn/zhengce/content/202511/content_7047090.htm)）；
@@ -275,9 +284,9 @@ pnpm --filter dsh-today-token-usage check:css  # 17 条上游契约
 |---|---|
 | `test/journal.test.mjs` | 编解码往返、坏行/错版本/错日期跳过、四桶合计与逐笔计价、文件名与日期偏移、用量规整 |
 | `test/month.test.mjs` | 当月累计、汇总文件编解码与损坏拒绝、同日对账、checkpoint 可用性判定、`months/` 原子写读、扫日文件重建 |
-| `test/pricing.test.mjs` | 价目表别名、峰谷窗口边界、周末与节假日、`TZ` 无关性、缓存写入与未知模型计价 |
+| `test/pricing.test.mjs` | 价目表别名与包含匹配（最长键优先）、峰谷窗口边界、周末与节假日、`TZ` 无关性、缓存写入与未知模型计价 |
 | `test/tap.test.mjs` | chunk 原样透传、最后一个 usage/finish、抛错与提前 break 都结算一次、回调抛错不影响流 |
-| `test/store.test.mjs` | 追加、重启恢复、跨天 / 跨月、历史文件不清理、月汇总落盘与重启恢复、汇总损坏回退、隔天重启补回中间那天、重建后写回不是空汇总、今天文件缺失不覆盖月文件、磁盘不可写降级、NaN 规整、变化订阅 |
+| `test/store.test.mjs` | 追加、重启恢复、跨天 / 跨月、历史文件不清理、月汇总落盘与重启恢复、汇总损坏回退、隔天重启补回中间那天、旧 v1 汇总重建并写回 v2、重建后写回不是空汇总、今天文件缺失不覆盖月文件、磁盘不可写降级、NaN 规整、变化订阅 |
 | `test/route.test.mjs` | 两条路由的 owner-only / 405 / 500；SSE 初始快照、扇出、断开清理、保活 |
 | `test/usage-client.test.mjs` | SSE 订阅路径、合法帧回调、坏帧忽略、缺 `month` / `cost` 的载荷拒绝、取消订阅关闭连接、全页共用连接与帧缓存 |
 | `test/view.test.mjs` | 默认今日、切到本月时标题 thunk 读新标题、重复切换不通知、取消订阅 |
@@ -321,6 +330,8 @@ curl -N -H "Cookie: <会话 cookie>" http://127.0.0.1:3080/today-token-usage/str
 - **费用是刊例价估算，不是账单。** 官方价目表 + 峰谷规则逐笔折算，不含账户折扣、赠送余额、
   汇率与渠道加价；节假日表只收录已公布年份（当前 2026），其它年份退回周末规则；峰谷按请求
   **完成时刻**归段。
-- **价目表里没有的模型只计 Token。** 当日 / 当月费用全是 0 时费用行写「—」；新增模型时在
-  `src/pricing.ts` 的 `MODEL_PRICES` 补一行即可。
+- **规范化 id 既不精确命中、也不包含任何价目表键的模型只计 Token。** 当日 / 当月费用全是 0
+  时费用行写「—」；新增模型时在 `src/pricing.ts` 的 `MODEL_PRICES` 补一行即可。包含匹配不设
+  分隔符边界，未知模型若碰巧包含已有键也会按该行计价，因此新键应避免是已有键的子串或包含
+  已有键。
 - **没有 Config。** 数据保留（不删除任何历史）、路由路径、价目表与峰谷规则都写死在代码里。

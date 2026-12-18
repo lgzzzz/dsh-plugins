@@ -9,6 +9,7 @@ import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import {
+  MONTH_SUMMARY_VERSION,
   addRecordToMonth,
   emptyMonth,
   encodeMonthSummary,
@@ -88,7 +89,7 @@ console.log('--- M③ 汇总文件：编码 / 解析往返 ---')
 console.log('--- M④ 汇总文件：损坏或版本不符一律拒绝 ---')
 {
   const good = {
-    v: 1,
+    v: MONTH_SUMMARY_VERSION,
     month: MONTH,
     totals: { requests: 1, uncachedInputTokens: 1, outputTokens: 2, cacheReadTokens: 3, cacheWriteTokens: 4, cost: { total: 0.1, peak: 0.1, offPeak: 0, unpricedRequests: 0 } },
     checkpointDay: DAY,
@@ -96,7 +97,7 @@ console.log('--- M④ 汇总文件：损坏或版本不符一律拒绝 ---')
   const broken = [
     '',
     'not json',
-    JSON.stringify({ ...good, v: 2 }),
+    JSON.stringify({ ...good, v: MONTH_SUMMARY_VERSION + 1 }),
     JSON.stringify({ ...good, month: '2026-13' }),
     JSON.stringify({ ...good, totals: { ...good.totals, requests: -1 } }),
     JSON.stringify({ ...good, totals: { ...good.totals, cost: { total: 'x' } } }),
@@ -104,6 +105,7 @@ console.log('--- M④ 汇总文件：损坏或版本不符一律拒绝 ---')
     JSON.stringify({ ...good, checkpoint: { requests: 1 } }),
   ]
   check('全部拒绝', broken.map(text => parseMonthSummary(text)), broken.map(() => undefined))
+  check('旧版 v1 汇总被拒', parseMonthSummary(JSON.stringify({ ...good, v: 1 })), undefined)
 }
 
 console.log('--- M⑤ 同一天重启：把 checkpoint 那天换成 journal 里的全量 ---')

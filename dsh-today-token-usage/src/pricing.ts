@@ -19,7 +19,7 @@
  *   - 峰谷按 journal 记录的 `time`（请求**完成**时刻）判定，跨时段边界的请求整笔按完成时刻算；
  *   - 缓存写入按未命中输入价计——DeepSeek 不单独计这一桶（实际恒为 0），换别的提供方时这是
  *     保守的近似，不会漏计；
- *   - 价目表里没有的模型只计 Token、不计费用，由调用方累计「未计价请求数」并在面板上说明。
+ *   - 价目表里查不到的模型只计 Token、不计费用，由调用方累计「未计价请求数」并在面板上说明。
  *
  * 法定节假日表只收录政府已公布年份（当前 2026）；未收录的年份按周末规则判定，落在工作日的
  * 法定假日会被当成峰时（偏保守）。新年度的安排公布后在这里补一段区间即可。
@@ -70,8 +70,10 @@ const V4_PRO: ModelPrice = {
 }
 
 /**
- * 模型 id → 价目表。同一模型的官方名、旧模型名、带厂商前缀的写法（`deepseek/deepseek-v4.1-flash`）
- * 都归到同一行；规范化只做「去空白 + 小写 + 取最后一个 `/` 之后」。
+ * 模型 id → 价目表。同一模型的官方名、旧模型名、带厂商前缀或带标签 / 版本后缀的写法
+ * （`deepseek/deepseek-v4.1-flash:1214`、`deepseek-v4.1-flash-fast`）都归到同一行。
+ * 查找时先精确命中规范化后的 id；未命中则按「规范化 id 包含键」匹配（不限定前后缀），
+ * 多个键命中取最长键。
  */
 const MODEL_PRICES: Readonly<Record<string, ModelPrice>> = {
   'deepseek-flash': V41_FLASH,
@@ -176,12 +178,34 @@ export function normalizeModelId(model: string): string {
 }
 
 /**
- * 查一个模型的价目表行。
+ * 在价目表里为一个模型挑出命中的键与价格。
+ *
+ * 先查规范化 id 的精确键；未命中时，只要规范化 id 包含某个键就视为命中（不限定前缀或后缀），
+ * 多个键命中时取最长键。
  * @param model - provider 上报的模型名。
- * @returns 价目表行，未知模型返回 undefined。
+ * @param prices - 价目表，默认内置 `MODEL_PRICES`。
+ * @returns 命中的键与价目表行；不精确命中也不包含任何键时返回 undefined。
+ */
+export function matchModelPrice(
+  model: string,
+  prices: Readonly<Record<string, ModelPrice>> = MODEL_PRICES,
+): { readonly key: string; readonly price: ModelPrice } | undefined {
+  const id = normalizeModelId(model)
+  if (Object.hasOwn(prices, id)) return { key: id, price: prices[id] }
+  let bestKey: string | undefined
+  for (const key of Object.keys(prices)) {
+    if (id.includes(key) && (bestKey === undefined || key.length > bestKey.length)) bestKey = key
+  }
+  return bestKey === undefined ? undefined : { key: bestKey, price: prices[bestKey] }
+}
+
+/**
+ * 查一个模型的价目表行：精确匹配优先，否则取规范化 id 中包含的最长键。
+ * @param model - provider 上报的模型名。
+ * @returns 价目表行，未命中返回 undefined。
  */
 export function resolveModelPrice(model: string): ModelPrice | undefined {
-  return MODEL_PRICES[normalizeModelId(model)]
+  return matchModelPrice(model)?.price
 }
 
 /**
