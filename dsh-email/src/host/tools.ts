@@ -7,8 +7,9 @@
  * 与浏览器面板经 `/email-api` 使用的是同一套服务方法，不在工具里重复实现 IMAP/SMTP
  * 或 CardDAV 逻辑。
  *
- * 权限：execute 会二次校验调用 Agent 存在且已被 `email` 技能门控解锁（仅用户显式
- * `/email` 或 resume/fork header 恢复）；未解锁或无 Agent 的调用在触达服务前拒绝。
+ * 权限：execute 会二次校验调用 Agent 存在且已被 `email` 技能门控解锁（模型成功
+ * 加载 `email` 技能、用户显式 `/email` 或 resume/fork header 恢复）；未解锁或无 Agent
+ * 的调用在触达服务前拒绝。
  * 审批：只有发送邮件（`email_send`）与删除邮件（`email_update_message` 且
  * action=delete，含批量项里的 delete）由宿主 `tools/pre-execute` 返回 `ask` 交给用户
  * 确认；其它工具 / 动作直接放行。当前 Agent 会话处于 DSH 完全权限（沙箱模式
@@ -961,10 +962,10 @@ export function registerEmailTools(
     async execute(args, exec) {
       const agent = exec.agent
       if (agent === undefined) {
-        throw new Error('email 工具未解锁：调用必须来自已显式输入 /email 的用户会话 Agent')
+        throw new Error('email 工具未解锁：调用必须来自已加载 email 技能（调用 skill 工具或用户输入 /email）的 Agent')
       }
       if (!gate.isUnlocked(agent)) {
-        throw new Error('email 工具尚未解锁：请由用户显式输入 /email 调用 email 技能')
+        throw new Error('email 工具尚未解锁：请先加载 email 技能（调用 skill 工具，或请用户输入 /email）')
       }
       exec.signal.throwIfAborted()
       const result = await definition.execute(args, exec)

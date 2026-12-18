@@ -55,13 +55,13 @@ export const API_ROUTES = {
   contactDelete: '/contacts/delete',
 } as const
 
-/** 必须由用户显式 `/email` 调用后才暴露邮件与联系人工具的技能名。 */
+/** 模型通过 `skill` 工具成功加载或用户显式 `/email` 调用后暴露邮件与联系人工具的技能名。 */
 export const SKILL_NAME = 'email'
 
 /**
  * `email` 技能正文里的唯一宿主校验 marker。
- * 门控只在 `skill-invocation` 用户注入消息的文本里看到它时才解锁工具；
- * 同名影子技能没有这个 marker，不能解锁。
+ * 门控只在 `skill` 工具成功结果的内容或 `skill-invocation` 用户注入消息的文本里看到它时
+ * 才解锁工具；同名影子技能没有这个 marker，不能解锁。
  */
 export const EMAIL_SKILL_MARKER = '[dsh-email-skill:v1:9f3a7c2e]'
 

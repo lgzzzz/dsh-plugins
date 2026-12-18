@@ -40,7 +40,7 @@ function setup(handlers = {}) {
   const contacts = createFakeContacts()
   installEmailTools(host.ctx, mail, contacts)
   const agent = fakeAgent()
-  // 通过用户显式 /email 注入（带唯一 marker）解锁，确保工具真的在门控之后可用。
+  // 通过用户 /email 注入（带唯一 marker）解锁，确保工具真的在门控之后可用；模型 skill 加载路径由门控测试覆盖。
   host.agents.set(agent.id, agent)
   host.emit('session/event', agent.session, {
     type: 'user/message',

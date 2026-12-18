@@ -39,7 +39,7 @@ if (PLUGIN_ID !== name) throw new Error(`dsh-email: PLUGIN_ID (${PLUGIN_ID}) 与
 
 /**
  * 宿主依赖：缺任何一个都不激活，避免半残地加载。
- * `credentials` 用来读写 QQ 邮箱授权码；`skills` 用来注册按需加载的 `email` 技能；
+ * `credentials` 用来读写 QQ 邮箱授权码；`skills` 用来注册可供模型发现并按需加载的 `email` 技能；
  * `tools` 承载门控后的邮件工具；`webServer` 承载同源 `/email-api`。
  */
 export const inject = ['tools', 'webServer', 'skills', 'credentials']
@@ -97,7 +97,7 @@ export function apply(ctx: Context, config?: unknown): void {
   ctx.effect(() => registerEmailApi(ctx, service, { onError, contacts }), 'dsh-email: email-api')
 
   try {
-    ctx.logger?.info?.(`[${name}] 已加载：左侧栏「邮箱」入口可用；加载 email 技能后向模型暴露邮件与联系人工具`)
+    ctx.logger?.info?.(`[${name}] 已加载：左侧栏「邮箱」入口可用；模型可发现并加载 email 技能，加载后向该 Agent 暴露邮件与联系人工具`)
   } catch {
     // 日志服务不可用时不要因此打断插件加载。
   }

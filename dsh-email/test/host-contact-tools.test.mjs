@@ -75,6 +75,15 @@ test('注册与门控：5 个联系人工具与 7 个邮件工具同受 email �
   assert.equal(host.directTools.length, 0, '不得绕过门控直接注册工具')
   assert.equal(host.included.length, 1)
 
+  const viaModel = fakeAgent()
+  host.emit(
+    'tools/result',
+    { name: 'skill', arguments: { name: SKILL_NAME }, agent: viaModel },
+    { isError: false, content: [{ type: 'text', text: `<skill_content name="email">${EMAIL_SKILL_MARKER}</skill_content>` }] },
+  )
+  assert.equal(host.visible(viaModel).size, 12, '模型 skill 成功加载也解锁联系人工具')
+  assert.equal(host.visible(fresh).size, 0, '其它 Agent 仍不可见')
+
   const loaded = fakeAgent()
   host.agents.set(loaded.id, loaded)
   host.emit('session/event', loaded.session, {

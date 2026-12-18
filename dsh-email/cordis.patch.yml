@@ -1,8 +1,9 @@
 # dsh-email 的挂载行：随 dsh.profile.bundles 自动挂载。
 # 宿主半部注册 `/email-api` 同源 API（含 `GET /events` 新邮件 SSE 与 `/contacts*` 联系人端点）、
 # `email` 技能，并把 12 个工具（7 个邮件 + 5 个联系人）注册进按 Agent 的私有注册表
-# （默认不可见）。技能仅用户可调用：模型不能自行加载；用户显式输入 `/email` 且注入带唯一
-# marker 的正文后，才对该 Agent 解锁 12 个工具；同名影子技能（无 marker）不解锁。
+# （默认不可见）。模型可在可用技能目录发现并用 `skill` 工具加载 `email` 技能，用户也可显式
+# 输入 `/email`；只有加载结果 / 注入内容带唯一 marker 后，才对该 Agent 解锁 12 个工具；
+# 同名影子技能（无 marker）不解锁。
 # 审批：仅 email_send（发送邮件）与 email_update_message 的 action=delete（删除邮件，含批量项）
 # 在非完全权限会话经宿主 `tools/pre-execute` 返回 ask；DSH 完全权限（danger-full-access 沙箱 +
 # approval never）下这两类也免审批，其余工具 / 动作不触发宿主审批。无 Agent 的发送 / 删除仍

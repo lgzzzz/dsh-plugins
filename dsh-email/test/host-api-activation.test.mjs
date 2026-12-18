@@ -1,11 +1,12 @@
 /**
  * 技能注册与工具门控：
- * - email 技能定义（name / source / invocation={modelInvocable:false,userInvocable:true} / marker / 触发词 / 正文）；
+ * - email 技能定义（name / source / invocation={modelInvocable:true,userInvocable:true} / marker / 触发词 / 正文）；
  * - 12 个 email_* 工具（7 邮件 + 5 联系人）初始对任何 Agent 都不可见，且没有直接挂进 ctx.tools 的旁路；
- * - 模型调用 skill 成功不解锁；只有用户 `/email` 注入带唯一 marker 的正文才解锁全部 12 个；
- * - 同名影子技能（无 marker）、加载失败 / 其它技能 / 其它 Agent / 非 user/message 事件都不解锁；
+ * - 模型调用 skill 成功且结果带 marker 解锁全部 12 个；用户 `/email` 注入带唯一 marker 的正文也解锁；
+ * - 加载失败 / 错技能名 / 同名影子技能（无 marker）/ 非 skill 工具 / 缺 Agent / 其它 Agent /
+ *   非 user/message 事件都不解锁；
  * - resume / fork 靠 requestHeader 里的工具声明恢复；已有 Agent 在 start 时补应用；
- * - agent/disposed 清理内存标记；注销 disposer 收回 include、监听（含 pre-execute）、技能。
+ * - agent/disposed 清理内存标记；注销 disposer 收回 include、监听（含 tools/result、pre-execute）、技能。
  */
 
 import test from 'node:test'
@@ -94,9 +95,17 @@ function fakeAgent(options = {}) {
   }
 }
 
-/** 一次模型 skill 工具调用结果事件。 */
-function skillCall(agent, name, isError = false) {
-  return [{ name: 'skill', arguments: { name }, agent }, { isError }]
+/** 一次模型 skill 工具调用结果事件（默认成功并带本插件技能正文 marker）。 */
+function skillCall(agent, name = SKILL_NAME, isError = false, options = {}) {
+  const text = options.marker === false
+    ? `<skill_content name="${name}">shadow skill</skill_content>`
+    : `<skill_content name="${name}">\n${EMAIL_SKILL_MARKER}\n</skill_content>`
+  const exec = {
+    name: options.tool ?? 'skill',
+    arguments: 'arguments' in options ? options.arguments : { name },
+    ...(agent === undefined ? {} : { agent }),
+  }
+  return [exec, { isError, content: [{ type: 'text', text }] }]
 }
 
 /** 模拟用户显式 `/email` 注入的 user/message。 */
@@ -136,15 +145,16 @@ function fakeContacts() {
 
 /* ------------------------------------------------------------- 技能定义 */
 
-test('email 技能：必须用户 /email 调用、modelInvocable=false、marker 与触发词正确', () => {
+test('email 技能：模型可发现并自行加载、modelInvocable=true、marker 与触发词正确', () => {
   assert.equal(SKILL_NAME, 'email')
   assert.equal(emailSkill.name, SKILL_NAME)
   assert.equal(emailSkill.source, 'runtime')
-  assert.deepEqual(emailSkill.invocation, { modelInvocable: false, userInvocable: true })
+  assert.deepEqual(emailSkill.invocation, { modelInvocable: true, userInvocable: true })
   assert.equal(typeof emailSkill.description, 'string')
   assert.equal(typeof emailSkill.whenToUse, 'string')
   assert.equal(emailSkill.content, EMAIL_SKILL_CONTENT)
   assert.ok(EMAIL_SKILL_CONTENT.includes(EMAIL_SKILL_MARKER), '正文必须带唯一 marker')
+  assert.ok(emailSkill.description.length <= 500, `description 不得超过 500 字符（实为 ${emailSkill.description.length}）`)
 
   for (const trigger of ['QQ 邮箱', '邮箱', '邮件', '收发邮件', '回复邮件', '查看邮件', '写信']) {
     assert.ok(emailSkill.description.includes(trigger), `description 应包含触发词「${trigger}」`)
@@ -152,10 +162,13 @@ test('email 技能：必须用户 /email 调用、modelInvocable=false、marker 
   for (const trigger of ['联系人', '通讯录', '查看联系人', '搜索联系人', '新增联系人', '修改联系人', '删除联系人']) {
     assert.ok(emailSkill.description.includes(trigger), `description 应包含联系人触发词「${trigger}」`)
   }
-  assert.ok(emailSkill.description.includes('/email'), 'description 应说明用户显式 /email 调用')
-  assert.ok(emailSkill.description.includes('模型不能自行加载'), 'description 应说明模型不能自行加载')
+  assert.ok(emailSkill.description.includes('skill'), 'description 应说明模型可用 skill 工具加载')
+  assert.ok(emailSkill.description.includes('/email'), 'description 应说明用户也可 /email 调用')
+  assert.ok(!emailSkill.description.includes('模型不能自行加载'), 'description 不应再声称模型不能自行加载')
   assert.ok(emailSkill.description.includes('加载'), 'description 应说明需要加载技能')
   assert.ok(emailSkill.description.includes('不可见') || emailSkill.description.includes('才会'), 'description 应说明工具加载后才出现')
+  assert.ok(emailSkill.whenToUse.includes('skill'), 'whenToUse 应说明模型可用 skill 工具加载')
+  assert.ok(!emailSkill.whenToUse.includes('模型不能自行加载'), 'whenToUse 不应再声称模型不能自行加载')
   for (const name of EMAIL_TOOL_NAMES) {
     assert.ok(emailSkill.description.includes(name), `description 应列出 ${name}`)
     assert.ok(EMAIL_SKILL_CONTENT.includes(name), `技能正文应列出 ${name}`)
@@ -185,7 +198,9 @@ test('技能正文覆盖配置步骤、只读/审批/转发、恢复说明与安
   assert.ok(content.includes('确认'), '应要求写操作前向用户确认')
   assert.ok(content.includes('只读') && content.includes('不会把邮件标记为已读'), '应说明读取工具真正只读')
   assert.ok(content.includes('宿主') && content.includes('审批'), '应说明写操作会触发宿主审批')
-  assert.ok(content.includes('/email'), '应说明仅用户显式 /email 调用')
+  assert.ok(content.includes('/email'), '应说明用户也可 /email 调用')
+  assert.ok(content.includes('`skill`'), '应说明模型可用 skill 工具加载')
+  assert.ok(!content.includes('只能由用户显式输入') && !content.includes('模型不能自行加载'), '不应保留仅用户可调用的旧文案')
   assert.ok(content.includes('转发') && content.includes('to'), '应说明转发收件人 to')
   assert.ok(content.includes('base64'), '应说明附件使用 base64')
   assert.ok(content.includes('重新加载'), '应说明恢复/分叉后重新加载技能')
@@ -206,7 +221,7 @@ test('installEmailTools：先注册技能与审批监听；12 个工具全部进
   assert.equal(host.included.length, 1, '只挂一个按 Agent 的注册表')
   assert.equal(host.direct.length, 0, '不能绕过门控直接把邮件工具注册进 ctx.tools')
   assert.equal(host.listeners.get('tools/pre-execute')?.size, 1, '应注册宿主审批 pre-execute 监听')
-  assert.equal(host.listeners.get('tools/result'), undefined, '不应监听 tools/result 由模型调用解锁')
+  assert.equal(host.listeners.get('tools/result')?.size, 1, '应由 tools/result 监听模型 skill 成功加载解锁')
 
   const registry = host.included[0]
   assert.deepEqual(
@@ -222,32 +237,52 @@ test('installEmailTools：先注册技能与审批监听；12 个工具全部进
   dispose()
   assert.equal(host.included.length, 0, 'disposer 收回 include')
   assert.equal(host.skills.length, 0, 'disposer 收回技能')
+  assert.equal(host.listeners.get('tools/result')?.size ?? 0, 0, 'disposer 收回 tools/result 监听')
   assert.equal(host.listenerCount(), 0, 'disposer 收回全部事件监听（含审批）')
   assert.equal(host.direct.length, 0)
+  const afterDispose = fakeAgent()
+  host.emit('tools/result', ...skillCall(afterDispose))
+  assert.equal(host.visible(afterDispose).size, 0, 'dispose 后模型 skill 成功加载不再解锁')
 })
 
-test('模型 skill 调用、失败加载、其它技能、非 skill 调用都不解锁', () => {
+test('模型通过 skill 工具成功加载 email（结果带 marker）解锁当前 Agent 的 12 个工具，不影响其它 Agent', () => {
   const host = createFakeHost()
   installEmailTools(host.ctx, fakeService(), fakeContacts())
   const agent = fakeAgent()
+  const bystander = fakeAgent()
 
   host.emit('tools/result', ...skillCall(agent, SKILL_NAME))
-  assert.equal(host.visible(agent).size, 0, '模型 skill 成功不解锁')
+  assert.deepEqual([...host.visible(agent)].sort(), [...EMAIL_TOOL_NAMES].sort(), '模型 skill 成功加载后解锁全部 12 个工具')
+  assert.equal(host.visible(bystander).size, 0, '另一个 Agent 仍看不到任何邮件工具')
 
-  host.emit('tools/result', ...skillCall(agent, 'office'))
-  assert.equal(host.visible(agent).size, 0, '加载别的技能不解锁')
+  // result.content 是纯字符串且含 marker 时同样识别。
+  const stringContent = fakeAgent()
+  host.emit(
+    'tools/result',
+    { name: 'skill', arguments: { name: SKILL_NAME }, agent: stringContent },
+    { isError: false, content: `<skill_content name="${SKILL_NAME}">${EMAIL_SKILL_MARKER}</skill_content>` },
+  )
+  assert.deepEqual([...host.visible(stringContent)].sort(), [...EMAIL_TOOL_NAMES].sort(), '字符串 content 带 marker 也解锁')
+})
 
-  host.emit('tools/result', ...skillCall(agent, SKILL_NAME, true))
-  assert.equal(host.visible(agent).size, 0, '失败的 skill 加载不解锁')
-
-  host.emit('tools/result', { name: 'email_list_folders', arguments: { name: SKILL_NAME }, agent }, { isError: false })
-  assert.equal(host.visible(agent).size, 0, '不是 skill 工具的调用不解锁')
-
-  host.emit('tools/result', { name: 'skill', arguments: { name: SKILL_NAME } }, { isError: false })
-  assert.equal(host.visible(agent).size, 0, '没有 agent 的调用不解锁任何 Agent')
-
-  host.emit('tools/result', { name: 'skill', arguments: { name: ' email ' }, agent }, { isError: false })
-  assert.equal(host.visible(agent).size, 0, '技能名必须精确匹配')
+test('skill 失败、错技能名、缺 marker（影子技能）、非 skill 工具、缺 Agent、参数畸形都不解锁', () => {
+  const host = createFakeHost()
+  installEmailTools(host.ctx, fakeService(), fakeContacts())
+  const cases = [
+    ['失败结果', fakeAgent(), SKILL_NAME, true, {}],
+    ['别的技能', fakeAgent(), 'office', false, {}],
+    ['技能名带空格', fakeAgent(), ` ${SKILL_NAME} `, false, {}],
+    ['缺 marker 的同名影子技能', fakeAgent(), SKILL_NAME, false, { marker: false }],
+    ['非 skill 工具', fakeAgent(), SKILL_NAME, false, { tool: 'email_list_folders' }],
+    ['arguments 不是对象', fakeAgent(), SKILL_NAME, false, { arguments: 'email' }],
+    ['arguments 为 null', fakeAgent(), SKILL_NAME, false, { arguments: null }],
+    ['没有 agent 的调用', undefined, SKILL_NAME, false, {}],
+  ]
+  for (const [label, agent, name, isError, options] of cases) {
+    host.emit('tools/result', ...skillCall(agent, name, isError, options))
+    if (agent !== undefined) assert.equal(host.visible(agent).size, 0, `${label} 不得解锁`)
+  }
+  assert.equal(host.visible(fakeAgent()).size, 0, '没有 agent 的调用不解锁任何 Agent')
 })
 
 /* ------------------------------------------------------------- 解锁来源 */
@@ -330,6 +365,12 @@ test('agent/disposed 清理内存标记；同一对象重新创建不会自动�
   host.emit('agent/disposed', { agent })
   host.emit('agent/created', { agent })
   assert.equal(host.visible(agent).size, 0, '释放后内存标记清掉，重新创建时不再自动解锁')
+
+  host.emit('tools/result', ...skillCall(agent, SKILL_NAME))
+  assert.equal(host.visible(agent).size, 12, '再次由模型 skill 成功加载可重新解锁')
+  host.emit('agent/disposed', { agent })
+  host.emit('agent/created', { agent })
+  assert.equal(host.visible(agent).size, 0)
 
   userInvoke(host, agent)
   assert.equal(host.visible(agent).size, 12, '再次由用户显式 /email 调用可重新解锁')

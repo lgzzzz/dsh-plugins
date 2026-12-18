@@ -2,9 +2,13 @@
  * 邮件与联系人工具的按 Agent 暴露（技能门控）。
  *
  * 全部 12 个 `email_*` 工具（7 个邮件 + 5 个联系人）初始对任何 Agent 都不可见。
- * `email` 技能声明 `modelInvocable: false`，模型不能自行加载；唯一解锁来源是用户以
- * `/email …` 显式调用（监听 `session/event` 里的 `skill-invocation` 注入消息），并且
- * 注入内容必须包含本插件技能正文里的唯一 marker；同名影子技能没有 marker，不得解锁。
+ * 两个解锁来源覆盖模型与用户两条入口：
+ * - 模型通过 `skill` 工具成功加载 `email`：监听 `tools/result`，要求工具名为 `skill`、
+ *   参数 `name` 精确为技能名、调用带 Agent、结果非错误，且结果内容包含本插件技能正文里
+ *   的唯一 marker；
+ * - 用户以 `/email …` 显式调用：监听 `session/event` 里的 `skill-invocation` 注入消息，
+ *   注入内容必须包含同一 marker。
+ * 同名影子技能没有 marker，不得解锁。
  *
  * 条件注册落在按 Agent 的私有注册表上：12 个工具先注册进 `AgentToolRegistry`，再用
  * `ctx.tools.include()` 挂进调用方作用域，解锁时用 `set(agent, names)` 写入该 Agent 可见的
@@ -12,7 +16,8 @@
  *
  * 恢复与分叉：新建的 Agent 没有内存标记，所以再读一次 `session.requestHeader().tools`；
  * native 模式下工具声明随请求头落进日志，resume / fork 之后仍然看得见；如果请求头里
- * 没有声明过任何 `email_*` 工具（例如 PTC 会话），重新加载一次 `email` 技能即可。
+ * 没有声明过任何 `email_*` 工具（例如 PTC 会话），重新加载一次 `email` 技能即可
+ * （模型调用 `skill` 工具，或用户输入 `/email`）。
  *
  * 这里**刻意没有** `exposure: 'always'` 之类的旁路：所有 12 个工具都必须经过门控，调用方
  * 无法把任何邮件工具直接注册进 `ctx.tools` 常驻暴露。
@@ -21,7 +26,8 @@
 import { AgentToolRegistry } from '@deepseek-ai/dsh-tools/pipeline'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-// 仅类型：`session/event` 与 skill 调用消息的 source 类型。
+// 仅类型：`tools/result` 的签名、`session/event` 与 skill 调用消息的 source 类型。
+import type { ToolExecution, ToolExecutionResult } from '@deepseek-ai/dsh-tools'
 import type {} from '@deepseek-ai/dsh-skill'
 import type {} from '@deepseek-ai/dsh-session'
 import { EMAIL_SKILL_MARKER } from '../protocol.ts'
@@ -40,7 +46,7 @@ export interface SkillGatedTools {
   readonly registry: AgentToolRegistry
   /** 受控工具名，顺序与注册顺序一致。 */
   readonly names: readonly string[]
-  /** 该 Agent 当前是否已被门控解锁（用户显式 /email 注入或 resume/fork header 恢复）。 */
+  /** 该 Agent 当前是否已被门控解锁（模型 skill 加载成功、用户显式 /email 注入或 resume/fork header 恢复）。 */
   isUnlocked(agent: Agent): boolean
   /**
    * 把注册表挂进 `ctx.tools`，并开始监听解锁事件与 Agent 生命周期。
@@ -64,6 +70,25 @@ function containsSkillMarker(content: unknown): boolean {
     }
   }
   return false
+}
+
+/**
+ * 一次 `tools/result` 是否表示本插件 `email` 技能被模型成功加载。
+ * 只有 `skill` 工具、参数 `name` 精确为技能名、调用带 Agent、结果非错误，且结果内容带有
+ * 本插件正文唯一 marker 时才返回该 Agent；同名影子技能（无 marker）或其它工具都不算。
+ */
+function loadedSkillAgent(
+  exec: Readonly<ToolExecution>,
+  result: Readonly<ToolExecutionResult>,
+  skill: string,
+): Agent | undefined {
+  if (exec.agent === undefined || result.isError) return undefined
+  if (exec.name !== 'skill') return undefined
+  const args = exec.arguments
+  if (typeof args !== 'object' || args === null) return undefined
+  if ((args as { name?: unknown }).name !== skill) return undefined
+  if (!containsSkillMarker(result.content)) return undefined
+  return exec.agent
 }
 
 /**
@@ -103,6 +128,12 @@ export function createSkillGatedTools(ctx: Context, options: SkillGateOptions): 
         apply(agent)
         return undefined
       })
+      const offLoaded = ctx.on('tools/result', (exec, result) => {
+        const agent = loadedSkillAgent(exec, result, options.skill)
+        if (agent === undefined) return
+        unlocked.add(agent)
+        apply(agent)
+      })
       const offInvoked = ctx.on('session/event', (session, event) => {
         if (event.type !== 'user/message') return
         const source = event.data.source
@@ -122,6 +153,7 @@ export function createSkillGatedTools(ctx: Context, options: SkillGateOptions): 
       for (const agent of ctx.get('agents')?.list() ?? []) apply(agent)
       return () => {
         offCreated()
+        offLoaded()
         offInvoked()
         offDisposed()
         include()

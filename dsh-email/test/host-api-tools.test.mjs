@@ -214,7 +214,7 @@ function createFakeService(overrides = {}) {
 function load(service, contacts = createFakeContacts()) {
   const host = createFakeHost()
   installEmailTools(host.ctx, service, contacts)
-  // 单元测试用 resume/fork header 解锁门控；用户 /email 注入路径由门控测试覆盖。
+  // 单元测试用 resume/fork header 解锁门控；模型 skill 加载与用户 /email 路径由门控测试覆盖。
   const agent = {
     id: 'tools-test-agent',
     session: {

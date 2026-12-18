@@ -2,7 +2,7 @@
  * QA 独立验收：插件装配（真实 `apply()`）与授权码安全边界。
  *
  * 用自建替身宿主 + 内存凭据服务跑真实装配：不触碰真实 QQ、不连网络。
- *   - apply 注册技能、门控 12 个工具（7 邮件 + 5 联系人）、/email-api 路由；初始无工具可见，无 always 旁路；
+ *   - apply 注册可被模型发现并加载的技能、门控 12 个工具（7 邮件 + 5 联系人）、/email-api 路由；初始无工具可见，无 always 旁路；
  *   - HTTP 与工具经真实 MailService 共用同一入口：未配置账户时都得到 NOT_CONFIGURED；
  *   - 授权码写入凭据记录 `dsh-email/qq`（kind grant），响应 / 错误 / 日志都不回显；
  *   - authCode 留空沿用旧值；环境变量回退；clear 删除记录；
@@ -107,9 +107,18 @@ test('apply 装配：技能、门控工具、/email-api 路由；初始不可见
     assert.equal(folders.json.error.code, 'NOT_CONFIGURED')
     assert.ok(!Object.hasOwn(folders.json.error, 'stack'))
 
-    // 模型调用 skill 不解锁；只有用户显式 /email 注入带 marker 的正文才解锁。
-    app.host.emit('tools/result', { name: 'skill', arguments: { name: SKILL_NAME }, agent: fresh }, { isError: false })
-    assert.equal(app.host.visible(fresh).size, 0, '模型不能自行加载 email 技能')
+    assert.equal(app.host.skills[0].invocation.modelInvocable, true, '技能应对模型目录可见')
+    assert.equal(app.host.skills[0].invocation.userInvocable, true, '用户 /email 调用仍可用')
+
+    // 模型调用 skill 成功且结果带 marker：只解锁该 Agent；用户 /email 注入同样解锁。
+    const modelLoaded = fakeAgent()
+    app.host.emit(
+      'tools/result',
+      { name: 'skill', arguments: { name: SKILL_NAME }, agent: modelLoaded },
+      { isError: false, content: [{ type: 'text', text: `<skill_content name="${SKILL_NAME}">\n${EMAIL_SKILL_MARKER}\n</skill_content>` }] },
+    )
+    assert.equal(app.host.visible(modelLoaded).size, 12, '模型 skill 成功加载后解锁 12 个工具')
+    assert.equal(app.host.visible(fresh).size, 0, '其它 Agent 不受影响')
     app.host.agents.set(fresh.id, fresh)
     app.host.emit('session/event', fresh.session, {
       type: 'user/message',
@@ -162,6 +171,7 @@ test('apply 装配：技能、门控工具、/email-api 路由；初始不可见
   assert.equal(app.host.routes.length, 0, '卸载后路由应撤销')
   assert.equal(app.host.skills.length, 0, '卸载后技能应撤销')
   assert.equal(app.host.included.length, 0, '卸载后 include 应撤销')
+  assert.equal(app.host.listeners.get('tools/result')?.size ?? 0, 0, '卸载后 tools/result 监听应撤销')
 })
 
 test('授权码只进凭据服务：保存/读取/更新/清除都不回显，留空沿用旧值', async () => {
