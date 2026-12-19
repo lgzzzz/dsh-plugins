@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "engines": {
-    "dsh": ">=0.3.0-rc.3 <0.3.1-0"
+    "dsh": ">=0.3.0-rc.4 <0.3.1-0"
   },
   "description": "⌘⌥. / Ctrl+Alt+. 折叠当前会话已展开的工作步骤，把所有仍在平铺的过程组封口成历史轮次的组头形态。",
   "type": "module",
@@ -36,7 +36,7 @@
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "~4.2.1",
-    "@deepseek-ai/dsh-client-shortcuts": "^0.3.0-rc.3",
+    "@deepseek-ai/dsh-client-shortcuts": "^0.3.0-rc.4",
     "dsh-shortcut-utils": "workspace:*",
     "dsh-turn-process-utils": "workspace:*",
     "tsdown": "^0.23.5",

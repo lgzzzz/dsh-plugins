@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "engines": {
-    "dsh": ">=0.3.0-rc.3 <0.3.1-0"
+    "dsh": ">=0.3.0-rc.4 <0.3.1-0"
   },
   "description": "把本机 DSH Web UI 反向代理到局域网，左侧栏面板显示状态与访问地址并可启停。",
   "type": "module",
@@ -49,13 +49,13 @@
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "~4.2.1",
-    "@deepseek-ai/dsh-app-boot": "^0.3.0-rc.3",
-    "@deepseek-ai/dsh-client-locale": "^0.3.0-rc.3",
-    "@deepseek-ai/dsh-client-ui-layout": "^0.3.0-rc.3",
-    "@deepseek-ai/dsh-client-ui-renderer": "^0.3.0-rc.3",
-    "@deepseek-ai/dsh-client-ui-sidebar": "^0.3.0-rc.3",
-    "@deepseek-ai/dsh-config-editor": "^0.3.0-rc.3",
-    "@deepseek-ai/dsh-host-webserver": "^0.3.0-rc.3",
+    "@deepseek-ai/dsh-app-boot": "^0.3.0-rc.4",
+    "@deepseek-ai/dsh-client-locale": "^0.3.0-rc.4",
+    "@deepseek-ai/dsh-client-ui-layout": "^0.3.0-rc.4",
+    "@deepseek-ai/dsh-client-ui-renderer": "^0.3.0-rc.4",
+    "@deepseek-ai/dsh-client-ui-sidebar": "^0.3.0-rc.4",
+    "@deepseek-ai/dsh-config-editor": "^0.3.0-rc.4",
+    "@deepseek-ai/dsh-host-webserver": "^0.3.0-rc.4",
     "@types/node": "^24.19.2",
     "@types/react": "~19.3",
     "react": "^19.3.1",

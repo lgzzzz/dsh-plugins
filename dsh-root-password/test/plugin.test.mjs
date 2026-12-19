@@ -70,7 +70,7 @@ function fakeContext({ withSystemPrompt = false } = {}) {
 test('清单字段、导出资源与引擎范围', () => {
   assert.equal(manifest.name, 'dsh-root-password')
   assert.equal(name, manifest.name)
-  assert.equal(manifest.engines.dsh, '>=0.3.0-rc.3 <0.3.1-0')
+  assert.equal(manifest.engines.dsh, '>=0.3.0-rc.4 <0.3.1-0')
   assert.ok([...manifest.description].length <= 80)
   assert.equal(manifest.dsh.bundle.patch, './cordis.patch.yml')
   assert.equal(manifest.dsh.client.platform, 'web')

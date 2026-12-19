@@ -28,7 +28,7 @@ for (const [label, needle] of [
   ['工具行体量后缀', '_summarySuffix'],
 ]) checkTrue(label, CSS.includes(needle))
 
-// 契约里的 question-header-structure 必须容忍 section 上新增的属性（DSH 0.3.0-rc.3 的
+// 契约里的 question-header-structure 必须容忍 section 上新增的属性（DSH 0.3.0-rc.4 的
 // aria-labelledby 与 autoReject 三个事件处理器），同时仍锚住「根 div > section > header」。
 const contract = JSON.parse(readFileSync(new URL('../css-contract.json', import.meta.url), 'utf8'))
 const headerCheck = contract.checks.find((item) => item.id === 'question-header-structure')

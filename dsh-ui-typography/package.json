@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "engines": {
-    "dsh": ">=0.3.0-rc.3 <0.3.1-0"
+    "dsh": ">=0.3.0-rc.4 <0.3.1-0"
   },
   "description": "字号统一：右栏、对话卡片、面板等区域 14px，轨迹页固定 13px，跟随应用字号设置。",
   "type": "module",

@@ -16,7 +16,7 @@ assert.equal(name, 'dsh-approval-reject-stops-turn')
 assert.equal(manifest.name, name)
 assert.equal(typeof apply, 'function')
 assert.deepEqual(inject, ['agents'])
-assert.equal(manifest.engines.dsh, '>=0.3.0-rc.3 <0.3.1-0')
+assert.equal(manifest.engines.dsh, '>=0.3.0-rc.4 <0.3.1-0')
 assert.ok(manifest.description.length <= 80, 'description 必须不超过 80 个字符')
 assert.equal(manifest.exports['.'].default, './index.ts')
 
