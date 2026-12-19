@@ -59,18 +59,15 @@
         "dsh-root-password",
         "dsh-email",
         "dsh-context-meter-tokens",
-        "@deepseek-ai/dsh-feishu",
-        "dsh-feishu-table-banner",
-        "@deepseek-ai/dsh-wecom"
+        "@deepseek-ai/dsh-feishu"
       ]
     }
   },
   "dependencies": {
-    "@deepseek-ai/dsh-client-ui-exec-host": "0.3.0-rc.1",
-    "@deepseek-ai/dsh-feishu": "0.3.0-rc.3",
-    "@deepseek-ai/dsh-tool-session-list": "0.3.0-rc.1",
+    "@deepseek-ai/dsh-client-ui-exec-host": "0.3.0-rc.4",
+    "@deepseek-ai/dsh-feishu": "0.3.0-rc.4",
+    "@deepseek-ai/dsh-tool-session-list": "0.3.0-rc.4",
     "@deepseek-ai/dsh-tools": "link:{{DSH_INSTALL}}/node_modules/@deepseek-ai/dsh-tools",
-    "@deepseek-ai/dsh-wecom": "0.3.0-rc.3",
     "@deepseek-ai/dsh-workspace": "link:{{DSH_INSTALL}}/node_modules/@deepseek-ai/dsh-workspace",
     "dsh-agent-team-hero-toggle": "link:{{WORKSPACE}}/dsh-agent-team-hero-toggle",
     "dsh-approval-reject-stops-turn": "link:{{WORKSPACE}}/dsh-approval-reject-stops-turn",
@@ -84,7 +81,6 @@
     "dsh-desktop-notify": "link:{{WORKSPACE}}/dsh-desktop-notify",
     "dsh-directory-picker-browse": "link:{{WORKSPACE}}/dsh-directory-picker-browse",
     "dsh-email": "link:{{WORKSPACE}}/dsh-email",
-    "dsh-feishu-table-banner": "link:{{HOME}}/Documents/deepseek-harness/default-workspace/dsh-feishu-table-banner",
     "dsh-file-read-guard": "link:{{WORKSPACE}}/dsh-file-read-guard",
     "dsh-git-guard": "link:{{WORKSPACE}}/dsh-git-guard",
     "dsh-jobs-detail-reveal": "link:{{WORKSPACE}}/dsh-jobs-detail-reveal",
