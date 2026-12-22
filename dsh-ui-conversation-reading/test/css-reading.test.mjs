@@ -1,6 +1,6 @@
 /**
- * 对话区阅读辅助的样式表：五组锚点都在，手机端只在媒体条件内藏轨道 + 给三枚按钮定形，
- * 且整张表不碰字号与布局宽度。
+ * 对话区阅读辅助的样式表：六组锚点都在，手机端只在媒体条件内藏轨道 + 给三枚按钮定形，
+ * 整张表不碰字号与布局宽度，消息内插件引用胶囊按基线链对齐、不写死构建哈希。
  *
  * 运行：`node test/css-reading.test.mjs`（或 pnpm test）。
  */
@@ -20,12 +20,28 @@ function checkTrue(label, value) { check(label, value === true, true) }
 const normalize = (text) => text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\s+/g, ' ').trim()
 
 const declarations = CSS.replace(/\/\*[\s\S]*?\*\//g, '')
+
+// 消息内插件引用胶囊：chip / Tag / content 三层都按 baseline 对齐，图标退出基线对齐保持居中；
+// 只通配局部类名与 title 前缀（不写死构建哈希），也不用实测仍差 0.8px 的 vertical-align:middle。
+const flat = normalize(CSS)
+checkTrue('胶囊规则限定在用户消息气泡', flat.includes('[data-message-bubble] [class*="_chip"][title^="@["]'))
+checkTrue('胶囊三层（chip / Tag / content）都按 baseline 对齐',
+  flat.includes('[data-message-bubble] [class*="_chip"][title^="@["] { align-items: baseline; }')
+  && flat.includes('[data-message-bubble] [class*="_chip"][title^="@["] > [data-tone] { align-items: baseline; }')
+  && flat.includes('[data-message-bubble] [class*="_chip"][title^="@["] > [data-tone] > [class*="_content"] { align-items: baseline; }'))
+checkTrue('图标退出基线对齐、保持居中',
+  flat.includes('[data-message-bubble] [class*="_chip"][title^="@["] > [data-tone] > [class*="_content"] > svg { align-self: center; }'))
+checkTrue('胶囊不用 vertical-align: middle', !/vertical-align\s*:\s*middle/.test(declarations))
+checkTrue('胶囊不写死 CSS Module 构建哈希', !/\.[A-Za-z0-9]{4,}_(chip|content|tag)\b/.test(declarations))
+
 for (const [label, needle] of [
   ['轮次导航轨道', '[data-conversation-scroll]'],
   ['轨道 frame 局部类名', '_frame'],
   ['过程组展开体', '[data-step-process-body]'],
   ['提问卡片热区', '[data-question-key]'],
   ['工具行体量后缀', '_summarySuffix'],
+  ['消息内插件引用胶囊', 'data-message-bubble'],
+  ['胶囊 title 前缀', 'title^="@["'],
 ]) checkTrue(label, CSS.includes(needle))
 
 // 契约里的 question-header-structure 必须容忍 section 上新增的属性（DSH 0.3.0-rc.4 的

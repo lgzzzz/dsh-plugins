@@ -1,8 +1,9 @@
 /**
  * 对话区阅读相关的样式规则：轮次导航轨道常显、手机端轨道换成三枚轮次按钮、过程组展开体平铺、
- * 提问卡片整条标题栏可点、编辑 / 写入 / apply_patch 工具行不再显示体量后缀。
+ * 提问卡片整条标题栏可点、编辑 / 写入 / apply_patch 工具行不再显示体量后缀、用户消息气泡里
+ * 插件引用胶囊的标签文字与相邻正文基线对齐。
  *
- * 只调整呈现（显示与否、可点击区域、内层限高、手机端按钮外观），不改字号与布局宽度：
+ * 只调整呈现（显示与否、可点击区域、内层限高、手机端按钮外观、行内基线），不改字号与布局宽度：
  * 字号在 `dsh-ui-typography`，宽度与面板在 `dsh-ui-layout-pins`。
  *
  * 锚点清单见同目录 `css-contract.json`，构建后由 `../scripts/check-css.mjs` 逐条校验。
@@ -206,5 +207,44 @@ export const CSS = `
     outline: 2px solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
     outline-offset: 2px;
   }
+}
+
+/* 用户消息气泡里的插件引用胶囊：胶囊内的标签文字与相邻正文基线对齐。
+   上游 PluginReference 渲染 span._chip（title=raw，即「@[数据库连接](dsh-plugin:…)」）>
+   Tag（span[data-tone="neutral"]，局部类名 _tag）> span._content（inline-flex; align-items:center;
+   gap:4px）> 14px SVG 图标 + 标签文字 span；_chip 自己是 inline-flex; vertical-align:baseline。
+   问题出在嵌套 inline-flex 的基线链：inline-flex 的基线取自第一个 flex 项的基线，而图标是
+   替换元素（基线 = 底边），于是整枚胶囊的基线落在图标底边，11px/17px 的标签文字比同一行
+   14px 正文高 2.5px（无头 Chrome 实测；见 test/chip-baseline.test.mjs）。
+   修法是把基线链交还给标签文字：content / Tag / chip 三层都按 baseline 对齐各自的 flex 项
+   （每层都只有一个 flex 项时 visual 布局不变；即使按 CSS Box Alignment 的严格读法，显式
+   baseline 也让每层的 first baseline 来自文字而不是图标），图标用 align-self:center 退出
+   基线对齐、保持上游的垂直居中位置（实测图标中心到标签基线的距离 -4.5px 不变，胶囊仍高
+   19px，气泡回到 22px 行高 + 20px 上下 padding 的自然高度；上游图标底边基线把行盒多撑高
+   0.5px）。外层胶囊原本就是 vertical-align:baseline，所以与正文的对齐
+   不依赖固定像素或字号：气泡字号 14 / 16 / 20px 下实测基线差都是 0px。不改 font-size /
+   行高 / padding。不用 vertical-align:middle：它按「行内基线 + x-height/2」摆放整个盒子，
+   19px 胶囊实测仍差 0.81px，且差值随字体度量变化、不是真正的基线对齐。
+   锚点：气泡根 [data-message-bubble]（UserContent 的 UserMessageBubble）、插件引用胶囊的
+   _chip 局部类名与 title^="@["（formatPluginMention 的规范前缀）、Tag 的 [data-tone]、
+   _content 局部类名、_content 的直接子 SVG。类名只通配 hash 前缀，不写死构建哈希。
+   上游改结构 / 类名 / 前缀或不再用这条 inline-flex 链时规则整条落空（标签退回偏上 2.5px），
+   由 css-contract.json 的 message-bubble-attr / plugin-reference-chip-class /
+   plugin-reference-content-class / plugin-reference-structure / plugin-mention-prefix /
+   tag-tone-attr 六条契约在构建后报失效。 */
+[data-message-bubble] [class*="_chip"][title^="@["] {
+  align-items: baseline;
+}
+
+[data-message-bubble] [class*="_chip"][title^="@["] > [data-tone] {
+  align-items: baseline;
+}
+
+[data-message-bubble] [class*="_chip"][title^="@["] > [data-tone] > [class*="_content"] {
+  align-items: baseline;
+}
+
+[data-message-bubble] [class*="_chip"][title^="@["] > [data-tone] > [class*="_content"] > svg {
+  align-self: center;
 }
 `

@@ -1,5 +1,5 @@
 {
-  "description": "dsh-ui-conversation-reading 的构建后契约：轮次导航（含手机端三按钮）、过程组平铺、提问卡片热区与工具行体量后缀隐藏依赖的上游锚点、局部类名与布局变量。",
+  "description": "dsh-ui-conversation-reading 的构建后契约：轮次导航（含手机端三按钮）、过程组平铺、提问卡片热区、工具行体量后缀隐藏、用户消息气泡内插件引用胶囊基线对齐所依赖的上游锚点、局部类名与布局变量。",
   "checks": [
     {
       "id": "tool-name-attr",
@@ -197,6 +197,60 @@
         "dsh-client-ui-conversation/lib"
       ],
       "hint": "输入框座位的实测高度变量 --dsh-composer-height 改名或不再发布：手机端三按钮的居中算式退回 152px 兜底，输入框长高时按钮会偏离可见带",
+      "plugin": "dsh-ui-conversation-reading"
+    },
+    {
+      "id": "message-bubble-attr",
+      "token": "\"data-message-bubble\":",
+      "paths": [
+        "dsh-client-ui-chat/lib"
+      ],
+      "hint": "UserContent 的 UserMessageBubble 不再输出 data-message-bubble：消息内插件引用胶囊的基线规则（[data-message-bubble] [class*=\"_chip\"][title^=\"@[\"] …）整条落空，胶囊里的标签文字回到比其他正文高 2.5px 的偏上位置",
+      "plugin": "dsh-ui-conversation-reading"
+    },
+    {
+      "id": "plugin-reference-chip-class",
+      "pattern": "\"src/client/PluginReference\\.module\\.css\":\\{text:context=>`[^`]*?\\.[A-Za-z0-9_-]+_chip\\{(?=[^}]*vertical-align:baseline)(?=[^}]*display:inline-flex)[^}]*\\}",
+      "paths": [
+        "dsh-client-ui-plugin-manager/lib"
+      ],
+      "hint": "PluginReference 的 _chip 局部类名或 inline-flex + vertical-align:baseline 规则变了（生成名形如 bVA16q_chip；[hash] 前缀随构建变化不影响该通配符）：胶囊基线规则整条落空，标签文字回到比其他正文高 2.5px",
+      "plugin": "dsh-ui-conversation-reading"
+    },
+    {
+      "id": "plugin-reference-content-class",
+      "pattern": "\"src/client/PluginReference\\.module\\.css\":\\{text:context=>`[^`]*?\\.[A-Za-z0-9_-]+_content\\{(?=[^}]*align-items:center)(?=[^}]*gap:4px)(?=[^}]*display:inline-flex)[^}]*\\}",
+      "paths": [
+        "dsh-client-ui-plugin-manager/lib"
+      ],
+      "hint": "PluginReference 的 _content 局部类名或 inline-flex + align-items:center + gap:4px 规则变了：[class*=\"_content\"] 的 align-items:baseline 覆盖落空，或图标与文字的内部水平间距前提变了",
+      "plugin": "dsh-ui-conversation-reading"
+    },
+    {
+      "id": "plugin-reference-structure",
+      "pattern": "className=\\{css\\.chip\\} title=\\{raw\\}[\\s\\S]{0,80}?<Tag tone=\"neutral\">[\\s\\S]{0,120}?className=\\{css\\.content\\}[\\s\\S]{0,160}?<PluginArtworkDefault size=\\{14\\} />[\\s\\S]{0,120}?<span>\\{node\\.data\\.label\\}</span>",
+      "paths": [
+        "dsh-client-ui-plugin-manager/src"
+      ],
+      "hint": "PluginReference 不再是 chip(title=raw) > Tag(tone=neutral) > content > 14px PluginArtworkDefault + 文字 span 这颗结构：title^=\"@[\" 与 > [data-tone] > [class*=\"_content\"] > svg 的选择器链会落空，或图标不再是 content 的直接子元素（align-self:center 压不到它），胶囊内标签回到偏上 2.5px",
+      "plugin": "dsh-ui-conversation-reading"
+    },
+    {
+      "id": "plugin-mention-prefix",
+      "pattern": "function formatPluginMention[\\s\\S]{0,200}?return `@\\[",
+      "paths": [
+        "dsh-plugin-manager/src"
+      ],
+      "hint": "formatPluginMention 不再生成 `@[` 前缀（或改由别处生成）：PluginReference 的 title 不再以 @[ 开头，[title^=\"@[\"] 限定的胶囊规则整条落空，标签文字回到偏上 2.5px",
+      "plugin": "dsh-ui-conversation-reading"
+    },
+    {
+      "id": "tag-tone-attr",
+      "pattern": "\"data-tone\":\\s*tone",
+      "paths": [
+        "dsh-client-ui-primitives/lib"
+      ],
+      "hint": "Tag 不再输出 data-tone 属性：[class*=\"_chip\"] > [data-tone] 与 > [class*=\"_content\"] 的层级选择器落空，图标与文字的基线链规则不再生效，胶囊内标签回到偏上 2.5px",
       "plugin": "dsh-ui-conversation-reading"
     }
   ]
