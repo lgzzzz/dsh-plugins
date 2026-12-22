@@ -2,7 +2,8 @@
 
 记录 **DSH 发出的每一次大模型请求**的 Token 用量与费用，并在会话面板里显示宿主**今天**与
 **本月**的合计：总用量、请求数、缓存命中、未缓存输入、缓存读取、缓存写入（非零时）、输出，
-以及按 DeepSeek 官方峰谷价逐笔算出的费用。
+以及按 DeepSeek 官方峰谷价逐笔算出的费用。切换行下方还有一行「峰谷价」：三枚品牌徽章显示
+Ollama 云端、OpenCode Go、DeepSeek 官方 API 当前是峰价（红底）还是谷价（绿底）。
 
 ```text
 会话面板
@@ -11,6 +12,7 @@
 ├─ 子智能体
 └─ 今日 Token 用量
     切换本月        ›
+    峰谷价          (Ollama) (OpenCode) (DeepSeek)   ← 三枚徽章，红=峰 / 绿=谷
     总用量          326M
     请求数          1.3K
     缓存命中        99%
@@ -25,6 +27,7 @@
 ```text
 本月 Token 用量
     ‹ 切换今日
+    峰谷价          (Ollama) (OpenCode) (DeepSeek)
     总用量          9400M
     请求数          28K
     缓存命中        99%
@@ -188,6 +191,52 @@ ctx.llm.stream(options)
 
 -----
 
+## 峰谷价指示器：三家提供商当前时段
+
+「切换本月 / 切换今日」行下面、指标行上面有一行 **峰谷价**，固定放三枚小型品牌徽章，顺序为
+Ollama 云端、OpenCode Go、DeepSeek 官方 API；今日与本月视图都显示（整节因没有用量而隐藏时
+这一行也随之隐藏）。
+
+图标来源：Ollama 与 DeepSeek 采用 [Simple Icons](https://simpleicons.org/) 的矢量图标（路径与
+仓库 `dbx/apps/desktop/public/icons/ai/{ollama,deepseek}.svg` 一致，保持不变；14px
+`currentColor` 内联 SVG）。OpenCode GO 按用户提供的 96×96 图片（64×36 像素网格）矢量重绘为
+内联 SVG：9 个矩形（G 的顶横 / 左竖 / 底横 / 中横 / 右下竖，O 的上下左右外框围出内孔
+43..56×8..28），`viewBox="0 0 64 36"`、按 16×9px 居中显示。所有图标都随客户端 bundle 分发，
+不新增运行时依赖、不发网络请求；图标本身对辅助技术隐藏（OpenCode 的重绘 SVG 带
+`aria-hidden="true"` 与 `focusable="false"`），无障碍名由徽章（`role="img"` + `aria-label` /
+`title`）给出。
+
+徽章 **红底 = 峰价、绿底 = 谷价**，底色继续用亮色主题令牌 `--dsw-alias-state-error-primary` /
+`--dsw-alias-state-success-primary`。三枚品牌图标的前景统一为黑色，用主题静态黑令牌
+`--dsw-static-neutral-1000`（`rgb(0,0,0)`，明暗主题一致）：Ollama / DeepSeek 的 `currentColor`
+SVG 与 OpenCode 的重绘 SVG 都继承它——浅色主题下亮绿底上的图标也清晰，不硬编码色值。
+
+时段规则（全部左闭右开，按分钟判定；周六、周日全天谷价）：
+
+| 提供商 | 判定时区 | 峰价时段 | 其余时段 |
+|---|---|---|---|
+| Ollama 云端 | UTC | 周一至周五 12:00–18:00 | 谷价（含周末全天） |
+| OpenCode Go | UTC | 周一至周五 01:00–04:00、06:00–10:00 | 谷价（含周末全天） |
+| DeepSeek 官方 API | 北京时间（`Asia/Shanghai`） | 周一至周五 09:00–12:00、14:00–18:00 | 谷价（含周末全天） |
+
+- **状态指示与无障碍**：徽章的红 / 绿底色是当前峰谷的主要状态指示；每枚徽章的 `title`
+  提供悬停说明、`aria-label` 提供读屏名，文案含提供商与峰 / 谷，例如「Ollama 云端：峰价」
+  「OpenCode Go：谷价」「DeepSeek 官方 API：峰价」；`data-provider` / `data-period` 供测试与
+  样式挂钩。徽章没有额外可见文字：触屏用户无法悬停，红绿色觉障碍用户在视觉上仍主要依赖
+  颜色；需要非颜色判断时请使用读屏（或桌面悬停）。
+- **DeepSeek 指示器不考虑中国法定节假日**：只看周内与钟点（周末仍全天谷价，调休上班的周末
+  也照周末算谷价）。这与上面的费用计价不同——费用仍按 `src/pricing.ts` 的节假日表把春节、
+  国庆等算作空闲时段；指示器只提示官方 API 的常规峰谷窗口，不参与计价，也不改计价逻辑。
+- **与宿主时区无关**：规则时区写死为 UTC / `Asia/Shanghai`，通过 `Intl.DateTimeFormat` 的
+  `timeZone` 显式读取，同一时刻在任何时区的浏览器或宿主上结果一致。
+- **挂载期间自动刷新**：组件在 `useEffect` 里启动对齐到下一整分钟的定时器与页面恢复监听
+  （`src/minute-ticker.ts`）：整分钟边界刷新当前时刻并重新对齐；`document` 的
+  `visibilitychange`（仅 `visible` 时）与 `window` 的 `focus` 触发时立即校准。卸载时清理定时器
+  并移除监听；不需要刷新页面，也不轮询宿主。规则集中在 `src/peak.ts`；三家窗口的起止都是
+  整点，所以分钟粒度足够。
+
+-----
+
 ## 读数口径：与「用量」按钮一致
 
 一致性是这一栏的设计约束，而不是巧合。算式与格式逐条照抄上游
@@ -214,13 +263,14 @@ ctx.llm.stream(options)
 | 位置 | 槽位 `conversation.session.panel.section`，`id: today-usage`，`order: 310`（排在「后台任务」的 300 之后，换标题时位置不动） |
 | 出现时机 | 当天总用量大于 0 时显示；没有数据（或宿主暂时没给）时整节渲染为空——面板连标题一起隐藏（切换入口也随之不可见） |
 | 标题 | 今日视图「今日 Token 用量」，本月视图「本月 Token 用量」。标题由面板从注册项读，切换时重新注册同一 `id`（`order` 不变）换掉 |
-| 今日内容 | 首行「切换本月」；随后一项指标一行：图标 + 标签在左、数值右侧；总用量、请求数、缓存命中、未缓存输入、缓存读取、缓存写入（为 0 时不占行）、输出、费用（只显示总额） |
-| 本月内容 | 首行「切换今日」，下面是同一套指标行（没有「本月合计」行，月份写在标题里） |
+| 今日内容 | 首行「切换本月」；第二行「峰谷价」：左侧时钟字形 + 标签、右侧三枚提供商徽章（红底峰价 / 绿底谷价，各有悬停说明与读屏名）；随后一项指标一行：图标 + 标签在左、数值右侧；总用量、请求数、缓存命中、未缓存输入、缓存读取、缓存写入（为 0 时不占行）、输出、费用（只显示总额） |
+| 本月内容 | 首行「切换今日」，第二行是同样的「峰谷价」徽章行，下面是同一套指标行（没有「本月合计」行，月份写在标题里） |
 | 切换 | 「切换本月」「切换今日」都贴着分区标题放在第一行，是整行按钮（`button` + `data-row-part="body"`，按压区覆盖整行）：只切本地视图，不发请求、不重新拉数据 |
 | 更新 | **宿主推送**：连接建立即收到当前快照（当天 + 当月），之后每次记录更新推一帧；跨零点推新一天的空读数（当月累计保留）。断线由浏览器自动重连，重连后宿主补发当前快照；卸载时关闭连接 |
+| 峰谷刷新 | 挂载期间对齐下一整分钟的定时器（`src/minute-ticker.ts`）：到点刷新三枚徽章并重新对齐；页面重新可见（`document` 的 `visibilitychange`，仅 `visible`）或窗口重新聚焦（`window` 的 `focus`）时立即校准；卸载时清理定时器并移除监听。只看规则时区（Ollama 云端 / OpenCode Go 为 UTC，DeepSeek 为北京时间），不跟随宿主时区；不参与费用计算 |
 | 失败 | 保留上一次成功读数；从未成功过则整节为空。路由未就绪、401/403、HTML fallback、坏 JSON、缺 `month` 的载荷都按「暂时没有数据」处理 |
-| 日期边界 | 宿主进程的本地时区：日界决定「今天」，月界决定「本月」；峰谷按北京时间判定 |
-| 读屏 | 每行连续文本：`总用量 326M`、`缓存命中 99%`、`费用 ¥4.61`……；可点的行是带 `aria-label` 的 `<button>`，图标对辅助技术隐藏 |
+| 日期边界 | 宿主进程的本地时区：日界决定「今天」，月界决定「本月」；费用的峰谷按北京时间判定，峰谷指示器按各提供商规则时区判定 |
+| 读屏 | 每行连续文本：`总用量 326M`、`缓存命中 99%`、`费用 ¥4.61`……；可点的行是带 `aria-label` 的 `<button>`，图标对辅助技术隐藏。峰谷价一行的三枚徽章各有含提供商与峰 / 谷的 `aria-label`（`title` 同时作悬停说明），品牌图标本身对辅助技术隐藏 |
 
 -----
 
@@ -241,20 +291,25 @@ ctx.llm.stream(options)
 | [`src/web-types.ts`](../dsh-today-token-usage/src/web-types.ts) | `ctx.webServer` 的最小结构化类型（不引入宿主包依赖） |
 | [`src/wire.ts`](../dsh-today-token-usage/src/wire.ts) | 两侧共享词汇：路由路径、当天 / 当月读数、费用拆分、守卫、日期与四桶算式（纯模块） |
 | [`src/aggregate.ts`](../dsh-today-token-usage/src/aggregate.ts) | 纯计算：读数 → 面板合计、紧凑格式、缓存命中百分比、人民币格式 |
+| [`src/peak.ts`](../dsh-today-token-usage/src/peak.ts) | 三家提供商的峰谷规则、时刻判定与下一分钟延迟（纯模块；DeepSeek 指示器不看节假日） |
+| [`src/minute-ticker.ts`](../dsh-today-token-usage/src/minute-ticker.ts) | 对齐整分钟的定时器（回调内 stop 不重排）与页面恢复（`visibilitychange` 仅 visible / `focus`）监听及清理（可注入假时钟与假事件源） |
+| [`src/brand-icons.tsx`](../dsh-today-token-usage/src/brand-icons.tsx) | 三家品牌图标：Ollama / DeepSeek 采用 Simple Icons 矢量（路径与仓库 dbx 资产一致，24 格 / 14px，`currentColor`）；OpenCode GO 按用户图片矢量重绘的 64×36 内联 SVG（9 个矩形，16×9，黑色字形）；三枚图标前景统一为黑色（`--dsw-static-neutral-1000`） |
 | [`src/usage-client.ts`](../dsh-today-token-usage/src/usage-client.ts) | 浏览器收推送：SSE 订阅、坏帧守卫、全页共用一条连接并缓存最近一帧 |
 | [`src/client.ts`](../dsh-today-token-usage/src/client.ts) | 浏览器入口：注册字典、等分区槽、注册分区；切换视图时重新注册以换标题 |
 | [`src/view.ts`](../dsh-today-token-usage/src/view.ts) | 今日 / 本月视图（模块级状态 + 订阅，切换会重建这一节也不丢视图） |
-| [`src/component.tsx`](../dsh-today-token-usage/src/component.tsx) | 分区组件（JSX）：SSE 订阅、视图切换、九个字形（切换行两种视图共用一个）、按行渲染、空数据隐藏 |
+| [`src/component.tsx`](../dsh-today-token-usage/src/component.tsx) | 分区组件（JSX）：SSE 订阅、视图切换、十个字形（含峰谷时钟；切换行两种视图共用一个）、峰谷徽章与整分钟刷新、按行渲染、空数据隐藏 |
 | [`src/registration.ts`](../dsh-today-token-usage/src/registration.ts) | 槽键 / 注册 id / `order` 与注册选项；标题 thunk 跟着当前视图（纯模块） |
-| [`src/locales.ts`](../dsh-today-token-usage/src/locales.ts) | 本插件字典（zh / en） |
-| [`check-css.mjs`](../scripts/check-css.mjs) + [`contract.json`](../dsh-today-token-usage/contract.json) | 上游槽、行标记、`llm/stream`、`usage` 块、路由与鉴权、SSE 不被 gzip 缓冲、读数口径的静态契约（17 条） |
+| [`src/locales.ts`](../dsh-today-token-usage/src/locales.ts) | 本插件字典（zh / en；含峰谷价与三枚徽章文案） |
+| [`check-css.mjs`](../scripts/check-css.mjs) + [`contract.json`](../dsh-today-token-usage/contract.json) | 上游槽、行标记、`llm/stream`、`usage` 块、路由与鉴权、SSE 不被 gzip 缓冲、读数口径与峰谷徽章主题令牌的静态契约（20 条） |
 
 宿主半部用 `inject = ['llm']`：模型调用服务缺席时整项不激活。`webServer` 走可选注入：没有它
 时只记录、不开路由（非 web composition）。浏览器半部用 `inject = ['slots', 'locale']`，
 `dsh.client.platform = web`、`immediately: true`。
 
 这一栏不挂样式表：行直接吃会话面板给 `[data-session-panel-row]` / `[data-row-part]` 铺的通用
-规则，图标 16px，颜色随行文字，明暗主题自动跟随。
+规则，图标 16px，颜色随行文字，明暗主题自动跟随。峰谷徽章的 20px 圆形底与前景色用内联 style
+引用 DSH 主题令牌（底色 `--dsw-alias-state-error-primary` / `--dsw-alias-state-success-primary`，
+前景 `--dsw-static-neutral-1000` 静态黑）。
 
 -----
 
@@ -263,8 +318,9 @@ ctx.llm.stream(options)
 面板槽、行标记（含按钮 body）、`llm/stream`、`usage` 块、`ctx.webServer.register`、
 `webserver/authorize`、cookie 鉴权提供方，以及「用量」按钮的读数口径，都是**改名即静默退化**的
 上游事实：拦截点没了一次请求也记不到，鉴权链路没了页面拿不到数据，口径变了面板与按钮各说各话，
-行标记没了切换行不可点。
-[`contract.json`](../dsh-today-token-usage/contract.json) 把这 17 条事实列成清单，
+行标记没了切换行不可点；峰谷徽章的红 / 绿状态令牌与静态黑前景令牌改名则会让徽章失去底色，
+或图标前景失去颜色定义（亮绿底上对比度不足）。
+[`contract.json`](../dsh-today-token-usage/contract.json) 把这 20 条事实列成清单，
 `pnpm check:css` 逐条对 DSH 安装产物 grep 一遍，缺一条就显式失败并写明后果。
 
 -----
@@ -274,8 +330,8 @@ ctx.llm.stream(options)
 ```bash
 pnpm --filter dsh-today-token-usage build      # 产出 lib/client.js（浏览器半部）
 pnpm --filter dsh-today-token-usage typecheck  # tsc --noEmit
-pnpm --filter dsh-today-token-usage test       # 12 个测试文件
-pnpm --filter dsh-today-token-usage check:css  # 17 条上游契约
+pnpm --filter dsh-today-token-usage test       # 14 个测试文件
+pnpm --filter dsh-today-token-usage check:css  # 20 条上游契约
 ```
 
 测试覆盖：
@@ -285,6 +341,8 @@ pnpm --filter dsh-today-token-usage check:css  # 17 条上游契约
 | `test/journal.test.mjs` | 编解码往返、坏行/错版本/错日期跳过、四桶合计与逐笔计价、文件名与日期偏移、用量规整 |
 | `test/month.test.mjs` | 当月累计、汇总文件编解码与损坏拒绝、同日对账、checkpoint 可用性判定、`months/` 原子写读、扫日文件重建 |
 | `test/pricing.test.mjs` | 价目表别名与包含匹配（最长键优先）、峰谷窗口边界、周末与节假日、`TZ` 无关性、缓存写入与未知模型计价 |
+| `test/peak.test.mjs` | 三家峰谷规则（Ollama 云端 UTC、OpenCode Go 两段 UTC、DeepSeek 北京时间）的边界 / 周末 / 跨时区瞬间、指示器忽略节假日而计价仍保留、`TZ` 无关性、下一分钟延迟 |
+| `test/minute-ticker.test.mjs` | 整分钟定时器：对齐下一分钟、边界回调传入刷新时间、回调后重新对齐、卸载清理后不再回调或重排、回调内同步 stop 不重排；页面恢复：visible / focus 触发、hidden 不触发、清理后移除监听、无 document / window（SSR）安全降级 |
 | `test/tap.test.mjs` | chunk 原样透传、最后一个 usage/finish、抛错与提前 break 都结算一次、回调抛错不影响流 |
 | `test/store.test.mjs` | 追加、重启恢复、跨天 / 跨月、历史文件不清理、月汇总落盘与重启恢复、汇总损坏回退、隔天重启补回中间那天、旧 v1 汇总重建并写回 v2、重建后写回不是空汇总、今天文件缺失不覆盖月文件、磁盘不可写降级、NaN 规整、变化订阅 |
 | `test/route.test.mjs` | 两条路由的 owner-only / 405 / 500；SSE 初始快照、扇出、断开清理、保活 |
@@ -292,11 +350,13 @@ pnpm --filter dsh-today-token-usage check:css  # 17 条上游契约
 | `test/view.test.mjs` | 默认今日、切到本月时标题 thunk 读新标题、重复切换不通知、取消订阅 |
 | `test/aggregate.test.mjs` | 读数 → 面板合计、当月合计、紧凑格式、人民币格式、缓存命中（含不许舍入成 100% 的两个端点） |
 | `test/plugin-apply.test.mjs` | 真 `apply`：global `llm/stream` 监听、journal 落盘、两条路由、SSE 初始帧与推送（当天 + 当月）、退出时月汇总落盘 |
-| `test/artifact-client.test.mjs` | 产物模块 id / 声明 / 字典 / 分区注册 |
-| `test/render.test.mjs` | 真 React 渲染：首行「切换本月 / 切换今日」、七项指标 + 费用总额、没有「本月合计」与两行行、未计价「—」、空数据、无告警 |
+| `test/artifact-client.test.mjs` | 产物模块 id / 声明 / 字典（含峰谷文案）/ 分区注册；OpenCode 为内联 `<svg>`（viewBox 0 0 64 36、16×9、9 个矩形坐标、fill `currentColor`、无 `<img>` / data URL / 外部引用）、Ollama / DeepSeek 的 24 格 SVG 仍在而旧 OpenCode SVG path 已移除、三枚徽章顺序不变且前景静态黑 / 底色仍红绿、主题令牌内联、不引用外部 SVG、定时器与页面恢复监听见产物、定时器带清理 |
+| `test/render.test.mjs` | 真 React 渲染：首行「切换本月 / 切换今日」、第二行峰谷价与三枚徽章（结构、顺序、`title` / `aria-label`、红绿主题底色与静态黑前景、随传入时刻换状态、OpenCode 为内联 SVG `viewBox 0 0 64 36` / 16×9 / 9 个矩形坐标 / 无 `<img>` 与 data URL / 对读屏隐藏 / 旧 SVG path 已移除）、七项指标 + 费用总额、没有「本月合计」与两行行、未计价「—」、空数据、无告警 |
 
-挂载后建议的肉眼检查：面板里出现「今日 Token 用量」一栏；发一条消息后「总用量」「请求数」「费用」
-变大；点第一行「切换本月」看到当月累计、标题变成「本月 Token 用量」、第一行变成「切换今日」；宿主日志无告警；
+挂载后建议的肉眼检查：面板里出现「今日 Token 用量」一栏；切换行下面出现「峰谷价」一行，三枚
+品牌徽章按当前 UTC / 北京时间显示红底（峰价）或绿底（谷价），悬停能看到「提供商：峰价 / 谷价」；
+发一条消息后「总用量」「请求数」「费用」变大；点第一行「切换本月」看到当月累计、标题变成
+「本月 Token 用量」、第一行变成「切换今日」、峰谷徽章行仍在；宿主日志无告警；
 `$DSH_HOME/state/today-token-usage/requests-<今天>.jsonl` 出现新行（标题生成的请求 `purpose` 是
 `session-title`），`months/<本月>.json` 在记录停下约 2 秒后出现。SSE 可以用 curl 直接看：
 
@@ -330,6 +390,18 @@ curl -N -H "Cookie: <会话 cookie>" http://127.0.0.1:3080/today-token-usage/str
 - **费用是刊例价估算，不是账单。** 官方价目表 + 峰谷规则逐笔折算，不含账户折扣、赠送余额、
   汇率与渠道加价；节假日表只收录已公布年份（当前 2026），其它年份退回周末规则；峰谷按请求
   **完成时刻**归段。
+- **峰谷价指示器不查中国法定节假日，也不参与计价。** 它只按各提供商规则时区（Ollama 云端 /
+  OpenCode Go 为 UTC，DeepSeek 官方 API 为北京时间）的周内钟点判断；落在工作日的春节、国庆等
+  仍会显示红底峰价。费用仍由 `src/pricing.ts` 按含节假日的规则计算，所以同一天可能出现
+  「指示器峰价、费用按谷价」的情况，这是有意的分工。三枚徽章固定展示三家，不代表当前会话
+  实际使用了哪家模型。
+- **峰谷徽章按整分钟刷新，并在页面恢复时校准。** 定时器对齐下一整分钟；页面重新可见
+  （`visibilitychange` 且 `visible`）或窗口重新聚焦（`focus`）时立即刷新当前时间并重新对齐，
+  因此后台标签页的定时器被浏览器节流后，回到页面也能立刻纠正。卸载时清理定时器与两个监听；
+  它不依赖宿主 SSE 推送。
+- **峰谷徽章的状态主要靠红 / 绿底色区分。** `title` 只在悬停时可见，`aria-label` 只在读屏时
+  生效；触屏用户与红绿色觉障碍用户在视觉上无法仅凭颜色区分峰 / 谷（界面没有额外可见文字）。
+  需要非颜色判断时请使用读屏。
 - **规范化 id 既不精确命中、也不包含任何价目表键的模型只计 Token。** 当日 / 当月费用全是 0
   时费用行写「—」；新增模型时在 `src/pricing.ts` 的 `MODEL_PRICES` 补一行即可。包含匹配不设
   分隔符边界，未知模型若碰巧包含已有键也会按该行计价，因此新键应避免是已有键的子串或包含

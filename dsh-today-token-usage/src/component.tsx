@@ -18,11 +18,20 @@
  * 费用也由宿主算好（逐笔按模型与峰谷计价，见 `src/pricing.ts`），这里只做 `¥` 格式化，
  * 不在浏览器里放第二份价目表。
  *
+ * 切换行之后是「峰谷价」一行：三枚 20px 品牌徽章（Ollama 云端 / OpenCode Go / DeepSeek 官方
+ * API）显示当前处于峰价还是谷价——红底为峰价、绿底为谷价；三枚图标前景统一用主题静态黑令牌
+ * `--dsw-static-neutral-1000`（Ollama / DeepSeek 的 `currentColor` SVG 继承它，OpenCode 是
+ * 黑色字形的内联 SVG）。这样明暗主题一致，亮绿底上的图标对比度也足够。红 / 绿底色是峰谷的
+ * 主要状态指示；徽章的 `title` 是悬停说明，`aria-label` 是读屏名，二者写明提供商与峰 / 谷；
+ * 徽章没有额外可见文字，触屏与红绿色觉障碍用户在视觉上仍主要依赖颜色。规则见 `src/peak.ts`，
+ * 整分钟定时器与页面恢复监听见 `src/minute-ticker.ts`；这一行在今日与本月视图都显示，并在
+ * 整分钟边界以及页面重新可见 / 窗口重新聚焦时刷新（卸载时清掉定时器并移除监听）。
+ *
  * 行直接用会话面板给 `[data-session-panel-row]` / `[data-row-part]` 铺的通用规则：
  * 每行一个 16px 字形，标签在 content、数值在 trailing；可点的行把 body 写成 `<button>`，
  * 面板会把按压区域铺满整行。
  */
-import { useSyncExternalStore, type ReactElement, type ReactNode } from 'react'
+import { useEffect, useState, useSyncExternalStore, type ReactElement, type ReactNode } from 'react'
 import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 // 空类型导入：加载 session-panel 对分区槽的声明（只影响类型）。
 import type {} from '@deepseek-ai/dsh-client-ui-session-panel/client'
@@ -35,7 +44,15 @@ import {
   totalsOf,
 } from './aggregate.ts'
 import type { TodayTotals } from './aggregate.ts'
-import type { NS } from './locales.ts'
+import { DeepSeekIcon, OllamaIcon, OpenCodeIcon } from './brand-icons.tsx'
+import type { NS, TodayTokenUsageKey } from './locales.ts'
+import { startMinuteTicker, subscribeResumeRefresh } from './minute-ticker.ts'
+import {
+  PRICE_PROVIDERS,
+  pricePeriodsAt,
+  type PricePeriod,
+  type PriceProvider,
+} from './peak.ts'
 import { readTodayUsageSnapshot, subscribeSharedTodayUsage } from './usage-client.ts'
 import type { TodayUsagePayload } from './wire.ts'
 import { getUsageView, setUsageView, subscribeUsageView } from './view.ts'
@@ -56,6 +73,7 @@ type GlyphName =
   | 'output'
   | 'cost'
   | 'switch'
+  | 'peak'
 
 /** 一行读数：字形、标签、可选的右侧数值、可选的整行按钮。 */
 interface MetricRow {
@@ -63,8 +81,10 @@ interface MetricRow {
   readonly key: string
   readonly icon: GlyphName
   readonly label: string
-  /** 右侧数值；缺省表示这一行没有 trailing。 */
+  /** 右侧数值；与 `trailing` 都缺省表示这一行没有 trailing。 */
   readonly value?: string
+  /** 自定义 trailing 内容（峰谷徽章）；给了它时覆盖 `value`。 */
+  readonly trailing?: ReactNode
   /** 整行作为按钮时的无障碍名与动作。 */
   readonly button?: { readonly ariaLabel: string; readonly onClick: () => void }
 }
@@ -83,6 +103,25 @@ function useTodayUsage(): TodayUsagePayload | undefined {
  */
 function useUsageView(): 'today' | 'month' {
   return useSyncExternalStore(subscribeUsageView, getUsageView, getUsageView)
+}
+
+/**
+ * 当前时刻，并在每个整分钟边界刷新；页面重新可见或窗口重新聚焦时也立即校准一次（浏览器会
+ * 节流后台标签页的定时器）。`Date.now()` 是 epoch 毫秒，本身与宿主时区无关；时区由
+ * `src/peak.ts` 的规则显式指定。卸载时清掉定时器并移除页面恢复监听。
+ * @returns 最近一次刷新的毫秒时间戳。
+ */
+function useMinuteNow(): number {
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    const stopTicker = startMinuteTicker(setNow)
+    const stopResume = subscribeResumeRefresh(() => setNow(Date.now()))
+    return () => {
+      stopTicker()
+      stopResume()
+    }
+  }, [])
+  return now
 }
 
 /**
@@ -217,6 +256,16 @@ function SwitchGlyph() {
   )
 }
 
+/** 峰谷价：一只钟——三枚徽章的时段按钟点切换。 */
+function ClockGlyph() {
+  return (
+    <Glyph>
+      <circle cx={8} cy={8} r={5.5} />
+      <path d="M8 4.8V8l2.4 1.6" />
+    </Glyph>
+  )
+}
+
 /** 指标 → 字形。缓存读写共用缓存柱、靠箭头方向区分；输入输出共用托盘、靠箭头方向区分。 */
 const GLYPHS: Record<GlyphName, () => ReactElement> = {
   total: DatabaseGlyph,
@@ -228,6 +277,85 @@ const GLYPHS: Record<GlyphName, () => ReactElement> = {
   output: OutputGlyph,
   cost: YenGlyph,
   switch: SwitchGlyph,
+  peak: ClockGlyph,
+}
+
+/** 提供商 → 品牌图标（路径内联在 `src/brand-icons.tsx`）。 */
+const PROVIDER_ICONS: Record<PriceProvider, () => ReactElement> = {
+  ollama: OllamaIcon,
+  'opencode-go': OpenCodeIcon,
+  deepseek: DeepSeekIcon,
+}
+
+/** 提供商与峰谷 → 本插件字典键（徽章的 title 与 aria-label）。 */
+const PEAK_LABEL_KEYS: Record<PriceProvider, Record<PricePeriod, TodayTokenUsageKey>> = {
+  ollama: { peak: 'peak.ollama.peak', 'off-peak': 'peak.ollama.offPeak' },
+  'opencode-go': { peak: 'peak.opencodeGo.peak', 'off-peak': 'peak.opencodeGo.offPeak' },
+  deepseek: { peak: 'peak.deepseek.peak', 'off-peak': 'peak.deepseek.offPeak' },
+}
+
+/**
+ * 三枚峰谷徽章：红底 = 峰价、绿底 = 谷价（亮色主题状态令牌，不硬编码色值）；图标前景统一用
+ * 主题静态黑 `--dsw-static-neutral-1000`（Ollama / DeepSeek 的 `currentColor` SVG 继承它，
+ * OpenCode 的重绘 SVG 也是黑色字形），保证亮绿底上的对比度。彩色徽章（红 / 绿底）是峰谷的
+ * 主要状态指示；每枚的 `title` 是悬停说明、`aria-label` 是读屏名（文案含提供商与峰 / 谷），
+ * 不新增可见文字——触屏与红绿色觉障碍用户仍主要依赖颜色。`data-provider` / `data-period`
+ * 留给测试与样式挂钩。
+ * @param props.now - 判定时刻的毫秒时间戳。
+ * @param props.t - 本插件文案。
+ * @returns 三枚徽章。
+ */
+function PeakBadges({ now, t }: { readonly now: number; readonly t: TodayUsageSectionProps['t'] }) {
+  const periods = pricePeriodsAt(now)
+  return (
+    <>
+      {PRICE_PROVIDERS.map(provider => {
+        const period = periods[provider]
+        const Icon = PROVIDER_ICONS[provider]
+        const label = t(PEAK_LABEL_KEYS[provider][period])
+        return (
+          <span
+            key={provider}
+            role="img"
+            title={label}
+            aria-label={label}
+            data-provider={provider}
+            data-period={period}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              flex: 'none',
+              width: 20,
+              height: 20,
+              borderRadius: 999,
+              color: 'var(--dsw-static-neutral-1000)',
+              background: period === 'peak'
+                ? 'var(--dsw-alias-state-error-primary)'
+                : 'var(--dsw-alias-state-success-primary)',
+            }}
+          >
+            <Icon />
+          </span>
+        )
+      })}
+    </>
+  )
+}
+
+/**
+ * 峰谷价行：左侧时钟字形与标签，右侧三枚提供商徽章。
+ * @param now - 判定时刻的毫秒时间戳。
+ * @param t - 本插件文案。
+ * @returns 面板行定义。
+ */
+function peakRow(now: number, t: TodayUsageSectionProps['t']): MetricRow {
+  return {
+    key: 'peak',
+    icon: 'peak',
+    label: t('peak.title'),
+    trailing: <PeakBadges now={now} t={t} />,
+  }
 }
 
 /**
@@ -258,7 +386,9 @@ function MetricRowView({ row }: { readonly row: MetricRow }) {
   return (
     <div data-session-panel-row="" data-today-token-usage={row.key}>
       {body}
-      {row.value === undefined ? null : <span data-row-part="trailing">{row.value}</span>}
+      {row.value === undefined && row.trailing === undefined
+        ? null
+        : <span data-row-part="trailing">{row.trailing ?? row.value}</span>}
     </div>
   )
 }
@@ -306,12 +436,14 @@ function metricsOf(totals: TodayTotals, t: TodayUsageSectionProps['t']): MetricR
  * @param props.totals - 当天合计。
  * @param props.t - 本插件文案。
  * @param props.onSwitchMonth - 「切换本月」行的点击动作。
+ * @param props.now - 峰谷徽章的判定时刻；缺省用当前时间。
  * @returns 依次渲染的行；合计为 0 时渲染为空。
  */
-export function TodayUsageRows({ totals, t, onSwitchMonth }: {
+export function TodayUsageRows({ totals, t, onSwitchMonth, now = Date.now() }: {
   totals: TodayTotals
   t: TodayUsageSectionProps['t']
   onSwitchMonth: () => void
+  now?: number
 }): ReactNode {
   if (totals.total === 0) return null
   const rows: MetricRow[] = [
@@ -321,6 +453,7 @@ export function TodayUsageRows({ totals, t, onSwitchMonth }: {
       label: t('row.switchMonth'),
       button: { ariaLabel: t('row.switchMonthName'), onClick: onSwitchMonth },
     },
+    peakRow(now, t),
     ...metricsOf(totals, t),
   ]
   return <>{rows.map(row => <MetricRowView key={row.key} row={row} />)}</>
@@ -333,12 +466,14 @@ export function TodayUsageRows({ totals, t, onSwitchMonth }: {
  * @param props.totals - 当月合计。
  * @param props.t - 本插件文案。
  * @param props.onSwitchToday - 「切换今日」行的点击动作。
+ * @param props.now - 峰谷徽章的判定时刻；缺省用当前时间。
  * @returns 依次渲染的行；当月用量为 0 时渲染为空。
  */
-export function MonthUsageRows({ totals, t, onSwitchToday }: {
+export function MonthUsageRows({ totals, t, onSwitchToday, now = Date.now() }: {
   totals: TodayTotals
   t: TodayUsageSectionProps['t']
   onSwitchToday: () => void
+  now?: number
 }): ReactNode {
   if (totals.total === 0) return null
   const rows: MetricRow[] = [
@@ -348,6 +483,7 @@ export function MonthUsageRows({ totals, t, onSwitchToday }: {
       label: t('row.switchToday'),
       button: { ariaLabel: t('row.switchTodayName'), onClick: onSwitchToday },
     },
+    peakRow(now, t),
     ...metricsOf(totals, t),
   ]
   return <>{rows.map(row => <MetricRowView key={row.key} row={row} />)}</>
@@ -365,13 +501,14 @@ export function MonthUsageRows({ totals, t, onSwitchToday }: {
 export function TodayUsageSection({ t }: TodayUsageSectionProps): ReactNode {
   const payload = useTodayUsage()
   const view = useUsageView()
+  const now = useMinuteNow()
   if (payload === undefined) return null
   if (view === 'month') {
     const month = monthTotalsOf(payload.month)
     if (month === undefined) return null
-    return <MonthUsageRows totals={month} t={t} onSwitchToday={() => setUsageView('today')} />
+    return <MonthUsageRows totals={month} t={t} onSwitchToday={() => setUsageView('today')} now={now} />
   }
   const totals = totalsOf(payload)
   if (totals === undefined) return null
-  return <TodayUsageRows totals={totals} t={t} onSwitchMonth={() => setUsageView('month')} />
+  return <TodayUsageRows totals={totals} t={t} onSwitchMonth={() => setUsageView('month')} now={now} />
 }

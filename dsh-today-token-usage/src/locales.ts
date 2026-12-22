@@ -1,5 +1,6 @@
 /**
- * 本插件的 Web 字典：两个分区标题、每行指标的标签，以及「切换本月 / 切换今日」的按钮文案。
+ * 本插件的 Web 字典：两个分区标题、每行指标的标签、「切换本月 / 切换今日」的按钮文案，
+ * 以及峰谷价一行与三枚徽章的无障碍文案。
  *
  * 指标名与输入框下方「用量」按钮的详表一致（`@deepseek-ai/dsh-client-ui-chat` 的
  * `message.turnUsage.*`：未缓存输入 / 缓存读取 / 缓存写入 / 输出），缓存命中沿用 `stats.cacheHit`
@@ -35,6 +36,13 @@ export const zh = {
   'row.switchMonthName': '切换到本月用量',
   'row.switchToday': '切换今日',
   'row.switchTodayName': '切换到今日用量',
+  'peak.title': '峰谷价',
+  'peak.ollama.peak': 'Ollama 云端：峰价',
+  'peak.ollama.offPeak': 'Ollama 云端：谷价',
+  'peak.opencodeGo.peak': 'OpenCode Go：峰价',
+  'peak.opencodeGo.offPeak': 'OpenCode Go：谷价',
+  'peak.deepseek.peak': 'DeepSeek 官方 API：峰价',
+  'peak.deepseek.offPeak': 'DeepSeek 官方 API：谷价',
 }
 
 /** 本插件的 locale 键联合。 */
@@ -56,6 +64,13 @@ export const en = {
   'row.switchMonthName': 'Switch to usage of this month',
   'row.switchToday': 'Switch to today',
   'row.switchTodayName': 'Switch to usage of today',
+  'peak.title': 'Peak / off-peak',
+  'peak.ollama.peak': 'Ollama Cloud: peak pricing',
+  'peak.ollama.offPeak': 'Ollama Cloud: off-peak pricing',
+  'peak.opencodeGo.peak': 'OpenCode Go: peak pricing',
+  'peak.opencodeGo.offPeak': 'OpenCode Go: off-peak pricing',
+  'peak.deepseek.peak': 'DeepSeek official API: peak pricing',
+  'peak.deepseek.offPeak': 'DeepSeek official API: off-peak pricing',
 } satisfies Record<TodayTokenUsageKey, string>
 
 declare module '@deepseek-ai/dsh-client-ui-slots' {
