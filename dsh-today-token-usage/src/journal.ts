@@ -10,8 +10,8 @@
  *  "usage":{"inputTokens":1234,"outputTokens":456,"cacheReadTokens":7890,"cacheWriteTokens":0}}
  * ```
  *
- * 合计除了四个 Token 桶，还按模型与完成时刻把每条记录折成人民币费用（见 `./pricing.ts`），
- * 峰谷拆分与「未计价请求数」随合计一起走。
+ * 合计除了四个 Token 桶，还按模型、请求 provider 的峰谷时段与完成时刻把每条记录折成人民币费用
+ * （见 `./pricing.ts`），峰谷拆分与「未计价请求数」随合计一起走。
  *
  * 纯模块：不做 I/O，宿主半部的 store 与测试共用。
  */
@@ -210,13 +210,14 @@ export function parseRecordLine(line: string, fileDay: string): UsageRecord | un
  *
  * 口径与面板一致：`inputTokens` 是未缓存输入，四桶相加即总用量；`reasoningTokens` 已经在
  * `outputTokens` 里，`totalTokens` 可能与四桶口径不一致，两者都不参与合计。费用按记录的
- * 模型与完成时刻逐条计算，峰谷分别累加；模型不在价目表里时只增加「未计价请求数」。
+ * 模型、provider 的峰谷时段与完成时刻逐条计算，峰谷分别累加；模型不在价目表里时只增加
+ * 「未计价请求数」。
  * @param totals - 当前合计。
  * @param record - 新记录。
  * @returns 下一个合计。
  */
 export function addRecord(totals: TodayTotals, record: UsageRecord): TodayTotals {
-  const priced = priceUsage(record.model, record.time, record.usage)
+  const priced = priceUsage(record.provider, record.model, record.time, record.usage)
   return {
     day: totals.day,
     requests: totals.requests + 1,

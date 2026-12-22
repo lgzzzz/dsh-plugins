@@ -5,7 +5,7 @@
  * （`<journal 目录>/months/YYYY-MM.json`），将来需要时可以直接读。月文件的形状：
  *
  * ```json
- * {"v":2,"month":"2026-11",
+ * {"v":3,"month":"2026-11",
  *  "totals":{"requests":1234,"uncachedInputTokens":1,"outputTokens":2,
  *            "cacheReadTokens":3,"cacheWriteTokens":4,
  *            "cost":{"total":0.12,"peak":0.08,"offPeak":0.04,"unpricedRequests":0}},
@@ -53,8 +53,10 @@ export interface MonthTotals extends BucketTotals {
  * （回退为从日文件重建）。
  *
  * v2 起计价含「规范化模型 id 包含价目表键」的匹配；v1 汇总按旧价目规则累计，必须从日文件重建。
+ * v3 起计价按请求 provider 自己的峰谷时段判定（价目表仍是统一的 DeepSeek 官方人民币价）；v2 汇总
+ * 按旧规则（所有 provider 都套 DeepSeek 官方北京时间时段）累计，也必须从日文件重建。
  */
-export const MONTH_SUMMARY_VERSION = 2
+export const MONTH_SUMMARY_VERSION = 3
 
 /** 月度汇总文件的内容。 */
 export interface MonthSummary {
@@ -161,13 +163,13 @@ export function monthTotalsOf(month: string, buckets: BucketTotals): MonthTotals
 }
 
 /**
- * 把一条记录加进当月的累计（与 `journal.addRecord` 同一套计价）。
+ * 把一条记录加进当月的累计（与 `journal.addRecord` 同一套计价，含请求 provider 的峰谷时段）。
  * @param totals - 当前月累计。
  * @param record - 新记录。
  * @returns 下一个累计。
  */
 export function addRecordToMonth(totals: MonthTotals, record: UsageRecord): MonthTotals {
-  const priced = priceUsage(record.model, record.time, record.usage)
+  const priced = priceUsage(record.provider, record.model, record.time, record.usage)
   return {
     month: totals.month,
     requests: totals.requests + 1,

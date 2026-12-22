@@ -2,7 +2,8 @@
 
 记录 **DSH 发出的每一次大模型请求**的 Token 用量与费用，并在会话面板里显示宿主**今天**与
 **本月**的合计：总用量、请求数、缓存命中、未缓存输入、缓存读取、缓存写入（非零时）、输出，
-以及按 DeepSeek 官方峰谷价逐笔算出的费用。切换行下方还有一行「峰谷价」：三枚品牌徽章显示
+以及逐笔算出的费用——所有 provider 统一套用 DeepSeek 官方人民币价目（按模型名匹配），峰谷则按
+每个请求自己的 provider 时段判定。切换行下方还有一行「峰谷价」：三枚品牌徽章显示
 Ollama 云端、OpenCode Go、DeepSeek 官方 API 当前是峰价（红底）还是谷价（绿底）。
 
 ```text
@@ -39,7 +40,8 @@ Ollama 云端、OpenCode Go、DeepSeek 官方 API 当前是峰价（红底）还
 > 替换（`visibility: hidden`），控件放那里点不到；第一行是面板行契约里最靠近标题的可点位置。
 
 > 一句话分工：宿主半部在 `llm/stream` 上拦下每一次模型调用，把用量按天追加到 JSONL（长期
-> 保留），逐笔按 DeepSeek 官方峰谷价折成人民币，维护当日与当月两份合计，并把每月汇总写进
+> 保留），按统一 DeepSeek 官方人民币价目与每个请求 provider 自己的峰谷时段逐笔折成人民币
+> （单币种），维护当日与当月两份合计，并把每月汇总写进
 > `months/YYYY-MM.json`；浏览器半部经同源、owner-only 的 SSE 长连接
 > （`GET /today-token-usage/stream`）一次收到当日 + 当月读数，面板只做本地切换。
 > 面板与 journal 是同一个数，费用也在宿主侧只算一次。
@@ -125,7 +127,7 @@ ctx.llm.stream(options)
 - 形状（`totals` 是整月累计，`checkpointDay` / `checkpoint` 是写入时刻当天的读数）：
 
 ```json
-{"v":2,"month":"2026-11",
+{"v":3,"month":"2026-11",
  "totals":{"requests":2871,"uncachedInputTokens":17555452,"outputTokens":5299489,
            "cacheReadTokens":725517815,"cacheWriteTokens":0,
            "cost":{"total":98.218137,"peak":89.925077,"offPeak":8.293059,"unpricedRequests":0}},
@@ -141,7 +143,8 @@ ctx.llm.stream(options)
   字段坏、JSON 坏）或月份对不上时，差额法补不回中间那些天，直接扫本月日文件重算一份并写回；
   当月日文件都在，31 个文件一遍读完。
 - **计价规则变更靠版本号触发重建**：提升 `MONTH_SUMMARY_VERSION` 后，旧版本月汇总会被当成损坏，
-  自动从日文件重算并写回新版本（旧日 JSONL 不动）。v2 起计价含包含匹配，v1 汇总按旧价目规则
+  自动从日文件重算并写回新版本（旧日 JSONL 不动）。v2 起计价含包含匹配；v3 起峰谷按请求
+  provider 自己的时段判定（价目表仍是统一的 DeepSeek 官方人民币价），v1 / v2 汇总都按旧规则
   累计，必须重建。
 - **今天的日文件读不出来时不覆盖**：月汇总里今天的读数无从核对，拿 0 去替换会把今天抹掉，写回
   偏低的 checkpoint 又会让下次重启重复计数。这种情形沿用汇总原值，本次进程不覆盖月文件（只告警）。
@@ -152,40 +155,61 @@ ctx.llm.stream(options)
 
 -----
 
-## 费用：官方价目表 + 峰谷计价
+## 费用：统一的 DeepSeek 官方人民币价目 + 各 provider 自己的峰谷时段
 
-价格抄自 [DeepSeek 官方定价页](https://api-docs.deepseek.com/zh-cn/quick_start/pricing)（2026-11-27
-核对），单位「元 / 百万 token」，每格是「空闲 / 高峰」：
+所有 provider 的费用都套同一张 DeepSeek 官方人民币（CNY）价目表，只按模型名匹配，价格数字不变
+（单币种 `¥`，不做多币种 / 汇率换算）。价格抄自
+[DeepSeek 官方定价页](https://api-docs.deepseek.com/zh-cn/quick_start/pricing)（2026-11-27 核对），
+单位「元 / 百万 token」，每格是「空闲 / 高峰」：
 
 | 模型 | 输入·缓存命中 | 输入·缓存未命中 | 输出 |
 |---|---|---|---|
 | `deepseek-flash`（DeepSeek-V4.1-Flash-1017） | 0.02 / 0.04 | 1 / 2 | 4 / 8 |
 | `deepseek-v4-pro`（DeepSeek-V4-Pro-0813） | 0.15 / 0.30 | 4.5 / 9 | 13.5 / 27 |
 
-- **峰时**：北京时间周一至周五（不含中国法定节假日）09:00–12:00、14:00–18:00；其余时段，
-  含周末与节假日全天，都是**空闲时段**，价格是峰时的一半。调休上班的周末仍按周末算空闲
-  （官方口径：周末全天空闲）。
-- **逐笔计价**：每个请求按自己的模型、完成时刻与四个 Token 桶单独算，再相加；金额不四舍五入
-  到分，面板最后按量级显示两位 / 四位 / 六位小数。当天与当月用的是同一套单价。
-- **峰谷按完成时刻**（journal 的 `time`）判定：跨 12:00 / 18:00 边界的请求整笔记在完成时段。
-- **缓存写入**按未命中输入价计。DeepSeek 不单独收这一桶（实际恒为 0），换别的提供方时这是
-  不会漏算的保守近似。
+用峰价还是半价谷价，看的是**发起该次请求的 provider** 在请求完成时刻处于自己的哪个时段
+（`src/pricing.ts` 的 `pricingScheduleOf` / `isProviderPeakTime`）：
+
+| provider | 判定时区 | 峰价时段 | 其余时段 |
+|---|---|---|---|
+| `ollama`（旧拼写 `ollma` 同规则） | UTC | 周一至周五 12:00–18:00 | 谷价（含周末全天） |
+| `opencode-go` | UTC | 周一至周五 01:00–04:00、06:00–10:00 | 谷价（含周末全天） |
+| `deepseek-account` / `deepseek` | 北京时间（`Asia/Shanghai`） | 周一至周五 09:00–12:00、14:00–18:00，不含中国法定节假日 | 谷价（含周末与节假日全天） |
+| 其它未知 provider | 回退 DeepSeek 官方时段（北京时间，含节假日） | 同 DeepSeek 官方 | 同 DeepSeek 官方 |
+
+- **时段规则**：provider id 先规范化（去首尾空白、转小写）：`ollama` / `ollma` 归 Ollama 的 UTC
+  规则，`opencode-go` 归 OpenCode Go 的 UTC 规则，`deepseek-account` / `deepseek` 归 DeepSeek
+  官方规则；其它未知 provider（如 `command-code`）回退 DeepSeek 官方规则，保持旧版行为。Ollama
+  与 OpenCode Go 的时段复用 `src/peak.ts` 的 `pricePeriodAt`（与面板徽章同一套，不看中国节假日）；
+  DeepSeek 官方用 `isPeakTime`（北京时间，含 2026 法定节假日）。
+- **逐笔计价**：每个请求按自己的模型、provider 的峰谷时段、完成时刻与四个 Token 桶单独算，再
+  相加；金额不四舍五入到分，面板最后按量级显示两位 / 四位 / 六位小数。当天与当月用的是同一套
+  单价。同一个模型在同一时刻由不同 provider 发出，可能分别落在峰价与谷价（例如北京时间周三
+  10:00 = UTC 02:00：Ollama 谷价，OpenCode Go 与 DeepSeek 官方峰价）。
+- **峰谷按完成时刻**（journal 的 `time`）判定：跨时段边界的请求整笔记在完成时段。周末全天空闲；
+  DeepSeek 官方与未知回退还排除中国法定节假日，调休上班的周末仍按周末算空闲（官方口径：周末
+  全天空闲）。
+- **缓存写入**按未命中输入价计。DeepSeek 不单独收这一桶（实际恒为 0），所有 provider 沿用同一
+  保守近似，不会漏算。
 - **模型名归一与包含匹配**：模型 id 先规范化（去首尾空白、转小写、取最后一个 `/` 之后），
   再查价目表：精确命中优先，否则只要规范化 id **包含**任意价目表键就命中，多个键命中取最长键，
   不要求 `/`、`-`、`:` 等分隔符边界。因此 `deepseek-flash`、`deepseek-v4.1-flash`、
   `deepseek-v4-flash`（旧名）、`deepseek/deepseek-v4.1-flash`（带厂商前缀）照旧同价，
-  ollma 的 `deepseek-v4.1-flash:1214`，以及 `deepseek-v4.1-flash-fast`、
+  Ollama 的 `deepseek-v4.1-flash:1214`，以及 `deepseek-v4.1-flash-fast`、
   `deepseek-v4.1-flash-ultrafast`、`foo-deepseek-v4.1-flash-bar` 等变体也按
-  DeepSeek V4.1 Flash 计价。
+  DeepSeek V4.1 Flash 计价（匹配的是模型名，与 provider 无关）。
 - **不认识的模型**只计 Token、不计费用：规范化 id 既不等于也不包含任何价目表键时（如
   `gpt-5-nano`、`deepseek-v4.2-flash`），当日 / 当月费用全是 0 时面板写「—」，不会把
-  「没有价目表」显示成「免费」。
+  「没有价目表」显示成「免费」。provider 不认识**不会**导致不计费：它只是回退到 DeepSeek
+  官方时段，价目仍按模型名匹配。
 - **节假日表**只收录政府已公布年份（当前 2026，来自
   [国办发明电〔2025〕7 号](https://www.gov.cn/zhengce/content/202511/content_7047090.htm)）；
-  未收录的年份退回「周内 + 钟点」规则，落在工作日的法定假日会被当成峰时（偏保守）。新年度
-  安排公布后，在 `src/pricing.ts` 的 `HOLIDAY_RANGES` 补一段区间即可。
-- **口径边界**：这是官方**刊例价**，不含账户级折扣、赠送余额、汇率或其它渠道加价；峰谷按
-  北京时间判定，与宿主进程的本地时区无关。
+  只作用于 DeepSeek 官方与未知回退的时段；未收录的年份退回「周内 + 钟点」规则，落在工作日的
+  法定假日会被当成峰时（偏保守）。新年度安排公布后，在 `src/pricing.ts` 的 `HOLIDAY_RANGES`
+  补一段区间即可。
+- **口径边界**：这是 DeepSeek 官方**刊例价**统一套到所有 provider 上的估算，不含账户级折扣、
+  赠送余额、汇率或其它渠道加价；峰谷按各 provider 自己的规则时区判定（Ollama / OpenCode Go
+  为 UTC，DeepSeek 官方与未知回退为北京时间），与宿主进程的本地时区无关。
 - **费用不写进日 JSONL**：日文件只存 Token 与请求身份；月汇总里的费用是整月累计值，日级费用
   随时可以从日文件重算。
 
@@ -225,8 +249,9 @@ SVG 与 OpenCode 的重绘 SVG 都继承它——浅色主题下亮绿底上的�
   样式挂钩。徽章没有额外可见文字：触屏用户无法悬停，红绿色觉障碍用户在视觉上仍主要依赖
   颜色；需要非颜色判断时请使用读屏（或桌面悬停）。
 - **DeepSeek 指示器不考虑中国法定节假日**：只看周内与钟点（周末仍全天谷价，调休上班的周末
-  也照周末算谷价）。这与上面的费用计价不同——费用仍按 `src/pricing.ts` 的节假日表把春节、
-  国庆等算作空闲时段；指示器只提示官方 API 的常规峰谷窗口，不参与计价，也不改计价逻辑。
+  也照周末算谷价）。DeepSeek 官方请求的费用计价仍用含节假日的 `isPeakTime` 把春节、国庆等
+  算作空闲时段，因此法定节假日可能出现「徽章显示红底峰价、费用按谷价」；Ollama 与
+  OpenCode Go 的徽章和费用共用 `pricePeriodAt`，两处一致。指示器本身不参与计价。
 - **与宿主时区无关**：规则时区写死为 UTC / `Asia/Shanghai`，通过 `Intl.DateTimeFormat` 的
   `timeZone` 显式读取，同一时刻在任何时区的浏览器或宿主上结果一致。
 - **挂载期间自动刷新**：组件在 `useEffect` 里启动对齐到下一整分钟的定时器与页面恢复监听
@@ -249,7 +274,7 @@ SVG 与 OpenCode 的重绘 SVG 都继承它——浅色主题下亮绿底上的�
 | 单位 | 小于 1000 显示原数，千级 `K`、百万级 `M`，**不带 `tok` 后缀**（本栏自己的取舍；上游按钮读数是 `{count} tok`） | 本插件 `src/aggregate.ts` |
 | 缓存命中 | 缓存读取 ÷ 输入侧三桶之和；**部分命中不会被舍入成 100%**（自动加位区分到 100 以下） | `formatCacheHitPercent` |
 | 请求数 | 当天 / 当月回报了用量的模型调用次数，按同一套 K / M 紧凑格式 | 本插件 |
-| 费用 | 逐笔按模型与峰谷计价后相加（元），只显示总额；峰谷单价影响金额本身，不再单独拆行 | 本插件 `src/pricing.ts` |
+| 费用 | 逐笔按模型、请求 provider 自己的峰谷时段计价后相加（元），只显示总额；三家共用 DeepSeek 官方人民币价目，峰谷单价影响金额本身，不再单独拆行 | 本插件 `src/pricing.ts` |
 
 「用量」按钮开关（设置 → 通用设置 → 性能与用量）里的**简洁 / 详细**只作用于那条按钮；这一栏
 始终是「详细」形态的读数，因为面板里没有悬浮对话框可放详表。
@@ -267,9 +292,9 @@ SVG 与 OpenCode 的重绘 SVG 都继承它——浅色主题下亮绿底上的�
 | 本月内容 | 首行「切换今日」，第二行是同样的「峰谷价」徽章行，下面是同一套指标行（没有「本月合计」行，月份写在标题里） |
 | 切换 | 「切换本月」「切换今日」都贴着分区标题放在第一行，是整行按钮（`button` + `data-row-part="body"`，按压区覆盖整行）：只切本地视图，不发请求、不重新拉数据 |
 | 更新 | **宿主推送**：连接建立即收到当前快照（当天 + 当月），之后每次记录更新推一帧；跨零点推新一天的空读数（当月累计保留）。断线由浏览器自动重连，重连后宿主补发当前快照；卸载时关闭连接 |
-| 峰谷刷新 | 挂载期间对齐下一整分钟的定时器（`src/minute-ticker.ts`）：到点刷新三枚徽章并重新对齐；页面重新可见（`document` 的 `visibilitychange`，仅 `visible`）或窗口重新聚焦（`window` 的 `focus`）时立即校准；卸载时清理定时器并移除监听。只看规则时区（Ollama 云端 / OpenCode Go 为 UTC，DeepSeek 为北京时间），不跟随宿主时区；不参与费用计算 |
+| 峰谷刷新 | 挂载期间对齐下一整分钟的定时器（`src/minute-ticker.ts`）：到点刷新三枚徽章并重新对齐；页面重新可见（`document` 的 `visibilitychange`，仅 `visible`）或窗口重新聚焦（`window` 的 `focus`）时立即校准；卸载时清理定时器并移除监听。只看规则时区（Ollama 云端 / OpenCode Go 为 UTC，DeepSeek 为北京时间），不跟随宿主时区；刷新只影响徽章显示，不触发费用重算（费用由宿主在记录时按请求完成时刻算好）。Ollama / OpenCode Go 的徽章规则与费用时段相同；DeepSeek 徽章不含节假日，而 DeepSeek 官方费用含 |
 | 失败 | 保留上一次成功读数；从未成功过则整节为空。路由未就绪、401/403、HTML fallback、坏 JSON、缺 `month` 的载荷都按「暂时没有数据」处理 |
-| 日期边界 | 宿主进程的本地时区：日界决定「今天」，月界决定「本月」；费用的峰谷按北京时间判定，峰谷指示器按各提供商规则时区判定 |
+| 日期边界 | 宿主进程的本地时区：日界决定「今天」，月界决定「本月」；费用的峰谷与峰谷指示器都按各提供商规则时区判定（Ollama / OpenCode Go 为 UTC，DeepSeek 官方为北京时间；DeepSeek 费用额外含法定节假日） |
 | 读屏 | 每行连续文本：`总用量 326M`、`缓存命中 99%`、`费用 ¥4.61`……；可点的行是带 `aria-label` 的 `<button>`，图标对辅助技术隐藏。峰谷价一行的三枚徽章各有含提供商与峰 / 谷的 `aria-label`（`title` 同时作悬停说明），品牌图标本身对辅助技术隐藏 |
 
 -----
@@ -282,7 +307,7 @@ SVG 与 OpenCode 的重绘 SVG 都继承它——浅色主题下亮绿底上的�
 | [`src/install.ts`](../dsh-today-token-usage/src/install.ts) | 接线：`llm/stream` global 监听、journal store、路由注册（`webServer` 可选） |
 | [`src/tap.ts`](../dsh-today-token-usage/src/tap.ts) | 用量旁路：chunk 原样透传、结算只回调一次、旁路失败不影响模型流 |
 | [`src/journal.ts`](../dsh-today-token-usage/src/journal.ts) | journal 词汇：记录格式、文件名、容错解析、当天合计与按日折价（纯模块） |
-| [`src/pricing.ts`](../dsh-today-token-usage/src/pricing.ts) | 价目表、北京时间峰谷判定（含节假日）、逐请求计价（纯模块） |
+| [`src/pricing.ts`](../dsh-today-token-usage/src/pricing.ts) | 统一的 DeepSeek 官方人民币价目表、各 provider 的峰谷时段映射（Ollama / OpenCode Go 用 `peak.ts` 的 UTC 规则，DeepSeek 官方与未知回退用含节假日的北京时间规则）、逐请求计价（纯模块） |
 | [`src/month.ts`](../dsh-today-token-usage/src/month.ts) | 月度汇总的纯逻辑：当月累计、汇总文件编解码、重启对账（纯模块） |
 | [`src/month-store.ts`](../dsh-today-token-usage/src/month-store.ts) | 月度汇总的落盘与重建：`months/YYYY-MM.json` 的读写、扫日文件重算 |
 | [`src/store.ts`](../dsh-today-token-usage/src/store.ts) | 落盘存储：读回、追加、当天 / 当月合计、节流写月汇总、重启对账、跨天跨月、历史数据保留、失败降级 |
@@ -338,13 +363,13 @@ pnpm --filter dsh-today-token-usage check:css  # 20 条上游契约
 
 | 文件 | 覆盖 |
 |---|---|
-| `test/journal.test.mjs` | 编解码往返、坏行/错版本/错日期跳过、四桶合计与逐笔计价、文件名与日期偏移、用量规整 |
-| `test/month.test.mjs` | 当月累计、汇总文件编解码与损坏拒绝、同日对账、checkpoint 可用性判定、`months/` 原子写读、扫日文件重建 |
-| `test/pricing.test.mjs` | 价目表别名与包含匹配（最长键优先）、峰谷窗口边界、周末与节假日、`TZ` 无关性、缓存写入与未知模型计价 |
+| `test/journal.test.mjs` | 编解码往返、坏行/错版本/错日期跳过、四桶合计与逐笔计价（同一模型同一时刻不同 provider 总价不同、`ollma` 别名、未知 provider 回退）、文件名与日期偏移、用量规整 |
+| `test/month.test.mjs` | 当月累计（含按 provider 时段计价）、汇总文件编解码与损坏拒绝（v1 / v2 旧版本被拒）、同日对账、checkpoint 可用性判定、`months/` 原子写读、扫日文件重建 |
+| `test/pricing.test.mjs` | 价目表别名与包含匹配（最长键优先）、DeepSeek 北京时间峰谷（含 2026 法定节假日）、Ollama / OpenCode Go 的 UTC 时段边界与周末、`ollma` / `deepseek` 别名与未知 provider 回退、同一时刻不同 provider 峰谷不同、`TZ` 无关性、缓存写入与未知模型计价 |
 | `test/peak.test.mjs` | 三家峰谷规则（Ollama 云端 UTC、OpenCode Go 两段 UTC、DeepSeek 北京时间）的边界 / 周末 / 跨时区瞬间、指示器忽略节假日而计价仍保留、`TZ` 无关性、下一分钟延迟 |
 | `test/minute-ticker.test.mjs` | 整分钟定时器：对齐下一分钟、边界回调传入刷新时间、回调后重新对齐、卸载清理后不再回调或重排、回调内同步 stop 不重排；页面恢复：visible / focus 触发、hidden 不触发、清理后移除监听、无 document / window（SSR）安全降级 |
 | `test/tap.test.mjs` | chunk 原样透传、最后一个 usage/finish、抛错与提前 break 都结算一次、回调抛错不影响流 |
-| `test/store.test.mjs` | 追加、重启恢复、跨天 / 跨月、历史文件不清理、月汇总落盘与重启恢复、汇总损坏回退、隔天重启补回中间那天、旧 v1 汇总重建并写回 v2、重建后写回不是空汇总、今天文件缺失不覆盖月文件、磁盘不可写降级、NaN 规整、变化订阅 |
+| `test/store.test.mjs` | 追加、重启恢复、跨天 / 跨月、历史文件不清理、月汇总落盘与重启恢复、汇总损坏回退、隔天重启补回中间那天、旧 v2 汇总被拒后按日文件重建并写回 v3（费用按各 provider 时段重算）、重建后写回不是空汇总、今天文件缺失不覆盖月文件、磁盘不可写降级、NaN 规整、变化订阅 |
 | `test/route.test.mjs` | 两条路由的 owner-only / 405 / 500；SSE 初始快照、扇出、断开清理、保活 |
 | `test/usage-client.test.mjs` | SSE 订阅路径、合法帧回调、坏帧忽略、缺 `month` / `cost` 的载荷拒绝、取消订阅关闭连接、全页共用连接与帧缓存 |
 | `test/view.test.mjs` | 默认今日、切到本月时标题 thunk 读新标题、重复切换不通知、取消订阅 |
@@ -387,14 +412,15 @@ curl -N -H "Cookie: <会话 cookie>" http://127.0.0.1:3080/today-token-usage/str
   可读）再对账。
 - **每个打开的页面保持一条 SSE 长连接。** 断线由浏览器自动重连，重连时宿主补发当前快照；
   长时间没有任何请求时宿主每 15 秒发一行注释帧保活。
-- **费用是刊例价估算，不是账单。** 官方价目表 + 峰谷规则逐笔折算，不含账户折扣、赠送余额、
-  汇率与渠道加价；节假日表只收录已公布年份（当前 2026），其它年份退回周末规则；峰谷按请求
-  **完成时刻**归段。
-- **峰谷价指示器不查中国法定节假日，也不参与计价。** 它只按各提供商规则时区（Ollama 云端 /
-  OpenCode Go 为 UTC，DeepSeek 官方 API 为北京时间）的周内钟点判断；落在工作日的春节、国庆等
-  仍会显示红底峰价。费用仍由 `src/pricing.ts` 按含节假日的规则计算，所以同一天可能出现
-  「指示器峰价、费用按谷价」的情况，这是有意的分工。三枚徽章固定展示三家，不代表当前会话
-  实际使用了哪家模型。
+- **费用是刊例价估算，不是账单。** 所有 provider 都把 DeepSeek 官方人民币价目表套到自己
+  provider 的峰谷时段上逐笔折算，不含账户折扣、赠送余额、汇率与渠道加价，也不是各 provider
+  的实际账单；节假日表只收录已公布年份（当前 2026），只作用于 DeepSeek 官方与未知回退的时段，
+  其它年份退回周末规则；峰谷按请求 **完成时刻** 归段。
+- **峰谷价指示器不查中国法定节假日。** 它按各提供商规则时区（Ollama 云端 / OpenCode Go 为
+  UTC，DeepSeek 官方 API 为北京时间）的周内钟点判断；落在工作日的春节、国庆等仍会显示红底
+  峰价。Ollama / OpenCode Go 的徽章与费用共用 `pricePeriodAt`，完全一致；DeepSeek 官方请求的
+  费用用含节假日的 `isPeakTime`，所以同一天可能出现「DeepSeek 徽章峰价、费用按谷价」的情况，
+  这是有意的分工。三枚徽章固定展示三家，不代表当前会话实际使用了哪家模型。
 - **峰谷徽章按整分钟刷新，并在页面恢复时校准。** 定时器对齐下一整分钟；页面重新可见
   （`visibilitychange` 且 `visible`）或窗口重新聚焦（`focus`）时立即刷新当前时间并重新对齐，
   因此后台标签页的定时器被浏览器节流后，回到页面也能立刻纠正。卸载时清理定时器与两个监听；
@@ -405,5 +431,6 @@ curl -N -H "Cookie: <会话 cookie>" http://127.0.0.1:3080/today-token-usage/str
 - **规范化 id 既不精确命中、也不包含任何价目表键的模型只计 Token。** 当日 / 当月费用全是 0
   时费用行写「—」；新增模型时在 `src/pricing.ts` 的 `MODEL_PRICES` 补一行即可。包含匹配不设
   分隔符边界，未知模型若碰巧包含已有键也会按该行计价，因此新键应避免是已有键的子串或包含
-  已有键。
+  已有键。价目表对三家 provider 通用；provider 不认识只回退到 DeepSeek 官方时段，不会因此
+  变成未计价。
 - **没有 Config。** 数据保留（不删除任何历史）、路由路径、价目表与峰谷规则都写死在代码里。

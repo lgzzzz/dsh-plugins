@@ -34,13 +34,13 @@ const DAY = '2026-11-25'
 const MONTH = '2026-11'
 const PEAK = new Date(2026, 10, 25, 10, 0, 0).getTime()
 
-/** 一条记录。 */
-function record(usage, { time = PEAK, day = DAY, model = 'deepseek-v4.1-flash' } = {}) {
+/** 一条记录（默认 provider 用 DeepSeek 官方，便于对照官方人民币价目）。 */
+function record(usage, { time = PEAK, day = DAY, model = 'deepseek-v4.1-flash', provider = 'deepseek-account' } = {}) {
   return {
     v: RECORD_VERSION,
     time,
     day,
-    provider: 'opencode-go',
+    provider,
     model,
     usage: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, ...usage },
   }
@@ -77,6 +77,20 @@ console.log('--- M② 当月累计：与当天同一套计价 ---')
   check('未知模型计未计价', [unknown.cost.total, unknown.cost.unpricedRequests], [0, 1])
 }
 
+console.log('--- M②b 同一模型同一时刻：峰谷按请求 provider 自己的时段判定 ---')
+{
+  const at = Date.UTC(2026, 10, 25, 2, 0) // 北京时间周三 10:00 = UTC 周三 02:00：DeepSeek 官方峰、Ollama 谷
+  const ollama = addRecordToMonth(emptyMonth(MONTH), record({ outputTokens: 1_000_000 }, { time: at, provider: 'ollama' }))
+  const deepseek = addRecordToMonth(emptyMonth(MONTH), record({ outputTokens: 1_000_000 }, { time: at, provider: 'deepseek-account' }))
+  check('同一时刻 Ollama 按谷价', [ollama.cost.total, ollama.cost.peak, ollama.cost.offPeak], [4, 0, 4])
+  check('同一时刻 DeepSeek 官方按峰价', [deepseek.cost.total, deepseek.cost.peak, deepseek.cost.offPeak], [8, 8, 0])
+  checkTrue('同模型不同 provider 总价不同', ollama.cost.total !== deepseek.cost.total)
+  const legacy = addRecordToMonth(emptyMonth(MONTH), record({ outputTokens: 1_000_000 }, { time: at, provider: 'ollma' }))
+  check('ollma 旧拼写沿用 Ollama 时段', legacy.cost, ollama.cost)
+  const fallback = addRecordToMonth(emptyMonth(MONTH), record({ outputTokens: 1_000_000 }, { time: at, provider: 'command-code' }))
+  check('未知 provider 回退 DeepSeek 官方时段', [fallback.cost.total, fallback.cost.peak], [8, 8])
+}
+
 console.log('--- M③ 汇总文件：编码 / 解析往返 ---')
 {
   const totals = addRecordToMonth(emptyMonth(MONTH), record({ inputTokens: 100, outputTokens: 20 }))
@@ -106,6 +120,7 @@ console.log('--- M④ 汇总文件：损坏或版本不符一律拒绝 ---')
   ]
   check('全部拒绝', broken.map(text => parseMonthSummary(text)), broken.map(() => undefined))
   check('旧版 v1 汇总被拒', parseMonthSummary(JSON.stringify({ ...good, v: 1 })), undefined)
+  check('旧版 v2 汇总被拒（按 provider 计价前的规则累计）', parseMonthSummary(JSON.stringify({ ...good, v: 2 })), undefined)
 }
 
 console.log('--- M⑤ 同一天重启：把 checkpoint 那天换成 journal 里的全量 ---')

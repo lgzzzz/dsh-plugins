@@ -1,31 +1,43 @@
 /**
- * DeepSeek 价目表与峰谷计价：把一条 journal 记录折成人民币费用。
+ * 计价：统一的 DeepSeek 官方价目表 + 各 provider 自己的峰谷时段，把一条 journal 记录折成人民币费用。
  *
- * 价格来源：https://api-docs.deepseek.com/zh-cn/quick_start/pricing —— 2026-11-27 核对，
- * 单位「元 / 百万 token」：
+ * 价目（三家 provider 共用，只按模型名匹配）来源：
+ * https://api-docs.deepseek.com/zh-cn/quick_start/pricing —— 2026-11-27 核对，单位「元 / 百万 token」：
  *
  * | 模型 | 输入·缓存命中 | 输入·缓存未命中 | 输出 |
  * |---|---|---|---|
  * | deepseek-flash（DeepSeek-V4.1-Flash-1017） | 0.02 / 0.04 | 1 / 2 | 4 / 8 |
  * | deepseek-v4-pro（DeepSeek-V4-Pro-0813） | 0.15 / 0.30 | 4.5 / 9 | 13.5 / 27 |
  *
- * 每格是「空闲 / 高峰」；空闲价一律是高峰价的一半。峰时 = **北京时间**（与宿主时区无关）
- * 周一至周五（不含中国法定节假日）09:00–12:00、14:00–18:00，其余时段（含周末、节假日全天）
- * 都是空闲时段；调休上班的周末仍按周末算空闲。
+ * 每格是「空闲 / 高峰」；空闲价一律是高峰价的一半。峰谷不看模型出自哪家，而看**发起请求的
+ * provider** 自己的时段（见 {@link pricingScheduleOf} / {@link isProviderPeakTime}）：
+ *
+ * | 提供商（规范化后） | 判定时区 | 峰价时段 |
+ * |---|---|---|
+ * | `ollama`（旧拼写 `ollma` 同规则） | UTC | 周一至周五 12:00–18:00 |
+ * | `opencode-go` | UTC | 周一至周五 01:00–04:00、06:00–10:00 |
+ * | `deepseek-account` / `deepseek` | 北京时间（`Asia/Shanghai`） | 周一至周五 09:00–12:00、14:00–18:00（不含中国法定节假日） |
+ * | 其它未知 provider | 回退 DeepSeek 官方时段（北京时间，含节假日） | 同上 |
+ *
+ * 周末全天空闲；Ollama / OpenCode Go 的 UTC 规则直接复用 `./peak.ts` 的 `pricePeriodAt`
+ * （与面板峰谷徽章同一套）；DeepSeek 官方与未知 provider 用 {@link isPeakTime}（含 `HOLIDAY_RANGES`）。
  *
  * 计价口径：
  *
  *   - 费用 = 各类 Token × 单价 ÷ 1e6，按请求逐笔累加（不四舍五入到分）；
- *   - 峰谷按 journal 记录的 `time`（请求**完成**时刻）判定，跨时段边界的请求整笔按完成时刻算；
- *   - 缓存写入按未命中输入价计——DeepSeek 不单独计这一桶（实际恒为 0），换别的提供方时这是
- *     保守的近似，不会漏计；
- *   - 价目表里查不到的模型只计 Token、不计费用，由调用方累计「未计价请求数」并在面板上说明。
+ *   - 峰谷按 journal 记录的 `time`（请求**完成**时刻）与 `provider` 判定，跨时段边界的请求整笔按完成时刻算；
+ *   - 缓存写入按未命中输入价计——DeepSeek 不单独计这一桶（实际恒为 0），所有 provider 沿用同一保守近似，不会漏计；
+ *   - 价目表里查不到的模型只计 Token、不计费用，由调用方累计「未计价请求数」并在面板上说明；
+ *     provider 不认识**不会**导致不计费：它只是回退到 DeepSeek 官方时段。
  *
- * 法定节假日表只收录政府已公布年份（当前 2026）；未收录的年份按周末规则判定，落在工作日的
- * 法定假日会被当成峰时（偏保守）。新年度的安排公布后在这里补一段区间即可。
+ * 法定节假日表只收录政府已公布年份（当前 2026），只作用于 DeepSeek 官方与未知回退的时段判断；
+ * 未收录的年份按周末规则判定，落在工作日的法定假日会被当成峰时（偏保守）。新年度的安排公布后
+ * 在这里补一段区间即可。
  *
  * 纯模块：只有常量与纯函数，宿主半部与测试共用；不碰 I/O、不依赖宿主时区。
  */
+
+import { pricePeriodAt } from './peak.ts'
 
 /** 一次调用里可计价的四个 Token 桶（与 journal 的记录形状同构）。 */
 export interface BillableUsage {
@@ -70,7 +82,8 @@ const V4_PRO: ModelPrice = {
 }
 
 /**
- * 模型 id → 价目表。同一模型的官方名、旧模型名、带厂商前缀或带标签 / 版本后缀的写法
+ * 模型 id → 价目表（三家 provider 共用，计价时只按模型名匹配；provider 只决定峰谷时段）。
+ * 同一模型的官方名、旧模型名、带厂商前缀或带标签 / 版本后缀的写法
  * （`deepseek/deepseek-v4.1-flash:1214`、`deepseek-v4.1-flash-fast`）都归到同一行。
  * 查找时先精确命中规范化后的 id；未命中则按「规范化 id 包含键」匹配（不限定前后缀），
  * 多个键命中取最长键。
@@ -232,6 +245,40 @@ export function isPeakTime(time: number): boolean {
   return (minutes >= 9 * 60 && minutes < 12 * 60) || (minutes >= 14 * 60 && minutes < 18 * 60)
 }
 
+/** 计价所用的峰谷时段规则：三家固定规则，未知 provider 回退 `deepseek`。 */
+export type PricingSchedule = 'ollama' | 'opencode-go' | 'deepseek'
+
+/**
+ * 把请求的 provider id 归到一套计价时段规则。
+ *
+ * provider 先规范化（去首尾空白、转小写）：`ollama` 与历史拼写 `ollma` 归到 Ollama 的 UTC 规则，
+ * `opencode-go` 归到 OpenCode Go 的 UTC 规则，`deepseek-account` / `deepseek` 归到 DeepSeek 官方
+ * （含 2026 法定节假日）；其它未知 provider 回退 DeepSeek 官方规则，保持旧版按模型计价时的行为。
+ * @param provider - provider 上报的 provider id。
+ * @returns 计价时段规则。
+ */
+export function pricingScheduleOf(provider: string): PricingSchedule {
+  const id = provider.trim().toLowerCase()
+  if (id === 'ollama' || id === 'ollma') return 'ollama'
+  if (id === 'opencode-go') return 'opencode-go'
+  return 'deepseek'
+}
+
+/**
+ * 某个时刻对某个 provider 是否落在峰价时段。
+ *
+ * Ollama / OpenCode Go 复用 `./peak.ts` 的 `pricePeriodAt`（UTC，周末全谷）；DeepSeek 官方与未知
+ * 回退使用 {@link isPeakTime}（北京时间，含 `HOLIDAY_RANGES` 的法定节假日）。
+ * @param provider - provider 上报的 provider id。
+ * @param time - 毫秒时间戳（journal 记录的请求完成时刻）。
+ * @returns 是否峰价。
+ */
+export function isProviderPeakTime(provider: string, time: number): boolean {
+  const schedule = pricingScheduleOf(provider)
+  if (schedule === 'deepseek') return isPeakTime(time)
+  return pricePeriodAt(schedule, time) === 'peak'
+}
+
 /** 一条记录的计价结果。 */
 export interface PricedUsage {
   /** 合计费用（元）。 */
@@ -245,16 +292,17 @@ export interface PricedUsage {
 }
 
 /**
- * 给一条记录计价：按完成时刻判定峰谷，套该模型的单价。
+ * 给一条记录计价：按请求 provider 自己的峰谷时段（完成时刻）判定峰谷，套统一价目表里该模型的单价。
+ * @param provider - provider 上报的 provider id（只决定时段规则，不改变价目）。
  * @param model - provider 上报的模型名。
  * @param time - 请求完成时刻（毫秒时间戳）。
  * @param usage - 四个 Token 桶。
  * @returns 费用（元）与峰谷拆分；模型不认识时 `priced: false`。
  */
-export function priceUsage(model: string, time: number, usage: BillableUsage): PricedUsage {
+export function priceUsage(provider: string, model: string, time: number, usage: BillableUsage): PricedUsage {
   const price = resolveModelPrice(model)
   if (price === undefined) return { total: 0, peak: 0, offPeak: 0, priced: false }
-  const peak = isPeakTime(time)
+  const peak = isProviderPeakTime(provider, time)
   const rate = peak ? price.peak : halfRate(price.peak)
   const total = (
     usage.inputTokens * rate.cacheMiss

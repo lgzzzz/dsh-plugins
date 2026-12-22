@@ -1,6 +1,8 @@
 /**
  * journal 词汇：记录编解码、损坏行容错、当天合计与文件名约定。
  *
+ * 计价部分同时覆盖「按模型名套统一 DeepSeek 价目表、峰谷按请求 provider 自己的时段判定」。
+ *
  * 运行：`node test/journal.test.mjs`（或 pnpm test 跑全部）。直接 import `src/journal.ts`。
  */
 import {
@@ -21,13 +23,13 @@ import { check, checkTrue, checkUsage, finish } from './helpers.mjs'
 
 const DAY = '2026-11-25'
 
-/** 一条合法记录。 */
+/** 一条合法记录（默认 provider 用 DeepSeek 官方，便于对照官方人民币价目）。 */
 function record(overrides = {}) {
   return {
     v: RECORD_VERSION,
     time: new Date(2026, 10, 25, 15, 0, 0).getTime(),
     day: DAY,
-    provider: 'opencode-go',
+    provider: 'deepseek-account',
     model: 'deepseek-v4.1-flash',
     sessionId: 'session-1',
     purpose: 'session-title',
@@ -111,6 +113,26 @@ console.log('--- J③b 费用按模型与峰谷落位；未知模型只计 Token
   const unknown = totalsFromRecords(DAY, [record({ model: 'mystery-model' })])
   check('未知模型不计费用', [unknown.cost.total, unknown.cost.unpricedRequests], [0, 1])
   check('未知模型照样计 Token', unknown.outputTokens, 20)
+}
+
+console.log('--- J③c 同一模型同一时刻：峰谷按请求 provider 自己的时段判定 ---')
+{
+  const at = Date.UTC(2026, 10, 25, 2, 0) // 北京时间周三 10:00 = UTC 周三 02:00
+  const outputOnly = { inputTokens: 0, outputTokens: 1_000_000, cacheReadTokens: 0, cacheWriteTokens: 0 }
+  const ollama = totalsFromRecords(DAY, [record({ provider: 'ollama', time: at, usage: outputOnly })])
+  const deepseek = totalsFromRecords(DAY, [record({ provider: 'deepseek-account', time: at, usage: outputOnly })])
+  check('同一时刻 Ollama 按谷价', [ollama.cost.total, ollama.cost.peak, ollama.cost.offPeak], [4, 0, 4])
+  check('同一时刻 DeepSeek 官方按峰价', [deepseek.cost.total, deepseek.cost.peak, deepseek.cost.offPeak], [8, 8, 0])
+  checkTrue('同模型不同 provider 总价不同', ollama.cost.total !== deepseek.cost.total)
+  const legacy = totalsFromRecords(DAY, [record({ provider: 'ollma', time: at, usage: outputOnly })])
+  check('ollma 旧拼写沿用 Ollama 时段', legacy.cost, ollama.cost)
+  const fallback = totalsFromRecords(DAY, [record({ provider: 'command-code', time: at, usage: outputOnly })])
+  check('未知 provider 回退 DeepSeek 官方时段', [fallback.cost.total, fallback.cost.peak, fallback.cost.offPeak], [8, 8, 0])
+  // UTC 周三 12:00 = 北京时间周三 20:00：Ollama 峰价 8，DeepSeek 官方谷价 4。
+  const noonUtc = Date.UTC(2026, 10, 25, 12, 0)
+  const ollamaPeak = totalsFromRecords(DAY, [record({ provider: 'ollama', time: noonUtc, usage: outputOnly })])
+  const deepseekOff = totalsFromRecords(DAY, [record({ provider: 'deepseek-account', time: noonUtc, usage: outputOnly })])
+  check('UTC 12:00：Ollama 峰价、DeepSeek 官方谷价', [ollamaPeak.cost.total, deepseekOff.cost.total], [8, 4])
 }
 
 console.log('--- J④ 文件名约定 ---')

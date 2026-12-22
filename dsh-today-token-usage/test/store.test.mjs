@@ -11,6 +11,7 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { MONTH_FLUSH_DELAY_MS, createTodayStore } from '../src/store.ts'
 import { RECORD_VERSION, emptyTotals, journalFileName } from '../src/journal.ts'
+import { MONTH_SUMMARY_VERSION } from '../src/month.ts'
 import { dayKey, shiftedDayKey } from '../src/wire.ts'
 import { check, checkTrue, checkUsage, finish } from './helpers.mjs'
 
@@ -25,7 +26,7 @@ async function tempRoot(label) {
 /** 记一次调用的入参。 */
 function usageOf(inputTokens, outputTokens, cacheReadTokens = 0, cacheWriteTokens = 0) {
   return {
-    provider: 'opencode-go',
+    provider: 'deepseek-account',
     model: 'deepseek-v4.1-flash',
     sessionId: 'session-1',
     usage: { inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens },
@@ -43,13 +44,13 @@ async function readLines(path) {
   return (await readFile(path, 'utf8')).split('\n').filter(line => line.length > 0)
 }
 
-/** 一行 journal 记录（可以直接写进日文件）。 */
-function journalLine({ day, time, inputTokens = 0, outputTokens = 0, model = 'deepseek-v4.1-flash' }) {
+/** 一行 journal 记录（可以直接写进日文件）；provider 缺省为 'p'（未知 provider 回退 DeepSeek 时段）。 */
+function journalLine({ day, time, inputTokens = 0, outputTokens = 0, model = 'deepseek-v4.1-flash', provider = 'p' }) {
   return JSON.stringify({
     v: RECORD_VERSION,
     time,
     day,
-    provider: 'p',
+    provider,
     model,
     usage: { inputTokens, outputTokens, cacheReadTokens: 0, cacheWriteTokens: 0 },
   })
@@ -402,7 +403,7 @@ console.log('--- S⑬ 隔天重启：checkpoint 与今天之间那天的记录�
     // 汇总停在 11-24：11-25 那几笔只落在日文件里。
     await mkdir(join(root, 'months'), { recursive: true })
     await writeFile(join(root, 'months', '2026-11.json'), JSON.stringify({
-      v: 2,
+      v: MONTH_SUMMARY_VERSION,
       month: '2026-11',
       totals: { requests: 1, uncachedInputTokens: 100, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, cost: costZero },
       checkpointDay: day24,
@@ -443,23 +444,25 @@ console.log('--- S⑭ 重建之后等过写入窗口：写回的是重建后的�
   }
 }
 
-console.log('--- S⑮ 旧版 v1 月汇总：拒绝并按日文件重建，写回 v2 ---')
+console.log('--- S⑮ 旧版 v2 月汇总：拒绝并按日文件重建，写回 v3；费用按请求 provider 的时段 ---')
 {
-  const root = await tempRoot('month-v1-rebuild')
+  const root = await tempRoot('month-v2-rebuild')
   const day24 = '2026-11-24'
   const day25 = '2026-11-25'
   const oldCost = { total: 50, peak: 50, offPeak: 0, unpricedRequests: 4 }
   try {
-    await writeFile(join(root, journalFileName(day24)), `${journalLine({ day: day24, time: NOW - 86_400_000, inputTokens: 100 })}\n`)
+    // 11-24：DeepSeek 官方北京时间 15:00 峰价；11-25 同一时刻同一模型两笔：Ollama（UTC 07:00）谷价、
+    // OpenCode Go（UTC 07:00）峰价。旧 v2 规则不看 provider，会把这两笔都按 DeepSeek 峰价算。
+    await writeFile(join(root, journalFileName(day24)), `${journalLine({ day: day24, time: NOW - 86_400_000, inputTokens: 100, provider: 'deepseek-account' })}\n`)
     await writeFile(join(root, journalFileName(day25)), [
-      journalLine({ day: day25, time: NOW - 60_000, inputTokens: 200 }),
-      journalLine({ day: day25, time: NOW, inputTokens: 300, model: 'deepseek-v4.1-flash:1214' }),
+      journalLine({ day: day25, time: NOW, inputTokens: 200, provider: 'ollama' }),
+      journalLine({ day: day25, time: NOW, inputTokens: 300, provider: 'opencode-go', model: 'deepseek-v4.1-flash:1214' }),
     ].join('\n') + '\n')
-    // v1 汇总按旧价目规则累计：漏了 11-24 与今天的部分记录，还带着未计价计数。若它被接受，
-    // 同一天 checkpoint 的差额对账会算出 7 次请求 / 5500 token，而不是日文件里的全部历史。
+    // v2 汇总按旧规则（不区分 provider 时段）累计：若它被接受，同一天 checkpoint 的差额对账会算出
+    // 7 次请求 / 5500 token，而不是日文件里的全部历史。
     await mkdir(join(root, 'months'), { recursive: true })
     await writeFile(join(root, 'months', '2026-11.json'), JSON.stringify({
-      v: 1,
+      v: 2,
       month: '2026-11',
       totals: { requests: 9, uncachedInputTokens: 9999, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, cost: oldCost },
       checkpointDay: day25,
@@ -468,13 +471,15 @@ console.log('--- S⑮ 旧版 v1 月汇总：拒绝并按日文件重建，写回
     const store = createTodayStore({ directory: root, now: () => NOW })
     await store.load()
     const month = store.snapshot().month
-    check('按日文件重建出全部历史', [month.requests, month.uncachedInputTokens], [3, 600])
-    check('重建用包含匹配计价', [month.cost.unpricedRequests, month.cost.total > 0], [0, true])
+    check('按日文件重建出全部历史（v2 被拒）', [month.requests, month.uncachedInputTokens], [3, 600])
+    // 11-24 DeepSeek 峰 0.0002 + 11-25 Ollama 谷 0.0002 + 11-25 OpenCode Go 峰 0.0006。
+    checkUsage('重建费用按各 provider 时段计算', [month.cost.unpricedRequests, month.cost.total, month.cost.peak, month.cost.offPeak], [0, 0.001, 0.0008, 0.0002])
     check('今天读数与日文件一致', [store.snapshot().requests, store.snapshot().uncachedInputTokens], [2, 500])
+    checkUsage('同一模型同一时刻：Ollama 谷 / OpenCode Go 峰', [store.snapshot().cost.total, store.snapshot().cost.peak, store.snapshot().cost.offPeak], [0.0008, 0.0006, 0.0002])
     await store.dispose()
     const written = JSON.parse(await readFile(join(root, 'months', '2026-11.json'), 'utf8'))
-    check('写回当前 v2 汇总', [written.v, written.totals.requests, written.totals.uncachedInputTokens], [2, 3, 600])
-    check('写回汇总的费用与 checkpoint', [written.totals.cost.unpricedRequests, written.totals.cost.total > 0, written.checkpointDay], [0, true, day25])
+    check('写回当前 v3 汇总', [written.v, written.totals.requests, written.totals.uncachedInputTokens], [MONTH_SUMMARY_VERSION, 3, 600])
+    checkUsage('写回汇总的费用与新规则一致', [written.totals.cost.unpricedRequests, written.totals.cost.total, written.totals.cost.peak, written.totals.cost.offPeak], [0, 0.001, 0.0008, 0.0002])
     check('checkpoint 为重建后的今天', [written.checkpoint.requests, written.checkpoint.uncachedInputTokens], [2, 500])
   } finally {
     await rm(root, { recursive: true, force: true })
