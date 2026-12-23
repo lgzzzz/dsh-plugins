@@ -351,7 +351,7 @@ console.log('--- S⑧c 流式组缺组内容：跳过不吞输出；无 shimmer 
   check('组仍有封口标记', live.root.hasAttribute(SEAL_ATTRIBUTE), true)
 }
 
-console.log('--- S⑧d 已封口但无 TAIL 的流式组跳过；仅一个流式成员时不冻结任何成员但仍封口显示组头 ---')
+console.log('--- S⑧d 已封口但无 TAIL 的流式组跳过；仅一个流式成员（无已结束旧成员）时不封口、不显示组头 ---')
 {
   const root = scroll()
   const sealedNoTail = group({ turn: '1', sealed: true, live: true, hidden: false, members: 2 })
@@ -359,14 +359,21 @@ console.log('--- S⑧d 已封口但无 TAIL 的流式组跳过；仅一个流式
   check('已封口无 TAIL 的流式组不进候选', sealableGroups(root).length, 0)
   check('其成员不被冻结', [sealedNoTail.members[0].hasAttribute(FROZEN_ATTRIBUTE), sealedNoTail.members[1].hasAttribute(FROZEN_ATTRIBUTE)], [false, false])
 
-  const onlyLive = scroll()
-  const live = group({ turn: '1', live: true, members: 1, streaming: [0] })
-  onlyLive.append(live.root)
-  check('唯一的组在输出时也进候选', sealableGroups(onlyLive)[0] === live.root, true)
-  check('封口计 1（新封口）', sealGroups(sealableGroups(onlyLive)), 1)
-  check('带 SEAL + TAIL 且组头显示', [live.root.hasAttribute(SEAL_ATTRIBUTE), live.root.hasAttribute(TAIL_ATTRIBUTE), live.header.hasAttribute('hidden')], [true, true, false])
-  check('仅一个流式成员时不冻结任何成员', live.members.map((member) => member.hasAttribute(FROZEN_ATTRIBUTE)), [false])
-  check('无新成员后不再候选也不重复计数', [sealableGroups(onlyLive).length, sealGroups([live.root])], [0, 0])
+  setGroupTitleProvider({ titleFor: () => '不应写入' })
+  try {
+    const onlyLive = scroll()
+    const live = group({ turn: '1', live: true, members: 1, streaming: [0] })
+    onlyLive.append(live.root)
+    const button = live.header.querySelector('[data-process-activity]')
+    check('仅一个流式成员（无已结束旧成员）不进候选', sealableGroups(onlyLive).length, 0)
+    check('经由候选封口返回 0', sealGroups(sealableGroups(onlyLive)), 0)
+    check('直接调用 sealGroups([组]) 也返回 0', sealGroups([live.root]), 0)
+    check('无 SEAL / TAIL / 静态标题，组头仍 hidden', [live.root.hasAttribute(SEAL_ATTRIBUTE), live.root.hasAttribute(TAIL_ATTRIBUTE), button.hasAttribute(STATIC_TITLE_ATTRIBUTE), live.header.hasAttribute('hidden')], [false, false, false, true])
+    check('成员不冻结', live.members[0].hasAttribute(FROZEN_ATTRIBUTE), false)
+    check('后续不再候选/不再计数', [sealableGroups(onlyLive).length, sealGroups([live.root])], [0, 0])
+  } finally {
+    setGroupTitleProvider(null)
+  }
 }
 
 console.log('--- S⑧e 有轮次标题时：流式组照样封口并冻结旧成员；disabled 标题仍整轮封口 ---')
@@ -418,7 +425,7 @@ console.log('--- S⑧f 重复折叠候选要求：SEAL+TAIL、流式、平铺、
   check('按渲染顺序返回 tail 组与新组', [candidates.length, candidates[0] === tailGroup.root, candidates[1] === freshGroup.root], [2, true, true])
 }
 
-console.log('--- S⑧g 流式成员标记的四种形态（自身/子树）都排除冻结；单个普通成员也不冻结 ---')
+console.log('--- S⑧g 流式成员标记的四种形态（自身/子树）都排除冻结；单个普通最后成员不封口 ---')
 {
   const root = scroll()
   turnHeader(root, { turn: '1' })
@@ -433,15 +440,72 @@ console.log('--- S⑧g 流式成员标记的四种形态（自身/子树）都�
   check('只冻结最早已完成成员，四种流式形态与最后成员都不冻结', live.members.map((member) => member.hasAttribute(FROZEN_ATTRIBUTE)), [true, false, false, false, false, false])
   check('流式组仍有 SEAL+TAIL', [live.root.hasAttribute(SEAL_ATTRIBUTE), live.root.hasAttribute(TAIL_ATTRIBUTE)], [true, true])
 
-  // 只有一个成员（普通/非流式，也是最后一个）：不冻结任何成员，但仍封口显示组头。
+  // 只有一个普通最后成员（无更早可冻结旧成员）：不进候选、不封口、不显示组头。
   const single = scroll()
   const only = group({ turn: '1', live: true, members: 1 })
   single.append(only.root)
-  check('单成员流式组进候选', sealableGroups(single)[0] === only.root, true)
-  check('封口计 1', sealGroups(sealableGroups(single)), 1)
-  check('带 SEAL+TAIL 且组头显示', [only.root.hasAttribute(SEAL_ATTRIBUTE), only.root.hasAttribute(TAIL_ATTRIBUTE), only.header.hasAttribute('hidden')], [true, true, false])
-  check('最后一个成员不冻结', only.members[0].hasAttribute(FROZEN_ATTRIBUTE), false)
-  check('无新成员后不再候选/不再计数', [sealableGroups(single).length, sealGroups([only.root])], [0, 0])
+  const onlyButton = only.header.querySelector('[data-process-activity]')
+  setGroupTitleProvider({ titleFor: () => '不应写入' })
+  try {
+    check('单成员流式组不进候选', sealableGroups(single).length, 0)
+    check('封口返回 0', sealGroups(sealableGroups(single)), 0)
+    check('无 SEAL/TAIL/静态标题且组头仍 hidden', [only.root.hasAttribute(SEAL_ATTRIBUTE), only.root.hasAttribute(TAIL_ATTRIBUTE), onlyButton.hasAttribute(STATIC_TITLE_ATTRIBUTE), only.header.hasAttribute('hidden')], [false, false, false, true])
+    check('直接调用 sealGroups 仍跳过且不移 hidden', [sealGroups([only.root]), only.header.hasAttribute('hidden')], [0, true])
+    check('最后一个成员不冻结', only.members[0].hasAttribute(FROZEN_ATTRIBUTE), false)
+  } finally {
+    setGroupTitleProvider(null)
+  }
+}
+
+console.log('--- S⑧h 全流式成员不封口；同会话只封已结束组；旧成员可冻结后再按才封口 ---')
+{
+  // 多成员但全部带流式标记（自身/子树）+ 最后成员：没有可冻结旧成员，不进候选、不封口。
+  const allStreaming = scroll()
+  const live = group({ turn: '1', live: true, members: 4 })
+  live.members[0].setAttribute('data-streaming', '')
+  live.members[1].setAttribute('data-state', 'running')
+  live.members[2].append(new FakeElement('span', { 'data-running': '' }))
+  live.members[3].append(new FakeElement('span', { 'data-state': 'preparing' }))
+  allStreaming.append(live.root)
+  const liveButton = live.header.querySelector('[data-process-activity]')
+  setGroupTitleProvider({ titleFor: () => '不应写入' })
+  try {
+    check('全流式成员不进候选', sealableGroups(allStreaming).length, 0)
+    check('sealGroups([组]) 返回 0', sealGroups([live.root]), 0)
+    check('无 SEAL/TAIL/静态标题且组头仍 hidden', [live.root.hasAttribute(SEAL_ATTRIBUTE), live.root.hasAttribute(TAIL_ATTRIBUTE), liveButton.hasAttribute(STATIC_TITLE_ATTRIBUTE), live.header.hasAttribute('hidden')], [false, false, false, true])
+    check('所有成员均未冻结', live.members.map((member) => member.hasAttribute(FROZEN_ATTRIBUTE)), [false, false, false, false])
+  } finally {
+    setGroupTitleProvider(null)
+  }
+
+  // 同会话另有已结束组：只封已结束组，流式空组跳过并保持 hidden。
+  const mixed = scroll()
+  turnHeader(mixed, { turn: '1' })
+  const closed = group({ turn: '1' })
+  const streamOnly = group({ turn: '1', live: true, members: 1, streaming: [0] })
+  mixed.append(closed.root)
+  mixed.append(streamOnly.root)
+  const candidates = sealableGroups(mixed)
+  check('只把已结束组放进候选', [candidates.length, candidates[0] === closed.root], [1, true])
+  check('只封已结束组（变化组数 1）', sealGroups(candidates), 1)
+  check('已结束组封口、组头显示', [closed.root.hasAttribute(SEAL_ATTRIBUTE), closed.header.hasAttribute('hidden')], [true, false])
+  check('流式空组无标记、组头仍 hidden', [streamOnly.root.hasAttribute(SEAL_ATTRIBUTE), streamOnly.root.hasAttribute(TAIL_ATTRIBUTE), streamOnly.header.hasAttribute('hidden')], [false, false, true])
+  check('全部处理完后再无候选', sealableGroups(mixed).length, 0)
+
+  // 给单流式组追加新成员并把第一个成员的流式标记去掉：第一个变成可冻结旧成员，再封只冻结第一个。
+  const later = scroll()
+  const liveLater = group({ turn: '1', live: true, members: 1, streaming: [0] })
+  later.append(liveLater.root)
+  const first = liveLater.members[0]
+  const appended = addMember(liveLater, 'D')
+  check('追加新成员但第一个仍带流式标记：不进候选', sealableGroups(later).length, 0)
+  first.removeAttribute('data-streaming')
+  const retry = sealableGroups(later)
+  check('第一个不再流式后进候选', retry.length === 1 && retry[0] === liveLater.root, true)
+  check('再次封口计 1', sealGroups(retry), 1)
+  check('只冻结旧的第一个，新成员保持未冻结', [first.hasAttribute(FROZEN_ATTRIBUTE), appended.hasAttribute(FROZEN_ATTRIBUTE)], [true, false])
+  check('封口后带 SEAL+TAIL 且组头显示', [liveLater.root.hasAttribute(SEAL_ATTRIBUTE), liveLater.root.hasAttribute(TAIL_ATTRIBUTE), liveLater.header.hasAttribute('hidden')], [true, true, false])
+  check('无新的可冻结成员后不再候选', sealableGroups(later).length, 0)
 }
 
 console.log('--- S⑨ 样式：只插一条、共用、卸载移除并清封口 ---')

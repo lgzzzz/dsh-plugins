@@ -19,8 +19,8 @@
 | 折叠：目标会话 | 按键落点所在会话：主视图，或右栏里的子智能体会话页 / 浮窗页；按 `data-conversation-content` / `data-sidebar-right-session` / dockkit pane 判定 |
 | 折叠：折叠顺序 | 先收过程组标题，再收单步详情；轮次过程整块在已结束时随组头收起 |
 | 折叠：锁定轮次 | 标题带 `data-turn-process-locked` 时跳过，只做封口 |
-| 折叠：运行中回合 | 所有平铺组都封口；最后一个仍在流式输出的组收成 tail 组头：组体保持可见，只冻结更早、不在流式输出的成员，最后一个成员与仍在流式输出的活跃成员保持可见，新追加的输出接在组头之后（见「流式组封口」） |
-| 折叠：封口 | 所有仍平铺的组改成历史轮次的组头形态：多轮同时平铺时一次收完；上游已折起的轮次跳过。普通封口隐藏成员、保留组头；流式组按 tail 规则封口：更早的非流式成员冻结，组头收起时只隐藏这些冻结成员，活跃成员与新输出继续显示 |
+| 折叠：运行中回合 | 所有已结束的平铺组都封口；最后一个仍在流式输出的组只在存在更早、非流式且尚未冻结的成员（`freezableMembers(content).length > 0`）时才收成 tail 组头：组体保持可见，只冻结这些更早的非流式成员，最后一个成员与仍在流式输出的活跃成员保持可见，新追加的输出接在组头之后；没有这样的成员时不封口、不显示组头，保持平铺（见「流式组封口」） |
+| 折叠：封口 | 所有仍平铺的已结束组改成历史轮次的组头形态：多轮同时平铺时一次收完；上游已折起的轮次跳过。普通封口隐藏成员、保留组头；流式组只在存在更早、非流式且尚未冻结的成员时按 tail 规则封口：更早的非流式成员冻结，组头收起时只隐藏这些冻结成员，活跃成员与新输出继续显示；没有可冻结旧成员的流式组跳过、保持平铺 |
 | 折叠：阅读线 | 折叠前后按锚点行补偿 `scrollTop`，跟随尾部时不补偿 |
 | 折叠：跨插件能力 | 客户端服务 `turnProcessCollapse`（`collapse(target?)`）：按目标元素所在会话执行上面整套折叠，返回折了几个；服务随插件 fiber 注册 / 注销，未启用时名字不存在 |
 | 平铺 | `[data-step-process] > [data-step-process-body]` 取消内层 `max-height: min(400px, 50vh)`、`overflow-y: auto` 与 `scrollbar-gutter: stable`，展开体整段平铺；对详细 / 标准 / 简洁模式的所有分组生效，已处于 expandedBody 的组幂等 |
@@ -38,17 +38,18 @@
 
 ## 流式组封口（tail / frozen）
 
-运行中的轮次还没有 `[data-turn-process]` 标题、过程组全部平铺；按键把该轮所有平铺组封口，其中最后一个仍在流式输出的组（组头里有 `data-shimmer` 的那一组）按 tail 规则处理：只把更早、已不在流式输出的成员当作旧内容冻结，活跃成员与新输出继续显示在组头之后。
+运行中的轮次还没有 `[data-turn-process]` 标题、过程组全部平铺。按键把该轮所有已结束的平铺组封口；最后一个仍在流式输出的组（组头里有 `data-shimmer` 的那一组）只在存在更早、非流式且尚未冻结的成员（`freezableMembers(content).length > 0`）时才按 tail 规则封口：只把更早、已不在流式输出的成员当作旧内容冻结，活跃成员与新输出继续显示在组头之后；没有这样的成员时整组保持平铺、不显示组头（避免点开后为空的组头）。
 
-- **标记**：未封口的平铺组写 `data-dsh-collapse-sealed`；仍流式且处于平铺态的组再写 `data-dsh-collapse-tail`（都在组根）。组头容器的 `hidden` 被移除、组头显示。封口时 `[data-step-process-content]` 的直接子成员中，**除最后一个成员、以及自身或子树带 `STREAMING_MEMBER_SELECTOR`（`[data-streaming]`、`[data-running]`、`[data-state="running"]`、`[data-state="preparing"]`）的流式成员之外**的更早成员写 `data-dsh-collapse-frozen`。
+- **标记**：未封口且可封口的平铺组（非流式组，或存在可冻结旧成员的流式组）写 `data-dsh-collapse-sealed`；其中仍流式且处于平铺态的组再写 `data-dsh-collapse-tail`（都在组根）。组头容器的 `hidden` 被移除、组头显示。封口时 `[data-step-process-content]` 的直接子成员中，**除最后一个成员、以及自身或子树带 `STREAMING_MEMBER_SELECTOR`（`[data-streaming]`、`[data-running]`、`[data-state="running"]`、`[data-state="preparing"]`）的流式成员之外**的更早成员写 `data-dsh-collapse-frozen`。
+- **无可冻结成员的流式组**：只有当前流式成员、全部成员带流式标记、或只有最后成员时 `freezableMembers` 为空——不进候选，不写 `data-dsh-collapse-sealed` / `data-dsh-collapse-tail`，不移组头 `hidden`，不设静态标题，保持平铺；`sealGroups` 直接调用同样跳过。同会话其它已结束的平铺组照常封口；没有其它工作时快捷键不消费。
 - **CSS**：`SEAL_CSS` 共 **7 段**。前 3 段是普通封口（隐藏组体、组头展开时放回组体、组头容器被重新写回 `hidden` 时仍显示）；第 4、5 段只在 `平铺 + sealed + tail + 组头里仍有 [data-shimmer]` 时命中：tail 组体保持可见；组头 `aria-expanded="false"` 时只隐藏冻结的旧成员（`[data-dsh-collapse-frozen]`）。最后一个成员、仍在流式输出的成员与之后新追加的成员（无冻结标记）继续显示在组头之后。组头展开时不命中冻结隐藏规则，可回看旧成员。第 6、7 段同样要求 `sealed + tail + shimmer`，供静态标题使用（见下节）。
 - **组结束**：`data-shimmer` 消失后 tail 规则自动不再命中，回到普通封口（组体隐藏，组头展开则显示）；不需要观察器。`sealGroups` 对不再流式的组顺手移除静态标题属性。
-- **重复按键**：已封口的 tail 组只有在仍流式、平铺，且 `freezableMembers`（排除最后成员与流式成员）里还有尚未冻结的更早成员时才回到候选。再次按键会冻结这些成员——例如之前仍在流式输出、现在已结束的成员变成可冻结；最后一个成员永远不冻结。没有可冻结成员时该按键不消费。
+- **重复按键**：已封口的 tail 组只有在带 `data-dsh-collapse-tail`、仍流式、平铺，且 `freezableMembers`（排除最后成员与流式成员）里还有尚未冻结的更早成员时才回到候选。再次按键会冻结这些成员——例如之前仍在流式输出、现在已结束的成员变成可冻结；最后一个成员永远不冻结。没有可冻结成员时该按键不消费。
 - **降级**：流式组缺 `[data-step-process-content]` 时跳过整组（不写封口 / tail 标记、不冻结），不吞流式输出；已封口的 tail 组也因缺组内容不再成为候选。没有 `data-shimmer` 的组按普通封口（不写 tail、不冻结）。新出现的过程组不自动折叠——没有监听新组的观察器，需要再按一次键。`:has()` 不支持时跳过封口并告警一次。
 
 ## 静态组头标题（group-title）
 
-组仍流式期间，tail 组的组头不显示上游动态标题（「正在…」之类），改显示一份静态摘要；摘要由 [`src/group-title.ts`](../dsh-turn-process-control/src/group-title.ts) 从 uiConversation 的分组快照取数生成，由 `collapse-seal.ts` 写在组头 `[data-process-activity]` 按钮的 `data-dsh-collapse-static-title` 属性上。动态状态由仍可见的活跃成员自己的行内标题显示。
+组仍流式期间，tail 组的组头不显示上游动态标题（「正在…」之类），改显示一份静态摘要；摘要由 [`src/group-title.ts`](../dsh-turn-process-control/src/group-title.ts) 从 uiConversation 的分组快照取数生成，由 `collapse-seal.ts` 写在组头 `[data-process-activity]` 按钮的 `data-dsh-collapse-static-title` 属性上。动态状态由仍可见的活跃成员自己的行内标题显示。静态标题只在流式组真正按 tail 封口时写入；没有可冻结成员而保持平铺的流式组不设该属性。
 
 - **provider 接线**：`src/client.ts` 在 `ctx.inject(['locale', 'uiConversation'], ...)` 的 scope 里用 `createGroupTitleProvider(uiConversation, locale.bind('chat'))` 创建 provider 并设置；卸载时置 `null`。provider 按组根读 `data-chat-group-key` 与会话 id（最近的 `[data-conversation-session]` 祖先），经 `uiConversation.binding(sessionId).snapshot.getSnapshot().views.grouped('chat').groupSource(groupKey).getSnapshot().data.summary.counts` 取数。
 - **文案**：复刻上游 `processTitle(summary, t)`——取 counts 前 3 项，映射到 `message.stepProcess.done.<kind>`；空则 `message.stepProcess.done.thinking`；两项时第二项首字母小写、两项都以 `message.stepProcess.sharedPrefix` 开头时第二项去掉该前缀再小写，用 `message.stepProcess.joinTwo` 拼接；三项用 `message.stepProcess.comma` 拼接（第二项起首字母小写）；counts 多于 3 项时套 `message.stepProcess.more`。
@@ -111,7 +112,7 @@
 | `src/fiber.ts` | 从标题 fiber 读 `turnProcess` 与 `setTurnProcessOpen` |
 | `src/anchors.ts` | 上游锚点与作用域解析：标题 / 锁标记 / 主会话槽位 / 滚动口 / 会话根，`conversationRoots`、`sessionIdOf` |
 | `src/collapse-steps.ts` | 固定行注册、按键归属、目标收集与折叠执行 |
-| `src/collapse-seal.ts` | 封口：平铺组 → 组头形态；流式 tail 组冻结更早的非流式成员、写静态标题属性、样式与标记 |
+| `src/collapse-seal.ts` | 封口：平铺组 → 组头形态；流式 tail 组冻结更早的非流式成员、写静态标题属性、样式与标记；无可冻结成员的流式组跳过不封 |
 | `src/group-title.ts` | 流式封口组头的静态标题：从 uiConversation 分组快照的 `summary.counts` 取数，复刻 `processTitle` 生成摘要 |
 | `src/reading-anchor.ts` | 折叠前后的阅读位置补偿 |
 | `src/capture.ts` / `src/binding.ts` | `dsh-shortcut-utils` 的本地入口（终端捕获、固定行匹配与键帽） |
@@ -135,10 +136,10 @@
 
 ## 验证
 
-- 单元：`pin.test.mjs` 覆盖写入路径降级、标记归属、巡查与停止条件；`fiber.test.mjs` 覆盖 fiber 读取与能力探测；`collapse-targets` / `collapse-bridge` / `collapse-interleaved` / `collapse-reading` 覆盖目标收集、穿插输入、阅读线补偿；`collapse-seal.test.mjs` 覆盖封口形态（S⑧–S⑧g：流式 tail 组、最后 / 流式成员不冻结、追加新成员后再冻结、缺组内容跳过、结束后的重复候选条件）、样式单例与清理（S⑨–S⑩）、静态标题属性（S⑪）；`collapse-running.test.mjs` 覆盖运行中长回合（R①–R④：首次收全部组含流式组、追加新成员后再按、移除 shimmer 后不再候选、回合结束与跟随尾部）；`group-title.test.mjs` 覆盖 `processTitle` 复刻（中英文、counts 0 / 1 / 2 / 3 / >3）、provider 取数（按组 key 与 sessionId 从分组快照读 `summary.counts`）与缺失 / 异常降级；`altgr` 覆盖非组合键判定；`service` 覆盖服务名、注册与折叠委托（两次按层级收外层与单步详情、无目标返回 0）；`flatten.test.mjs` 覆盖平铺规则文本、安装（`data-plugin` 为新插件名）与卸载移除；`settings-lock.test.mjs` 覆盖纯函数判定、初始回写、事件回写、冲突重试、失败收敛与清理；`settings-lock-ui.test.mjs` 覆盖按结构定位三按钮项、禁用 + 标记、点击捕获兜底、菜单收起、重渲染重标记、卸载清理与缺少 DOM API 时的降级。全部在包目录里用 `node test/run-all.mjs` 跑（14 个测试文件）。
+- 单元：`pin.test.mjs` 覆盖写入路径降级、标记归属、巡查与停止条件；`fiber.test.mjs` 覆盖 fiber 读取与能力探测；`collapse-targets` / `collapse-bridge` / `collapse-interleaved` / `collapse-reading` 覆盖目标收集、穿插输入、阅读线补偿；`collapse-seal.test.mjs` 覆盖封口形态（S⑧–S⑧h：流式 tail 组、最后 / 流式成员不冻结、追加新成员后再冻结、缺组内容跳过、结束后的重复候选条件、单流式成员 / 全流式成员无可冻结旧成员时不封口不显示组头、同会话只封已结束组、旧成员变为可冻结后再封口）、样式单例与清理（S⑨–S⑩）、静态标题属性（S⑪）；`collapse-running.test.mjs` 覆盖运行中长回合（R①–R⑥：首次收全部组含流式组、追加新成员后再按、移除 shimmer 后不再候选、回合结束与跟随尾部、无已结束旧成员的流式组不消费、同滚动口只封已结束组）；`group-title.test.mjs` 覆盖 `processTitle` 复刻（中英文、counts 0 / 1 / 2 / 3 / >3）、provider 取数（按组 key 与 sessionId 从分组快照读 `summary.counts`）与缺失 / 异常降级；`altgr` 覆盖非组合键判定；`service` 覆盖服务名、注册与折叠委托（两次按层级收外层与单步详情、无目标返回 0）；`flatten.test.mjs` 覆盖平铺规则文本、安装（`data-plugin` 为新插件名）与卸载移除；`settings-lock.test.mjs` 覆盖纯函数判定、初始回写、事件回写、冲突重试、失败收敛与清理；`settings-lock-ui.test.mjs` 覆盖按结构定位三按钮项、禁用 + 标记、点击捕获兜底、菜单收起、重渲染重标记、卸载清理与缺少 DOM API 时的降级。全部在包目录里用 `node test/run-all.mjs` 跑（14 个测试文件）。
 - 手工（锁定）：让一个回合正常结束，再发送新消息——该轮过程保持展开、标题右侧箭头消失；若该轮本就不可折，按 `⌘⌥.` 后应收成组头形态。
 - 手工（折叠）：在长会话里按 `⌘⌥.`，已展开的组与明细逐层收起、平铺的组收成组头；锁定过的轮次不参与；阅读位置不跳。分册 [折叠步骤与封口](dsh-turn-process-control/01-collapse-steps.md) 有更细的阅读线、运行中回合与右栏手测项。
-- 手工（流式封口）：长回合跑到一半时按 `⌘⌥.`——所有平铺组变成组头；最后一个流式组的组体保持可见，组头收起时更早、非流式的成员被隐藏，最后一个成员与仍在流式输出的活跃成员仍可见并继续输出，新输出的行显示在组头之后；组头按钮显示静态摘要（不显示「正在…」动态标题）。再追加新成员后按一次，会把已经结束、不再是最后的更早成员冻结，最后成员仍保持可见；点组头展开可回看冻结的旧成员。等组跑完（`data-shimmer` 消失）后自动回到普通封口（组体隐藏，展开组头可看全部成员）；之后新出现的过程组不会自动折叠。
+- 手工（流式封口）：长回合跑到一半、流式组里已有更早且已结束的成员时按 `⌘⌥.`——所有已结束的平铺组与最后一个可封口的流式组变成组头；最后一个流式组的组体保持可见，组头收起时更早、非流式的成员被隐藏，最后一个成员与仍在流式输出的活跃成员仍可见并继续输出，新输出的行显示在组头之后；组头按钮显示静态摘要（不显示「正在…」动态标题）。再追加新成员后按一次，会把已经结束、不再是最后的更早成员冻结，最后成员仍保持可见；点组头展开可回看冻结的旧成员。等组跑完（`data-shimmer` 消失）后自动回到普通封口（组体隐藏，展开组头可看全部成员）；之后新出现的过程组不会自动折叠。若最后一个流式组只有当前流式成员（或全部成员带流式标记、或只有最后成员），按 `⌘⌥.` 不封口、不显示组头，组保持平铺；同会话没有其它可折 / 可封口项时这一按不动作、不消费。等同会话里某个更早成员输出结束（不再带流式标记）并追加了新成员后，再按一次才封口，只冻结那个更早成员、新成员保持可见。
 - 手工（平铺）：在详细 / 标准 / 简洁模式下展开一个内容超过 400px 的过程组——整段平铺在消息流里，没有内层滚动条。
 - 手工（设置锁定）：打开设置页，工作步骤展示 / 工作步骤收起时机 / 收起后显示的回复三行仍显示，下拉按钮禁用（无手型、点不开）；在配置文件或另一标签页改这三项，会被改回 `detailed` / `next-input` / `all`，`ui-chat` 的其它字段不变；停用插件后三行恢复可编辑，值与已写入的固定值一致。
 

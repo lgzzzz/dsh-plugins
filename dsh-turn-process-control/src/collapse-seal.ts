@@ -8,14 +8,17 @@
  * 折叠的同一批动作里**立即**切到同一形态，而不是等下一轮消息。
  *
  * 两种时机都走同一条规则：回合已结束的轮次，过程组全部收成组头；回合还在跑的轮次，已跑完的
- * 组照常收成组头，最后一个仍在流式输出的组也收成 **tail 组头**——组头保持可见、组体继续
- * 显示。封口时把组内容（`[data-step-process-content]` 的直接子元素）里**除最后一个成员、
+ * 组照常收成组头。最后一个仍在流式输出的组只有在它还有至少一个更早、非流式、尚未冻结的旧成员
+ * 时才收成 **tail 组头**——组头保持可见、组体继续显示；如果只有当前流式成员、所有成员都带流式
+ * 标记、或只有最后成员（没有已结束旧成员可概括），则跳过不封口、不显示组头（避免点开为空）。
+ * 封口时把组内容（`[data-step-process-content]` 的直接子元素）里**除最后一个成员、
  * 以及子树内带流式标记（`STREAMING_MEMBER_SELECTOR`）的成员之外**的更早旧成员逐个写
  * `data-dsh-collapse-frozen` 冻结：最后一个 / 仍在流式输出的成员保持可见，继续流式追加；
  * 组头收起时 CSS 只隐藏这些冻结的旧成员，之后新追加的成员（尚无冻结标记）继续显示在组头之后。
  * 再次按键会冻结上次封口之后新变成“更早且不在流式输出”的成员（最后成员永远保留，不参与
  * 冻结，也不会因此无限成为候选）。组不再流式（`data-shimmer` 消失）后，tail 规则自动失效，
- * 回到普通封口（组体隐藏，除非组头展开），不需要观察器。流式组找不到组内容时跳过，不吞后续输出。
+ * 回到普通封口（组体隐藏，除非组头展开），不需要观察器。流式组找不到组内容、或没有任何可冻结的
+ * 更早旧成员时跳过，不吞后续输出，也不显示空组头。
  *
  * 流式封口时组头标题改为静态（注入了组标题 provider 时）：组仍流式期间在组头按钮上写
  * `data-dsh-collapse-static-title`，CSS 隐藏上游的动态标题文本并用 `::after` 显示该静态摘要
@@ -325,8 +328,9 @@ function syncStaticTitle(header: Element, group: Element): void {
  * 过滤会让一次按键只收掉其中一段，得再按一次才收干净。逐轮判断：
  *
  * - 该轮上游已折起（标题 `aria-expanded="false"`）：跳过——正文不在屏上，封口没有意义；
- * - 其余处于平铺态、尚未封口、组头可用的组（包括运行中轮次最后一个仍在流式输出的组）都进
- *   候选；流式组（组头里有 `data-shimmer`）必须能找到组内容，找不到则跳过，不吞流式输出；
+ * - 其余处于平铺态、尚未封口、组头可用的组都进候选；流式组（组头里有 `data-shimmer`）必须能
+ *   找到组内容，且 `freezableMembers(content)` 里至少要有一个更早、非流式、尚未冻结的旧成员，
+ *   否则跳过（不封口、不显示组头，也不重复候选）；没有已结束旧成员时保持平铺，避免点开为空；
  * - 已封口的组只有同时带封口与 tail 标记、仍在流式且 `freezableMembers(content)` 里还有未冻结
  *   成员（更早、非流式、尚未冻结）时才再次返回（重复折叠）；已封口非流式、无 tail 或没有可
  *   冻结成员的组跳过——最后一个成员永远被排除，不会因此无限成为候选。
@@ -353,15 +357,21 @@ export function sealableGroups(root: ParentNode): Element[] {
     // 上游已经把这一轮折起：正文不在屏上，封口没有意义，等它重新展开再说。
     if (header !== null && header.getAttribute('aria-expanded') === 'false') continue
     const live = groupIsLive(group)
-    const content = live ? groupContent(group) : null
-    if (live && content === null) continue
-    if (!group.hasAttribute(SEAL_ATTRIBUTE)) {
-      candidates.push(group)
+    if (live) {
+      const content = groupContent(group)
+      if (content === null) continue
+      // 没有任何更早、非流式、尚未冻结的旧成员可概括：不封口、不重复候选（保持平铺，避免空组头）。
+      if (freezableMembers(content).length === 0) continue
+      if (!group.hasAttribute(SEAL_ATTRIBUTE)) {
+        candidates.push(group)
+        continue
+      }
+      // 已封口：只有流式 tail 组还有可冻结（非最后、不在流式输出）的未冻结成员时才需要再封一次。
+      if (group.hasAttribute(TAIL_ATTRIBUTE)) candidates.push(group)
       continue
     }
-    // 已封口：只有流式 tail 组还有可冻结（非最后、不在流式输出）的未冻结成员时才需要再封一次。
-    if (!group.hasAttribute(TAIL_ATTRIBUTE) || !live || content === null) continue
-    if (freezableMembers(content).length > 0) candidates.push(group)
+    if (group.hasAttribute(SEAL_ATTRIBUTE)) continue
+    candidates.push(group)
   }
   return candidates
 }
@@ -372,6 +382,8 @@ export function sealableGroups(root: ParentNode): Element[] {
  * - 未封口组写 `data-dsh-collapse-sealed`；
  * - 当前仍流式（组头有 `data-shimmer`）且平铺的组写 `data-dsh-collapse-tail`，并把
  *   `freezableMembers`（排除最后一个成员与仍在流式输出的成员）中尚未冻结的旧成员逐个冻结；
+ * - 仍流式且平铺的组若找不到组内容或 `freezableMembers` 为空，整组跳过：不写 SEAL/TAIL、
+ *   不移组头 `hidden`、不设静态标题（兜底防护，与 `sealableGroups` 的候选条件一致）；
  * 移除 `hidden` 是为了下一条消息到达时不再触发一次 reveal 动画：`useMotionHidden`
  * 只在 `hidden` 由真变假、且元素还带该属性时才跑高度动画。
  * @param groups - `sealableGroups` 的结果，或测试构造的组根。
@@ -384,13 +396,19 @@ export function sealGroups(groups: readonly Element[] | undefined): number {
   for (const group of groups) {
     const header = headerContainer(group)
     if (header === null) continue
+    const live = groupIsLive(group)
+    const flat = group.hasAttribute(FLAT_ATTRIBUTE)
+    if (live && flat) {
+      const content = groupContent(group)
+      // 没有已结束旧成员可冻结的流式组不封口：保持平铺原样，不写标记、不显示组头、不设静态标题。
+      if (content === null || freezableMembers(content).length === 0) continue
+    }
     let groupChanged = false
     if (!group.hasAttribute(SEAL_ATTRIBUTE)) {
       group.setAttribute(SEAL_ATTRIBUTE, '')
       groupChanged = true
     }
-    const live = groupIsLive(group)
-    if (live && group.hasAttribute(FLAT_ATTRIBUTE)) {
+    if (live && flat) {
       if (!group.hasAttribute(TAIL_ATTRIBUTE)) group.setAttribute(TAIL_ATTRIBUTE, '')
       if (freezeMembers(group)) groupChanged = true
       syncStaticTitle(header, group)

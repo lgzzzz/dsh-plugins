@@ -219,4 +219,50 @@ console.log('--- R④ 跟随尾部时折叠：不抛错、照常消费、live �
   }
 }
 
+console.log('--- R⑤ 无已结束旧成员的流式组：按键不消费；追加新成员使旧成员可冻结后再按才封口 ---')
+{
+  const { app, scroll } = mainScroll()
+  const live = flatGroup(scroll, { activity: 'edit', live: true, memberCount: 1, streaming: [0] })
+  const dom = withWindowDom({ root: app })
+  try {
+    const { shortcuts } = bridgeHarness()
+    const press1 = press(shortcuts)
+    check('只有单个流式成员（无已结束旧成员）时按键不消费', press1.consumed.count, 0)
+    check('未写 SEAL/TAIL，组头仍 hidden', [live.root.hasAttribute(SEAL_ATTRIBUTE), live.root.hasAttribute(TAIL_ATTRIBUTE), live.header.hasAttribute('hidden')], [false, false, true])
+    check('成员未冻结', live.members[0].hasAttribute(FROZEN_ATTRIBUTE), false)
+
+    // 第一个成员输出结束（去掉流式标记）并追加新成员：第一个成为可冻结旧成员。
+    live.members[0].removeAttribute('data-streaming')
+    const next = addMember(live, 'edit:second')
+    const press2 = press(shortcuts)
+    check('旧成员可冻结后再按被消费', press2.consumed.count, 1)
+    check('封口并显示组头，带 SEAL+TAIL', [live.root.hasAttribute(SEAL_ATTRIBUTE), live.root.hasAttribute(TAIL_ATTRIBUTE), live.header.hasAttribute('hidden')], [true, true, false])
+    check('只冻结第一个旧成员，第二个保持可见/未冻结', [live.members[0].hasAttribute(FROZEN_ATTRIBUTE), next.hasAttribute(FROZEN_ATTRIBUTE)], [true, false])
+  } finally {
+    dom.restore()
+  }
+}
+
+console.log('--- R⑥ 同滚动口另有已结束组：第一次按只封已结束组，空流式组跳过 ---')
+{
+  const { app, scroll } = mainScroll()
+  const done = flatGroup(scroll, { activity: 'commands' })
+  const live = flatGroup(scroll, { activity: 'edit', live: true, memberCount: 1, streaming: [0] })
+  const dom = withWindowDom({ root: app })
+  try {
+    const { shortcuts } = bridgeHarness()
+    const press1 = press(shortcuts)
+    check('这一按被消费（已结束组可封）', press1.consumed.count, 1)
+    check('只封已结束组', [done.root.hasAttribute(SEAL_ATTRIBUTE), done.header.hasAttribute('hidden')], [true, false])
+    check('流式空组不写 SEAL/TAIL、组头仍 hidden', [live.root.hasAttribute(SEAL_ATTRIBUTE), live.root.hasAttribute(TAIL_ATTRIBUTE), live.header.hasAttribute('hidden')], [false, false, true])
+    check('流式成员不冻结', live.members[0].hasAttribute(FROZEN_ATTRIBUTE), false)
+
+    const press2 = press(shortcuts)
+    check('再按没有可做工作时不消费', press2.consumed.count, 0)
+    check('流式空组仍保持无标记/hidden', [live.root.hasAttribute(SEAL_ATTRIBUTE), live.root.hasAttribute(TAIL_ATTRIBUTE), live.header.hasAttribute('hidden')], [false, false, true])
+  } finally {
+    dom.restore()
+  }
+}
+
 finish()
