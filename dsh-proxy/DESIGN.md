@@ -275,27 +275,29 @@ type Match = {
 
 ## 7. 让 DSH 编写路由：工具设计
 
-### 7.1 工具集（10 个）
+### 7.1 工具集（11 个）
 
 | 工具 | 类型 | 作用 | 关键返回 |
 |---|---|---|---|
-| `proxy_status` | 读 | 内核状态、端口、规则数、最后错误 | `{running, ports, ruleCount, lastError}` |
+| `proxy_status` | 读 | 内核状态、端口、生效规则数（含临时规则）、当前临时规则、最后错误 | `{running, ports, ruleCount, enabledRuleCount, temporaryRule, lastError}` |
 | `proxy_nodes_list` | 读 | 分组、节点、协议、延迟、订阅状态 | 脱敏后的节点列表 |
 | `proxy_subscription_add` | 写 | 添加/更新订阅并同步 | `{added, updated, skipped, errors}` |
 | `proxy_subscription_remove` | 写 | 移除订阅及其节点；规则仍引用被删出口时默认拒绝，`force` 才继续 | `{removed, nodeCount, affectedRules, disabledRules, previousDefault}` |
 | `proxy_latency_test` | 读 | 测指定节点/全部节点 TCP 握手 | `{nodeId, ms, ok}` |
-| `proxy_routing_read` | 读 | 当前 IR + 编译摘要 + 可用出口名 | `{default, rules, outbounds}` |
+| `proxy_routing_read` | 读 | 当前永久 IR + 当前临时规则 + 编译摘要 + 可用出口名 | `{default, rules, temporaryRule, exits, compiled, diagnostics}` |
 | `proxy_traffic_read` | 读 | 内核访问日志：某域名/IP 实际走了哪个出口 | `{live, entries, summary}` |
 | `proxy_routing_check` | 读 | 只校验不落盘：schema、语义、编译、拟生成配置 | 诊断数组（带 ruleId）+ 出口名 |
 | `proxy_route_explain` | 读 | 仿真一条流命中哪条规则 | 见 §6.5 |
-| `proxy_routing_write` | 写 | 改规则并应用（含回滚） | diff + 应用结果 + 新状态 |
+| `proxy_routing_write` | 写 | 改永久规则并应用（含回滚）；保留临时规则 | diff + 应用结果 + 新状态 |
+| `proxy_routing_temp` | 写 | 设置或清除唯一一条临时规则（排在永久规则之前，TTL 到期自动失效）；内核在跑时立即应用 | `{saved, applied, temporaryRule, previousTemporaryRule, diagnostics, core, message, routing}` |
 
 设计取舍：
 
 - **读与写分离**：`check` 和 `explain` 无副作用，模型可以反复试错，不每次重启内核。
+- **临时规则独立于永久规则**：同一时刻只有一条，排在全部永久规则之前；`proxy_routing_read` 里单独返回 `temporaryRule`，`proxy_routing_write` 不会改动它；按绝对到期时间持久化，到期自动撤下并在运行中的内核上应用（启动中则等启动落定后应用）。
 - **预测与实际分开**：`proxy_route_explain` 仿真「应该走哪」，`proxy_traffic_read` 读访问日志回答「实际走了哪」；后者的出口是内核真正执行的 outboundTag。
-- **不做 `proxy_apply` 大工具**：写操作只有"改规则"和"改订阅"两类，参数少、语义清楚。
-- **订阅增删对称**：`add` 与 `remove` 都只改库、不重启内核，重启后生效。`remove` 先查规则：还有规则或 `default` 指向将被删除的出口时不静默丢出口 —— 默认拒绝并报出受影响的规则，`force: true` 才把这些规则禁用、出口改到 `proxy`（没有节点时 `direct`），`default` 同样改写。
+- **不做 `proxy_apply` 大工具**：写操作只有"改规则"、"改临时规则"和"改订阅"三类，参数少、语义清楚。
+- **订阅增删对称**：`add` 与 `remove` 都只改库、不重启内核，重启后生效。`remove` 先查规则：还有规则、临时规则或 `default` 指向将被删除的出口时不静默丢出口 —— 默认拒绝并报出受影响的规则，`force: true` 才把这些规则禁用、出口改到 `proxy`（没有节点时 `direct`），`default` 同样改写，临时规则会被清除。
 - 工具名统一 `proxy_` 前缀，避免和未来内置工具撞名。
 - `proxy_routing_check` 与 `proxy_routing_write` 参数同构（`routing` 或 `upsert`/`delete`），只是不落盘；这样"先校验再写"两次调用的输入完全一致，模型不用换形状。
 - **工具超时**：每个工具声明 `timeoutMs: 30000`，由 DSH 的超时策略在超时后中止 `exec.signal`；订阅下载、TCP 延迟探测、`xray -test` 与内核启动都把信号传到底层并尽早收尾。规则写入若在应用阶段被取消，回滚已保存的规则并停掉/回滚内核操作。
@@ -339,7 +341,7 @@ type Match = {
 
 ### 7.3 随插件分发的 skills
 
-工具描述保持短，规则语义和常见模板放进按需加载的 skill；同时**这个 skill 也是五个改写与订阅类工具的解锁条件**：
+工具描述保持短，规则语义和常见模板放进按需加载的 skill；同时**这个 skill 也是六个改写、临时规则与订阅类工具的解锁条件**：
 
 ```js
 ctx.skills.register({
@@ -352,15 +354,15 @@ ctx.skills.register({
 })
 ```
 
-**为什么分两组暴露。** 10 个工具的 schema 合计约 12k 字符（≈3k token），其中 `check` 与 `write`
-各带一份内联的整份规则 schema，两者占 9.2k 字符。这些内联是按 §7.2 的决定做的（不用 `$ref`），
+**为什么分两组暴露。** 11 个工具的 schema 合计约 12.8k 字符（≈3.2k token），其中 `check` 与 `write`
+各带一份内联的整份规则 schema，两者占 9.0k 字符。这些内联是按 §7.2 的决定做的（不用 `$ref`），
 所以换不来更便宜的写法；但它们的结论只有读完 skill 才解释得清：`uncertain` / `opaque` / `missing`
 的区别、`patch` 的语义、什么时候回滚。于是：
 
 | 组 | 工具 | 暴露时机 | schema 成本 |
 |---|---|---|---|
-| 常驻 | `proxy_status`、`proxy_routing_read`、`proxy_nodes_list`、`proxy_latency_test`、`proxy_traffic_read` | 一直 | ≈0.5k token |
-| 受控 | `proxy_routing_check`、`proxy_route_explain`、`proxy_routing_write`、`proxy_subscription_add`、`proxy_subscription_remove` | `proxy-routing` 加载后 | ≈2.5k token |
+| 常驻 | `proxy_status`、`proxy_routing_read`、`proxy_nodes_list`、`proxy_latency_test`、`proxy_traffic_read` | 一直 | ≈0.3k token |
+| 受控 | `proxy_routing_check`、`proxy_route_explain`、`proxy_routing_write`、`proxy_routing_temp`、`proxy_subscription_add`、`proxy_subscription_remove` | `proxy-routing` 加载后 | ≈2.9k token |
 
 实现见 `src/activation.ts`：受控工具注册进一个私有 `AgentToolRegistry`，由 `ctx.tools.include()`
 挂进插件作用域，再在解锁事件发生时用 `set(agent, names)` 写入该 Agent 可见的工具名集合。

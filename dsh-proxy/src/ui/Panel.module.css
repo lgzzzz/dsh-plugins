@@ -95,6 +95,39 @@
   padding: 16px 20px 32px;
 }
 
+/* 规则页签顶部的临时规则提示：只读，到期后自动消失；左描边强调它优先于永久规则。 */
+.tempRule {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 12px;
+  padding: 10px 12px;
+  border: .5px solid var(--dsw-alias-border-l1);
+  border-left: 3px solid var(--dsw-alias-brand-primary);
+  border-radius: 8px;
+  background: var(--dsw-alias-bg-layer-1);
+}
+
+.tempHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.tempName {
+  font-size: 14px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.tempMatch,
+.tempNote {
+  color: var(--dsw-alias-label-secondary);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
 /* 规则页签顶部的默认出口选择条：动作按钮紧跟默认出口选择框，与下方列表留出间距。 */
 .rulesHead {
   display: flex;

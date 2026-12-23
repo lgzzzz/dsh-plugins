@@ -1,13 +1,14 @@
 /**
- * 给模型用的工具集：读、校验、解释、写四类，共 10 个。
+ * 给模型用的工具集：读、校验、解释、写四类，共 11 个。
  *
  * 读与写分离是关键设计：`proxy_routing_check` 与 `proxy_route_explain` 没有副作用，
- * 模型可以反复试错而不重启内核；真正落盘只有一个 `proxy_routing_write`。
+ * 模型可以反复试错而不重启内核；真正落盘只有 `proxy_routing_write`（永久规则）与
+ * `proxy_routing_temp`（临时规则，单独一条、到期自动失效）。
  * 参数与 `/proxy-api/*` 的请求体同构，所以「先校验再写」的两次调用输入一致。
  *
- * 工具分两组暴露（见 `src/activation.ts`）：状态与读取常驻，校验 / 解释 / 写入 / 订阅添加与移除
- * 只在 `proxy-routing` 技能加载后出现。分界不是「读与写」而是「schema 是否便宜」：`check` 与
- * `write` 各带一份内联的整份规则 schema，两者合计约占全部工具 schema 的八成。
+ * 工具分两组暴露（见 `src/activation.ts`）：状态与读取常驻，校验 / 解释 / 写入 / 临时规则 /
+ * 订阅添加与移除只在 `proxy-routing` 技能加载后出现。分界不是「读与写」而是「schema 是否便宜」：
+ * `check` 与 `write` 各带一份内联的整份规则 schema，两者合计约占全部工具 schema 的八成。
  *
  * schema 手写而不走 `defineTool` 的 DSL：规则结构必须内联进 `routing` / `upsert` 的 items，
  * 不能用 `$ref`（不同 provider 对 `$defs` 支持不一致）。
@@ -32,7 +33,7 @@ export const TOOL_TIMEOUT_MS = 30_000
 export const ALWAYS_ON_TOOLS = ['proxy_status', 'proxy_routing_read', 'proxy_nodes_list', 'proxy_latency_test', 'proxy_traffic_read'] as const
 
 /** 加载 `proxy-routing` 技能后才出现的工具：schema 贵，且用法要读完技能才清楚。 */
-export const SKILL_GATED_TOOLS = ['proxy_routing_check', 'proxy_route_explain', 'proxy_routing_write', 'proxy_subscription_add', 'proxy_subscription_remove'] as const
+export const SKILL_GATED_TOOLS = ['proxy_routing_check', 'proxy_route_explain', 'proxy_routing_write', 'proxy_routing_temp', 'proxy_subscription_add', 'proxy_subscription_remove'] as const
 
 /** `match` 的 JSON Schema：字段内联，模型在工具边界就能拿到字段级约束。 */
 function matchSchema(): JsonSchemaNode {
@@ -162,11 +163,11 @@ const output = { schema: {} as JsonSchemaNode, render: renderJson }
 /**
  * 注册全部工具。
  *
- * 不传 `gate` 时 10 个工具都注册进 `ctx.tools`；传了则把受控组注册进它的私有
+ * 不传 `gate` 时 11 个工具都注册进 `ctx.tools`；传了则把受控组注册进它的私有
  * `AgentToolRegistry`，由 `gate.start()` 负责挂载与按 Agent 暴露。
  * @param ctx - 宿主 Context。
  * @param service - 应用逻辑。
- * @param gate - 改写类工具的按 Agent 暴露入口；省略时 10 个工具全部常驻。
+ * @param gate - 改写类工具的按 Agent 暴露入口；省略时 11 个工具全部常驻。
  * @returns 注销全部工具的 disposer。
  */
 export function registerTools(ctx: Context, service: ProxyService, gate?: SkillGatedTools): () => void {
@@ -175,7 +176,8 @@ export function registerTools(ctx: Context, service: ProxyService, gate?: SkillG
   const status: ToolDefinition = {
     name: 'proxy_status',
     description:
-      '代理内核与规则库的当前状态：内核是否在跑、端口、规则数、节点数、选中的出口、geo 数据是否就位、'
+      '代理内核与规则库的当前状态：内核是否在跑、端口、生效规则数（ruleCount / enabledRuleCount，含当前临时规则）、'
+      + '当前临时规则 temporaryRule（没有时为 null）、节点数、选中的出口、geo 数据是否就位、'
       + '当前上下行速率（traffic.up / traffic.down，字节/秒）、今日累计流量（usage.today.up / down，字节）、'
       + '最后一条错误。只读。',
     parameters: { type: 'object', additionalProperties: false, properties: {} },
@@ -190,7 +192,8 @@ export function registerTools(ctx: Context, service: ProxyService, gate?: SkillG
   const read: ToolDefinition = {
     name: 'proxy_routing_read',
     description:
-      '读当前分流规则：{ default, rules }、可用出口名、编译后的规则条数，以及语义检查的诊断。改规则前先读它。只读。',
+      '读当前分流规则：{ default, rules }（只有永久规则）、当前临时规则 temporaryRule（没有时为 null；生效时排在永久规则之前）、'
+      + '可用出口名、编译后的规则条数（含临时规则），以及语义检查的诊断。改规则前先读它。只读。',
     parameters: { type: 'object', additionalProperties: false, properties: {} },
     output,
     timeoutMs: TOOL_TIMEOUT_MS,
@@ -203,7 +206,8 @@ export function registerTools(ctx: Context, service: ProxyService, gate?: SkillG
   const check: ToolDefinition = {
     name: 'proxy_routing_check',
     description:
-      '只校验、不落盘：检查一份候选规则（形状、语义、能否编译），返回带 JSON 路径的诊断。参数与 proxy_routing_write 完全一致，所以把同样的参数先喂给这里、再喂给 write 即可。只读。',
+      '只校验、不落盘：检查一份候选规则（形状、语义、能否编译），返回带 JSON 路径的诊断。参数与 proxy_routing_write 完全一致，所以把同样的参数先喂给这里、再喂给 write 即可。'
+      + '校验按生效顺序进行：当前临时规则排在候选永久规则之前，并在 temporaryRule 里返回。只读。',
     parameters: writeParameters({}),
     output,
     timeoutMs: TOOL_TIMEOUT_MS,
@@ -227,7 +231,7 @@ export function registerTools(ctx: Context, service: ProxyService, gate?: SkillG
   const explain: ToolDefinition = {
     name: 'proxy_route_explain',
     description:
-      '仿真一条流量会命中哪条规则、前面的规则为什么被跳过，以及结论依赖哪些前提。判断不了时返回 indeterminate 而不是猜。只读。',
+      '仿真一条流量会命中哪条规则、前面的规则为什么被跳过，以及结论依赖哪些前提。按当前生效规则仿真：临时规则排在永久规则之前。判断不了时返回 indeterminate 而不是猜。只读。',
     parameters: {
       type: 'object',
       additionalProperties: false,
@@ -251,7 +255,7 @@ export function registerTools(ctx: Context, service: ProxyService, gate?: SkillG
   const write: ToolDefinition = {
     name: 'proxy_routing_write',
     description:
-      '保存规则并（默认）应用到内核：先校验，再生成配置、`xray -test`、重启内核；重启失败会回滚到上一份规则。没有 xray 二进制或没选节点时只保存并说明原因。写操作。',
+      '保存规则并（默认）应用到内核：先校验，再生成配置、`xray -test`、重启内核；重启失败会回滚到上一份规则。没有 xray 二进制或没选节点时只保存并说明原因。只改永久规则，当前临时规则保持不动。写操作。',
     parameters: writeParameters({
       apply: { type: 'boolean', description: '默认 true；false 只保存不重启内核。' },
       reason: { type: 'string', description: '一句话说明这次改动的意图，会写进日志。' },
@@ -260,6 +264,40 @@ export function registerTools(ctx: Context, service: ProxyService, gate?: SkillG
     timeoutMs: TOOL_TIMEOUT_MS,
     async execute(args, exec) {
       return service.write(args as Parameters<ProxyService['write']>[0], exec?.signal)
+    },
+  }
+
+  const temp: ToolDefinition = {
+    name: 'proxy_routing_temp',
+    description:
+      '设置或清除一条临时分流规则：生效时排在全部永久规则之前并优先命中，到期自动失效。同一时刻只有一条，再 set 会替换上一条；不改动永久规则。'
+      + 'set 必须给 match、out、ttlSeconds（1–604800 秒）；clear 清除当前临时规则，忽略这些字段。'
+      + '内核在跑时立即应用（失败回滚）；正在启动时先保存、启动完成后自动应用；已停止或出错时只保存并说明原因，不会为临时规则启动内核。写操作。',
+    parameters: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['action'],
+      properties: {
+        action: { type: 'string', enum: ['set', 'clear'], description: 'set 设置或替换当前临时规则；clear 清除当前临时规则。' },
+        name: {
+          type: 'string',
+          description: 'set：给人看的标签；省略时按出口类别生成：临时 → 代理（proxy 或任意节点出口）、临时 → 直连（direct）、临时 → 拦截（block）。',
+        },
+        match: matchSchema(),
+        out: { type: 'string', description: 'set：出口名：proxy / direct / block，或某个节点 tag（以 proxy_routing_read 的 exits 为准）。' },
+        ttlSeconds: {
+          type: 'integer',
+          minimum: 1,
+          maximum: 604800,
+          description: 'set：有效秒数，1–604800（最多 7 天）；到期时刻 = 设置时刻 + 该秒数，插件重载后仍然有效。',
+        },
+        reason: { type: 'string', description: '一句话说明这次改动的意图，会写进日志。' },
+      },
+    },
+    output,
+    timeoutMs: TOOL_TIMEOUT_MS,
+    async execute(args, exec) {
+      return service.temporaryRule(args as Parameters<ProxyService['temporaryRule']>[0], exec?.signal)
     },
   }
 
@@ -305,7 +343,7 @@ export function registerTools(ctx: Context, service: ProxyService, gate?: SkillG
     name: 'proxy_subscription_remove',
     description:
       '移除一份订阅：默认连同它导入的节点一起删除；keepNodes 只删订阅记录、节点保留为独立节点。'
-      + '删除的节点若仍被规则或 default 引用，需要显式 force: true —— 受影响的规则会被禁用并改到 proxy / direct，default 也会改写。'
+      + '删除的节点若仍被规则、当前临时规则或 default 引用，需要显式 force: true —— 受影响的规则会被禁用并改到 proxy / direct，default 也会改写，临时规则会被清除。'
       + '不重启内核，重启后生效。写操作。',
     parameters: {
       type: 'object',
@@ -319,7 +357,7 @@ export function registerTools(ctx: Context, service: ProxyService, gate?: SkillG
         },
         force: {
           type: 'boolean',
-          description: '有规则或 default 指向将被删除的出口时必须为 true；受影响的规则会被禁用并改到 proxy / direct。',
+          description: '有规则、临时规则或 default 指向将被删除的出口时必须为 true；受影响的规则会被禁用并改到 proxy / direct，临时规则会被清除。',
         },
       },
     },
@@ -393,7 +431,7 @@ export function registerTools(ctx: Context, service: ProxyService, gate?: SkillG
   // 前半组常驻，后半组等技能加载；`gate` 省略时两组都常驻。
   const gated = gate === undefined ? undefined : new Set<string>(gate.names)
   const registry = gate?.registry
-  for (const definition of [status, read, check, explain, write, nodes, subscription, subscriptionRemove, latency, traffic]) {
+  for (const definition of [status, read, check, explain, write, temp, nodes, subscription, subscriptionRemove, latency, traffic]) {
     disposers.push(gated?.has(definition.name) === true && registry !== undefined
       ? registry.register(definition)
       : ctx.tools.register(definition))

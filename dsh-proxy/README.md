@@ -3,7 +3,8 @@
 Split routing for DSH. Rules are structured data (`{ default, rules[] }`), not a
 text DSL: the agent writes them through `proxy_routing_write`, verifies them
 with `proxy_routing_check` and `proxy_route_explain`, and an upstream
-Xray-core binary executes them.
+Xray-core binary executes them. One temporary rule set with
+`proxy_routing_temp` sits in front of them until its TTL expires.
 
 ## What it does
 
@@ -22,6 +23,11 @@ Xray-core binary executes them.
 - Compiles rules into Xray `routing.rules[]` and validates the whole config
   with `xray -test` before restarting the core. A rejected config rolls the
   rules and the running core back to the previous good version.
+- Holds at most one temporary rule in front of the permanent rules, set or
+  cleared through `proxy_routing_temp`. It is stored separately in the
+  `dsh_proxy` domain with an absolute expiry, survives plugin reloads until
+  then, and is applied to a running core automatically when set, cleared, or
+  expired.
 - Passes `geoDir` to the kernel as `XRAY_LOCATION_ASSET` when it contains
   `.dat` files, so `geosite:` / `geoip:` / `ext:` data placed there is what the
   kernel actually loads.
@@ -92,26 +98,27 @@ auto-start and the panel's start button.
 
 ## Tools
 
-Five read-only tools are always available; the five that change or prove rules
-and subscriptions appear only after the `proxy-routing` skill loads. Those five
-carry most of the tool schema — roughly 2.4k tokens between `check` and `write`
-alone — and their results (the difference between `uncertain`, `opaque`, and
-`missing`, what `patch` means, when a write rolls back, what removing a
-subscription does to rules) only make sense once the skill's instructions are
-in context.
+Five read-only tools are always available; the six that change or validate rules,
+temporary rules, and subscriptions appear only after the `proxy-routing` skill
+loads. Those six carry most of the tool schema — roughly 2.4k tokens between
+`check` and `write` alone — and their results (the difference between
+`uncertain`, `opaque`, and `missing`, what `patch` means, when a write rolls
+back, how temporary rules expire, what removing a subscription does to rules)
+only make sense once the skill's instructions are in context.
 
 | Tool | Available | Effect |
 |---|---|---|
-| `proxy_status` | always | Core state, ports, rule count, current throughput, today's traffic, last error |
+| `proxy_status` | always | Core state, ports, effective rule counts (temporary rule included), current temporary rule, current throughput, today's traffic, last error |
 | `proxy_nodes_list` | always | Configured exits (redacted) and subscriptions |
 | `proxy_latency_test` | always | TCP handshake latency to one node or all exits |
-| `proxy_routing_read` | always | Current rule set, compiled preview, available exits |
+| `proxy_routing_read` | always | Current permanent rule set, active temporary rule, compiled preview, available exits |
 | `proxy_traffic_read` | always | Recent connections: which exit each host or IP actually used |
-| `proxy_routing_check` | after `proxy-routing` | Validate a candidate rule set without saving |
-| `proxy_route_explain` | after `proxy-routing` | Simulate one flow against the saved rules |
-| `proxy_routing_write` | after `proxy-routing` | Save a rule change; applies it with rollback |
+| `proxy_routing_check` | after `proxy-routing` | Validate a candidate permanent rule set without saving; the active temporary rule is included in front |
+| `proxy_route_explain` | after `proxy-routing` | Simulate one flow against the effective rules; the temporary rule comes first |
+| `proxy_routing_write` | after `proxy-routing` | Save a permanent rule change; applies it with rollback; leaves the temporary rule in place |
+| `proxy_routing_temp` | after `proxy-routing` | Set or clear the single temporary rule; applies immediately to a running core and expires after `ttlSeconds` |
 | `proxy_subscription_add` | after `proxy-routing` | Import a subscription URI list, once or updated |
-| `proxy_subscription_remove` | after `proxy-routing` | Remove a subscription and its nodes; `force` when rules still use them |
+| `proxy_subscription_remove` | after `proxy-routing` | Remove a subscription and its nodes; `force` when rules, the temporary rule, or `default` still use them; `force` clears an affected temporary rule |
 
 Every tool declares a 30-second cooperative timeout. When it expires, DSH
 aborts the tool's signal and the plugin stops the in-flight work — subscription
@@ -129,8 +136,62 @@ Activation comes from either entry point: a model `skill` call, or the user's
 own `/proxy-routing` message. A native-mode session keeps the declarations in
 its request header, so resume and fork stay unlocked; a PTC session records
 only `run_code`, and the skill says to load it again when the tools are
-missing. Set `toolExposure: 'always'` in the plugin config to expose all ten
+missing. Set `toolExposure: 'always'` in the plugin config to expose all eleven
 tools unconditionally.
+
+## Temporary rules
+
+One temporary rule can sit in front of the permanent rule set — for example to
+send a host through a different exit for the next hour without editing saved
+rules. Set and clear it with `proxy_routing_temp`; permanent rules and
+`proxy_routing_write` stay untouched.
+
+- **Set and clear.** `action: "set"` requires `match`, `out`, and `ttlSeconds`
+  (an integer from 1 to 604800 seconds, at most 7 days); `name` and `reason`
+  are optional. An omitted `name` is derived from the exit category only:
+  `临时 → 代理` for `proxy` or any node exit, `临时 → 直连` for `direct`, and
+  `临时 → 拦截` for `block`. `action: "clear"` removes the current temporary
+  rule, ignores the rule fields, and also succeeds when none exists.
+- **One active rule.** At most one temporary rule is active at a time. A new
+  `set` replaces the previous one; `clear` removes it.
+- **Precedence.** While active, the temporary rule is prepended to the
+  permanent rules and wins over them: a flow it matches stops there instead of
+  consulting the permanent rules. `proxy_routing_read` returns it separately
+  as `temporaryRule` (or `null`) and keeps `rules` permanent-only. The
+  temporary rule cannot be edited with `proxy_routing_write`, and a permanent
+  write never clears it.
+- **Persistence and absolute expiry.** The rule is stored as its own record in
+  the `dsh_proxy` storage domain with an absolute `expiresAt` (the set time
+  plus `ttlSeconds`). It survives plugin reloads and host restarts until
+  that instant; an expired record is never treated as active, even before its
+  timer fires.
+- **Automatic apply and expiry.** Setting or clearing a temporary rule applies
+  the effective rule set to a running core right away; if applying fails, the
+  previous temporary state is restored. While the core is `starting`, the
+  change is saved and the effective config is applied automatically once
+  startup settles to running; a startup that fails or is stopped leaves the
+  change saved. When the core is stopped or in error state, the change is only
+  saved and the result says so — a temporary rule never starts a core. At
+  expiry the record is removed automatically; a running core receives the
+  effective config without the temporary rule, and a core that is still
+  starting gets the same apply once startup settles. If that apply fails, the
+  core is stopped so the expired rule cannot keep routing; the watchdog (when
+  enabled) then revives it with the current rules. Expiry never starts a
+  stopped core.
+- **Read, check, explain.** `proxy_routing_read` returns `temporaryRule` as a
+  view with `id`, `name`, `match`, `out`, `outLabel`, `createdAt`, `expiresAt`,
+  and `expiresInSeconds`; its `compiled` summary and diagnostics cover the
+  effective rule set. `proxy_status` returns the active temporary rule in
+  `temporaryRule` and counts it in `ruleCount` / `enabledRuleCount`.
+  `proxy_routing_check` validates a candidate permanent rule set
+  with the active temporary rule in front, and `proxy_route_explain`
+  simulates against the effective routing: temporary rule first, then the
+  permanent rules.
+- **Subscriptions.** Removing a subscription whose node the active temporary
+  rule targets is refused — the result flags the affected temporary rule —
+  unless `force: true` is passed; with `force: true` the temporary rule is
+  cleared together with the other affected rules, so no record or timer is
+  left pointing at a missing exit.
 
 ## Skills
 
@@ -138,7 +199,7 @@ The plugin ships two skills.
 
 - `proxy-routing` is model-invocable and user-invocable (`/proxy-routing`). It
   carries the rule semantics, templates, and traps, and is the condition that
-  unlocks the five rule-changing and subscription tools.
+  unlocks the six rule-changing, temporary-rule, and subscription tools.
 - `ttft-node-selection` is user-only (`/ttft-node-selection`). It measures the
   time to first byte each exit actually delivers to the OpenCode Go and Command
   Code streaming endpoints, ranks exits by median, then writes the winners into
@@ -171,6 +232,12 @@ through the `proxy` alias. The default-exit dropdown lists concrete nodes plus
 `<subject> → <policy>` (e.g. `GitHub → 代理`, `国内域名 → 直连`); the policy word
 is never a node name or a latency, so renaming or switching a node leaves the
 rule label untouched.
+
+When a temporary rule is active, the rules tab shows a read-only notice above
+the controls: its name, match summary, target, and the local time it expires
+with the remaining time, together with the reminder that it takes precedence
+over permanent rules and is removed automatically at expiry. The notice has no
+clear button; clear the rule with `proxy_routing_temp`.
 
 The Connections tab reads `GET /proxy-api/traffic` and lists one row per
 access-log line: time, inbound, destination and verdict (proxied / direct /

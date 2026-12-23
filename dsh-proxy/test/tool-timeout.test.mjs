@@ -49,7 +49,7 @@ try {
   console.log('tool-timeout: 声明')
 
   checkEqual(TOOL_TIMEOUT_MS, 30_000, '协作式超时预算为 30 秒')
-  checkEqual([...host.tools.values()].length, 10, '十个工具全部注册')
+  checkEqual([...host.tools.values()].length, 11, '十一个工具全部注册')
   check([...host.tools.values()].every((tool) => tool.timeoutMs === TOOL_TIMEOUT_MS), '每个工具都带 timeoutMs')
 
   // 等启动流程把内核二进制解析完，避免测试期间并发 spawn `xray version`。

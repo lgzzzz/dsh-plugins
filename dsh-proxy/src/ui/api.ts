@@ -75,6 +75,31 @@ export interface Rule {
   out: string
 }
 
+/**
+ * 当前生效的临时规则（`/state` 的 `routing.temporaryRule`）。
+ *
+ * 临时规则独立于永久规则：`routing.rules` 只有永久规则，它在生效期间排在永久规则之前，
+ * 到期后从响应里消失。旧宿主不返回这个字段。
+ */
+export interface TemporaryRuleView {
+  /** 规则 id。 */
+  id: string
+  /** 展示名；缺省时用 id。 */
+  name?: string
+  /** 匹配条件，口径与 {@link Rule.match} 一致。 */
+  match: Rule['match']
+  /** 出口名（稳定标识）。 */
+  out: string
+  /** 出口展示名：节点出口是节点名字；内置出口与出口名相同。 */
+  outLabel: string
+  /** 生效时间，毫秒时间戳。 */
+  createdAt: number
+  /** 绝对过期时间，毫秒时间戳。 */
+  expiresAt: number
+  /** 快照时刻剩余的秒数（非负）；每次 `/state` 轮询都会刷新。 */
+  expiresInSeconds: number
+}
+
 /** 整份规则库：默认出口 + 有序规则。 */
 export interface Routing {
   default: string
@@ -172,6 +197,8 @@ export interface PanelState {
     /** 出口名 → 展示名；旧宿主不给这个字段时按出口名显示。 */
     exitLabels?: Record<string, string>
     diagnostics: Diagnostic[]
+    /** 当前生效的临时规则；旧宿主不给这个字段，没有临时规则时为 null。 */
+    temporaryRule?: TemporaryRuleView | null
   }
   nodes: {
     nodes: NodeSummary[]

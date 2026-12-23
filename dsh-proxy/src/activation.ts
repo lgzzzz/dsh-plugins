@@ -1,10 +1,11 @@
 /**
  * 改写类工具的按需暴露。
  *
- * 五个只读工具常驻；另外五个（`check` / `explain` / `write` / 订阅添加 / 订阅移除）只在
- * `proxy-routing` 技能成功加载之后才进入工具列表：前四项合计承担了全部 10 个工具 schema 里
- * 约 2.4k token 的大头，而它们的结论只有读完技能才解释得清（`uncertain` / `opaque` /
- * `missing` 的区别、`patch` 的语义、什么时候会回滚）。
+ * 五个只读工具常驻；另外六个（`check` / `explain` / `write` / 临时规则 / 订阅添加 / 订阅移除）
+ * 只在 `proxy-routing` 技能成功加载之后才进入工具列表：`check` 与 `write` 各带一份内联的整份
+ * 规则 schema，两者合计约占全部 11 个工具 schema 的八成（约 2.4k token），而它们的结论只有读完
+ * 技能才解释得清（`uncertain` / `opaque` / `missing` 的区别、`patch` 的语义、什么时候会回滚、
+ * 临时规则与永久规则怎么叠加）。
  *
  * 两个解锁来源，覆盖模型和用户两条入口：模型调用 `skill` 且结果成功（监听 `tools/result`），
  * 或用户以 `/proxy-routing …` 显式调用技能（监听 `session/event` 里的 `user/message`）。

@@ -28,10 +28,10 @@ console.log('host: 装配')
 checkEqual(routes.length, 1, '注册了一个 HTTP 路由')
 checkEqual(routes[0].path, '/proxy-api', '路由前缀')
 check(routes[0].kind === 'prefix', '路由是 prefix 类型')
-checkEqual(tools.size, 10, '注册了 10 个工具')
+checkEqual(tools.size, 11, '注册了 11 个工具')
 checkEqual(
   [...tools.keys()].sort(),
-  ['proxy_latency_test', 'proxy_nodes_list', 'proxy_route_explain', 'proxy_routing_check', 'proxy_routing_read', 'proxy_routing_write', 'proxy_status', 'proxy_subscription_add', 'proxy_subscription_remove', 'proxy_traffic_read'],
+  ['proxy_latency_test', 'proxy_nodes_list', 'proxy_route_explain', 'proxy_routing_check', 'proxy_routing_read', 'proxy_routing_temp', 'proxy_routing_write', 'proxy_status', 'proxy_subscription_add', 'proxy_subscription_remove', 'proxy_traffic_read'],
   '工具名齐全',
 )
 check([...tools.values()].every((tool) => tool.timeoutMs === 30_000), '每个工具都声明 30 秒协作式超时')

@@ -11,6 +11,9 @@
  * 常驻进程会把 pid 写进 `FAKE_XRAY_PID_FILE`：看门狗测试用它对内核发 SIGKILL，
  * 模拟一次真实的崩溃（SIGKILL 不被下面的 SIGTERM 处理器吞掉）。
  *
+ * `FAKE_XRAY_START_DELAY_MS` 让监听端口前的启动阶段多等一会儿（只在真正启动时常驻，
+ * `version` 与 `-test` 不受影响）：验证内核 `starting` 期间的临时规则变更不会丢。
+ *
  * 配置了 `log.access` 时，正常启动会追加一行访问日志，用来验证插件的文件尾随；
  * 真实 xray 的访问日志格式见 src/access.ts 顶部注释。
  */
@@ -61,6 +64,12 @@ if (typeof config.log === 'object' && config.log !== null && typeof config.log.a
   } catch (error) {
     console.error(`fake xray: 写访问日志失败：${error.message}`)
   }
+}
+
+// starting 窗口：真正启动时先等一会儿再监听端口，给测试留出「内核正在启动」的时段。
+const startDelay = Number(process.env.FAKE_XRAY_START_DELAY_MS ?? '')
+if (Number.isFinite(startDelay) && startDelay > 0) {
+  await new Promise((resolve) => setTimeout(resolve, startDelay))
 }
 
 const ports = Array.isArray(config.inbounds)

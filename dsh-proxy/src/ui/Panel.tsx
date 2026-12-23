@@ -164,6 +164,7 @@ export function ProxyPanel() {
             exits={state.routing.exits}
             exitLabels={state.routing.exitLabels ?? {}}
             proxyLabel={proxyLabel}
+            temporaryRule={state.routing.temporaryRule ?? null}
             diagnostics={panel.diagnostics}
             storedDiagnostics={state.routing.diagnostics}
             onChange={panel.edit}

@@ -32,6 +32,19 @@ if (xrayBinary === null) {
   await apply(host.ctx, { coreBinary: xrayBinary, socksPort, httpPort })
   const { call, tools } = host
 
+  // 等 boot 的自动启动判定先落定（此刻还没有节点，应当跳过）。否则在负载高时，
+  // `xray version` 的异步定位可能拖到导入订阅之后，自动启动会和下面的首次写入并发。
+  let bootSettled = false
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    const logs = await call('GET', '/logs?limit=100')
+    if (logs.json.lines.some((line) => line.text.includes('自动启动跳过：还没有选中节点'))) {
+      bootSettled = true
+      break
+    }
+    await new Promise((resolve) => setTimeout(resolve, 50))
+  }
+  check(bootSettled, '启动流程完成且没有节点时跳过了自动启动')
+
   /** 轮询 `/traffic`，直到出现条目或等满 `attempts` × 100ms。 */
   const pollTraffic = async (query, attempts) => {
     let view = await call('GET', `/traffic?${query}`)
@@ -202,6 +215,68 @@ if (xrayBinary === null) {
     const status = await statusTool.execute({})
     checkEqual(status.ruleCount, 2, 'proxy_status 读到规则数')
     checkEqual(status.core.running, true, 'proxy_status 看到内核在跑')
+
+    console.log('e2e: 临时规则到期自动失效')
+
+    const tempTool = tools.get('proxy_routing_temp')
+    const tempSet = await tempTool.execute({
+      action: 'set',
+      name: 'e2e 临时拦截',
+      match: { domain: ['full:localhost'] },
+      out: 'block',
+      ttlSeconds: 4,
+    })
+    checkEqual(tempSet.ok, true, '真实内核运行时设置临时规则成功')
+    checkEqual(tempSet.saved, true, '临时规则已保存')
+    checkEqual(tempSet.applied, true, '临时规则立即应用到真实内核')
+    check(tempSet.temporaryRule !== null, '返回生效中的临时规则视图')
+    const tempId = tempSet.temporaryRule?.id
+    checkEqual(tempSet.routing.rules[0]?.id, tempId, '生效规则里临时规则排在最前')
+    const tempState = (await call('GET', '/state')).json
+    checkEqual(tempState.status.core.state, 'running', '设置临时规则后内核保持运行')
+    checkEqual(tempState.routing.temporaryRule?.id, tempId, '状态里能看到临时规则')
+    checkEqual(tempState.routing.rules.map((rule) => rule.id), ['ads', 'corp'], '永久规则集没有被临时规则改动')
+
+    let blockedBeforeExpiry = false
+    try {
+      await curlThroughSocksHost(socksPort, 'localhost', target.port)
+    } catch {
+      blockedBeforeExpiry = true
+    }
+    check(blockedBeforeExpiry, '临时规则生效时发往 localhost 的流量被 block')
+
+    // 不给任何手动操作：等记录自动到期、内核自动按当前（不含临时规则的）配置重启。
+    const startedAtBeforeExpiry = tempState.status.core.startedAt
+    const expiryDeadline = Date.now() + 12_000
+    let expiredState = null
+    while (Date.now() < expiryDeadline) {
+      const view = (await call('GET', '/state')).json
+      if (
+        view.routing.temporaryRule === null
+        && view.status.core.state === 'running'
+        && view.status.core.startedAt !== startedAtBeforeExpiry
+      ) {
+        expiredState = view
+        break
+      }
+      await new Promise((resolve) => setTimeout(resolve, 100))
+    }
+    check(expiredState !== null, '到期后临时规则自动移除、内核按当前规则自动重启')
+    if (expiredState !== null) {
+      checkEqual(expiredState.status.ruleCount, 2, '到期后规则数回到永久规则数')
+      checkEqual(expiredState.routing.rules.map((rule) => rule.id), ['ads', 'corp'], '到期后永久规则保持不变')
+      let restored = null
+      const restoreDeadline = Date.now() + 8000
+      while (Date.now() < restoreDeadline) {
+        try {
+          restored = await curlThroughSocksHost(socksPort, 'localhost', target.port)
+          break
+        } catch {
+          await new Promise((resolve) => setTimeout(resolve, 100))
+        }
+      }
+      checkEqual(restored, 'hello-from-e2e', '到期后不手动重启，流量按永久规则直连成功')
+    }
 
     console.log('e2e: 走 proxy 出口的连接')
 

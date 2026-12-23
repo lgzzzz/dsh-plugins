@@ -11,6 +11,7 @@ import type { Domain } from '@deepseek-ai/dsh-storage-domain'
 import { z } from 'zod'
 import { defaultRouting, type Routing } from './ir.ts'
 import type { ProxyNode } from './nodes.ts'
+import { TEMPORARY_RULE_KEY, TEMPORARY_RULE_TABLE, type TemporaryRuleRecord } from './temporary.ts'
 
 /** 一个订阅来源。只留脱敏后的展示字段，完整 URL 用完即弃。 */
 export interface SubscriptionRecord {
@@ -79,6 +80,16 @@ const subscriptionSchema = z.object({
   nodeCount: z.number(),
 })
 
+const temporaryRuleSchema = z.object({
+  id: z.string(),
+  name: z.string().optional(),
+  // match 与规则集里的规则一样由规则引擎校验；存储层只管信封。
+  match: z.unknown(),
+  out: z.string(),
+  createdAt: z.number(),
+  expiresAt: z.number(),
+})
+
 /** 本插件的存储域声明；域名单只允许小写字母、数字与下划线。 */
 export const proxyDomainSpec = defineDomain({
   name: 'dsh_proxy',
@@ -86,6 +97,7 @@ export const proxyDomainSpec = defineDomain({
   tables: {
     nodes: domainTable(nodeSchema),
     subscriptions: domainTable(subscriptionSchema),
+    [TEMPORARY_RULE_TABLE]: domainTable(temporaryRuleSchema),
   },
   global: {
     schema: settingsSchema,
@@ -99,6 +111,7 @@ export interface StateSnapshot {
   selectedNode: string | null
   nodes: ProxyNode[]
   subscriptions: SubscriptionRecord[]
+  temporaryRule: TemporaryRuleRecord | null
 }
 
 /** 存储句柄；`close()` 由插件的 effect disposer 负责。 */
@@ -144,6 +157,7 @@ export class ProxyStore {
       selectedNode: this.selectedNode(),
       nodes: this.nodes(),
       subscriptions: this.subscriptions(),
+      temporaryRule: this.temporaryRule(),
     }
   }
 
@@ -177,6 +191,22 @@ export class ProxyStore {
   /** 删除一条订阅记录；返回它是否存在。节点要由调用方另行处理。 */
   async deleteSubscription(id: string): Promise<boolean> {
     return this.handle.table('subscriptions').delete(id)
+  }
+
+  /** 当前落盘的唯一临时规则；没有时为 null。是否过期由调用方按当前时间判断。 */
+  temporaryRule(): TemporaryRuleRecord | null {
+    const record = this.handle.table(TEMPORARY_RULE_TABLE).get(TEMPORARY_RULE_KEY)
+    return (record as TemporaryRuleRecord | undefined) ?? null
+  }
+
+  /** 写入或覆盖唯一的临时规则。 */
+  async putTemporaryRule(record: TemporaryRuleRecord): Promise<void> {
+    await this.handle.table(TEMPORARY_RULE_TABLE).put(TEMPORARY_RULE_KEY, record)
+  }
+
+  /** 删除临时规则；返回它之前是否存在。 */
+  async deleteTemporaryRule(): Promise<boolean> {
+    return this.handle.table(TEMPORARY_RULE_TABLE).delete(TEMPORARY_RULE_KEY)
   }
 
   /** 关闭域；重复调用安全。 */

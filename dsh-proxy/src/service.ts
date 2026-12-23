@@ -21,6 +21,7 @@ import {
   validateRoutingShape,
   type Diagnostic,
   type GeoFacts,
+  type Match,
   type Routing,
   type Rule,
 } from './ir.ts'
@@ -37,8 +38,24 @@ import {
 import { TrafficMeter, type TrafficRate } from './stats.ts'
 import type { ProxyStore, SubscriptionRecord } from './store.ts'
 import { TrafficLedger, USAGE_WINDOW_DAYS, type TrafficDay } from './usage.ts'
+import {
+  defaultTemporaryRuleName,
+  effectiveRouting,
+  generateTemporaryRuleId,
+  isTemporaryRuleActive,
+  isValidTemporaryRuleTtl,
+  TEMPORARY_RULE_TTL_MAX_SECONDS,
+  TEMPORARY_RULE_TTL_MIN_SECONDS,
+  temporaryRuleToRule,
+  temporaryRuleView,
+  type TemporaryRuleRecord,
+  type TemporaryRuleView,
+} from './temporary.ts'
 import { abortError, clip, deepClone, isPlainObject, throwIfAborted } from './util.ts'
 import { CoreWatchdog, type WatchdogStatus } from './watchdog.ts'
+
+/** Node 的 `setTimeout` 延迟上限（毫秒）；超出的等待分段续排。 */
+const MAX_TIMER_DELAY_MS = 2_147_483_647
 
 /** 一次规则写入请求；工具参数与 `/proxy-api/routing` 的请求体同构。 */
 export interface RoutingWriteRequest {
@@ -65,6 +82,8 @@ export interface RoutingWriteResult {
   message: string
   /** 保存后的规则集，失败时为当前规则集。 */
   routing: Routing
+  /** 当前生效的临时规则（写入永久规则不会改动它）。 */
+  temporaryRule: TemporaryRuleView | null
 }
 
 /** 一次订阅导入的结果。 */
@@ -109,22 +128,63 @@ export interface SubscriptionRemovalResult {
   disabledRules: string[]
   /** `force` 下被改写的 `default` 原值。 */
   previousDefault: string | null
+  /** 是否有生效中的临时规则指向将被删除的出口。 */
+  temporaryRuleAffected: boolean
+  /** `force` 下是否已把这个受影响的临时规则清除。 */
+  temporaryRuleCleared: boolean
   /** 移除后的选中节点。 */
   selectedNode: { id: string; tag: string; name: string; label: string } | null
   diagnostics: Diagnostic[]
   message: string
 }
 
+/** 一次临时规则请求。 */
+export interface TemporaryRuleRequest {
+  /** `set` 写入或替换唯一一条临时规则；`clear` 清除当前临时规则。 */
+  action: 'set' | 'clear'
+  /** set：给人看的名字；省略时按出口生成（如 `临时 → 代理`）。 */
+  name?: string
+  /** set：匹配条件，形状与规则里的 `match` 一致。 */
+  match?: unknown
+  /** set：出口名（`proxy` / `direct` / `block` 或节点 tag）。 */
+  out?: string
+  /** set：有效秒数，整数 1..604800。 */
+  ttlSeconds?: number
+  /** 一句话说明这次改动的意图，写进日志。 */
+  reason?: string
+}
+
+/** 一次临时规则操作的结果。 */
+export interface TemporaryRuleResult {
+  /** 操作是否成功（校验通过并保存，或 clear 幂等成功）。 */
+  ok: boolean
+  saved: boolean
+  applied: boolean
+  /** 操作后的当前临时规则视图；没有生效规则时为 null（应用失败回滚后仍是原规则）。 */
+  temporaryRule: TemporaryRuleView | null
+  /** 操作前的当前临时规则视图；之前没有时为 null。 */
+  previousTemporaryRule: TemporaryRuleView | null
+  diagnostics: Diagnostic[]
+  core: { applied: boolean; tested: boolean; error?: string; rolledBack?: boolean } | null
+  message: string
+  /** 操作后的生效规则集：临时规则在前，永久规则在后。 */
+  routing: Routing
+}
+
 /** 状态视图。 */
 export interface StatusView {
   core: CoreStatus
+  /** 生效规则总数：永久规则 + 当前生效的临时规则（若有）。 */
   ruleCount: number
+  /** 生效规则里未禁用的条数（临时规则恒为启用）。 */
   enabledRuleCount: number
   nodeCount: number
   selectedNode: { id: string; tag: string; name: string; label: string } | null
   exits: string[]
   /** 出口名 → 展示名；节点出口显示节点名字。 */
   exitLabels: Record<string, string>
+  /** 当前生效的临时规则；没有或已过期时为 null。 */
+  temporaryRule: TemporaryRuleView | null
   geo: { dir: string; hasGeosite: boolean; hasGeoip: boolean }
   ports: { socks: number; http: number }
   /** 内核当前吞吐；内核没在跑或还没采到两个样本时为 null 速率。 */
@@ -151,11 +211,21 @@ export interface UsageView {
 export interface RoutingView {
   default: string
   rules: Rule[]
+  /** 当前生效的临时规则；`rules` 仍是永久规则，临时规则只在这里单独出现。 */
+  temporaryRule: TemporaryRuleView | null
   exits: string[]
   /** 出口名 → 展示名；节点出口显示节点名字。 */
   exitLabels: Record<string, string>
   compiled: { ruleCount: number; skipped: { id: string; reason: string }[] }
   diagnostics: Diagnostic[]
+}
+
+/** `check()` 的可选上下文。 */
+export interface CheckOptions {
+  /** 覆盖本次校验使用的临时规则；省略用当前生效的那条，`null` 表示不叠加临时规则。 */
+  temporaryRule?: TemporaryRuleRecord | null
+  /** 判定临时规则是否仍在有效期内的时刻（毫秒时间戳）；默认当前时间。 */
+  now?: number
 }
 
 /** 校验结果。 */
@@ -166,6 +236,8 @@ export interface CheckResult {
   /** 出口名 → 展示名；节点出口显示节点名字。 */
   exitLabels: Record<string, string>
   compiled: { rules: unknown[]; skipped: { id: string; reason: string }[] } | null
+  /** 本次校验按生效顺序叠加的临时规则；没有或已过期时为 null。 */
+  temporaryRule: TemporaryRuleView | null
 }
 
 /** 内核动作。 */
@@ -187,6 +259,14 @@ export class ProxyService {
   private readonly log: RingLog
   /** 插件已卸载：自动启动的异步流程据此放弃后续动作。 */
   private disposed = false
+  /** 规则 / 临时规则 / 订阅移除 / 到期清理共用的串行链尾：定时器不能插进正在进行的写入或应用。 */
+  private mutationTail: Promise<void> = Promise.resolve()
+  /** 临时规则到期定时器；`.unref()` 过，不独自持有进程。 */
+  private temporaryTimer: NodeJS.Timeout | undefined
+  /** 到期 / 设置 / 清除撞上内核 starting 时：等启动落定再应用当前生效规则的轮询定时器。 */
+  private deferredStartupTimer: NodeJS.Timeout | undefined
+  /** 触发延迟应用的原因文案（最近一次），写日志用。 */
+  private deferredStartupLabel: string | null = null
 
   constructor(ctx: Context, config: ResolvedConfig, store: ProxyStore, log: RingLog) {
     this.ctx = ctx
@@ -214,6 +294,244 @@ export class ProxyService {
         await this.revive(reason)
       },
     })
+    // 插件加载即按落盘记录重排到期定时器：重载 / 重启后仍按绝对到期时刻失效。
+    this.armTemporaryTimer()
+  }
+
+  /** 串行执行会改动规则 / 临时规则 / 订阅的异步操作；拿到锁之后再检查取消信号。 */
+  private async runRuleMutation<T>(signal: AbortSignal | undefined, task: () => Promise<T>): Promise<T> {
+    throwIfAborted(signal)
+    const previous = this.mutationTail
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    this.mutationTail = previous.then(() => gate)
+    await previous.catch(() => undefined)
+    try {
+      throwIfAborted(signal)
+      return await task()
+    } finally {
+      release()
+    }
+  }
+
+  /** 当前仍在有效期内的临时规则记录；已过期的不算，哪怕它的定时器还没触发。 */
+  private activeTemporaryRuleRecord(now = Date.now()): TemporaryRuleRecord | null {
+    const record = this.store.temporaryRule()
+    if (record === null || !isTemporaryRuleActive(record, now)) return null
+    return record
+  }
+
+  /** 一条临时规则记录对外的展示视图。 */
+  private temporaryRuleViewOf(record: TemporaryRuleRecord, now = Date.now()): TemporaryRuleView {
+    return temporaryRuleView(record, { labels: this.exitLabels(), now })
+  }
+
+  /** 当前生效的临时规则视图；没有或已过期时为 null。 */
+  private activeTemporaryRuleView(now = Date.now()): TemporaryRuleView | null {
+    const record = this.activeTemporaryRuleRecord(now)
+    return record === null ? null : this.temporaryRuleViewOf(record, now)
+  }
+
+  /** 当前生效规则集：临时规则在前，永久规则在后。 */
+  effectiveRouting(now = Date.now()): Routing {
+    return this.effectiveRoutingOf(this.store.routing(), now)
+  }
+
+  /** 把当前临时规则叠加到一份永久规则集上（不修改入参）。 */
+  private effectiveRoutingOf(permanent: Routing, now = Date.now()): Routing {
+    return effectiveRouting(permanent, this.store.temporaryRule(), now)
+  }
+
+  /** 清掉到期定时器；不动落盘记录。 */
+  private clearTemporaryTimer(): void {
+    if (this.temporaryTimer !== undefined) {
+      clearTimeout(this.temporaryTimer)
+      this.temporaryTimer = undefined
+    }
+  }
+
+  /**
+   * 按当前落盘记录重新安排到期定时器：没有记录就只清理；已过期的记录排 0ms 清理。
+   * 定时器 `.unref()`，不阻止宿主退出。
+   */
+  private armTemporaryTimer(now = Date.now()): void {
+    this.clearTemporaryTimer()
+    if (this.disposed) return
+    const record = this.store.temporaryRule()
+    if (record === null) return
+    const remaining = Number.isFinite(record.expiresAt) ? record.expiresAt - now : 0
+    const delay = Math.min(Math.max(0, remaining), MAX_TIMER_DELAY_MS)
+    const id = record.id
+    this.temporaryTimer = setTimeout(() => {
+      this.temporaryTimer = undefined
+      void this.handleTemporaryTimer(id)
+    }, delay)
+    this.temporaryTimer.unref?.()
+  }
+
+  /**
+   * 到期定时器触发。先拿规则互斥锁，再按此刻的记录判断：记录已替换就重排，定时器
+   * 提前（时钟调整 / 上限截断）就按剩余时间续排，真的到期才移除记录并处理内核。
+   */
+  private async handleTemporaryTimer(id: string): Promise<void> {
+    if (this.disposed) return
+    try {
+      await this.runRuleMutation(undefined, async () => {
+        if (this.disposed) return
+        const record = this.store.temporaryRule()
+        if (record === null || record.id !== id) {
+          this.armTemporaryTimer()
+          return
+        }
+        const now = Date.now()
+        if (record.expiresAt > now) {
+          this.armTemporaryTimer(now)
+          return
+        }
+        await this.expireTemporaryRule(record)
+      })
+    } catch (error) {
+      if (!this.disposed) this.log.push('error', `处理临时规则过期失败：${(error as Error).message}`)
+    }
+  }
+
+  /** 移除已过期的落盘记录并收尾内核；调用方已持有规则互斥锁。 */
+  private async expireTemporaryRule(record: TemporaryRuleRecord): Promise<void> {
+    this.clearTemporaryTimer()
+    const label = this.exitLabels()[record.out] ?? record.out
+    const name = record.name ?? record.id
+    try {
+      await this.store.deleteTemporaryRule()
+    } catch (error) {
+      this.log.push('error', `临时规则已过期，但删除记录失败：${(error as Error).message}`)
+      // 过期规则不能继续留在内核里路由：记录删不掉时先把内核停下，交给看门狗按当前规则重启。
+      if (!this.disposed && this.core.status().running) await this.core.stop('internal')
+      return
+    }
+    this.log.push('action', `临时规则已过期：${name}（${record.id}，出口 ${label}）`)
+    if (this.disposed) return
+    await this.applyAfterTemporaryExpiry()
+  }
+
+  /**
+   * 临时规则被移除后按内核状态收尾：运行中才应用当前生效配置（去掉临时规则），
+   * 正在启动就等启动落定；已停止或出错时什么都不做 —— 过期绝不拉起停止的内核。
+   */
+  private async applyAfterTemporaryExpiry(): Promise<void> {
+    if (this.disposed) return
+    const state = this.core.status().state
+    if (state === 'starting') {
+      this.scheduleDeferredStartupApply('临时规则过期')
+      return
+    }
+    if (state !== 'running' || !this.core.wanted) return
+    let outcome: { applied: boolean; tested: boolean; error?: string; rolledBack?: boolean }
+    try {
+      const built = this.buildConfig()
+      outcome = await this.core.apply(built.config, built.proxyLabel)
+    } catch (error) {
+      outcome = { applied: false, tested: false, error: (error as Error).message }
+    }
+    if (this.disposed || !this.core.wanted) {
+      // 应用期间插件卸载或用户按了停止：不能让过期收尾把内核重新拉起来。
+      await this.core.stop('internal')
+      this.log.push('action', '临时规则过期后的内核应用被中断，内核保持停止')
+      return
+    }
+    if (outcome.applied) {
+      this.log.push('action', '临时规则已过期，已按当前规则重启内核')
+      return
+    }
+    const reason = clip(outcome.error ?? '内核拒绝启动', 600)
+    this.log.push('error', `临时规则已过期，但应用当前规则失败：${reason}；已停止内核，等待看门狗按当前规则重启`)
+    await this.core.stop('internal')
+  }
+
+  /** 清掉「等启动落定再应用」的轮询定时器。 */
+  private clearDeferredStartupTimer(): void {
+    if (this.deferredStartupTimer !== undefined) {
+      clearTimeout(this.deferredStartupTimer)
+      this.deferredStartupTimer = undefined
+    }
+    this.deferredStartupLabel = null
+  }
+
+  /**
+   * 内核还在 starting 时登记「启动落定后自动应用当前生效规则」：到期、set、clear 都走这里。
+   * 只记住原因并开始轮询，不拉起内核。
+   */
+  private scheduleDeferredStartupApply(label: string): void {
+    this.deferredStartupLabel = label
+    if (this.disposed || this.deferredStartupTimer !== undefined) return
+    this.deferredStartupTimer = setTimeout(() => {
+      this.deferredStartupTimer = undefined
+      void this.runDeferredStartupApply()
+    }, 50)
+    this.deferredStartupTimer.unref?.()
+  }
+
+  /**
+   * 启动落定后的延迟应用：只有启动真的成功进入 running（且内核仍是本应运行）才应用当前
+   * 生效配置；启动失败、stopped 或已被用户停止时保持保存状态，绝不为延迟应用启动内核。
+   */
+  private async runDeferredStartupApply(): Promise<void> {
+    if (this.disposed) return
+    const label = this.deferredStartupLabel ?? '临时规则变更'
+    const state = this.core.status().state
+    if (state === 'starting') {
+      this.scheduleDeferredStartupApply(label)
+      return
+    }
+    if (state !== 'running' || !this.core.wanted) {
+      this.deferredStartupLabel = null
+      return
+    }
+    try {
+      await this.runRuleMutation(undefined, async () => {
+        if (this.disposed) return
+        // 排队等锁期间内核可能已被停止或又进入新一轮 starting：重新确认后才动手。
+        const current = this.core.status().state
+        if (current === 'starting') {
+          this.scheduleDeferredStartupApply(label)
+          return
+        }
+        if (current !== 'running' || !this.core.wanted) {
+          this.deferredStartupLabel = null
+          return
+        }
+        await this.applyEffectiveConfigAfterStartup(label)
+      })
+    } catch (error) {
+      if (!this.disposed) this.log.push('error', `内核启动完成后的临时规则自动应用失败：${(error as Error).message}`)
+    }
+  }
+
+  /** 启动落定到 running 后应用当前生效规则；失败时停内核（internal），交给看门狗按当前规则重启。 */
+  private async applyEffectiveConfigAfterStartup(label: string): Promise<void> {
+    let outcome: { applied: boolean; tested: boolean; error?: string; rolledBack?: boolean }
+    try {
+      const built = this.buildConfig()
+      outcome = await this.core.apply(built.config, built.proxyLabel)
+    } catch (error) {
+      outcome = { applied: false, tested: false, error: (error as Error).message }
+    }
+    if (this.disposed || !this.core.wanted) {
+      await this.core.stop('internal')
+      this.deferredStartupLabel = null
+      this.log.push('action', `内核启动完成后的自动应用被中断（${label}），内核保持停止`)
+      return
+    }
+    if (outcome.applied) {
+      this.deferredStartupLabel = null
+      this.log.push('action', `内核启动完成，已自动应用当前生效规则（${label}）`)
+      return
+    }
+    const reason = clip(outcome.error ?? '内核拒绝启动', 600)
+    this.deferredStartupLabel = null
+    this.log.push('error', `内核启动完成后自动应用当前生效规则失败（${label}）：${reason}；已停止内核，等待看门狗按当前规则重启`)
+    await this.core.stop('internal')
   }
 
   /** 当前可用出口：内置三个 + 节点 tag。 */
@@ -253,17 +571,26 @@ export class ProxyService {
 
   /** 状态视图。 */
   status(): StatusView {
+    const now = Date.now()
     const snapshot = this.store.snapshot()
-    const enabledRuleCount = snapshot.routing.rules.filter((rule) => rule.enabled !== false).length
+    const effective = effectiveRouting(snapshot.routing, snapshot.temporaryRule, now)
+    const enabledRuleCount = effective.rules.filter((rule) => rule.enabled !== false).length
+    const labels = this.exitLabels()
+    const temporary = snapshot.temporaryRule
+    const temporaryView =
+      temporary !== null && isTemporaryRuleActive(temporary, now)
+        ? temporaryRuleView(temporary, { labels, now })
+        : null
     const geo = this.geoFacts()
     return {
       core: this.core.status(),
-      ruleCount: snapshot.routing.rules.length,
+      ruleCount: effective.rules.length,
       enabledRuleCount,
       nodeCount: snapshot.nodes.length,
       selectedNode: selectedNodeView(snapshot.nodes, snapshot.selectedNode),
       exits: this.exits(),
-      exitLabels: this.exitLabels(),
+      exitLabels: labels,
+      temporaryRule: temporaryView,
       geo: { dir: this.config.geoDir, hasGeosite: geo.hasGeosite === true, hasGeoip: geo.hasGeoip === true },
       ports: { socks: this.config.socksPort, http: this.config.httpPort },
       traffic: this.trafficRate(),
@@ -301,18 +628,24 @@ export class ProxyService {
 
   /** 读当前规则集 + 编译摘要。 */
   read(): RoutingView {
+    const now = Date.now()
     const routing = this.store.routing()
-    const compiled = compileRouting(routing, { nodes: this.store.nodes() })
+    const temporary = this.store.temporaryRule()
+    const active = temporary !== null && isTemporaryRuleActive(temporary, now) ? temporary : null
+    const effective = effectiveRouting(routing, active, now)
+    const compiled = compileRouting(effective, { nodes: this.store.nodes() })
     const exits = this.exits()
+    const labels = this.exitLabels()
     return {
       default: routing.default,
       rules: routing.rules,
+      temporaryRule: active === null ? null : temporaryRuleView(active, { labels, now }),
       exits,
-      exitLabels: this.exitLabels(),
+      exitLabels: labels,
       compiled: { ruleCount: compiled.rules.length, skipped: compiled.skipped },
       diagnostics: checkSemantics(
-        routing,
-        { exits, labels: this.exitLabels(), geo: this.geoFacts(), sniffing: true },
+        effective,
+        { exits, labels, geo: this.geoFacts(), sniffing: true },
       ),
     }
   }
@@ -323,18 +656,38 @@ export class ProxyService {
    * 形状与语义一次报全：即使形状有 error 也继续跑语义检查，调用方不用「先修形状、再发现
    * 出口写错」来回两轮。语义检查对任意 JSON 都安全，不会因为形状问题抛错；形状没通过时
    * 不尝试编译。
+   *
+   * 默认按生效上下文校验：当前未过期的临时规则会排在候选永久规则之前，一起查形状、语义
+   * 与编译；`options.temporaryRule` 可以显式换成另一条规则，或传 `null` 不叠加临时规则
+   * （临时规则写入校验就靠它避开旧规则，不让旧规则污染新规则的检查）。
+   * @param candidate - 候选永久规则集（或任意待校验 JSON）。
+   * @param options - 覆盖临时规则与判定时刻；省略则用当前生效的临时规则与当前时间。
    */
-  check(candidate: unknown): CheckResult {
-    const shape = validateRoutingShape(candidate)
+  check(candidate: unknown, options: CheckOptions = {}): CheckResult {
+    const now = options.now ?? Date.now()
+    const temporary = options.temporaryRule === undefined ? this.store.temporaryRule() : options.temporaryRule
+    const active = temporary !== null && isTemporaryRuleActive(temporary, now) ? temporary : null
+    const effective = composeCandidateWithTemporary(candidate, active)
+    const shape = validateRoutingShape(effective)
     const shapeOk = shape.every((entry) => entry.severity !== 'error')
     const exits = this.exits()
     const labels = this.exitLabels()
-    const diagnostics = [...shape, ...checkSemantics(candidate, { exits, labels, geo: this.geoFacts(), sniffing: true })]
-    const routing = asRouting(candidate)
+    const diagnostics = [...shape, ...checkSemantics(effective, { exits, labels, geo: this.geoFacts(), sniffing: true })]
+    const temporaryView = active === null ? null : temporaryRuleView(active, { labels, now })
+    const routing = asRouting(effective)
     // 编译要求结构完整（规则一定有 match），所以形状没过就不编译。
-    if (routing === undefined || !shapeOk) return { valid: false, diagnostics, exits, exitLabels: labels, compiled: null }
+    if (routing === undefined || !shapeOk) {
+      return { valid: false, diagnostics, exits, exitLabels: labels, compiled: null, temporaryRule: temporaryView }
+    }
     const compiled = compileRouting(routing, { nodes: this.store.nodes() })
-    return { valid: diagnostics.every((entry) => entry.severity !== 'error'), diagnostics, exits, exitLabels: labels, compiled }
+    return {
+      valid: diagnostics.every((entry) => entry.severity !== 'error'),
+      diagnostics,
+      exits,
+      exitLabels: labels,
+      compiled,
+      temporaryRule: temporaryView,
+    }
   }
 
   /**
@@ -364,9 +717,10 @@ export class ProxyService {
 
   /** 仿真一条流量。 */
   explain(flow: Flow): ExplainResult {
-    const built = this.buildConfig()
+    const effective = this.effectiveRouting()
+    const built = this.buildEffectiveConfig(effective)
     const routing = built.config['routing'] as { domainStrategy?: string } | undefined
-    return explainFlow(this.store.routing(), flow, {
+    return explainFlow(effective, flow, {
       domainStrategy: routing?.domainStrategy ?? 'IPIfNonMatch',
       labels: this.exitLabels(),
     })
@@ -407,10 +761,18 @@ export class ProxyService {
 
   /**
    * 按请求算出候选规则集 → 校验 → （可选）应用。
+   *
+   * 只改永久规则；当前生效的临时规则保持不变，校验与内核应用都按「临时规则在前 + 候选 /
+   * 保存后的永久规则」的生效顺序进行。与临时规则操作、到期清理、订阅移除共用一把互斥锁。
    * @param request - 与工具参数同构的请求。
    * @param signal - 取消信号；中止时停止在途的内核校验 / 重启并回滚规则。
    */
   async write(request: RoutingWriteRequest, signal?: AbortSignal): Promise<RoutingWriteResult> {
+    return await this.runRuleMutation(signal, () => this.writeLocked(request, signal))
+  }
+
+  /** `write` 的串行主体；调用时已持有规则互斥锁。 */
+  private async writeLocked(request: RoutingWriteRequest, signal?: AbortSignal): Promise<RoutingWriteResult> {
     throwIfAborted(signal)
     const current = this.store.routing()
     const built = this.candidateFor(request)
@@ -423,6 +785,7 @@ export class ProxyService {
         core: null,
         message: '没有提供 routing',
         routing: current,
+        temporaryRule: this.activeTemporaryRuleView(),
       }
     }
     const candidate = asRouting(built.routing) ?? (built.routing as Routing)
@@ -438,6 +801,7 @@ export class ProxyService {
         core: null,
         message: '规则没有保存：有 error 级诊断',
         routing: current,
+        temporaryRule: this.activeTemporaryRuleView(),
       }
     }
 
@@ -463,6 +827,7 @@ export class ProxyService {
         core: null,
         message: '规则已保存；apply=false，没有重启内核',
         routing: candidate,
+        temporaryRule: this.activeTemporaryRuleView(),
       }
     }
 
@@ -476,6 +841,7 @@ export class ProxyService {
         core: null,
         message: '规则已保存；还没有选中的节点，所以没有重启内核（先导入订阅并选一个节点）',
         routing: candidate,
+        temporaryRule: this.activeTemporaryRuleView(),
       }
     }
 
@@ -498,6 +864,7 @@ export class ProxyService {
           core: null,
           message: `规则已保存；${binary.error ?? '没有可用的 xray 可执行文件'}，所以没有应用到内核`,
           routing: candidate,
+          temporaryRule: this.activeTemporaryRuleView(),
         }
       }
 
@@ -513,6 +880,7 @@ export class ProxyService {
           core: outcome,
           message: '规则已保存并应用，内核重启完成',
           routing: candidate,
+          temporaryRule: this.activeTemporaryRuleView(),
         }
       }
 
@@ -527,6 +895,7 @@ export class ProxyService {
         core: outcome,
         message: `规则已回滚：${clip(outcome.error ?? '内核拒绝启动', 600)}`,
         routing: current,
+        temporaryRule: this.activeTemporaryRuleView(),
       }
     } catch (error) {
       await restore((error as Error).message)
@@ -534,8 +903,299 @@ export class ProxyService {
     }
   }
 
-  /** 生成整份内核配置。 */
+  /**
+   * 设置或清除唯一一条临时规则（排在永久规则之前，按绝对到期时刻自动失效）。
+   *
+   * `set`：先校验 TTL（整数 1..604800 秒）与规则形状 / 语义 / 编译，把新规则落到独立记录
+   * 并重置到期定时器；内核在跑时立即应用生效规则，应用失败回滚到上一条临时状态（内核侧由
+   * CoreManager 回滚）；内核正在启动时先保存，等启动落定到 running 后自动应用（启动失败则
+   * 保持已保存状态）；内核未运行只保存并说明。`clear`：移除生效中的临时记录并取消定时器；
+   * 内核在跑时应用去掉临时规则后的配置，失败恢复原记录与定时器；正在启动时等启动落定后自动
+   * 应用；没有生效规则时幂等成功。
+   * @param request - `action` 与 set 的 `match` / `out` / `ttlSeconds`，可选 `name` / `reason`。
+   * @param signal - 取消信号；排队等待、校验与内核应用期间都会检查。
+   */
+  async temporaryRule(request: TemporaryRuleRequest, signal?: AbortSignal): Promise<TemporaryRuleResult> {
+    return await this.runRuleMutation(signal, () => this.temporaryRuleLocked(request, signal))
+  }
+
+  /** `temporaryRule` 的串行主体；调用时已持有规则互斥锁。 */
+  private async temporaryRuleLocked(request: TemporaryRuleRequest, signal?: AbortSignal): Promise<TemporaryRuleResult> {
+    throwIfAborted(signal)
+    const now = Date.now()
+    const labels = this.exitLabels()
+    const previousRecord = this.activeTemporaryRuleRecord(now)
+    const previousView = previousRecord === null ? null : temporaryRuleView(previousRecord, { labels, now })
+    const action = isPlainObject(request) ? request.action : undefined
+    if (action !== 'set' && action !== 'clear') {
+      return {
+        ok: false,
+        saved: false,
+        applied: false,
+        temporaryRule: this.activeTemporaryRuleView(),
+        previousTemporaryRule: previousView,
+        diagnostics: [{
+          severity: 'error',
+          code: 'temporary/action-invalid',
+          path: 'action',
+          message: 'action 只能是 set 或 clear',
+        }],
+        core: null,
+        message: '临时规则请求无效：action 只能是 set 或 clear',
+        routing: this.effectiveRouting(),
+      }
+    }
+
+    if (action === 'clear') {
+      if (previousRecord === null) {
+        return {
+          ok: true,
+          saved: false,
+          applied: false,
+          temporaryRule: null,
+          previousTemporaryRule: null,
+          diagnostics: [],
+          core: null,
+          message: '当前没有生效中的临时规则，无需清除',
+          routing: this.effectiveRouting(),
+        }
+      }
+
+      await this.store.deleteTemporaryRule()
+      this.clearTemporaryTimer()
+      const state = this.core.status().state
+      if (state === 'starting') this.scheduleDeferredStartupApply('临时规则清除')
+      if (state !== 'running') {
+        const message = state === 'starting'
+          ? `临时规则已清除（${describeTemporaryRule(previousRecord, labels)}）；内核正在启动，启动完成后会自动应用到内核`
+          : `临时规则已清除（${describeTemporaryRule(previousRecord, labels)}）；内核未运行，只保存了状态，重启内核后生效`
+        this.log.push('action', message)
+        return {
+          ok: true,
+          saved: true,
+          applied: false,
+          temporaryRule: null,
+          previousTemporaryRule: previousView,
+          diagnostics: [],
+          core: null,
+          message,
+          routing: this.effectiveRouting(),
+        }
+      }
+
+      let restored = false
+      const restore = async (reason: string): Promise<void> => {
+        if (restored) return
+        restored = true
+        await this.store.putTemporaryRule(previousRecord)
+        this.armTemporaryTimer()
+        this.log.push('error', `清除临时规则应用失败，已恢复原临时规则：${reason}`)
+      }
+      try {
+        const binary = await this.core.resolveBinary(false, signal)
+        throwIfAborted(signal)
+        if (binary.path === null) {
+          const message = `临时规则已清除；${binary.error ?? '没有可用的 xray 可执行文件'}，所以没有应用到内核`
+          this.log.push('action', message)
+          return {
+            ok: true,
+            saved: true,
+            applied: false,
+            temporaryRule: null,
+            previousTemporaryRule: previousView,
+            diagnostics: [],
+            core: null,
+            message,
+            routing: this.effectiveRouting(),
+          }
+        }
+        const config = this.buildConfig()
+        const outcome = await this.core.apply(config.config, config.proxyLabel, signal)
+        if (outcome.applied) {
+          const message = `临时规则已清除并应用（${describeTemporaryRule(previousRecord, labels)}）`
+          this.log.push('action', message)
+          return {
+            ok: true,
+            saved: true,
+            applied: true,
+            temporaryRule: null,
+            previousTemporaryRule: previousView,
+            diagnostics: [],
+            core: outcome,
+            message,
+            routing: this.effectiveRouting(),
+          }
+        }
+        await restore(outcome.error ?? '未知原因')
+        throwIfAborted(signal)
+        return {
+          ok: false,
+          saved: false,
+          applied: false,
+          temporaryRule: this.activeTemporaryRuleView(),
+          previousTemporaryRule: previousView,
+          diagnostics: [],
+          core: outcome,
+          message: `临时规则未清除，已恢复原状态：${clip(outcome.error ?? '内核拒绝启动', 600)}`,
+          routing: this.effectiveRouting(),
+        }
+      } catch (error) {
+        await restore((error as Error).message)
+        throw error
+      }
+    }
+
+    const ttlSeconds = request.ttlSeconds
+    if (!isValidTemporaryRuleTtl(ttlSeconds)) {
+      return {
+        ok: false,
+        saved: false,
+        applied: false,
+        temporaryRule: this.activeTemporaryRuleView(),
+        previousTemporaryRule: previousView,
+        diagnostics: [{
+          severity: 'error',
+          code: 'temporary/ttl-invalid',
+          path: 'ttlSeconds',
+          message: `ttlSeconds 必须是 ${TEMPORARY_RULE_TTL_MIN_SECONDS}–${TEMPORARY_RULE_TTL_MAX_SECONDS} 之间的整数（秒）`,
+        }],
+        core: null,
+        message: '临时规则没有保存：ttlSeconds 不合法',
+        routing: this.effectiveRouting(),
+      }
+    }
+
+    const permanent = this.store.routing()
+    const stored = this.store.temporaryRule()
+    const existingIds = permanent.rules.map((rule) => rule.id)
+    if (stored !== null) existingIds.push(stored.id)
+    const rawName: unknown = request.name
+    const outForName = typeof request.out === 'string' ? request.out : ''
+    const name = rawName === undefined
+      ? defaultTemporaryRuleName(outForName)
+      : (rawName as string)
+    const record: TemporaryRuleRecord = {
+      id: generateTemporaryRuleId(existingIds),
+      name,
+      match: request.match as Match,
+      out: request.out as string,
+      createdAt: now,
+      expiresAt: now + ttlSeconds * 1000,
+    }
+
+    // 用新记录覆盖校验上下文里的临时规则：旧临时规则不参与，新规则作为生效第一条一起过关。
+    const check = this.check(permanent, { temporaryRule: record, now })
+    if (!check.valid) {
+      return {
+        ok: false,
+        saved: false,
+        applied: false,
+        temporaryRule: this.activeTemporaryRuleView(),
+        previousTemporaryRule: previousView,
+        diagnostics: check.diagnostics,
+        core: null,
+        message: '临时规则没有保存：有 error 级诊断',
+        routing: this.effectiveRouting(),
+      }
+    }
+
+    await this.store.putTemporaryRule(record)
+    this.armTemporaryTimer()
+    const reason = typeof request.reason === 'string' && request.reason.trim() !== '' ? `（${request.reason}）` : ''
+    this.log.push('action', `临时规则已保存：${describeTemporaryRule(record, labels)}${reason}`)
+
+    const state = this.core.status().state
+    if (state === 'starting') this.scheduleDeferredStartupApply('临时规则设置')
+    if (state !== 'running') {
+      const message = state === 'starting'
+        ? `临时规则已保存（${describeTemporaryRule(record, labels)}）；内核正在启动，启动完成后会自动应用到内核`
+        : `临时规则已保存（${describeTemporaryRule(record, labels)}）；内核未运行，只保存了状态，重启内核后生效`
+      return {
+        ok: true,
+        saved: true,
+        applied: false,
+        temporaryRule: this.activeTemporaryRuleView(),
+        previousTemporaryRule: previousView,
+        diagnostics: check.diagnostics,
+        core: null,
+        message,
+        routing: this.effectiveRouting(),
+      }
+    }
+
+    let restored = false
+    const restore = async (reason: string): Promise<void> => {
+      if (restored) return
+      restored = true
+      if (previousRecord === null) await this.store.deleteTemporaryRule()
+      else await this.store.putTemporaryRule(previousRecord)
+      this.armTemporaryTimer()
+      this.log.push('error', `临时规则应用失败，已恢复原状态：${reason}`)
+    }
+    try {
+      const binary = await this.core.resolveBinary(false, signal)
+      throwIfAborted(signal)
+      if (binary.path === null) {
+        const message = `临时规则已保存；${binary.error ?? '没有可用的 xray 可执行文件'}，所以没有应用到内核`
+        return {
+          ok: true,
+          saved: true,
+          applied: false,
+          temporaryRule: this.activeTemporaryRuleView(),
+          previousTemporaryRule: previousView,
+          diagnostics: check.diagnostics,
+          core: null,
+          message,
+          routing: this.effectiveRouting(),
+        }
+      }
+
+      const config = this.buildConfig(permanent)
+      const outcome = await this.core.apply(config.config, config.proxyLabel, signal)
+      if (outcome.applied) {
+        this.log.push('action', `临时规则已应用到内核：${describeTemporaryRule(record, labels)}`)
+        return {
+          ok: true,
+          saved: true,
+          applied: true,
+          temporaryRule: this.activeTemporaryRuleView(),
+          previousTemporaryRule: previousView,
+          diagnostics: check.diagnostics,
+          core: outcome,
+          message: `临时规则已保存并应用（${describeTemporaryRule(record, labels)}）`,
+          routing: this.effectiveRouting(),
+        }
+      }
+
+      await restore(outcome.error ?? '未知原因')
+      throwIfAborted(signal)
+      return {
+        ok: false,
+        saved: false,
+        applied: false,
+        temporaryRule: this.activeTemporaryRuleView(),
+        previousTemporaryRule: previousView,
+        diagnostics: check.diagnostics,
+        core: outcome,
+        message: `临时规则未生效，已回滚：${clip(outcome.error ?? '内核拒绝启动', 600)}`,
+        routing: this.effectiveRouting(),
+      }
+    } catch (error) {
+      await restore((error as Error).message)
+      throw error
+    }
+  }
+
+  /**
+   * 生成整份内核配置。传入的是永久规则集（默认取库里当前那份），会自动按当前时刻叠加
+   * 尚未过期的临时规则 —— 所有内核启动 / 重启路径都经过这里，拿到的都是生效规则。
+   */
   buildConfig(routing: Routing = this.store.routing()): ReturnType<typeof buildXrayConfig> {
+    return this.buildEffectiveConfig(this.effectiveRoutingOf(routing))
+  }
+
+  /** 按已经合成好的生效规则集生成整份内核配置。 */
+  private buildEffectiveConfig(routing: Routing): ReturnType<typeof buildXrayConfig> {
     return buildXrayConfig({
       routing,
       nodes: this.store.nodes(),
@@ -647,13 +1307,19 @@ export class ProxyService {
    * 删节点会让出口消失，所以先查规则：还有规则或 `default` 指向这些出口时，不带 `force` 就
    * 拒绝，并把这些规则原样报回去。带 `force` 时把受影响的规则禁用、出口改到仍然可用的
    * `proxy`（没有节点时 `direct`），`default` 同样改写，这样规则集仍然通过校验，用户可以
-   * 之后改好出口再逐条启用。
+   * 之后改好出口再逐条启用。生效中的临时规则也指向被删出口时同样拒绝；`force` 下删除
+   * 它的记录并取消到期定时器，不留下指向不存在出口的临时规则。
    *
    * 内核不会自动重启：删除只改库，内核仍是删除前的配置；重启后才生效。
    * @param input - 订阅 id / 名字与 keepNodes / force 选项。
    * @param signal - 取消信号；开始改库前检查，已取消则什么都不改。
    */
   async removeSubscription(input: SubscriptionRemovalRequest, signal?: AbortSignal): Promise<SubscriptionRemovalResult> {
+    return await this.runRuleMutation(signal, () => this.removeSubscriptionLocked(input, signal))
+  }
+
+  /** `removeSubscription` 的串行主体；调用时已持有规则互斥锁。 */
+  private async removeSubscriptionLocked(input: SubscriptionRemovalRequest, signal?: AbortSignal): Promise<SubscriptionRemovalResult> {
     throwIfAborted(signal)
     const key = typeof input.id === 'string' ? input.id.trim() : ''
     const subscriptions = this.store.subscriptions()
@@ -664,6 +1330,9 @@ export class ProxyService {
     const nodes = this.store.nodes()
     const current = this.store.routing()
     const selectedId = this.store.selectedNode()
+    const now = Date.now()
+    const storedTemporary = this.store.temporaryRule()
+    const activeTemporary = storedTemporary !== null && isTemporaryRuleActive(storedTemporary, now) ? storedTemporary : null
 
     const refusal = (
       message: string,
@@ -679,6 +1348,8 @@ export class ProxyService {
       defaultAffected: false,
       disabledRules: [],
       previousDefault: null,
+      temporaryRuleAffected: false,
+      temporaryRuleCleared: false,
       selectedNode: selectedNodeView(nodes, selectedId),
       diagnostics: [],
       message,
@@ -701,26 +1372,41 @@ export class ProxyService {
     const remaining = keepNodes ? nodes : nodes.filter((node) => node.subscriptionId !== record.id)
     const affectedRules = removed.size === 0 ? [] : current.rules.filter((rule) => removed.has(rule.out))
     const defaultAffected = removed.size > 0 && removed.has(current.default)
+    const temporaryRuleAffected = activeTemporary !== null && removed.has(activeTemporary.out)
 
-    if (!keepNodes && (affectedRules.length > 0 || defaultAffected) && input.force !== true) {
+    if (!keepNodes && (affectedRules.length > 0 || defaultAffected || temporaryRuleAffected) && input.force !== true) {
       const reasons: string[] = []
       if (affectedRules.length > 0) {
         reasons.push(`${affectedRules.length} 条规则仍指向要删除的出口（${affectedRules.map((rule) => rule.id).join('、')}）`)
       }
       if (defaultAffected) reasons.push(`default 也指向 "${current.default}"`)
+      if (temporaryRuleAffected && activeTemporary !== null) {
+        reasons.push(`临时规则 #${activeTemporary.id} 也指向要删除的出口 "${activeTemporary.out}"`)
+      }
+      const diagnostics: Diagnostic[] = affectedRules.map((rule) => ({
+        severity: 'error' as const,
+        code: 'subscription/exit-in-use',
+        path: `routing.rules[${current.rules.indexOf(rule)}].out`,
+        message: `规则 #${rule.id} 的出口 "${rule.out}" 会随订阅「${record.name}」一起删除`,
+        ruleId: rule.id,
+      }))
+      if (temporaryRuleAffected && activeTemporary !== null) {
+        diagnostics.push({
+          severity: 'error',
+          code: 'subscription/temporary-rule-exit-in-use',
+          path: 'temporaryRule.out',
+          message: `临时规则 #${activeTemporary.id} 的出口 "${activeTemporary.out}" 会随订阅「${record.name}」一起删除`,
+          ruleId: activeTemporary.id,
+        })
+      }
       return refusal(
-        `没有移除：${reasons.join('，')}。先用 proxy_routing_write 把这些规则改到别的出口，或传 force: true（受影响的规则会被禁用并改到 proxy / direct，default 也会改写）。`,
+        `没有移除：${reasons.join('，')}。先用 proxy_routing_write 把这些规则改到别的出口、用 proxy_routing_temp clear 清除临时规则，或传 force: true（受影响的规则会被禁用并改到 proxy / direct，default 也会改写，受影响的临时规则会被清除）。`,
         {
           exits,
           affectedRules: affectedRules.map((rule) => rule.id),
           defaultAffected,
-          diagnostics: affectedRules.map((rule) => ({
-            severity: 'error' as const,
-            code: 'subscription/exit-in-use',
-            path: `routing.rules[${current.rules.indexOf(rule)}].out`,
-            message: `规则 #${rule.id} 的出口 "${rule.out}" 会随订阅「${record.name}」一起删除`,
-            ruleId: rule.id,
-          })),
+          temporaryRuleAffected,
+          diagnostics,
         },
       )
     }
@@ -743,12 +1429,19 @@ export class ProxyService {
         previousDefault = routed.default
         routed.default = target
       }
-      const check = this.check(routed)
+      // 受影响的临时规则即将被删除，改写后的永久规则不能因为它还指向被删出口而被误判。
+      const check = temporaryRuleAffected ? this.check(routed, { temporaryRule: null }) : this.check(routed)
       if (!check.valid) {
         const firstError = check.diagnostics.find((entry) => entry.severity === 'error')
         return refusal(
           `没有移除：改写后的规则仍有 error（${firstError?.message ?? '未知原因'}）`,
-          { exits, affectedRules: affectedRules.map((rule) => rule.id), defaultAffected, diagnostics: check.diagnostics },
+          {
+            exits,
+            affectedRules: affectedRules.map((rule) => rule.id),
+            defaultAffected,
+            temporaryRuleAffected,
+            diagnostics: check.diagnostics,
+          },
         )
       }
       nextRouting = routed
@@ -756,6 +1449,13 @@ export class ProxyService {
 
     throwIfAborted(signal)
     if (nextRouting !== current) await this.store.setRouting(nextRouting)
+    let temporaryRuleCleared = false
+    if (temporaryRuleAffected && activeTemporary !== null) {
+      await this.store.deleteTemporaryRule()
+      this.clearTemporaryTimer()
+      temporaryRuleCleared = true
+      this.log.push('action', `临时规则已随订阅移除清除：${describeTemporaryRule(activeTemporary, this.exitLabels())}`)
+    }
     for (const node of owned) {
       if (keepNodes) {
         const { subscriptionId: _dropped, ...standalone } = node
@@ -788,10 +1488,29 @@ export class ProxyService {
       parts.push(`${disabled.length} 条规则指向的出口已删除，已把出口改到 ${rewriteExit} 并禁用（${disabled.map((entry) => entry.id).join('、')}）`)
     }
     if (previousDefault !== null) parts.push(`默认出口由「${previousDefault}」改为「${nextRouting.default}」`)
+    if (temporaryRuleCleared && activeTemporary !== null) {
+      parts.push(`临时规则 #${activeTemporary.id} 指向已删除的出口，已一并清除`)
+    }
     if (!keepNodes && owned.length > 0 && this.core.status().running) parts.push('内核仍是删除前的配置，重启后生效')
 
     const message = parts.join('；')
     this.log.push('action', message)
+    const diagnostics: Diagnostic[] = disabled.map((entry) => ({
+      severity: 'warning' as const,
+      code: 'subscription/rule-disabled',
+      path: entry.path,
+      message: `出口 "${entry.previousOut}" 随订阅删除，规则 #${entry.id} 已把出口改到 ${rewriteExit} 并禁用；改好出口后再启用`,
+      ruleId: entry.id,
+    }))
+    if (temporaryRuleCleared && activeTemporary !== null) {
+      diagnostics.push({
+        severity: 'warning',
+        code: 'subscription/temporary-rule-cleared',
+        path: 'temporaryRule',
+        message: `临时规则 #${activeTemporary.id} 的出口 "${activeTemporary.out}" 随订阅删除，已清除临时规则并取消到期定时器`,
+        ruleId: activeTemporary.id,
+      })
+    }
     return {
       removed: true,
       subscription: record,
@@ -803,14 +1522,10 @@ export class ProxyService {
       defaultAffected,
       disabledRules: disabled.map((entry) => entry.id),
       previousDefault,
+      temporaryRuleAffected,
+      temporaryRuleCleared,
       selectedNode: selected,
-      diagnostics: disabled.map((entry) => ({
-        severity: 'warning' as const,
-        code: 'subscription/rule-disabled',
-        path: entry.path,
-        message: `出口 "${entry.previousOut}" 随订阅删除，规则 #${entry.id} 已把出口改到 ${rewriteExit} 并禁用；改好出口后再启用`,
-        ruleId: entry.id,
-      })),
+      diagnostics,
       message,
     }
   }
@@ -908,6 +1623,11 @@ export class ProxyService {
     this.watchdog.stop()
     // 先标记：自动启动流程可能正在 await，看到标记后不再拉起内核。
     this.disposed = true
+    // 到期定时器与「等启动落定」的轮询都停掉；回调里也会检查 disposed。
+    this.clearTemporaryTimer()
+    this.clearDeferredStartupTimer()
+    // 等已经拿到 / 排队的规则操作收尾，避免迟到的定时器或应用在关库时还碰存储域。
+    await this.mutationTail.catch(() => undefined)
     await this.core.stop()
     // core.stop() 已经停过采样；这里只保证没有残留的定时器。
     this.meter.stop()
@@ -1013,6 +1733,19 @@ function describeChanges(changes: { added: string[]; replaced: string[]; removed
   if (changes.defaultChanged) parts.push('切换默认出口')
   if (parts.length === 0) parts.push('无实际变化')
   return `${parts.join('；')}（共 ${changes.total} 条）`
+}
+
+/** 把当前生效的临时规则叠到候选永久规则集前面；形状不对时原样返回，交给形状校验报错。 */
+function composeCandidateWithTemporary(candidate: unknown, temporary: TemporaryRuleRecord | null): unknown {
+  if (temporary === null) return candidate
+  if (!isPlainObject(candidate) || !Array.isArray(candidate.rules)) return candidate
+  return { ...candidate, rules: [temporaryRuleToRule(temporary), ...candidate.rules] }
+}
+
+/** 日志 / 提示里描述一条临时规则。 */
+function describeTemporaryRule(record: TemporaryRuleRecord, labels: Record<string, string>): string {
+  const label = labels[record.out] ?? record.out
+  return `${record.id}「${record.name ?? record.id}」→ ${label}`
 }
 
 /** 选中节点的展示视图；没有选中或已经不存在时为 null。 */
