@@ -25,7 +25,7 @@ node --check lib/client.js && node --check index.ts  # 语法检查（或 pnpm c
 | `src/pane-split.ts` | 分屏桥 `⌘\` / `Ctrl+\`：跟随 `pane.split` 的生效绑定，焦点不在面板内时回退到活动 dock pane |
 | `src/stop-sequence.ts` | 停止序列 `Esc` `Esc` |
 | `src/approval-keys.ts` | 审批键 `Enter` 允许一次 / `Esc` 拒绝 |
-| `src/focus-composer.ts` | 聚焦输入框 `primary+alt+J`（macOS `⌘⌥J` / Windows/Linux `Ctrl+Alt+J`；固定键，终端内另走捕获拦截） |
+| `src/focus-composer.ts` | 聚焦输入框 `primary+alt+J`（macOS `⌘⌥J` / Windows/Linux `Ctrl+Alt+J`；固定键，终端内另走捕获拦截）；`resolveComposerTarget()` 供语音输入键复用 |
 | `src/focus-page.ts` | 聚焦右边栏 `primary+alt+K`（macOS `⌘⌥K` / Windows/Linux `Ctrl+Alt+K`；复用页面切换桥的 `focusShownPage` 并打开 `handOffPageInput`；页面自带输入面时落到该输入面，终端即 `.xterm-helper-textarea`；Web 上占用 `session.search` 的默认键位） |
 | `src/page-cycle.ts` | 页面循环 `primary+alt+←` / `primary+alt+→`：右栏展开时切页并自动聚焦新页面，折叠时改切会话视图（分档与投递都在这里） |
 | `src/view-cycle.ts` | 会话视图标签的读数与步进：只认当前渲染出来的 `[data-conversation-tabs] [role="tab"]`，环状步进后 `click()` 目标页签 |
@@ -37,19 +37,19 @@ node --check lib/client.js && node --check index.ts  # 语法检查（或 pnpm c
 | `src/fullscreen-dismiss.ts` | 全屏右栏上的裸 `Esc` 关栏；关栏后 500ms 内的裸 `Esc` 仍归这次关栏（`DISMISS_GRACE_MS` / `recentlyDismissedFullscreenSidebar()`）；同时给审批、提问与停止桥判让位（`fullscreenSidebarShown()`） |
 | `src/binding.ts` | 多数桥共用：手势 / 绑定 / 两类快捷键目录行的匹配（纯函数） |
 | `src/capture.ts` | 捕获阶段共用：按键落点、原始手势、归属上下文、终端落点判定 |
-| `src/chat-paging.ts` | 消息滚动口的 PageUp/PageDown 可见带补偿与 Space 屏蔽；焦点在别的分栏滚动口里时整次让位；纯几何决策 + rAF 动画 + window 捕获监听 |
 | `src/focus-ring.ts` | 审批桥与计划评审同意桥用：拿走按键后打上官方“无环聚焦”标记 |
 | `src/runtime.ts` | 插件名与诊断、固定输入 keydown 窄化、主视图会话判定 |
+| `src/voice-input.ts` | 语音输入 `primary+alt+/`（macOS `⌘⌥/` / Windows/Linux `Ctrl+Alt+/`；固定行 `dsh-keyboard-bridge.voice-input`，先聚焦主视图输入框，再点主视图会话 `conversation.input.activity` 槽的触发按钮或 `recording` 时的停止并识别按钮，其余展开阶段不点按钮；终端内另走捕获拦截） |
 | `src/client.ts` | 入口：依次安装各桥，导出 `name` / `inject` / `apply` |
 
 > 这些文件不自行重述上游类型：手势 / 绑定 / 目录行 / 待答审批 / 待答提问 / 会话与服务面都是 `import type` 自上游声明（清单见第 6 册第 8 节），打包时被擦除。
 
-`test/` 共 31 个测试文件，共享装置在 `test/focus-helpers.mjs` 与 `test/helpers.mjs`，runner 是 `test/run-all.mjs`：
+`test/` 共 33 个测试文件，共享装置在 `test/focus-helpers.mjs` 与 `test/helpers.mjs`，runner 是 `test/run-all.mjs`：
 
-- **固定键与判定**：`bridge.test.mjs`（目标表、固定行 id、平台修饰键）、`install.test.mjs`（固定行装配、固定输入、终端捕获、卸载）、`fullscreen.test.mjs`（全屏免聚焦桥）、`page-close.test.mjs`（关页免聚焦回退）、`artifact-client.test.mjs`（`lib/client.js` 的模块 id / 插件名 / `inject` 与七条固定行）、`remove-sidebar-toggle.test.mjs`（左栏官方绑定清空：只写一次、等配置就绪、`stale` 重试、失败告警与卸载）；
-- **纯决策**：`focus-decide-binding.test.mjs`（绑定匹配、`enabledBinding`、分屏归属）、`focus-decide-escape.test.mjs`、`focus-decide-ownership.test.mjs`、`focus-decide-stop-sequence.test.mjs`、`focus-decide-approval.test.mjs`、`focus-decide-question.test.mjs`、`focus-decide-focus-composer.test.mjs`、`focus-decide-focus-page.test.mjs`、`focus-decide-page-cycle.test.mjs`、`focus-decide-session-cycle.test.mjs`、`focus-decide-fullscreen-dismiss.test.mjs`；
-- **桥接**：`focus-bridge-pane-split.test.mjs`（分屏回退）、`focus-bridge-stop-sequence.test.mjs`、`focus-bridge-approval-keys.test.mjs`、`focus-bridge-question-keys.test.mjs`、`focus-bridge-plan-review-keys.test.mjs`（计划评审 `Enter` 同意：无焦点批准、卡片内按钮让位、准入否决、归属歧义、作答失败、`rpc` 收面板、全屏让位与卸载复位）、`focus-bridge-focus-composer.test.mjs`、`focus-bridge-focus-page.test.mjs`、`focus-bridge-page-cycle.test.mjs`、`focus-bridge-session-cycle.test.mjs`、`focus-bridge-session-scroll.test.mjs`（会话导航切换后的滚动：两级容器、两条键都滚、无目标 / 模态 / 长按不滚、终端内同样滚）、`focus-bridge-fullscreen-dismiss.test.mjs`；
-- **端到端与补偿**：`focus-bridge-platform-keys.test.mjs`（macOS / Windows 物理键与键帽）、`focus-strip-scroll.test.mjs`（页签行滚动）、`chat-paging.test.mjs`（翻页步长、边界钳制、Space 屏蔽、rAF 平滑滚动 / 连按 / 取消 / 减少动态效果、内层滚动让位、焦点在别的滚动口时让位与捕获监听卸载）、`focus-artifact-client.test.mjs`（真产物装配：固定键、全屏 / 关页回退、停止 / 审批 / 提问、会话导航、终端捕获、全屏关栏）。
+- **固定键与判定**：`bridge.test.mjs`（目标表、固定行 id、平台修饰键）、`install.test.mjs`（固定行装配、固定输入、终端捕获、卸载）、`fullscreen.test.mjs`（全屏免聚焦桥）、`page-close.test.mjs`（关页免聚焦回退）、`artifact-client.test.mjs`（`lib/client.js` 的模块 id / 插件名 / `inject` 与七条官方固定行）、`capture-altgr.test.mjs`（捕获手势对 IME / AltGraph / keyCode 229 的组字判定）；
+- **纯决策**：`focus-decide-binding.test.mjs`（绑定匹配、`enabledBinding`、分屏归属）、`focus-decide-escape.test.mjs`、`focus-decide-ownership.test.mjs`、`focus-decide-stop-sequence.test.mjs`、`focus-decide-approval.test.mjs`、`focus-decide-question.test.mjs`、`focus-decide-focus-composer.test.mjs`、`focus-decide-voice-input.test.mjs`（语音输入固定行声明 / 键帽 / 匹配、准入、start / stop DOM 计划、非 recording 展开阶段 no-op 与主视图作用域隔离）、`focus-decide-focus-page.test.mjs`、`focus-decide-page-cycle.test.mjs`、`focus-decide-session-cycle.test.mjs`、`focus-decide-fullscreen-dismiss.test.mjs`；
+- **桥接**：`focus-bridge-pane-split.test.mjs`（分屏回退）、`focus-bridge-stop-sequence.test.mjs`、`focus-bridge-approval-keys.test.mjs`、`focus-bridge-question-keys.test.mjs`、`focus-bridge-plan-review-keys.test.mjs`（计划评审 `Enter` 同意：无焦点批准、卡片内按钮让位、准入否决、归属歧义、作答失败、`rpc` 收面板、全屏让位与卸载复位）、`focus-bridge-focus-composer.test.mjs`、`focus-bridge-voice-input.test.mjs`（语音输入键：先消费再聚焦与触发、`recording` 再按点第二颗停止并识别、不点第一颗取消、非 recording 展开阶段不点任何按钮、右栏 / embedded / 其它会话不误点、终端捕获、让位、缺槽降级与卸载释放）、`focus-bridge-focus-page.test.mjs`、`focus-bridge-page-cycle.test.mjs`、`focus-bridge-session-cycle.test.mjs`、`focus-bridge-session-scroll.test.mjs`（会话导航切换后的滚动：两级容器、两条键都滚、无目标 / 模态 / 长按不滚、终端内同样滚）、`focus-bridge-fullscreen-dismiss.test.mjs`；
+- **端到端与补偿**：`focus-bridge-platform-keys.test.mjs`（macOS / Windows 物理键与键帽）、`focus-strip-scroll.test.mjs`（页签行滚动）、`focus-artifact-client.test.mjs`（真产物装配：固定键、全屏 / 关页回退、停止 / 审批 / 提问、会话导航、语音输入、终端捕获、全屏关栏）。
 
 > `test/run-all.mjs` 的 `ORDER` 先跑固定键层与判定，再跑各桥，最后跑产物与滚动补偿；不在 `ORDER` 里的文件按文件名补在最后。
 
@@ -65,7 +65,7 @@ node ../scripts/check-css.mjs --manifest <清单>   # 换一份清单（默认�
 
 - DSH 根目录解析顺序：`--dsh-root` > `$DSH_ROOT` > `npm root -g` > 常见全局安装路径。
 - 每条 check 是 `{ id, plugin, token | pattern, paths, hint }`：`token` 按子串、`pattern` 按正则（带 `s` 标志）匹配；`paths` 是从 `<DSH>/node_modules/@deepseek-ai/` 起算的搜索目录。
-- 覆盖 31 条锚点：审批面板根、会话根 / 输入区、提问卡片与 plan-review 根、模态选择器、`data-dsh-automatic-focus` 标记与主题规则、终端根类与 `xterm-helper-textarea`、右栏会话根 / 展开标记 / 呈现方式、dockkit 的 pane / 浮动 pane / 活动标记 / chip box / 页面芯片、页签行的 `scroll-behavior:smooth`，左侧栏 `data-row-key` 的两个前缀与归档行标记，消息滚动口 / composer 座位。
+- 覆盖 39 条锚点：审批面板根、会话根 / 输入区、提问卡片与 plan-review 根、模态选择器、`data-dsh-automatic-focus` 标记与主题规则、终端根类与 `xterm-helper-textarea`、右栏会话根 / 展开标记 / 呈现方式、dockkit 的 pane / 浮动 pane / 活动标记 / chip box / 页面芯片、页签行的 `scroll-behavior:smooth`，左侧栏 `data-row-key` 的两个前缀与归档行标记，消息滚动口 / composer 座位，以及语音输入的主视图内容根 / `data-conversation-variant="main"` / `conversation.input.activity` 槽与 `data-voice-activity` 录音栏 / 首个按钮为取消 / `recording` 时第二颗为停止并识别 / 槽位 `data-slot` 包装。
 - 退出码：`0` 全部通过（定位不到 DSH 根目录时只告警也算通过）；`1` 有锚点缺失（**升级 DSH 之后先看这里**）；`2` 清单路径或 JSON 有问题。
 - 它只证明"**有东西可选**"：不解析选择器、不跑 CSS 引擎。运行时行为仍需按第 10 节手测。
 
@@ -89,6 +89,7 @@ dsh plugin --profile web add <本仓库路径>/dsh-keyboard-bridge
 - 右栏全屏后，任意焦点位置按 `Esc` → 右栏收起；焦点在终端或右栏自己的文本控件里按 `Esc` → 不关栏；全屏 + 回合运行中按 `Esc` → 先关栏、不停止；关栏后再连按两下 → 停止；
 - 有待答审批时打开全屏右栏，连按两下 `Esc`（第二下在 500ms 内）→ 右栏收起，审批仍挂着；再按一下（宽限外）→ 审批被拒绝；
 - 任意焦点位置按 `⌘⌥J` / `Ctrl+Alt+J` → 聚焦底部输入框，光标回到上次位置；焦点在终端里按同一键 → 仍聚焦输入框，且这一按不进 shell；
+- 语音输入插件已挂载（上游实验插件 `@deepseek-ai/dsh-experimental-client-ui-voice-input`）时，任意焦点位置按 `⌘⌥/` / `Ctrl+Alt+/` → 底部输入框获得焦点，空闲槽的麦克风按钮被触发（等价于鼠标点那颗按钮：进入准备 / 开始录音流程，未就绪时弹出 setup 对话框）；`[data-voice-activity="recording"]` 时再按一次 → 点录音栏第二颗按钮（停止并识别），停止录音并开始转写，绝不点第一颗取消按钮；识别成功后由上游插入草稿并回到空闲；`requesting` / `transcribing` / `feedback` 或未知展开阶段按同一键 → 不点任何按钮，只聚焦并消费按键；焦点在终端里按同一键 → 仍聚焦并切换、这一按不进 shell；焦点在右栏或 embedded 会话里按同一键 → 只作用于主视图，不误点其它会话的按钮；槽或按钮缺席（如语音插件未挂载）→ 只聚焦输入框、不报错；
 - 在终端里按 `⌘⌥N` / `Ctrl+Alt+N` → 新建会话并切过去，这一按不进 shell；焦点在页面 / 文本控件里按同一键 → 由官方命令处理；
 - 右侧栏有两张以上页面时，任意焦点位置按 `⌘⌥→` / `⌘⌥←` → 环状切页，键盘落到新页面（终端可直接打字）；焦点在终端里 → 仍能切页；
 - **收起右侧栏**后按 `⌘⌥→` / `⌘⌥←` → 在主会话的视图标签之间环状切换（对话 ↔ 轨迹 ↔ 插件注册的 View），标签的 `aria-selected` 跟着换；焦点在终端里 → 仍能切视图，且这一按不进 shell；只有一个视图标签 → 不动作、也不吞按键；

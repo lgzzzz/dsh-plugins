@@ -273,6 +273,61 @@ console.log('--- G① lib/client.js 注册、声明与端到端装配 ---')
     }
   }
 
+  console.log('--- G⑥ 产物里的语音输入:Ctrl+Alt+/ 先聚焦再触发,recording 再按停止并识别 ---')
+  {
+    const app = new FakeElement('div', { 'data-app': '' })
+    const main = app.append(new FakeElement('div', {
+      'data-conversation-content': '',
+      'data-conversation-variant': 'main',
+      'data-conversation-session': 's1',
+    }))
+    const slot = main.append(new FakeElement('div', { 'data-slot': 'conversation.input.activity' }))
+    const trigger = slot.append(new FakeElement('button'))
+    const facade = { calls: 0, focus() { facade.calls += 1 } }
+    const dom = withWindowDom({ root: app })
+    try {
+      const shortcuts = fakeShortcuts()
+      const ctx = new FakeCtx({
+        shortcuts,
+        sidebarRight: fakeSidebar(),
+        sessions: fakeSessions({
+          summary: { s1: session('s1') },
+          scope: () => ({ get: (name) => (name === 'conversation' ? { input: { for: () => facade } } : undefined) }),
+        }),
+        uiSession: fakeUiSession(),
+        uiWorkspace: fakeSessionNavigation(),
+      })
+      check('语音输入装配无告警', captureWarnings(() => plugin.apply(ctx)), [])
+      const first = keydown(gesture('Slash', { control: true, alt: true }), shortcutContext({ target: domBody }))
+      shortcuts.emit(first.input)
+      check('产物里 Ctrl+Alt+/ 聚焦并点触发按钮', [first.consumed.count, facade.calls, trigger.clickCount], [1, 1, 1])
+
+      slot.children = []
+      const row = slot.append(new FakeElement('div', { 'data-voice-activity': 'recording' }))
+      const cancel = row.append(new FakeElement('button'))
+      const stop = row.append(new FakeElement('button'))
+      const second = keydown(gesture('Slash', { control: true, alt: true }), shortcutContext({ target: domBody }))
+      shortcuts.emit(second.input)
+      check('产物里第二按聚焦并点停止并识别', [second.consumed.count, facade.calls, stop.clickCount, cancel.clickCount], [1, 2, 1, 0])
+
+      // 非 recording 展开阶段:不点任何按钮,仍聚焦并消费。
+      row.setAttribute('data-voice-activity', 'transcribing')
+      const third = keydown(gesture('Slash', { control: true, alt: true }), shortcutContext({ target: domBody }))
+      shortcuts.emit(third.input)
+      check('产物里 transcribing 阶段聚焦消费但不点按钮', [third.consumed.count, facade.calls, stop.clickCount, cancel.clickCount], [1, 3, 1, 0])
+
+      const pane = app.append(new FakeElement('section', { 'data-dockkit-pane': 'p1' }))
+      const screen = pane.append(new FakeElement('div', { class: 'xterm' }))
+      const textarea = screen.append(new FakeElement('textarea', { class: 'xterm-helper-textarea' }))
+      row.setAttribute('data-voice-activity', 'recording')
+      const terminalEvent = fakeKeyEvent({ path: [textarea, screen, pane, app], code: 'Slash', ctrlKey: true, altKey: true })
+      dom.window.emit(terminalEvent)
+      check('产物里终端内 recording 也被捕获并点停止并识别', [terminalEvent.prevented, terminalEvent.stopped, facade.calls, stop.clickCount, cancel.clickCount], [1, 1, 4, 2, 0])
+    } finally {
+      dom.restore()
+    }
+  }
+
 }
 
 finish()

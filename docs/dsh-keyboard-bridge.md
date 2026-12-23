@@ -1,6 +1,6 @@
 # dsh-keyboard-bridge
 
-Web 快捷键插件：一层把七条快捷键注册成**官方快捷键服务**的只读固定行，命中后调用官方命令注册表；另一层为内置命令够不着的状态补上免聚焦桥接（连按两下 `Esc` 停止、审批面板 `Enter` / `Esc`、提问卡片 `Esc`、计划评审卡片 `Enter` 同意执行、全屏右栏 `Esc` 关栏、`⌘⌥J`、`⌘⌥K`、`⌘⌥←/→`、`⌘↑/↓`、`⌘⌥↑/↓`、`⌘\` 分屏）。面板全屏与关闭当前页面在 Web 上还会在焦点不在右栏时回退到当前 Session 的活动 dock 面板；`⌘⌥←/→` 这一对按右栏状态分两档——右栏展开切右栏页面，右栏折叠切**会话视图**标签（对话／轨迹／插件注册的 View）。消息滚动口的 PageUp/PageDown 翻页补偿在 [`dsh-keyboard-scroll-paging`](dsh-keyboard-scroll-paging.md)。
+Web 快捷键插件：一层把七条快捷键注册成**官方快捷键服务**的只读固定行，命中后调用官方命令注册表；另一层为内置命令够不着的状态补上免聚焦桥接（连按两下 `Esc` 停止、审批面板 `Enter` / `Esc`、提问卡片 `Esc`、计划评审卡片 `Enter` 同意执行、全屏右栏 `Esc` 关栏、`⌘⌥J`、`⌘⌥/`（聚焦输入框并切换语音输入）、`⌘⌥K`、`⌘⌥←/→`、`⌘↑/↓`、`⌘⌥↑/↓`、`⌘\` 分屏）。面板全屏与关闭当前页面在 Web 上还会在焦点不在右栏时回退到当前 Session 的活动 dock 面板；`⌘⌥←/→` 这一对按右栏状态分两档——右栏展开切右栏页面，右栏折叠切**会话视图**标签（对话／轨迹／插件注册的 View）。消息滚动口的 PageUp/PageDown 翻页补偿在 [`dsh-keyboard-scroll-paging`](dsh-keyboard-scroll-paging.md)。
 
 > 左栏开关（`sidebar.left.toggle`）不再有快捷键：它的官方绑定由 [`dsh-ui-layout-pins`](dsh-ui-layout-pins.md) 清成显式未绑定，左栏只允许因窗口变窄自动收起。`⌘⌥Y` / `Ctrl+Alt+Y` 打开「变更请求」也已移除。
 
@@ -44,6 +44,7 @@ Web 快捷键插件：一层把七条快捷键注册成**官方快捷键服务**
 | 同意计划执行 | `Enter` | 焦点不在计划评审卡片的按钮上时，按卡片「同意执行」按钮的同一个答案作答（`exit_plan_mode` 那张 Approve / Keep planning 卡片）；被继续的请求作答后收起面板 |
 | 关闭全屏右栏 | `Esc` | 全屏呈现的右栏上吞掉这一按并折叠；待答卡片被浮层盖住时不在这一按上作答，关栏后 500ms 内的裸 `Esc` 也不作答（仍算这次关栏的按键） |
 | 聚焦输入框 | `⌘⌥J` / `Ctrl+Alt+J` | 把键盘交回 composer，光标还原 |
+| 聚焦输入框并切换语音输入 | `⌘⌥/` / `Ctrl+Alt+/` | 先聚焦主视图输入框，再点主视图会话输入区 `conversation.input.activity` 槽里的**真实按钮**：空闲点第一个（麦克风触发 / setup）；槽内有 `[data-voice-activity="recording"]` 展开行时点第二颗按钮（停止并识别，上游停止录音并开始转写，成功后插入草稿并回到空闲），绝不点第一颗取消；展开行取值为 `requesting` / `transcribing` / `feedback` 或未知值时 no-op（仍聚焦并消费）；槽或按钮缺席时只聚焦输入框 |
 | 聚焦右边栏 | `⌘⌥K` / `Ctrl+Alt+K` | 焦点落到右边栏当前页的 pane 容器；该页自带输入面（终端）时落到 `.xterm-helper-textarea` |
 | 切换右栏页面／会话视图 | `⌘⌥←` / `⌘⌥→` | 右栏展开时环状切页并把键盘交给新页面；右栏折叠时环状切换会话视图标签（对话／轨迹／插件注册的 View） |
 | 切换会话 | `⌘↑` / `⌘↓` | 左侧栏前三个工作区当前显示的会话行之间环状导航；切换后把侧栏的工作区区块顶到顶部 |
@@ -52,7 +53,7 @@ Web 快捷键插件：一层把七条快捷键注册成**官方快捷键服务**
 
 两条会话导航键（`⌘↑/↓` 与 `⌘⌥↑/↓`）在切换**之后**都会滚一次侧栏：展开态侧栏是两级滚动容器，外层 `[data-sidebar-scrollport]` 先把顶部导航滚走、内层 `[data-sidebar-list-area]` 再滚列表，所以只归零内层会看着「没生效」。插件把两级一起处理——内层归零、外层推到自己的尽头，工作区区块就贴在侧栏顶部；侧栏本来停在最上面也照样顶上。**只滚，不写工作区顺序**：排序仍归宿主与 [`dsh-workspace-activity-sort`](dsh-workspace-activity-sort.md) 的上浮口径。单列表视图、搜索过滤、侧栏收起成 rail 时区块里没有工作区分组行，此时不滚。
 
-固定键与 `⌘⌥J` / `⌘⌥K` / 切页 / 会话键在终端 `.xterm` 内同样生效：终端会在自己的处理器里 `preventDefault()+stopPropagation()`，所以各桥另挂 window **捕获阶段**监听，在事件进入终端前判定并吞掉这一按，既不误动作，也不把按键当输入送进 shell。分屏没有捕获钩子，终端内的 `⌘\` / `Ctrl+\` 不保证到达固定通道。
+固定键与 `⌘⌥J` / `⌘⌥/` / `⌘⌥K` / 切页 / 会话键在终端 `.xterm` 内同样生效：终端会在自己的处理器里 `preventDefault()+stopPropagation()`，所以各桥另挂 window **捕获阶段**监听，在事件进入终端前判定并吞掉这一按，既不误动作，也不把按键当输入送进 shell。分屏没有捕获钩子，终端内的 `⌘\` / `Ctrl+\` 不保证到达固定通道。
 
 -----
 
@@ -66,7 +67,7 @@ Web/Linux 的官方可配置绑定校验（`isWebBindingAllowed()`）只放行�
 
 ## 工作方式
 
-1. `registerFixed()` 为七条目标官方命令各注册一条固定行，占用 `primary+alt+…` 组合；另为 `⌘⌥J` / `⌘⌥K` / `⌘⌥←/→` / `⌘↑/↓` / `⌘⌥↑/↓` 注册五条自挂固定行；
+1. `registerFixed()` 为七条目标官方命令各注册一条固定行，占用 `primary+alt+…` 组合；另为 `⌘⌥J` / `⌘⌥/` / `⌘⌥K` / `⌘⌥←/→` / `⌘↑/↓` / `⌘⌥↑/↓` 注册六条自挂固定行；
 2. `observeFixedInput()` 接收官方适配器投递的本地按键；命中固定组合时先 `consume()`，再调用官方注册表的 `registry.invoke(commandId, context)`，或交给本插件自己的桥执行；
 3. 焦点在终端 `.xterm` 内时，官方固定通道收不到按键（xterm 会截断冒泡），插件另挂 window 捕获阶段的 keydown：命中即 `preventDefault()` + `stopPropagation()`，再走同一条执行路径；
 4. macOS Web 上 `⌘⌥N` 的 Option+N 是死键，官方固定通道会把这一按标成组字中；插件另在捕获阶段认领它，`preventDefault()` + `stopPropagation()` 后直接调 `session.new`（只限 Web，Desktop 由原生键盘桥接处理）；
@@ -75,7 +76,8 @@ Web/Linux 的官方可配置绑定校验（`isWebBindingAllowed()`）只放行�
 7. 模态层、区域、目标面板与失败原因由官方命令的 `resolve()` 判断；插件只把 `region / modal / target` 原样交过去；
 8. `⌘⌥←/→` 按右栏展开状态分两档：展开时切右栏页面（`sidebarRight.focus()`，下一帧再把键盘交给新页面）；折叠时切会话视图——读当前渲染出来的 `[data-conversation-tabs] [role="tab"]`，按 `aria-selected` 认出当前视图，环状步进后 `click()` 目标页签（与用户点标签是同一次上游 `selectView`）。页签不足两颗时不动作、不消费；
 9. 会话导航的两条固定行在切换后调用 `uiWorkspace.openSession()`，再按「两级容器一起动」的口径滚一次侧栏（`src/sidebar-scroll.ts`）：内层归零、外层推到尽头，**不改工作区顺序**。没有可切目标、模态层打开、长按重复时只消费，不滚；
-10. 计划评审卡片没有自己的 `keydown`：插件在 window 捕获阶段认领裸 `Enter`，经 `PendingQuestion.answer()` 回填卡片的同意选项；焦点落在卡片内的按钮上时让位给按钮的原生点击（`src/plan-review-keys.ts`）。
+10. 计划评审卡片没有自己的 `keydown`：插件在 window 捕获阶段认领裸 `Enter`，经 `PendingQuestion.answer()` 回填卡片的同意选项；焦点落在卡片内的按钮上时让位给按钮的原生点击（`src/plan-review-keys.ts`）；
+11. `⌘⌥/` 先经与 `⌘⌥J` 共用的 `resolveComposerTarget()` 解析主视图输入面并 `focus()`，再只在主视图会话的 `[data-conversation-content][data-conversation-variant="main"][data-conversation-session="<id>"]` 下找 `[data-slot="conversation.input.activity"]`：没有展开行时点槽内第一个按钮（麦克风触发 / setup）；展开行取值为 `recording`（`data-voice-activity="recording"`）时点录音栏第二颗按钮（停止并识别，上游 `finish()` 开始转写，成功后插入草稿并回到空闲），绝不点第一颗取消；`requesting` / `transcribing` / `feedback` 或未知值不点任何按钮（no-op，仍已聚焦并消费）；recording 缺第二颗按钮时不回退第一颗、不报错。不调用语音服务、不复制录音 / 转写逻辑（`src/voice-input.ts`）。
 `registry` 是官方快捷键服务实例上的内部字段（公开的 `Shortcuts` 接口没有「按 id 调命令」的方法）。插件对它做结构检查：`invoke` 缺席时告警并完全不安装固定行，而不是退回自己调用业务服务。
 
 -----
@@ -103,7 +105,7 @@ Web/Linux 的官方可配置绑定校验（`isWebBindingAllowed()`）只放行�
 ```bash
 cd dsh-keyboard-bridge
 ../node_modules/.bin/tsdown            # 构建 lib/client.js
-node test/run-all.mjs                  # 31 个测试文件
+node test/run-all.mjs                  # 33 个测试文件
 ../node_modules/.bin/tsc --noEmit      # 类型检查
 node ../scripts/check-css.mjs          # 上游 DOM 锚点契约校验
 node --check lib/client.js && node --check index.ts
@@ -145,6 +147,11 @@ dsh plugin --profile web remove dsh-keyboard-bridge
 | 会话导航候选 | 只取左侧栏此刻渲染出来的会话行；折叠工作区、被「展开更多」挡住的行、归档行、搜索过滤与窄侧栏都不算候选 |
 | 会话视图切换候选 | 只取此刻渲染在标签行里的页签：被宽度预算折进「更多会话视图」菜单的 View 不算候选；少于两颗页签时 `⌘⌥←/→` 在折叠态不动作、不消费 |
 | 计划评审期间的裸 `Enter` | 由同意桥接管；焦点停在计划卡片自己的按钮上时让位给按钮原生点击，停在页面上其它按钮 / 卡片上时仍会批准计划（与审批桥同一取舍，要激活那些控件请用鼠标或先 `Tab` 到卡片按钮上） |
+| 语音输入槽或按钮缺席 | 仍消费按键并聚焦主视图输入框，不点任何按钮、不报错；槽按 `[data-slot="conversation.input.activity"]` 定位，缺主视图内容根、缺槽、缺按钮或展开行内缺按钮时 `planVoiceInputToggle()` 返回 undefined |
+| 语音输入已展开（`[data-voice-activity]`） | `recording` 时再按一次点录音栏第二颗按钮（停止并识别）停止录音并开始转写，绝不点第一颗取消；`requesting` / `transcribing` / `feedback` 或未知值重复按不点任何按钮（no-op，仍聚焦并消费） | 空闲态槽内第一个按钮是麦克风触发 / setup；recording 时行内按钮顺序是取消 / 放弃在前、停止并识别（`aria-label` stop、`onClick` stopRecording）在后，第二颗只在 recording 条件渲染；其余阶段不点按钮，避免误取消 |
+| 焦点在右栏 / embedded 会话 / 其它会话 | 不误点它们的语音按钮：只在主视图会话的 `main` 变体内容根下找槽；`embedded` 变体、右栏子树与别的 `data-conversation-session` 都不在查询范围 |
+| 主视图不唯一 / 输入面不可达 | 语音输入不聚焦、不切换、不消费；终端内也不吞：与聚焦输入框共用 `resolveComposerTarget()` 与同一份准入 |
+| `conversation.input.activity` 槽或语音输入插件未挂载 | 主视图输入框照常聚焦、不误点；槽位与语音插件各自按 `[data-slot="conversation.input.activity"]` / `[data-voice-activity]` 定位，`css-contract.json` 的语音锚点兜住上游改名 |
 
 -----
 
@@ -154,7 +161,7 @@ dsh plugin --profile web remove dsh-keyboard-bridge
 |---|---|
 | [1. 行为差异与影响面](dsh-keyboard-bridge/01-behavior-difference.md) | 固定键层与免聚焦桥接层、仍然依赖焦点或状态的内置快捷键、全屏右栏 `Esc`；DOM / 焦点 / `keydown` / `closest()` / `preventDefault()` 预备知识 |
 | [2. 归属判定](dsh-keyboard-bridge/02-ownership-resolution.md) | 键盘事件的完整链路；分屏、关页、停止序列、审批面板、提问卡片与全屏右栏 `Esc` 各自的归属判定 |
-| [3. 固定输入通道与固定键桥接](dsh-keyboard-bridge/03-fixed-input-and-pane-keys.md) | 机制总览；固定键、分屏、关页回退；固定输入与「消费即让位」；`enabledBinding`；右栏页签行的滚动补偿 |
+| [3. 固定输入通道与固定键桥接](dsh-keyboard-bridge/03-fixed-input-and-pane-keys.md) | 机制总览；固定键、分屏、关页回退；固定输入与「消费即让位」；`enabledBinding`；语音输入键；右栏页签行的滚动补偿 |
 | [4. 停止桥接（`Esc Esc`）](dsh-keyboard-bridge/04-stop-sequence-bridge.md) | `handleStopInput`；轮次身份；双按序列；归属不重叠 |
 | [5. 审批键与提问卡片桥接](dsh-keyboard-bridge/05-approval-key-bridge.md) | `handleApprovalInput`；捕获路径；提问卡片取消；全屏右栏关栏桥（5.11）；计划评审 `Enter` 同意桥（5.12）；各桥的归属不重叠 |
 | [6. 边界与依赖契约](dsh-keyboard-bridge/06-boundaries-and-contracts.md) | 与内置命令的对照表；已知边界与失败模式；依赖的非正式契约 |

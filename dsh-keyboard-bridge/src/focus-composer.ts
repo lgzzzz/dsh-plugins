@@ -128,18 +128,19 @@ function handleFocusComposerInput(shortcuts: Shortcuts, sessions: ISessions, inp
   facade.focus()
 }
 
+/** 主视图 composer 的目标：输入面所在的 Session 与它的输入面 facade。 */
+export interface ComposerTarget {
+  readonly sessionId: SessionId
+  readonly facade: SessionInput
+}
+
 /**
- * 一次按键要聚焦的输入面 facade；任何条件不成立时返回 undefined。
+ * 解析主视图 composer 目标（不校验固定行归属）；任何条件不成立时返回 undefined。
  *
- * 两条投递路径(观察者与终端前的捕获拦截)共用本判定：固定行仍占用这一按、主视图 Session
- * 唯一且输入框 facade 可达。准入(模态 / 长按 / 组字 / 区域)由各自的调用处判。
+ * 要求主视图 Session 唯一、它的 scope 仍保留、`conversation.input.for(scope)` 可达。
+ * 聚焦输入框与语音输入两条固定键共用本判定；固定行归属与准入由各自的调用处判。
  */
-export function focusComposerTarget(
-  shortcuts: Shortcuts,
-  sessions: ISessions,
-  gesture: ShortcutGesture,
-): SessionInput | undefined {
-  if (!fixedRowOwns(shortcuts.fixedCatalog.getSnapshot(), FOCUS_COMPOSER_ID, gesture)) return undefined
+export function resolveComposerTarget(sessions: ISessions): ComposerTarget | undefined {
   const sessionId: SessionId | undefined = mainViewSessionId(sessions.list.getSnapshot())
   if (sessionId === undefined) return undefined
   const scoped = sessions.scope(sessionId)
@@ -152,9 +153,24 @@ export function focusComposerTarget(
   }
   // scope 不是保留的 Session scope（会话正在切换）时 `for()` 会抛错，此时不聚焦。
   try {
-    return resolver.for(scoped)
+    return { sessionId, facade: resolver.for(scoped) }
   } catch (error) {
     warn('composer focus target unavailable:', error)
     return undefined
   }
+}
+
+/**
+ * 一次聚焦输入框按键要聚焦的输入面 facade；任何条件不成立时返回 undefined。
+ *
+ * 两条投递路径(观察者与终端前的捕获拦截)共用本判定：固定行仍占用这一按、主视图 Session
+ * 唯一且输入框 facade 可达。准入(模态 / 长按 / 组字 / 区域)由各自的调用处判。
+ */
+export function focusComposerTarget(
+  shortcuts: Shortcuts,
+  sessions: ISessions,
+  gesture: ShortcutGesture,
+): SessionInput | undefined {
+  if (!fixedRowOwns(shortcuts.fixedCatalog.getSnapshot(), FOCUS_COMPOSER_ID, gesture)) return undefined
+  return resolveComposerTarget(sessions)?.facade
 }

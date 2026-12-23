@@ -135,6 +135,20 @@ export const FOCUS_COMPOSER_MAC_FIXED_ROWS = [
 export const FOCUS_COMPOSER_PRESS = gesture('KeyJ', { control: true, alt: true })
 export const FOCUS_COMPOSER_MAC_PRESS = gesture('KeyJ', { meta: true, alt: true })
 
+export const VOICE_INPUT_ID = 'dsh-keyboard-bridge.voice-input'
+/** 插件声明的逻辑组合(`primary+alt+/`):macOS 落成 `⌘⌥/`,Windows 落成 `Ctrl+Alt+/`。 */
+export const VOICE_INPUT_BINDING = { code: 'Slash', modifiers: ['primary', 'alt'] }
+/** 本插件自己挂载的固定行(Windows/Linux 口径):存在即预约 `Ctrl+Alt+/`。 */
+export const VOICE_INPUT_FIXED_ROWS = [
+  physicalRow(VOICE_INPUT_ID, [VOICE_INPUT_BINDING], 'windows', { group: 'input' }),
+]
+/** 同一行的 macOS 口径:注册表把 `primary` 落成 `meta`,即 `⌘⌥/`。 */
+export const VOICE_INPUT_MAC_FIXED_ROWS = [
+  physicalRow(VOICE_INPUT_ID, [VOICE_INPUT_BINDING], 'macos', { group: 'input' }),
+]
+export const VOICE_INPUT_PRESS = gesture('Slash', { control: true, alt: true })
+export const VOICE_INPUT_MAC_PRESS = gesture('Slash', { meta: true, alt: true })
+
 export const PAGE_CYCLE_ID = 'dsh-keyboard-bridge.page-cycle'
 /** 插件声明的逻辑组合(`primary+alt+←/→`)。 */
 export const PAGE_PREVIOUS_BINDING = { code: 'ArrowLeft', modifiers: ['primary', 'alt'] }

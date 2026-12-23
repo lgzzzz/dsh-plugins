@@ -1,5 +1,5 @@
 {
-  "description": "dsh-keyboard-bridge 的构建后契约：固定行命令 id、审批 / 提问 / 终端 / 导航 / 分屏 / 聚焦桥接依赖的 DOM 锚点与上游字面量。",
+  "description": "dsh-keyboard-bridge 的构建后契约：固定行命令 id、审批 / 提问 / 终端 / 导航 / 分屏 / 聚焦 / 语音输入桥接依赖的 DOM 锚点与上游字面量。",
   "checks": [
     {
       "id": "approval-key",
@@ -271,6 +271,87 @@
         "dsh-client-ui-workspace/lib"
       ],
       "hint": "aria-description 不再只在归档行输出：非归档行也会被当成不可打开，从会话循环里被静默剔除"
+    },
+    {
+      "id": "conversation-content-root",
+      "plugin": "dsh-keyboard-bridge",
+      "pattern": "\"data-conversation-content\":``,\"data-conversation-variant\":props\\.variant,\"data-conversation-session\":sessionId",
+      "paths": [
+        "dsh-client-ui-conversation/lib"
+      ],
+      "hint": "会话内容根不再同时输出 data-conversation-content / data-conversation-variant / data-conversation-session：语音输入切换找不到主视图内容根，退化为只聚焦输入框"
+    },
+    {
+      "id": "conversation-main-variant",
+      "plugin": "dsh-keyboard-bridge",
+      "token": "variant:`main`,phase,hero",
+      "paths": [
+        "dsh-client-ui-conversation/lib"
+      ],
+      "hint": "主会话内容不再以 variant 'main' 渲染：语音输入只在 main 变体下找槽，选择器落空后只聚焦输入框"
+    },
+    {
+      "id": "conversation-input-activity-slot",
+      "plugin": "dsh-keyboard-bridge",
+      "token": "conversation.input.activity",
+      "paths": [
+        "dsh-client-ui-conversation/lib"
+      ],
+      "hint": "输入区活动槽 conversation.input.activity 的声明或渲染点改名：语音输入槽选择器 [data-slot=\"conversation.input.activity\"] 落空，按键退化为只聚焦输入框"
+    },
+    {
+      "id": "voice-input-slot-registration",
+      "plugin": "dsh-keyboard-bridge",
+      "token": "conversation.input.activity",
+      "paths": [
+        "dsh-experimental-client-ui-voice-input/lib"
+      ],
+      "hint": "语音输入插件不再挂到 conversation.input.activity 槽：槽里没有按钮，按键退化为只聚焦输入框"
+    },
+    {
+      "id": "voice-trigger-button",
+      "plugin": "dsh-keyboard-bridge",
+      "token": "onClick:startOrSetup",
+      "paths": [
+        "dsh-experimental-client-ui-voice-input/lib"
+      ],
+      "hint": "空闲态麦克风触发 / setup 按钮的执行入口消失：槽内第一个按钮不再保证是上游触发器，按一次不会开始或弹出 setup"
+    },
+    {
+      "id": "voice-activity",
+      "plugin": "dsh-keyboard-bridge",
+      "token": "data-voice-activity",
+      "paths": [
+        "dsh-experimental-client-ui-voice-input/lib"
+      ],
+      "hint": "语音输入录音栏的 data-voice-activity 标记消失：展开态认不出来，第二按会继续点触发按钮而不是停止录音并开始识别（停止并识别）"
+    },
+    {
+      "id": "voice-activity-cancel-first",
+      "plugin": "dsh-keyboard-bridge",
+      "pattern": "\"data-voice-activity\":phase,children:\\[[\\s\\S]{0,600}?\"aria-label\":t\\(pending\\?`discard`:`cancel`\\),onClick:cancel",
+      "paths": [
+        "dsh-experimental-client-ui-voice-input/lib"
+      ],
+      "hint": "录音栏第一个按钮不再是取消 / 放弃（或顺序挪到后面）：recording 时第二颗按钮不再是「停止并识别」，第二按会误点取消或其它按钮"
+    },
+    {
+      "id": "slot-anchor",
+      "plugin": "dsh-keyboard-bridge",
+      "token": "\"data-slot\":slotKey",
+      "paths": [
+        "dsh-client-ui-renderer/lib"
+      ],
+      "hint": "槽位渲染器不再输出 data-slot=\"<key>\" 包装：语音槽选择器整体落空，按键退化为只聚焦输入框"
+    },
+    {
+      "id": "voice-activity-stop-second",
+      "plugin": "dsh-keyboard-bridge",
+      "pattern": "onClick:cancel,[\\s\\S]{0,2500}?phase===`recording`&&[\\s\\S]{0,240}?\"aria-label\":t\\(`stop`\\),onClick:stopRecording",
+      "paths": [
+        "dsh-experimental-client-ui-voice-input/lib"
+      ],
+      "hint": "recording 时录音栏第二颗按钮不再是「停止并识别」（取消在前、recording 条件渲染 stop 按钮或 onClick stopRecording 改名）：第二按不会停止录音并开始转写，只会 no-op"
     }
   ]
 }

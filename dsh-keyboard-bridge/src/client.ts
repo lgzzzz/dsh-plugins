@@ -8,8 +8,9 @@
  *     固定行，命中后调用官方命令注册表；面板全屏与关闭当前页面在 Web 上另走一层免聚焦回退。
  *   - **免聚焦桥接组**：连按两下 `Esc` 停止、审批面板 `Enter` / `Esc`、提问卡片 `Esc`、
  *     计划评审卡片 `Enter` 同意执行、全屏右栏 `Esc` 关栏、`⌘⌥J` 聚焦输入框、`⌘⌥K` 聚焦右边栏、
- *     `⌘⌥←/→` 切换右栏页面、`⌘↑/↓` 与 `⌘⌥↑/↓` 导航会话、`⌘\` 分屏。全屏关栏桥最先安装：它用
- *     `stopImmediatePropagation()` 收口这一按，必须排在本包其他 window 捕获钩子之前。
+ *     `⌘⌥/` 聚焦输入框并切换语音输入、`⌘⌥←/→` 切换右栏页面、`⌘↑/↓` 与 `⌘⌥↑/↓` 导航会话、
+ *     `⌘\` 分屏。全屏关栏桥最先安装：它用 `stopImmediatePropagation()` 收口这一按，必须排在
+ *     本包其他 window 捕获钩子之前。
  *
  * 消息滚动口的 PageUp/PageDown 翻页补偿在 `dsh-keyboard-scroll-paging`；左栏开关的官方绑定清空
  * 在 `dsh-ui-layout-pins`。机制与边界见 docs/dsh-keyboard-bridge.md 下的分册。
@@ -25,6 +26,7 @@ import { installPlanReviewBridge } from './plan-review-keys.ts'
 import { installQuestionBridge } from './question-keys.ts'
 import { installSessionCycleBridge } from './session-cycle.ts'
 import { installStopBridge } from './stop-sequence.ts'
+import { installVoiceInputBridge } from './voice-input.ts'
 import { name } from './runtime.ts'
 import type { Context } from '@deepseek-ai/cordis'
 
@@ -44,6 +46,7 @@ export function apply(ctx: Context): void {
   installQuestionBridge(ctx)
   installPlanReviewBridge(ctx)
   installFocusComposerBridge(ctx)
+  installVoiceInputBridge(ctx)
   installFocusPageBridge(ctx)
   installPageCycleBridge(ctx)
   installSessionCycleBridge(ctx)

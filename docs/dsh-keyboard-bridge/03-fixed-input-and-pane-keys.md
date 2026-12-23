@@ -6,10 +6,10 @@
 
 ## 4. 机制总览
 
-插件挂两层固定键，共十二条只读行（七条官方命令 + 五条自挂）：
+插件挂两层固定键，共十三条只读行（七条官方命令 + 六条自挂）：
 
 - **七条官方命令固定键**（`fixed-keys.ts`）：`session.new`、`workspace.openLocal`、`sidebar.right.toggle`、`workspace.files`、`terminal.new`、`pane.fullscreen.toggle`、`page.close`。它们占住 `primary+alt+…` 组合，命中后调用官方命令注册表的 `registry.invoke()`；面板全屏与关页在 Web 上先走 `sidebarRight.commandTarget()` 的免聚焦回退。
-- **五条本插件自挂固定键**：聚焦输入框（`focus-composer`）、聚焦右边栏（`focus-page`）、页面循环（`page-cycle`，右栏展开切页、折叠切会话视图）、全部会话导航（`session-cycle`）与活跃会话导航（`session-active-cycle`）。左栏开关与变更请求（`⌘⌥Y`）都已移除。其中 `focus-page`（`⌘⌥K` / `Ctrl+Alt+K`）**有意占用** Web 上内置 `session.search` 的默认键位（见 [第 5.6 节](03-fixed-input-and-pane-keys.md)）。固定键与可配置命令是两套目录。
+- **六条本插件自挂固定键**：聚焦输入框（`focus-composer`）、聚焦输入框并切换语音输入（`voice-input`，`⌘⌥/` / `Ctrl+Alt+/`）、聚焦右边栏（`focus-page`）、页面循环（`page-cycle`，右栏展开切页、折叠切会话视图）、全部会话导航（`session-cycle`）与活跃会话导航（`session-active-cycle`）。左栏开关与变更请求（`⌘⌥Y`）都已移除。其中 `focus-page`（`⌘⌥K` / `Ctrl+Alt+K`）**有意占用** Web 上内置 `session.search` 的默认键位（见 [第 5.6 节](03-fixed-input-and-pane-keys.md)）。固定键与可配置命令是两套目录。
 
 除分屏外，其余内置命令不再由插件跟随生效绑定：固定行只按命令 id 转交，键位改绑 / 解绑 / 冲突都不影响固定行。用户要改这些键位，只能修改 `src/shortcuts.ts` 的 `TARGETS` 后重新构建。
 
@@ -23,6 +23,7 @@
 | 审批键 | 同一条"主视图持有的会话"当前发布的 `pendingInteraction`（`{ kind: 'approval', answerable, answer() }`） | `answer()`（面板按钮用的同一个方法） |
 | 提问卡片 | 同一条 `pendingInteraction`，收窄到提问域：`kind` 为 `question` / `plan-review`、`key` 是字符串、带 `dismiss()` | `dismiss()`（卡片关闭 / 取消按钮用的同一个方法，**从不**调 `answer()`） |
 | 聚焦输入框 | 同一条"主视图持有的会话"的 scope，经 `conversation.input.for(scope)` 取到 composer 输入面 | 该输入面的 `focus()`（光标位置一并还原）；焦点在终端里时由捕获钩子投递同一判定（见第 4 节） |
+| 聚焦输入框并切换语音输入 | 同一条"主视图持有的会话"的 scope，经 `conversation.input.for(scope)` 取到 composer 输入面；再在主视图会话的 `[data-conversation-content][data-conversation-variant="main"][data-conversation-session="<id>"]` 下找 `[data-slot="conversation.input.activity"]` 槽 | 输入面 `focus()`；槽内没有展开行时点第一颗按钮（麦克风触发 / setup）；`[data-voice-activity="recording"]` 时点第二颗按钮（停止并识别，停止录音并开始转写），绝不点第一颗取消；`requesting` / `transcribing` / `feedback` 或未知值不点任何按钮（仍聚焦并消费）；槽或按钮缺席时只聚焦输入框 |
 | 页面切换／会话视图 | 右栏**展开**时：`sidebar.mounted`（右侧栏正在画的会话）的页面列表 `tabsIn` 与当前页 `active()`；右栏**折叠**时：主会话此刻渲染出来的 `[data-conversation-tabs] [role="tab"]` 与 `aria-selected` | `focus(tabId)` 切页（与点击芯片同一操作，记入布局历史）；切页后在**下一帧**执行 `focusShownPage` 把键盘交给新显示的页面，页面自聚焦（如终端）则不抢。页签行另有两处补偿：注入一条作用域限定在右侧栏的样式规则消掉"先回到最左、再迅速滑过去"的动画，并在切页前后保持观察窗口（切页前记下 chip box 的位置，下一帧先还回去、只有目标不在窗口里时才最小推移）（见第 5.4 节）。**折叠态**改用同一对键切换会话视图：环状步进后 `click()` 目标页签按钮 —— 与用户点标签是同一次上游 `selectView`，所以持久化偏好、激活 target 与宽度预算折叠全由上游处理；候选只含此刻画在行里的页签（折进「更多会话视图」菜单的不算），不足两颗时不动作、不消费（见 `view-cycle.ts`） |
 | 聚焦右边栏（`⌘⌥K` / `Ctrl+Alt+K`） | 插件自己的固定行 `dsh-keyboard-bridge.focus-page` 占用这一按（`fixedRowOwns`），且右栏展开、`sidebar.mounted` 有会话 | `focusShownPage(sessionId, { handOffPageInput: true })`：与页面切换键共用同一条交棒判定（页面自己的输入面已持键盘就不抢，否则聚焦可见 pane 并下探页面自己的输入面，终端即 `.xterm-helper-textarea`；焦点被页签 / 页内按钮占住时也把键盘落回该输入面）；不换页 |
 | 会话导航 | 左侧栏此刻渲染出来的会话行：`[data-row-key="workspace:…"]` / `session:…` 两类行里取前三个工作区的会话行；当前会话由 `sessions.list` 的 `retainedBy.mainView` 给出，活跃与否读 `uiSession.sessionStatus`，并读 `sessions.list.projectionsBySession[父会话]` 的 `subagentCatalog` 与子会话运行态（与侧栏状态点同源） | `uiWorkspace.openSession(id)`（与点击侧栏那一行同一操作）；`⌘↑/↓`（macOS）/ `Ctrl+↑/↓`（Windows/Linux）（`session-cycle`）在全部候选里环状走，`⌘⌥↑/↓`（macOS）/ `Ctrl+Alt+↑/↓`（Windows/Linux）（`session-active-cycle`）只走候选里带状态点的活跃会话（运行中 / 待交互 / 已完成未读 / 直接子智能体运行中） |
@@ -30,9 +31,9 @@
 
 审批桥与提问桥读的是同一个槽位、靠 `kind` 分工，所以两者不会认领同一按。
 
-七条官方固定键、聚焦输入框、聚焦右边栏、页面切换与会话导航另有 window **捕获阶段**的 keydown 监听（早于一切冒泡 / 目标处理器）。固定输入通道挂在 window 的冒泡监听上，而终端在自己的 textarea 处理器里对每个经手的键 `preventDefault()+stopPropagation()`，焦点在终端里时按键根本到不了通道。捕获监听只对会落进 `.xterm` 的按键拦下（命中判定后 `preventDefault()+stopPropagation`，顺带不让终端把 `\x1b[1;7D`/`\x1b[1;7C`、`\x1b[1;7A`/`\x1b[1;7B`（Windows/Linux 的 `Ctrl+Alt+方向键`）与 `\x1b[1;5A`/`\x1b[1;5B`（Windows/Linux 的 `Ctrl+方向键`）这类转义序列塞给 shell；`Ctrl+Alt+J` / `Ctrl+Alt+M` / `Ctrl+Alt+N` 在 Windows/Linux 上常被当作 AltGr 输入字符，同样在这里被截下），其余按键放行给通道；两路共用同一个判定。macOS Web 另有一条只认 `⌘⌥N` 的捕获监听：Option+N 是死键，固定通道会把这一按标成组字中，监听直接认领并执行官方 `session.new`。
+七条官方固定键、聚焦输入框、语音输入、聚焦右边栏、页面切换与会话导航另有 window **捕获阶段**的 keydown 监听（早于一切冒泡 / 目标处理器）。固定输入通道挂在 window 的冒泡监听上，而终端在自己的 textarea 处理器里对每个经手的键 `preventDefault()+stopPropagation()`，焦点在终端里时按键根本到不了通道。捕获监听只对会落进 `.xterm` 的按键拦下（命中判定后 `preventDefault()+stopPropagation`，顺带不让终端把 `\x1b[1;7D`/`\x1b[1;7C`、`\x1b[1;7A`/`\x1b[1;7B`（Windows/Linux 的 `Ctrl+Alt+方向键`）与 `\x1b[1;5A`/`\x1b[1;5B`（Windows/Linux 的 `Ctrl+方向键`）这类转义序列塞给 shell；`Ctrl+Alt+J` / `Ctrl+Alt+M` / `Ctrl+Alt+N` / `Ctrl+Alt+/` 在 Windows/Linux 上常被当作 AltGr 输入字符，同样在这里被截下），其余按键放行给通道；两路共用同一个判定。macOS Web 另有一条只认 `⌘⌥N` 的捕获监听：Option+N 是死键，固定通道会把这一按标成组字中，监听直接认领并执行官方 `session.new`。
 
-> 各捕获路径只在 `.xterm` 内出手，所以它们与冒泡通道互斥、一次按键最多只被处理一次：命中即 `stopPropagation()`，window 冒泡上的固定通道再也看不到这一按。聚焦输入框那条的冒泡准入（`focusComposerEligible`）仍对 `terminal` 区域让位 —— 终端那一半只由捕获路径负责。固定键的终端捕获调用官方命令；七条命令的页面 / 文本控件那一半由固定输入通道处理。分屏没有捕获钩子，终端内的 `⌘\` / `Ctrl+\` 不保证到达固定通道。
+> 各捕获路径只在 `.xterm` 内出手，所以它们与冒泡通道互斥、一次按键最多只被处理一次：命中即 `stopPropagation()`，window 冒泡上的固定通道再也看不到这一按。聚焦输入框与语音输入两条的冒泡准入（`focusComposerEligible` / `voiceInputEligible`）仍对 `terminal` 区域让位 —— 终端那一半只由捕获路径负责。固定键的终端捕获调用官方命令；七条命令的页面 / 文本控件那一半由固定输入通道处理。分屏没有捕获钩子，终端内的 `⌘\` / `Ctrl+\` 不保证到达固定通道。
 
 全屏右栏关栏另有一条**不挑落点**的捕获监听：右栏全屏呈现时它认领整页的裸 `Esc`（终端与右栏自己的文本控件除外），命中即吞掉这一按再折叠右栏。它不注册固定行、也不开观察者，两条投递路径都不经过固定通道（见 [第 5.11 节](05-approval-key-bridge.md)）。
 
@@ -152,6 +153,32 @@ function handlePaneSplitInput(shortcuts, sidebar, input) {
 - **⑧** `gesture.repeat`（长按自动重复）→ 消费但不执行。
 - **⑨** `isTargetCurrent(target)` 校验"当前屏会话、pane、tab、导航版本"是否仍与捕获时一致。
 - **⑩** `split(target.paneId)` 内部做预算 / 宽度 / 可见性校验，不满足就静默不做。
+
+#### 5.3.3 语音输入键桥（`voice-input.ts`）：先聚焦再点上游语音按钮
+
+`⌘⌥/`（macOS）/ `Ctrl+Alt+/`（Windows、Linux）是本插件自挂的固定行 `dsh-keyboard-bridge.voice-input`（group `input`，名称「语音输入」）。逻辑组合 `primary+alt+Slash`，键帽按平台落成 `['⌘', '⌥', '/']` / `['Ctrl', 'Alt', '/']`。动作分两步：
+
+1. **聚焦输入框**：与 `⌘⌥J` 共用 `resolveComposerTarget(sessions)` —— 要求主视图 Session 唯一、scope 仍保留且 `conversation.input.for(scope)` 可达；先 `input.consume()`，再 `facade.focus()`。
+2. **切换语音输入**：只在 `[data-conversation-content][data-conversation-variant="main"][data-conversation-session="<id>"]` 的内容根下找 `[data-slot="conversation.input.activity"]` 槽，按 DOM 计划点上游真实按钮（不调用语音服务、不复制录音 / 转写逻辑）：
+   - 槽内没有展开行 → 点槽内第一个 `button`（空闲触发 / setup，与用户点麦克风一致）；
+   - 展开行取值为 `recording`（`data-voice-activity="recording"`）→ 点该行内第二颗 `button`（停止并识别）：上游 `aria-label="stop"`、`onClick: stopRecording`（调 `finish()` 停止录音并开始转写）；绝不点行内第一颗取消 / 放弃按钮，此后由上游转入 `transcribing`、识别成功后插入草稿并回到空闲；
+   - 展开行取值为 `requesting` / `transcribing` / `feedback` 或未知值 → 不点任何按钮（no-op）：仍已聚焦输入框并消费这一按，不吞掉或误点取消；
+   - recording 展开行只有第一颗按钮（缺第二颗停止并识别）→ 不点、不回退点第一颗取消、不抛错；没有主视图内容根、槽或按钮时同样只完成聚焦。
+
+```ts
+function handleVoiceInput(shortcuts, sessions, input) {
+  if (!voiceInputEligible(input.gesture, input.context)) return
+  const target = voiceInputTarget(shortcuts, sessions, input.gesture)
+  if (target === undefined) return
+  input.consume()
+  target.facade.focus()
+  toggleVoiceInput(target.sessionId)
+}
+```
+
+- **准入与让位**：`voiceInputEligible` / `voiceInputTerminalEligible` 直接复用聚焦输入框的两份判定：重复、组字、已消费、模态层不动作、不消费；冒泡通道对 `terminal` 区域让位，终端内改由捕获阶段监听处理。捕获路径在 `.xterm` 内命中且 `voiceInputTarget()` 可达时 `preventDefault() + stopPropagation()` 再聚焦并切换；主视图不唯一、scope 缺失、输入面不可达、模态 / 重复 / 组字 / AltGr 时都不吞事件。
+- **归属与作用域**：`voiceInputTarget()` 先 `fixedRowOwns(..., VOICE_INPUT_ID, gesture)`，行不存在、键不匹配或跨平台组合（如 macOS 上的 `Ctrl+Alt+/`）都不动作；DOM 查询只在主视图 `main` 变体、且 `data-conversation-session` 匹配当前主视图 Session 的内容根内进行，`embedded` 变体、右栏子树与其它会话的内容根都不会被点到。
+- **为什么点按钮而不调服务**：空闲槽里可能是麦克风触发，也可能是 setup 入口；展开态按钮随 phase 变化（`recording` 时行内第一颗是取消 / 放弃、第二颗才是「停止并识别」，其余阶段不点按钮）。点上游渲染的真实按钮，开始、setup、停止并识别（转写）都走语音插件自己的状态机；本插件只决定「在哪个根下、点第几颗按钮」。
 
 ### 5.4 页签行的滚动：`strip-scroll.ts`（瞬时到位 + 跨切换保持观察窗口）
 
