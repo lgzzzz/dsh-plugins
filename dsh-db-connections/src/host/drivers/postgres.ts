@@ -23,6 +23,7 @@ import type {
 import { DbError } from '../errors.ts'
 import { CONNECT_TIMEOUT_MS } from '../limits.ts'
 import { buildResult } from '../serialize.ts'
+import { quoteIdentifier } from '../sql/identifiers.ts'
 import { firstKeyword, scanTokens } from '../sql/tokenize.ts'
 import { resolveNetworkEndpoint } from './endpoint.ts'
 import { wrapDriverError } from './errors.ts'
@@ -43,6 +44,9 @@ const MAX_POOLS = 4
 
 /** 每次向游标索取的最大行数：分批读取，避免一次性把结果集读进内存。 */
 const CURSOR_BATCH_ROWS = 500
+
+/** 中止时另开连接发取消请求的连接超时（毫秒）：连不上就放弃，不能拖住调用方。 */
+const CANCEL_CONNECT_TIMEOUT_MS = 2000
 
 /** 驱动缺失时的统一提示。 */
 const DRIVER_MISSING = '缺少 pg 驱动：在插件仓库根目录执行 pnpm install 后重试'
@@ -210,26 +214,36 @@ WHERE n.nspname = $1
 ORDER BY ic.relname, k.ord
 `
 
-/** 外键结构查询：三张 information_schema 视图按约束名聚合。 */
+/**
+ * 外键结构查询：直接查 pg_constraint，按列序号把引用列与被引用列配对。
+ *
+ * 不用 information_schema.constraint_column_usage：那个视图只包含「当前用户是表 owner
+ * 或拥有 owner 角色」的列（`pg_has_role(tblowner, 'USAGE')`），只有表权限、不是 owner 的
+ * 业务账号会拿到空结果（实测：owner=postgres、dsh 仅有 SELECT 权限时外键列表为空）；
+ * 而且它没有列序号，复合外键的引用列会叉乘。`contype = 'f'` 即
+ * information_schema.table_constraints.constraint_type = 'FOREIGN KEY' 的外键约束。
+ */
 const FOREIGN_KEYS_SQL = `
+-- contype = 'f' 等价于 information_schema.table_constraints.constraint_type = 'FOREIGN KEY'
 SELECT
-  tc.constraint_name AS "name",
-  kcu.column_name AS "column",
-  ccu.table_name AS "refTable",
-  ccu.column_name AS "refColumn"
-FROM information_schema.table_constraints tc
-JOIN information_schema.key_column_usage kcu
-  ON kcu.constraint_catalog = tc.constraint_catalog
- AND kcu.constraint_schema = tc.constraint_schema
- AND kcu.constraint_name = tc.constraint_name
-JOIN information_schema.constraint_column_usage ccu
-  ON ccu.constraint_catalog = tc.constraint_catalog
- AND ccu.constraint_schema = tc.constraint_schema
- AND ccu.constraint_name = tc.constraint_name
-WHERE tc.constraint_type = 'FOREIGN KEY'
-  AND tc.table_schema = $1
-  AND tc.table_name = $2
-ORDER BY tc.constraint_name, kcu.ordinal_position, ccu.column_name
+  c.conname AS "name",
+  a.attname AS "column",
+  refc.relname AS "refTable",
+  refa.attname AS "refColumn"
+FROM pg_catalog.pg_constraint c
+JOIN pg_catalog.pg_class tc ON tc.oid = c.conrelid
+JOIN pg_catalog.pg_namespace n ON n.oid = tc.relnamespace
+JOIN LATERAL unnest(c.conkey) WITH ORDINALITY AS k(attnum, ord) ON TRUE
+JOIN pg_catalog.pg_attribute a
+  ON a.attrelid = c.conrelid AND a.attnum = k.attnum AND NOT a.attisdropped
+JOIN pg_catalog.pg_class refc ON refc.oid = c.confrelid
+JOIN LATERAL unnest(c.confkey) WITH ORDINALITY AS rk(attnum, ord) ON rk.ord = k.ord
+JOIN pg_catalog.pg_attribute refa
+  ON refa.attrelid = c.confrelid AND refa.attnum = rk.attnum AND NOT refa.attisdropped
+WHERE c.contype = 'f'
+  AND n.nspname = $1
+  AND tc.relname = $2
+ORDER BY c.conname, k.ord
 `
 
 /** 表类型查询：只取 information_schema 里的 `table_type`。 */
@@ -242,6 +256,8 @@ WHERE table_schema = $1 AND table_name = $2
 /** pg 模块里 Pool 构造函数的最小形状。 */
 interface PgModuleLike {
   Pool: new (config: Record<string, unknown>) => any
+  /** 独立的一次性客户端，用于中止时另开连接发 pg_cancel_backend（假驱动可以没有）。 */
+  Client?: new (config: Record<string, unknown>) => any
 }
 
 /** pg-cursor 的最小形状：只声明适配器用到的成员。 */
@@ -332,13 +348,19 @@ function findTopLevelWord(
   return tokens.find(token => token.depth === 0 && token.word === word)
 }
 
-/** 语句是否可能按行改写数据（只有这类语句才需要「执行前影响行数估算」）。 */
+/**
+ * 语句是否可能按行改写数据（只有这类语句才需要「执行前影响行数估算」/ 影响行数计量）。
+ *
+ * PostgreSQL 允许在 `WITH` 的 CTE 体里做数据修改（`WITH d AS (DELETE … RETURNING *) SELECT …`），
+ * 这些 DML 关键字在括号里（depth > 0），只看顶层会漏掉；词法器已经跳过字符串与注释，
+ * 命中 `FOR UPDATE` 这类锁读时也按写处理（与分类器判 write 一致）。
+ */
 function appearsToAffectRows(tokens: readonly { word: string; depth: number }[]): boolean {
   if (tokens.length === 0) return false
   const first = tokens[0].word
   if (PG_ROW_WRITE_KEYWORDS.has(first)) return true
-  // `WITH … UPDATE / DELETE / INSERT`：主语句关键字在顶层，CTE 体在括号里（depth > 0）。
-  return first === 'WITH' && tokens.some(token => token.depth === 0 && PG_ROW_WRITE_KEYWORDS.has(token.word))
+  if (first !== 'WITH') return false
+  return tokens.some(token => PG_ROW_WRITE_KEYWORDS.has(token.word))
 }
 
 /** 单表引用是否足够简单（不带别名 / 多表 / 子查询），可以安全复用到 COUNT 查询。 */
@@ -400,6 +422,30 @@ async function countRowsOf(client: any, sql: string): Promise<number | undefined
     const result = await client.query(sql)
     const row = Array.isArray(result?.rows) ? result.rows[0] : undefined
     const value = Array.isArray(row) ? row[0] : (row as Record<string, unknown> | undefined)?.dsh_affected
+    const numeric = typeof value === 'number' ? value : Number(value)
+    return Number.isFinite(numeric) ? numeric : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * 读取当前事务里已发生的 insert / update / delete 元组总数。
+ *
+ * 用于首关键字是 `WITH`、但 CTE 体里改写数据的语句：这类语句走游标读路径时拿不到
+ * `rowCount`（外层是 SELECT 时 `rowCount` 只是外层返回行数），只能靠事务级统计量出
+ * 真实影响行数，否则 `maxAffectedRows` 会被绕过。必须在事务内调用（事务外每次查询各自
+ * 成事务，统计在语句结束时已清零）。
+ */
+async function readXactTupleWrites(client: any): Promise<number | undefined> {
+  try {
+    const result = await client.query(
+      'SELECT COALESCE(sum(pg_stat_get_xact_tuples_inserted(c.oid)'
+      + ' + pg_stat_get_xact_tuples_updated(c.oid)'
+      + ' + pg_stat_get_xact_tuples_deleted(c.oid)), 0)::bigint AS n FROM pg_catalog.pg_class c',
+    )
+    const row = Array.isArray(result?.rows) ? result.rows[0] : undefined
+    const value = Array.isArray(row) ? row[0] : (row as Record<string, unknown> | undefined)?.n
     const numeric = typeof value === 'number' ? value : Number(value)
     return Number.isFinite(numeric) ? numeric : undefined
   } catch {
@@ -715,10 +761,14 @@ export function createPostgresAdapter(record: ConnectionRecord, deps: DriverDeps
       pgModulePromise = (async () => {
         try {
           const loaded = deps.loadPg !== undefined ? await deps.loadPg() : await import('pg')
-          const module = moduleDefault(loaded) as { Pool?: unknown } | undefined
+          const module = moduleDefault(loaded) as { Pool?: unknown; Client?: unknown } | undefined
           const Pool = module?.Pool
           if (typeof Pool !== 'function') throw new Error('pg 模块缺少 Pool 导出')
-          return { Pool: Pool as PgModuleLike['Pool'] }
+          return {
+            Pool: Pool as PgModuleLike['Pool'],
+            // Client 只用于中止时另开连接发 pg_cancel_backend；假驱动不提供时跳过取消。
+            ...(typeof module?.Client === 'function' ? { Client: module.Client as PgModuleLike['Client'] } : {}),
+          }
         } catch (error) {
           throw new DbError('DRIVER_UNAVAILABLE', DRIVER_MISSING, { detail: errorDetail(error) })
         }
@@ -751,6 +801,46 @@ export function createPostgresAdapter(record: ConnectionRecord, deps: DriverDeps
       })
     }
     return await cursorClassPromise
+  }
+
+  /**
+   * 让服务端取消指定后端当前正在执行的查询（pg_cancel_backend）。
+   *
+   * 只销毁客户端 socket 不会让服务端停止执行一条长时间没有输出的查询：后端只有在尝试
+   * 回包时才会发现对端已断开（实测 `SELECT pg_sleep(5)` 中止后仍在 pg_stat_activity 里
+   * active 到 5 秒结束）。这里用一条独立连接按 backend pid 发取消请求（同一角色可以取消
+   * 自己的查询），尽力而为、不等待结果，也不向调用方抛错。
+   */
+  const cancelBackend = (database: string, pid: unknown): void => {
+    if (typeof pid !== 'number' || !Number.isInteger(pid) || pid <= 0) return
+    void (async () => {
+      try {
+        const pg = await loadPg()
+        const Client = pg.Client
+        if (typeof Client !== 'function') return
+        const cancel = new Client({
+          host: endpoint.host,
+          port: endpoint.port,
+          user: endpoint.username,
+          password: endpoint.password,
+          database,
+          ssl: sslOptions(endpoint.sslMode !== 'disable' && !plainFallback.has(database)),
+          connectionTimeoutMillis: CANCEL_CONNECT_TIMEOUT_MS,
+        })
+        try {
+          await cancel.connect()
+          await cancel.query('SELECT pg_cancel_backend($1)', [pid])
+        } finally {
+          try {
+            await cancel.end()
+          } catch {
+            // 已断开时忽略。
+          }
+        }
+      } catch {
+        // 取消是尽力而为；销毁 socket 仍然保证调用方立即拿到 CANCELLED。
+      }
+    })()
   }
 
   /** 结束一个池，错误只吞掉（淘汰失败不应影响调用方）。 */
@@ -898,6 +988,8 @@ export function createPostgresAdapter(record: ConnectionRecord, deps: DriverDeps
     const lease = await connectClient(database)
     const client = lease.client
     const onAbort = (): void => {
+      // 先让服务端取消在途查询，再销毁 socket 让调用方立即拿到 CANCELLED。
+      cancelBackend(database, client.processID)
       lease.release(true)
     }
     signal?.addEventListener('abort', onAbort, { once: true })
@@ -1023,12 +1115,21 @@ export function createPostgresAdapter(record: ConnectionRecord, deps: DriverDeps
       lease.release(true)
     }
     const onAbort = (): void => {
-      // 直接销毁连接，让正在等待的查询立即失败。
+      // 先让服务端取消在途查询，再销毁连接，让正在等待的查询立即失败。
+      cancelBackend(database, client.processID)
       destroy()
     }
     options.signal?.addEventListener('abort', onAbort, { once: true })
     try {
       if (isAborted(options.signal)) throw new DbError('CANCELLED', '操作已取消')
+      // schema 参数：元数据查询用它过滤；执行 SQL 时它决定未限定表名的解析（search_path）。
+      // 此前这里完全忽略 schema —— SQL 标签页带着 schema=app 打开后，`SELECT * FROM settings`
+      // 仍按默认 search_path 解析到 public 并报表不存在。SET 放在 BEGIN 之前，脚本自己的
+      // ROLLBACK 不会把它撤掉；请求结束时由 DISCARD ALL 复位。
+      const schema = options.schema ?? endpoint.schema
+      if (schema !== undefined && schema !== '') {
+        await client.query(`SET search_path = ${quoteIdentifier(schema, 'postgres')}`)
+      }
       if (options.useTransaction || options.readOnly === true) {
         await client.query(options.readOnly === true ? 'BEGIN READ ONLY' : 'BEGIN')
         transactionOpen = true
@@ -1070,18 +1171,35 @@ export function createPostgresAdapter(record: ConnectionRecord, deps: DriverDeps
         }
         const statement = options.statements[index]
         const started = now()
+        const readShaped = isReadStatement(statement.sql)
+        // `WITH d AS (DELETE … RETURNING *) SELECT …` 首关键字是 WITH，走游标读路径时拿不到
+        // DML 的 rowCount（外层 SELECT 的 rowCount 只是它返回的行数）。事务内用事务级元组
+        // 统计量出真实影响行数，否则 maxAffectedRows 会被这类语句绕过。
+        const measureTupleWrites = transactional && readShaped
+          && appearsToAffectRows(scanTokens(statement.sql, 'postgres'))
+        const tupleWritesBefore = measureTupleWrites ? await readXactTupleWrites(client) : undefined
+        let tupleWritesMeasured: number | undefined
+        let statementSucceeded = false
         try {
           // statement_timeout 只接受整数毫秒：这里直接拼数字，避免参数化后类型不确定。
           const timeoutMs = Math.max(0, Math.trunc(options.timeoutMs))
           await client.query(`SET statement_timeout = ${timeoutMs}`)
           let result: StatementResult
-          if (isReadStatement(statement.sql)) {
+          if (readShaped) {
             result = await runReadStatement(client, statement, index, options.maxRows, started)
           } else {
             result = await runWriteStatement(client, statement, index, started)
           }
+          if (measureTupleWrites) {
+            const tupleWritesAfter = await readXactTupleWrites(client)
+            if (tupleWritesBefore !== undefined && tupleWritesAfter !== undefined) {
+              tupleWritesMeasured = Math.max(0, tupleWritesAfter - tupleWritesBefore)
+              result.affectedRows = tupleWritesMeasured
+            }
+          }
           results.push(result)
           affectedTotal += result.affectedRows ?? 0
+          statementSucceeded = true
         } catch (error) {
           if (isAborted(options.signal)) {
             failed = true
@@ -1104,6 +1222,28 @@ export function createPostgresAdapter(record: ConnectionRecord, deps: DriverDeps
           if (options.stopOnError) {
             break
           }
+        }
+        if (measureTupleWrites && statementSucceeded && tupleWritesMeasured === undefined && affectedLimit !== undefined) {
+          // 统计读不到就不能假装没有超限：回滚并报错（与事务内超限同一条错误码）。
+          failed = true
+          let rolledBack = true
+          try {
+            await client.query('ROLLBACK')
+            transactionOpen = false
+          } catch {
+            rolledBack = false
+            destroy()
+          }
+          throw multiRowAffectedError(
+            rolledBack
+              ? '无法读取事务级影响行数统计，无法确认 WITH 数据修改 CTE 的影响行数：已回滚本次请求的变更。'
+              : '无法读取事务级影响行数统计，无法确认 WITH 数据修改 CTE 的影响行数；回滚失败、连接已断开，请复核库内数据。',
+            {
+              hint: '该错误码有两种语义：影响行数超过单次上限（缩小 WHERE 范围、拆分执行，或改用事务执行）；'
+                + '主键定位不唯一命中多行（修正 key）。这里属于前者（无法计量，按未确认处理）。',
+              ...(rolledBack ? {} : { detail: `maxAffectedRows=${affectedLimit}` }),
+            },
+          )
         }
         if (transactional && affectedLimit !== undefined && affectedTotal > affectedLimit) {
           // 事务内已执行、尚未提交：回滚后抛错，库内不留下本次变更。
@@ -1142,6 +1282,25 @@ export function createPostgresAdapter(record: ConnectionRecord, deps: DriverDeps
       if (transactionOpen) {
         await client.query(failed ? 'ROLLBACK' : 'COMMIT')
         transactionOpen = false
+      }
+      // useTransaction:false 的脚本里写了 BEGIN 却没有 COMMIT：事务仍开着。插件没有常驻会话，
+      // 这个事务不能留给下一个请求；DISCARD ALL 在事务块里会失败（连接最终被销毁、服务端回滚），
+      // 所以这里主动回滚，并在脚本本身没有失败时明确报错 —— 不能返回 ok:true 却让数据悄悄消失。
+      // pg 的 getTransactionStatus()：'I' 空闲 / 'T' 事务中 / 'E' 失败的事务（假驱动没有此方法）。
+      const txStatus = typeof client.getTransactionStatus === 'function' ? client.getTransactionStatus() : undefined
+      if (txStatus === 'T' || txStatus === 'E') {
+        try {
+          await client.query('ROLLBACK')
+        } catch {
+          destroy()
+        }
+        if (!failed) {
+          throw new DbError(
+            'QUERY_FAILED',
+            '脚本在未提交的事务中结束（BEGIN 之后没有 COMMIT）：已回滚，库内没有留下本次变更。',
+            { hint: '请在脚本里显式 COMMIT，或去掉 BEGIN 使用自动提交 / 默认的事务模式。' },
+          )
+        }
       }
       if (isAborted(options.signal)) throw new DbError('CANCELLED', '操作已取消')
       return results

@@ -1422,8 +1422,8 @@ test('Redis（假驱动，未实测）：库号来源与 URL 路径 / query 的�
   // URL 路径 / query 的库号，以及无法解析的 URL 回落库 0。
   for (const [url, expected] of [
     ['redis://127.0.0.1:6379/2', '2'],
-    // query 的 db 只影响连接后切库，不参与 listSchemas 的目标库选择。
-    ['redis://127.0.0.1:6379?db=4', '0'],
+    // 没有路径库号时，query 的 db 同样作为默认库（路径优先于 query）。
+    ['redis://127.0.0.1:6379?db=4', '4'],
     ['redis://127.0.0.1:6379/', '0'],
     ['not a url', '0'],
   ]) {

@@ -75,7 +75,11 @@ function canonicalValue(value: unknown): unknown {
     return value.map(item => (item === undefined ? null : canonicalValue(item)))
   }
   if (isPlainObject(value)) {
-    const result: Record<string, unknown> = {}
+    // 用 null 原型：JSON 可以携带自己的 `__proto__` 键（`JSON.parse('{"__proto__":…}')`）。
+    // 若把它赋给普通对象，会改到原型而不是自己的属性，`JSON.stringify` 时该字段被整段丢掉，
+    // 于是两个只差 `__proto__` 内容的请求体得到同一个摘要（票据可跨这两份 body 复用）。
+    // 用 null 原型保留它，摘要才对完整请求体敏感。
+    const result: Record<string, unknown> = Object.create(null)
     for (const key of Object.keys(value).sort()) {
       const item = value[key]
       if (item === undefined) continue
@@ -100,7 +104,8 @@ export function canonicalJson(value: unknown): string {
  */
 export function payloadDigest(body: unknown): string {
   const source = isPlainObject(body) ? body : {}
-  const stripped: Record<string, unknown> = {}
+  // 同上：`__proto__` 也必须是自己的属性，不能因为赋值到原型而在摘要里消失。
+  const stripped: Record<string, unknown> = Object.create(null)
   for (const [key, value] of Object.entries(source)) {
     if (IGNORED_TOP_LEVEL_FIELDS.has(key)) continue
     if (value === undefined) continue

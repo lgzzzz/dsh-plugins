@@ -208,11 +208,11 @@ test('Mongo：危险读操作在调用适配器前被拒', async () => {
   assert.equal(filtered.error.code, 'UNSUPPORTED_OPERATION')
   assert.equal(adapter.calls.find, 0, '带 $where 的 find 不应调用驱动')
 
-  // distinct 结果按 maxRows 截断，并带 hasMore 标记。
+  // distinct 结果按 maxRows 截断只体现在 hasMore；truncated 只由单元格 / 字节预算触发。
   const distinct = await data.query({ connectionId: 'm1', operation: { op: 'distinct', collection: 'users', field: 'name' }, maxRows: 2 })
   assert.equal(distinct.ok, true)
   assert.equal(distinct.result.rows.length, 2)
-  assert.equal(distinct.result.truncated, true)
+  assert.equal(distinct.result.truncated, false)
   assert.equal(distinct.result.hasMore, true)
 })
 

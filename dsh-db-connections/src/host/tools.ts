@@ -162,7 +162,7 @@ function getTool(connections: ConnectionsService): ToolDefinition {
 function createTool(connections: ConnectionsService): ToolDefinition {
   return {
     name: 'db_connection_create',
-    description: '新建一条数据库连接配置。密码只写入、永不回显；host 与 url 至少填一个（URL 优先）；名称不区分大小写且唯一。写操作。',
+    description: '新建一条数据库连接配置。密码只写入、永不回显；host 与 url 至少填一个（URL 优先）；名称不区分大小写且唯一。新建时把「允许写操作」设为 true 会经审批（tools/pre-execute）请求用户批准。写操作。',
     parameters: {
       type: 'object',
       additionalProperties: false,
@@ -179,7 +179,7 @@ function createTool(connections: ConnectionsService): ToolDefinition {
 function updateTool(connections: ConnectionsService): ToolDefinition {
   return {
     name: 'db_connection_update',
-    description: '修改一条连接：只改显式给出的字段，省略的字段保持不变；password 传空字符串表示清除。写操作。',
+    description: '修改一条连接：只改显式给出的字段，省略的字段保持不变；password 传空字符串表示清除。把「允许写操作」从关闭改为开启会经审批（tools/pre-execute）请求用户批准。写操作。',
     parameters: {
       type: 'object',
       additionalProperties: false,
@@ -219,7 +219,7 @@ function duplicateTool(connections: ConnectionsService): ToolDefinition {
 function deleteTool(connections: ConnectionsService): ToolDefinition {
   return {
     name: 'db_connection_delete',
-    description: '删除一条连接配置；confirmName 必须与当前连接名完全一致。只删除本机保存的配置，不操作数据库。写操作。',
+    description: '删除一条连接配置；confirmName 必须与当前连接名完全一致。删除前会经审批（tools/pre-execute）请求用户批准；只删除本机保存的配置，不操作数据库。写操作。',
     parameters: {
       type: 'object',
       additionalProperties: false,
@@ -467,7 +467,7 @@ function executeTool(data: DataService): ToolDefinition {
 function mongoWriteTool(data: DataService): ToolDefinition {
   return {
     name: 'db_mongo_write',
-    description: 'MongoDB 文档写入：insertOne / insertMany / updateOne / updateMany / replaceOne / deleteOne / deleteMany。需要连接开启「允许写操作」；批量修改 / 删除会要求用户批准。写操作。',
+    description: 'MongoDB 文档写入：insertOne / insertMany / updateOne / updateMany / replaceOne / deleteOne / deleteMany。需要连接开启「允许写操作」；updateOne / updateMany / replaceOne / deleteOne / deleteMany（含单文档写）会经审批（tools/pre-execute）请求用户批准，insertOne / insertMany 只需写开关。写操作。',
     parameters: {
       type: 'object',
       additionalProperties: false,

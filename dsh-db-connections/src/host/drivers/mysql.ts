@@ -16,6 +16,7 @@
  * 「客户端返回了但服务端语句仍在跑」或「半死连接被复用」。
  */
 
+import { checkServerIdentity } from 'node:tls'
 import type {
   ColumnMeta,
   DatabaseInfo,
@@ -1040,6 +1041,19 @@ function statementResultOf(
   return { index, ok: true, affectedRows: affected, durationMs }
 }
 
+/**
+ * 连接上是否仍有进行中的事务。
+ *
+ * mysql2 核心连接在每个 OK / EOF 包后把服务端状态位写进 `connection.serverStatus`
+ * （`lib/packets/resultset_header.js`、`lib/commands/query.js`）；`SERVER_STATUS_IN_TRANS = 1`
+ * （`lib/constants/server_status.js`）。MySQL 没有 `@@in_transaction`（26.10 实测 Unknown system
+ * variable），所以用这个标志位。假驱动没有该字段时返回 false（不改变既有测试行为）。
+ */
+function hasOpenTransaction(connection: any): boolean {
+  const status = connection?.connection?.serverStatus ?? connection?.serverStatus
+  return typeof status === 'number' && (status & 1) !== 0
+}
+
 /** 创建 MySQL 适配器。 */
 export function createMysqlAdapter(record: ConnectionRecord, deps: DriverDeps = {}): DriverAdapter {
   const endpoint = resolveNetworkEndpoint(record)
@@ -1048,6 +1062,13 @@ export function createMysqlAdapter(record: ConnectionRecord, deps: DriverDeps = 
   /** 是否仍在尝试 TLS；prefer 只在服务器不支持 TLS 时回落一次明文。 */
   let tlsEnabled = endpoint.sslMode !== 'disable'
   let closed = false
+  /**
+   * verify-full 专用：池 → 它用的 ssl 配置对象，以及已经通过「完整握手 + 证书身份校验」的 ssl 配置。
+   * mysql2 的 TLS session 缓存按 ssl 对象区分；TLS 1.3 续用 session 时不再发送证书
+   * （`getPeerCertificate()` 为空），只有确认过身份的 ssl 配置的续用连接才能放行。
+   */
+  const sslConfigOfPool = new WeakMap<object, object>()
+  const verifiedSslConfigs = new WeakSet<object>()
 
   const loadDriver = async (): Promise<any> => {
     if (deps.loadMysql !== undefined) return await deps.loadMysql()
@@ -1087,12 +1108,25 @@ export function createMysqlAdapter(record: ConnectionRecord, deps: DriverDeps = 
         }
         if (tlsEnabled) {
           // prefer / require：只加密，不校验证书；verify-full：校验证书链与主机名。
+          // 主机名对 IP 字面量的校验由 acquireConnection 用 node:tls 按真实 host 复核（见 verifyPeerIdentity）。
           options.ssl = endpoint.sslMode === 'verify-full'
             ? { rejectUnauthorized: true, verifyIdentity: true }
             : { rejectUnauthorized: false }
+        } else {
+          // 明文连接（disable，以及 prefer 回落明文）下 caching_sha2_password 的完整认证需要向服务端
+          // 索取 RSA 公钥：mysql2 默认禁止自动取公钥，遇到冷缓存（服务重启 / FLUSH PRIVILEGES 后）
+          // 会直接 PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED，表现为「明文连接认证失败」。这里显式允许：
+          // 代价是明文连接上公钥可被中间人替换（密码可被其解密）；本插件的 prefer / require 本来
+          // 就不校验证书，disable 是用户显式选择明文，与既有威胁模型一致。require / verify-full
+          // 走 TLS，不设置该项。
+          options.allowPublicKeyRetrieval = true
         }
         try {
-          return mysql.createPool(options)
+          const pool = mysql.createPool(options)
+          if (tlsEnabled && endpoint.sslMode === 'verify-full') {
+            sslConfigOfPool.set(pool, options.ssl as object)
+          }
+          return pool
         } catch (error) {
           throw wrapDriverError(error)
         }
@@ -1126,11 +1160,62 @@ export function createMysqlAdapter(record: ConnectionRecord, deps: DriverDeps = 
     void current.then(value => (value === pool ? dropPool(value) : Promise.resolve())).catch(() => undefined)
   }
 
+  /**
+   * verify-full：拿到连接后按真实 endpoint.host 再校验一次对端证书身份。
+   *
+   * mysql2@3.26.6 在 host 是 IP 字面量时不会把 host 交给 TLS 身份校验：`lib/base/connection.js`
+   * 里 `Net.isIP(host)` 为真时 servername=undefined，而 `Tls.connect` 拿到的是已有 socket、没传 host，
+   * Node 就用默认主机名 "localhost" 调 checkServerIdentity。结果「只签给 localhost 的证书」连任意
+   * IP 都能过 verify-full，只带 IP SAN 的证书反而会被拒。证书链仍由 mysql2 的 rejectUnauthorized
+   * 校验；这里只补「按 endpoint.host 校验身份」。
+   *
+   * TLS 1.3 续用 session 时不带证书、getPeerCertificate() 为空：只有该 ssl 配置此前出现过
+   * 「完整握手 + 身份校验通过」的连接才放行续用（mysql2 的 session 缓存键含 host:port）。
+   * 校验失败 / 无法校验时销毁连接并重建池（新 ssl 对象 = 新 session 缓存），绝不回落明文。
+   */
+  const verifyPeerIdentity = (pool: any, connection: any): void => {
+    const sslConfig = sslConfigOfPool.get(pool)
+    const stream = connection?.connection?.stream ?? connection?.stream
+    const fail = (message: string, detail: string): never => {
+      if (sslConfig !== undefined) verifiedSslConfigs.delete(sslConfig)
+      hardAbortConnection(connection)
+      resetPool(pool)
+      throw new DbError('CONNECTION_FAILED', message, {
+        detail,
+        hint: '检查连接的主机名 / IP 是否在服务器证书的 SAN 里；或把 SSL 模式改为 require（加密但不校验证书）。',
+      })
+    }
+    if (typeof stream?.getPeerCertificate !== 'function') {
+      // 测试替身（通过 deps.loadMysql 注入的假驱动）没有 TLS socket，读不到证书也证明不了
+      // 任何事；生产驱动（默认动态 import mysql2/promise）走到这里说明连接不是 TLS，fail-closed。
+      if (deps.loadMysql !== undefined) return
+      fail('TLS 证书校验失败：连接不是 TLS，已拒绝该连接。', '连接流没有 getPeerCertificate：mysql2 没有完成 TLS 升级')
+    }
+    const certificate = stream.getPeerCertificate(true)
+    const readable = certificate !== null && typeof certificate === 'object' && Object.keys(certificate).length > 0
+    if (readable) {
+      const identityError = checkServerIdentity(endpoint.host, certificate)
+      if (identityError !== undefined) {
+        fail('TLS 证书校验失败：证书与连接主机名不匹配，已拒绝连接。', identityError.message)
+      }
+      if (sslConfig !== undefined) verifiedSslConfigs.add(sslConfig)
+      return
+    }
+    // 读不到证书：只接受「已校验过身份的 ssl 配置」上的 TLS session 续用。
+    if (stream?.isSessionReused?.() === true && sslConfig !== undefined && verifiedSslConfigs.has(sslConfig)) return
+    fail(
+      'TLS 证书校验失败：无法读取服务器证书，已拒绝连接。',
+      '连接没有对端证书，且该连接池没有校验通过的完整握手（不允许用 TLS session 续用绕过身份校验）',
+    )
+  }
+
   /** 从池里借一条连接；prefer 模式下证书之外的不支持 TLS 错误回落一次明文。 */
   const acquireConnection = async (): Promise<any> => {
     const pool = await getPool()
     try {
-      return await pool.getConnection()
+      const connection = await pool.getConnection()
+      if (endpoint.sslMode === 'verify-full') verifyPeerIdentity(pool, connection)
+      return connection
     } catch (error) {
       if (endpoint.sslMode !== 'prefer' || !isTlsUnsupportedError(error)) throw error
       if (tlsEnabled) {
@@ -1490,6 +1575,28 @@ export function createMysqlAdapter(record: ConnectionRecord, deps: DriverDeps = 
       if (transactional && !destroyed) {
         if (failed || options.signal?.aborted === true) await connection.rollback()
         else await connection.commit()
+      }
+      // useTransaction:false 的脚本里显式 BEGIN / START TRANSACTION 却没有 COMMIT（或 SET autocommit=0
+      // 留下隐式事务）：插件没有常驻会话，这个事务不能留给下一个请求。finally 里的收尾 ROLLBACK
+      // 会把变更撤掉，不能返回 ok:true 却让数据悄悄消失 —— 先回滚，脚本本身没失败时明确报错。
+      // 与 PostgreSQL 的 getTransactionStatus() 检查同口径（'T' / 'E' → ROLLBACK + QUERY_FAILED）。
+      if (!destroyed && hasOpenTransaction(connection)) {
+        let rolledBack = true
+        try {
+          await connection.query('ROLLBACK')
+        } catch {
+          rolledBack = false
+          destroy()
+        }
+        if (!failed) {
+          throw new DbError(
+            'QUERY_FAILED',
+            rolledBack
+              ? '脚本在未提交的事务中结束（BEGIN 之后没有 COMMIT）：已回滚，库内没有留下本次变更。'
+              : '脚本在未提交的事务中结束（BEGIN 之后没有 COMMIT）；回滚失败、连接已断开，请复核库内数据。',
+            { hint: '请在脚本里显式 COMMIT，或去掉 BEGIN 使用自动提交 / 默认的事务模式。' },
+          )
+        }
       }
       if (options.signal?.aborted === true) throw new DbError('CANCELLED', '操作已取消')
       return results

@@ -803,8 +803,19 @@ export function createApiHandler(deps: ApiDependencies): (req: IncomingMessage, 
 
       if (route === '/history/clear') {
         // 清空审计历史本身不可追溯（C-7）：同样要求一次性票据。
+        // 先校验参数再消费票据：把非字符串（或空字符串）的 connectionId 当成「未指定」
+        // 会静默清空**全部**连接的历史 —— 畸形请求必须 400，不能 fail-open。
+        const clearConnectionId = body.connectionId
+        if (clearConnectionId !== undefined
+          && (typeof clearConnectionId !== 'string' || clearConnectionId.trim() === '')) {
+          sendJson(res, 400, {
+            ok: false,
+            error: { code: 'INVALID_INPUT', message: 'connectionId 必须是非空字符串；省略表示清空全部历史', field: 'connectionId' },
+          })
+          return
+        }
         if (!consumeTicket(res, confirmations, 'history-clear', body, '清空查询历史')) return
-        await history.clear(typeof body.connectionId === 'string' ? body.connectionId : undefined)
+        await history.clear(clearConnectionId)
         sendJson(res, 200, { ok: true, entries: history.list({ limit: 50 }) })
         return
       }

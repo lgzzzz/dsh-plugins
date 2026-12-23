@@ -36,6 +36,7 @@ import {
 } from './data-shared.ts'
 import { buildRedisWriteCommand, classifyRedisCommand, parseCommandLine } from './redis/commands.ts'
 import { resolveNetworkEndpoint } from './drivers/endpoint.ts'
+import { buildResult } from './serialize.ts'
 import type { RedisWriteOp, RedisWriteOptions } from './drivers/types.ts'
 
 /** MongoDB 数据服务。 */
@@ -395,16 +396,15 @@ export function createMongoDataService(context: DataContext): MongoDataService {
             } satisfies ResultSet
           }
           const values = await adapter.mongo.distinct(base)
-          const rows = values.slice(0, maxRows).map(value => [value])
-          const hasMore = values.length > maxRows
-          return {
-            columns: [{ name: operation.field ?? 'value', dataType: 'string' }],
-            rows,
-            rowCount: rows.length,
-            truncated: hasMore,
-            durationMs: Date.now() - started,
-            ...(hasMore ? { hasMore: true } : {}),
-          } satisfies ResultSet
+          // distinct 也是把任意 BSON 值（经 EJSON 序列化）当单元格返回：
+          // 必须交给 buildResult 统一做单元格 64 KiB / 二进制 4 KiB / 整次 8 MiB 截断，
+          // 并让 maxRows 截断只体现在 `hasMore` 上，不再把「还有更多行」误报成 `truncated`
+          // （`truncated` 只表示单元格 / 字节预算真的被切掉；与 find / aggregate 一致）。
+          return buildResult(
+            values.map(value => [value]),
+            [{ name: operation.field ?? 'value', dataType: 'string' }],
+            { maxRows, durationMs: Date.now() - started },
+          )
         })
         await addHistory(history, record, {
           kind: 'mongo', text: JSON.stringify(operation), database, startedAt,

@@ -119,9 +119,21 @@ function buildMongoUri(record: ConnectionRecord): string {
   return `mongodb://${userinfo}${addIpv6Brackets(endpoint.host)}:${portOf(endpoint.port)}${suffix}`
 }
 
+/** 驱动不认识的宿主 query 参数：`sslmode` 家族（四种写法）与 PostgreSQL 专属的 `schema`。 */
+const HOST_ONLY_QUERY_KEY = /^(?:ssl[-_]?mode|schema)$/i
+
+/** 由宿主 sslMode 独占的 TLS 参数：先 delete 再 set，避免 URL 里残留的放宽选项绕过 verify-full。 */
+const CONTROLLED_TLS_QUERY_KEY = /^(?:tls|ssl|tlsAllowInvalidCertificates|tlsInsecure|tlsAllowInvalidHostnames)$/i
+
 /**
  * 在 URI 上覆盖 TLS 参数（保留其余 query）：delete 后再 set，保证显式 sslMode 生效。
  * `attempt` 为 `tls` 走加密、`plain` 走明文；返回新的连接串。
+ *
+ * MongoDB 驱动只认 `tls` / `ssl` 布尔式参数；`sslmode` / `ssl-mode` / `ssl_mode` / `sslMode`
+ * （以及宿主的 `schema`）已在 endpoint 里解析进 sslMode / schema，原样留给驱动会让它直接报
+ * "connection string contains unsupported options"，因此从交给驱动的串里移除。
+ * `tlsInsecure` / `tlsAllowInvalidHostnames` 会让 `verify-full` 失去主机名校验，同样由宿主
+ * sslMode 接管。
  */
 function applyMongoTls(uri: string, attempt: 'tls' | 'plain', sslMode: string): string {
   const hashIndex = uri.indexOf('#')
@@ -130,9 +142,9 @@ function applyMongoTls(uri: string, attempt: 'tls' | 'plain', sslMode: string): 
   const queryIndex = withoutHash.indexOf('?')
   const base = queryIndex === -1 ? withoutHash : withoutHash.slice(0, queryIndex)
   const params = new URLSearchParams(queryIndex === -1 ? '' : withoutHash.slice(queryIndex + 1))
-  params.delete('tls')
-  params.delete('ssl')
-  params.delete('tlsAllowInvalidCertificates')
+  for (const key of [...params.keys()]) {
+    if (HOST_ONLY_QUERY_KEY.test(key) || CONTROLLED_TLS_QUERY_KEY.test(key)) params.delete(key)
+  }
   if (attempt === 'plain') {
     params.set('tls', 'false')
   } else if (sslMode === 'verify-full') {
@@ -162,6 +174,90 @@ function mongoUriAttempts(record: ConnectionRecord): Array<{ uri: string; tls: b
     default:
       return [{ uri: applyMongoTls(base, 'tls', endpoint.sslMode), tls: true }]
   }
+}
+
+/** Mongo 异常链上的错误事实（含 TopologyDescription 里的 reason.error / servers[*].error）。 */
+interface MongoErrorFacts {
+  nodes: unknown[]
+  messages: string[]
+  codes: string[]
+  names: string[]
+  authFailure: boolean
+  certificateFailure: boolean
+}
+
+/** 遍历 Mongo 异常链：cause / errors / reason（TopologyDescription）/ servers Map / errorResponse。 */
+function collectMongoErrorFacts(root: unknown): MongoErrorFacts {
+  const facts: MongoErrorFacts = {
+    nodes: [],
+    messages: [],
+    codes: [],
+    names: [],
+    authFailure: false,
+    certificateFailure: false,
+  }
+  const seen = new Set<unknown>()
+  const visit = (value: unknown, depth: number): void => {
+    if (depth > 6 || value === null || value === undefined || typeof value !== 'object' || seen.has(value)) return
+    seen.add(value)
+    facts.nodes.push(value)
+    const shape = value as Record<string, unknown>
+    if (typeof shape.name === 'string' && shape.name !== '') facts.names.push(shape.name)
+    if (typeof shape.message === 'string' && shape.message !== '') facts.messages.push(shape.message)
+    if (typeof shape.code === 'string' || typeof shape.code === 'number') facts.codes.push(String(shape.code))
+    if (typeof shape.codeName === 'string') facts.codes.push(shape.codeName)
+    const response = shape.errorResponse
+    if (typeof response === 'object' && response !== null) {
+      const body = response as Record<string, unknown>
+      if (typeof body.code === 'string' || typeof body.code === 'number') facts.codes.push(String(body.code))
+      if (typeof body.codeName === 'string') facts.codes.push(body.codeName)
+      if (typeof body.errmsg === 'string') facts.messages.push(body.errmsg)
+    }
+    visit(shape.cause, depth + 1)
+    visit(shape.reason, depth + 1)
+    visit(shape.originalError, depth + 1)
+    visit(shape.lastError, depth + 1)
+    visit(shape.error, depth + 1)
+    if (Array.isArray(shape.errors)) {
+      for (const item of shape.errors.slice(0, 8)) visit(item, depth + 1)
+    }
+    // TopologyDescription.servers 是 Map<address, ServerDescription>，握手失败原因挂在 error 上。
+    if (shape.servers instanceof Map) {
+      for (const item of [...shape.servers.values()].slice(0, 16)) visit(item, depth + 1)
+    }
+  }
+  visit(root, 0)
+  const lowerNames = facts.names.map(name => name.toLowerCase())
+  const lowerCodes = facts.codes.map(code => code.toLowerCase())
+  const text = facts.messages.join('\n').toLowerCase()
+  facts.authFailure = lowerNames.some(name => name.includes('mongoauthenticationerror') || name.includes('mongomissingcredentialserror'))
+    || lowerCodes.some(code => code === '18' || code === '13' || code === 'authenticationfailed' || code === 'unauthorized')
+    || /authentication failed|requires authentication|not authorized|unauthorized|access denied/.test(text)
+  facts.certificateFailure = lowerCodes.some(code => /cert|self_signed|selfsigned|unable_to_verify|altname|hostname/.test(code))
+    || /certificate|self[- ]signed|altnames?|hostname\/ip does not match|unable to verify|unable to get local issuer|issuer certificate|has expired/.test(text)
+  return facts
+}
+
+/**
+ * MongoDB 的「服务器不支持 / 未启用 TLS」判定（宿主专用，不依赖共享的 isTlsUnsupportedError 是否覆盖 Mongo 形状）。
+ *
+ * 明文 mongod 收到 TLS ClientHello 后直接断开（服务端日志 SSLHandshakeFailed），Node 端只看到
+ * `Client network socket disconnected before secure TLS connection was established`（cause ECONNRESET），
+ * 它被包在 MongoServerSelectionError 的 `reason`（TopologyDescription）→ `reason.error` / `servers[*].error`
+ * 里；共享 helper 只看 cause / errors，也不认这句文案，于是 prefer 永不回落、等满 10s 后失败。
+ *
+ * 只认「握手阶段就失败且没有认证 / 证书信号」的错误：认证失败（含授权失败）与证书校验失败绝不回落，
+ * TLS alert（TLS 服务器确实存在但拒绝握手）也不算「不支持 TLS」。
+ */
+function isMongoTlsUnsupportedError(error: unknown): boolean {
+  if (error === null || error === undefined) return false
+  const facts = collectMongoErrorFacts(error)
+  if (facts.authFailure || facts.certificateFailure) return false
+  for (const node of facts.nodes) if (isTlsUnsupportedError(node)) return true
+  const text = facts.messages.join('\n').toLowerCase()
+  return text.includes('client network socket disconnected before secure tls connection')
+    || text.includes('client network socket disconnected before tls')
+    || text.includes('disconnected before tls handshake')
 }
 
 /**
@@ -200,6 +296,25 @@ function documentsToResult(
     durationMs,
     ...(docs.length > limit ? { hasMore: true } : {}),
   })
+}
+
+/**
+ * 按严格 EJSON（`relaxed:false`）解析调用方传入的文档 / 过滤条件 / 管道。
+ *
+ * 读写两条路径都用它：默认 relaxed:true 会把 `$numberLong` 转成 JS number，超过 2^53-1
+ * 的值静默丢精度；读路径以前完全没解析，导致 `{ _id: { $oid: '…' } }`、
+ * `{ price: { $numberDecimal: '1.50' } }`、`{ at: { $gte: { $date: '…' } } }` 被当成未知操作符
+ * 报错或静默查不到数据。解析失败是调用方输入问题，报 INVALID_INPUT 而不是 QUERY_FAILED。
+ */
+function parseEjson(ejson: any, value: unknown, field: string): any {
+  try {
+    return ejson.deserialize(value, { relaxed: false })
+  } catch (error) {
+    throw new DbError('INVALID_INPUT', `operation.${field} 不是合法的 EJSON`, {
+      field: `operation.${field}`,
+      detail: error instanceof Error ? error.message : String(error),
+    })
+  }
 }
 
 /** 创建 MongoDB 适配器。 */
@@ -243,6 +358,7 @@ export function createMongoAdapter(record: ConnectionRecord, deps: DriverDeps = 
         let lastError: unknown
         for (let index = 0; index < attempts.length; index += 1) {
           const attempt = attempts[index]
+          const canFallback = index + 1 < attempts.length
           let client: any
           try {
             client = new MongoClient(attempt.uri, {
@@ -253,6 +369,23 @@ export function createMongoAdapter(record: ConnectionRecord, deps: DriverDeps = 
           } catch (error) {
             throw wrapDriverError(error)
           }
+          // 驱动要等满 serverSelectionTimeoutMS（10s）才吐出握手失败；prefer 的 TLS 尝试一旦在
+          // 心跳事件里看到「服务器不支持 TLS」的握手失败，就主动关闭本次客户端立即回落明文。
+          // 只给还有下一次尝试的 prefer 挂监听；require / verify-full 保持原有的完整等待与报错。
+          let tlsFailure: unknown
+          const onHeartbeatFailed = canFallback && typeof client.on === 'function'
+            ? (event: { failure?: unknown }): void => {
+                if (tlsFailure !== undefined) return
+                if (!isMongoTlsUnsupportedError(event?.failure)) return
+                tlsFailure = event.failure
+                try {
+                  void Promise.resolve(client.close()).catch(() => {})
+                } catch {
+                  // 关闭失败由 connect() 的拒绝分支兜底。
+                }
+              }
+            : undefined
+          if (onHeartbeatFailed !== undefined) client.on('serverHeartbeatFailed', onHeartbeatFailed)
           try {
             await client.connect()
             return { client, ejson }
@@ -262,10 +395,15 @@ export function createMongoAdapter(record: ConnectionRecord, deps: DriverDeps = 
             } catch {
               // 关闭失败不掩盖连接错误。
             }
-            lastError = error
-            // prefer 只在「服务器不支持 TLS」时回落；认证 / 证书 / 网络错误直接上抛。
-            if (index + 1 < attempts.length && isTlsUnsupportedError(error)) continue
+            lastError = tlsFailure ?? error
+            // prefer 只在「服务器不支持 / 未启用 TLS」时回落；认证 / 证书 / 超时 / 拒绝连接直接上抛。
+            if (canFallback && (tlsFailure !== undefined || isMongoTlsUnsupportedError(error))) continue
             throw wrapDriverError(error)
+          } finally {
+            if (onHeartbeatFailed !== undefined) {
+              if (typeof client.off === 'function') client.off('serverHeartbeatFailed', onHeartbeatFailed)
+              else if (typeof client.removeListener === 'function') client.removeListener('serverHeartbeatFailed', onHeartbeatFailed)
+            }
           }
         }
         throw wrapDriverError(lastError)
@@ -351,46 +489,85 @@ export function createMongoAdapter(record: ConnectionRecord, deps: DriverDeps = 
     }
   }
 
+  /**
+   * 把 operation.limit 规范成非负整数；未提供返回 undefined。
+   *
+   * 数据层把 JSON 里的 limit 直接 `Number()` 后传下来（可能得到 NaN / 负数 / 小数），
+   * 这里统一拒绝；有效值表示「至多返回多少行」，与 maxRows（本次读取上限）取较严者。
+   */
+  const normalizedRowLimit = (value: unknown): number | undefined => {
+    if (value === undefined) return undefined
+    if (typeof value !== 'number' || !Number.isInteger(value) || value < 0) {
+      throw new DbError('INVALID_INPUT', 'limit 必须是非负整数', { field: 'operation.limit' })
+    }
+    return value
+  }
+
+  /** 本次读取最多返回的行数：maxRows 与 operation.limit 取较小值。 */
+  const rowCapOf = (options: MongoReadOptions): number => {
+    const maxRows = Number.isFinite(options.maxRows) ? Math.max(0, Math.floor(options.maxRows)) : 0
+    const requested = normalizedRowLimit(options.limit)
+    return requested === undefined ? maxRows : Math.min(maxRows, requested)
+  }
+
   const find = async (options: MongoReadOptions): Promise<ResultSet> => {
     throwIfAborted(options.signal)
+    // operation.limit 以前完全被忽略（MongoView 的 limit 输入只发 limit，不发 maxRows），
+    // 导致界面填 1 仍返回默认 maxRows 行。现在多取一行用于 hasMore 的总行数取 rowCap + 1。
+    const rowCap = rowCapOf(options)
     const { collection, ejson } = await resolveCollection(options.database, options.collection)
+    const filter = options.filter === undefined ? {} : parseEjson(ejson, options.filter, 'filter')
+    const projection = options.projection === undefined ? undefined : parseEjson(ejson, options.projection, 'projection')
+    const sort = options.sort === undefined ? undefined : parseEjson(ejson, options.sort, 'sort')
     const started = now()
     return await withAbort(options.signal, async (setCursor) => {
-      const cursor = collection.find(options.filter ?? {}, {
-        projection: options.projection,
-        sort: options.sort,
+      const cursor = collection.find(filter, {
+        projection,
+        sort,
         skip: options.skip,
-        limit: options.maxRows + 1,
+        limit: rowCap + 1,
         maxTimeMS: options.timeoutMs,
       })
       setCursor(cursor)
       const docs = await cursor.toArray()
-      return documentsToResult(docs, options.maxRows, now() - started, ejson)
+      return documentsToResult(docs, rowCap, now() - started, ejson)
     })
   }
 
   const aggregate = async (options: MongoReadOptions): Promise<ResultSet> => {
     throwIfAborted(options.signal)
+    const rowCap = rowCapOf(options)
     const { collection, ejson } = await resolveCollection(options.database, options.collection)
+    // 聚合阶段里的 `$match` / `$project` 等同样可能带 `$date` / `$numberDecimal` 等 EJSON 字面量，
+    // 递归解析整条 pipeline（只读白名单已在数据层校验过）。
+    const inputPipeline = Array.isArray(options.pipeline) ? options.pipeline : []
+    const parsedPipeline: unknown[] = options.pipeline === undefined
+      ? []
+      : parseEjson(ejson, inputPipeline, 'pipeline')
     const started = now()
     return await withAbort(options.signal, async (setCursor) => {
-      const cursor = collection.aggregate(options.pipeline ?? [], { maxTimeMS: options.timeoutMs })
+      // operation.limit 同样是对外结果行数上限：追加一个只取 rowCap+1 行的 $limit 阶段，
+      // 服务端不必产出超过本次需要的结果，多出的那一行只用于 hasMore。
+      const pipeline = [...parsedPipeline]
+      if (options.limit !== undefined) pipeline.push({ $limit: rowCap + 1 })
+      const cursor = collection.aggregate(pipeline, { maxTimeMS: options.timeoutMs })
       setCursor(cursor)
       const docs: unknown[] = []
       for await (const doc of cursor) {
         docs.push(doc)
-        if (docs.length > options.maxRows) break
+        if (docs.length > rowCap) break
       }
-      return documentsToResult(docs, options.maxRows, now() - started, ejson)
+      return documentsToResult(docs, rowCap, now() - started, ejson)
     })
   }
 
   const count = async (options: MongoReadOptions): Promise<number> => {
     throwIfAborted(options.signal)
-    const { collection } = await resolveCollection(options.database, options.collection)
+    const { collection, ejson } = await resolveCollection(options.database, options.collection)
+    const filter = options.filter === undefined ? {} : parseEjson(ejson, options.filter, 'filter')
     try {
       throwIfAborted(options.signal)
-      const value = await collection.countDocuments(options.filter ?? {}, { maxTimeMS: options.timeoutMs })
+      const value = await collection.countDocuments(filter, { maxTimeMS: options.timeoutMs })
       throwIfAborted(options.signal)
       return numberOf(value)
     } catch (error) {
@@ -405,10 +582,11 @@ export function createMongoAdapter(record: ConnectionRecord, deps: DriverDeps = 
       throw new DbError('INVALID_INPUT', '请填写要去重的字段名', { field: 'field' })
     }
     const { collection, ejson } = await resolveCollection(options.database, options.collection)
+    const filter = options.filter === undefined ? {} : parseEjson(ejson, options.filter, 'filter')
     try {
       const values = await collection.distinct(
         options.field,
-        options.filter ?? {},
+        filter,
         { maxTimeMS: options.timeoutMs },
       )
       throwIfAborted(options.signal)
@@ -424,15 +602,18 @@ export function createMongoAdapter(record: ConnectionRecord, deps: DriverDeps = 
     throwIfAborted(options.signal)
     const { collection, ejson } = await resolveCollection(options.database, options.collection)
     const maxTimeMS = options.timeoutMs
+    // 写入侧同样用严格 EJSON 反序列化：默认 relaxed 会把 $numberLong 转成 JS number，
+    // 超过 2^53-1 的值静默丢精度（例如 9007199254740993 被存成 9007199254740992）。
+    const parse = (value: unknown, field: string): any => parseEjson(ejson, value, field)
     try {
       throwIfAborted(options.signal)
-      const filter = options.filter === undefined ? {} : ejson.deserialize(options.filter)
+      const filter = options.filter === undefined ? {} : parse(options.filter, 'filter')
       switch (options.op) {
         case 'insertOne': {
           if (options.document === undefined) {
             throw new DbError('INVALID_INPUT', '请填写要插入的文档', { field: 'document' })
           }
-          const result = await collection.insertOne(ejson.deserialize(options.document), { maxTimeMS })
+          const result = await collection.insertOne(parse(options.document, 'document'), { maxTimeMS })
           return { matched: 0, modified: 0, inserted: numberOf(result?.insertedCount, 1), deleted: 0 }
         }
         case 'insertMany': {
@@ -448,7 +629,7 @@ export function createMongoAdapter(record: ConnectionRecord, deps: DriverDeps = 
             )
           }
           const result = await collection.insertMany(
-            documents.map(document => ejson.deserialize(document)),
+            documents.map((document, index) => parse(document, `documents[${index}]`)),
             { maxTimeMS },
           )
           return {
@@ -463,7 +644,7 @@ export function createMongoAdapter(record: ConnectionRecord, deps: DriverDeps = 
           if (options.update === undefined) {
             throw new DbError('INVALID_INPUT', '请填写更新内容', { field: 'update' })
           }
-          const update = ejson.deserialize(options.update)
+          const update = parse(options.update, 'update')
           const commandOptions = { maxTimeMS, upsert: options.upsert === true }
           const result = options.op === 'updateOne'
             ? await collection.updateOne(filter, update, commandOptions)
@@ -477,7 +658,7 @@ export function createMongoAdapter(record: ConnectionRecord, deps: DriverDeps = 
           }
           const result = await collection.replaceOne(
             filter,
-            ejson.deserialize(replacement),
+            parse(replacement, 'document'),
             { maxTimeMS, upsert: options.upsert === true },
           )
           return summaryOfUpdate(result)
@@ -511,6 +692,26 @@ export function createMongoAdapter(record: ConnectionRecord, deps: DriverDeps = 
         const admin = client.db('admin')
         await admin.command({ ping: 1 })
         const info = await admin.command({ buildInfo: 1 })
+        // ping / buildInfo 在启用 --auth 的服务器上也允许未认证执行：缺用户名 / 密码时它们仍会成功，
+        // 测试看起来通过、随后查询才 AUTH_FAILED。这里用 connectionStatus 判断是否已认证；未认证时
+        // 再试 `listDatabases`——未启用认证的服务器匿名可列库，启用认证则返回 code 13。
+        const status = await admin.command({ connectionStatus: 1 })
+        const authenticatedUsers = (status as { authInfo?: { authenticatedUsers?: unknown } } | undefined)
+          ?.authInfo?.authenticatedUsers
+        if (Array.isArray(authenticatedUsers) && authenticatedUsers.length === 0) {
+          try {
+            await admin.command({ listDatabases: 1, nameOnly: true })
+          } catch (error) {
+            if ((error as { code?: unknown } | undefined)?.code === 13) {
+              throw new DbError(
+                'AUTH_FAILED',
+                'MongoDB 服务器要求认证：请填写用户名 / 密码，或检查认证库（authSource）',
+                { detail: error instanceof Error ? error.message : String(error) },
+              )
+            }
+            throw error
+          }
+        }
         throwIfAborted(signal)
         return {
           serverVersion: String(info?.version ?? ''),
@@ -551,14 +752,15 @@ export function createMongoAdapter(record: ConnectionRecord, deps: DriverDeps = 
           .db(database)
           .listCollections({}, { nameOnly: true, ...metadataOptions() })
           .toArray()
-        const items: { name?: unknown }[] = Array.isArray(infos) ? infos : []
+        const items: { name?: unknown; type?: unknown }[] = Array.isArray(infos) ? infos : []
         const matches = typeof options.like === 'string' && options.like.trim() !== ''
           ? createLikeMatcher(options.like.trim())
           : undefined
         return items
           .map(item => ({
             name: typeof item.name === 'string' ? item.name : '',
-            kind: 'collection' as const,
+            // listCollections 用 `type: 'view'` 标出视图；以前一律写成 collection，界面把视图当集合。
+            kind: (item.type === 'view' ? 'view' : 'collection') as 'view' | 'collection',
             database,
           }))
           .filter(item => item.name !== '' && (matches === undefined || matches(item.name)))
@@ -578,13 +780,20 @@ export function createMongoAdapter(record: ConnectionRecord, deps: DriverDeps = 
         const readOnly = isPlainObject(info?.info) ? info.info.readOnly : undefined
         if (typeof readOnly === 'boolean') collectionOptions.readOnly = readOnly
 
-        const rawIndexes = await collection.indexes(metadataOptions())
-        const indexes: IndexInfo[] = (Array.isArray(rawIndexes) ? rawIndexes : []).map((item: any) => ({
-          name: typeof item?.name === 'string' ? item.name : '',
-          unique: item?.unique === true,
-          primary: item?.name === '_id_',
-          columns: isPlainObject(item?.key) ? Object.keys(item.key) : [],
-        }))
+        // 视图没有索引也没有文档统计：collection.indexes() 会抛 "is a view, not a collection"，
+        // estimatedDocumentCount 也不适用；视图的 viewOn / pipeline 在 options 里，readOnly 由 info 给出。
+        const isView = info?.type === 'view'
+        const rawIndexes = isView ? [] : await collection.indexes(metadataOptions())
+        const indexes: IndexInfo[] = (Array.isArray(rawIndexes) ? rawIndexes : []).map((item: any) => {
+          const primary = item?.name === '_id_'
+          return {
+            name: typeof item?.name === 'string' ? item.name : '',
+            // MongoDB 的 _id 索引始终唯一，但驱动返回的 _id_ 索引描述通常不带 unique: true。
+            unique: item?.unique === true || primary,
+            primary,
+            columns: isPlainObject(item?.key) ? Object.keys(item.key) : [],
+          }
+        })
 
         // MongoDB 没有固定列结构，用 `_id` 占位，真实字段由文档决定。
         const columns: ColumnInfo[] = [
@@ -592,11 +801,13 @@ export function createMongoAdapter(record: ConnectionRecord, deps: DriverDeps = 
         ]
 
         let count: number | undefined
-        try {
-          const value = await collection.estimatedDocumentCount(metadataOptions())
-          if (typeof value === 'number' && Number.isFinite(value)) count = value
-        } catch {
-          // 统计失败不影响结构展示。
+        if (!isView) {
+          try {
+            const value = await collection.estimatedDocumentCount(metadataOptions())
+            if (typeof value === 'number' && Number.isFinite(value)) count = value
+          } catch {
+            // 统计失败不影响结构展示。
+          }
         }
 
         return {

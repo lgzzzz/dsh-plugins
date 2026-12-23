@@ -1,6 +1,6 @@
 /** 驱动异常 → DbError 的统一包装。 */
 
-import { DbError, hintForDriverError } from '../errors.ts'
+import { DbError, hintForDriverError, mongoServerErrorMapping } from '../errors.ts'
 import type { ErrorCode } from '../errors.ts'
 
 /** 驱动异常上的常见字段（不同驱动形状不同）。 */
@@ -83,6 +83,12 @@ function classifyDriverError(error: unknown): DriverErrorMapping | undefined {
   if (numeric !== undefined && MONGO_AUTH_CODES.has(numeric)) {
     return { code: 'AUTH_FAILED', hint: 'MongoDB 认证失败：检查用户名、密码与 authSource。', detail }
   }
+  // MongoServerError 的数字 code（重复键 11000 / 校验失败 121 / maxTimeMS 超时 50）：
+  // 以前这一整类错误没有命中点，落到 QUERY_FAILED + 英文原文。
+  if (name.startsWith('Mongo') && numeric !== undefined) {
+    const mapped = mongoServerErrorMapping(numeric)
+    if (mapped !== undefined) return { ...mapped, detail }
+  }
 
   // MySQL / MariaDB：数字 errno 在 code 不是字符串时同样可用。
   if (numeric !== undefined && MYSQL_AUTH_ERRNOS.has(numeric)) {
@@ -112,6 +118,11 @@ function classifyDriverError(error: unknown): DriverErrorMapping | undefined {
   }
 
   // 各驱动把「连接在任务中途断开」写成普通 Error，没有 code。
+  // pg 连接池的「Connection terminated due to connection timeout」也以 connection terminated 开头，
+  // 必须先按超时判，否则超时会被归成连接中断（CONNECTION_FAILED）。
+  if (lower.includes('connection timeout') || lower.includes('timeout expired')) {
+    return { code: 'TIMEOUT', hint: '连接超时：检查主机、端口、网络与数据库负载。', detail }
+  }
   if (
     lower.includes('connection terminated unexpectedly')
     || lower.includes('connection terminated')

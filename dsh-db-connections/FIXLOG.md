@@ -2,7 +2,7 @@
 
 本文件记录 2026-12-11 这一轮修复的**过程、判断与证据**，供后续审核对照。审核发现全文见 [REVIEW.md](./REVIEW.md)（由 6 名审核员的只读审核报告汇总而来），本文件中的问题编号（P0-x / P1-#编号 / P2/P3）均沿用该报告。
 
-轮次与当时的门禁数字：第 1 轮 2026-12-11（本节，124/124）→ 独立复核轮（130/130）→ 第 9 节安全审计轮（235/235）→ 第 10 节真实 MySQL 验证轮（298/298）→ 第 11 节三轮审核后修复轮（见该节）→ 第 12 节真实 Redis 实测修复轮（624/624）。数字属于各自轮次，不代表 HEAD 当前值。
+轮次与当时的门禁数字：第 1 轮 2026-12-11（本节，124/124）→ 独立复核轮（130/130）→ 第 9 节安全审计轮（235/235）→ 第 10 节真实 MySQL 验证轮（298/298）→ 第 11 节三轮审核后修复轮（见该节）→ 第 12 节真实 Redis 实测修复轮（624/624）→ 第 13 节五种数据库真实实例验证轮（821/821；live 66/66）。数字属于各自轮次，不代表 HEAD 当前值。
 
 - 修复前基线：`2d27e4a feat(dsh-db-connections): 改造为五种数据库的工作台`
 - 修复后版本：`package.json` 0.3.0
@@ -460,3 +460,117 @@ node ../scripts/check-css.mjs                # 29/29
 - 10:13 重启后 HTTP 复验（PID 16229，`POST /db-connections-api/test`）：
   - `rediss://…?tls=false` → **200 / 44ms**（修复前 504 / 10s）；`redis://…?tls=0` → 200 / 17ms；`redis://…?ssl=false` → 200 / 5ms；
   - 默认 host/port → 200 / 5ms；错误密码 → 502 `AUTH_FAILED` / 6ms；`redis://` URL → 200 / 8ms；已存连接 `c_1f50jsuqkl` → 200；`/redis/keys` 返回 12 键（含 10 分钟 TTL 的 `ttl:60`）。
+
+---
+
+## 13. 2026-12-22 五种数据库真实实例验证轮
+
+上一轮 README「未验证项」把 PostgreSQL / MongoDB、MySQL TLS、Redis 真 TLS 与 URL query 合并列为未实测。本轮在本地临时实例上补齐：**PostgreSQL 16.2 / 17.6（SSL）、MongoDB 8.0.14（明文 / `--auth` / TLS）、MySQL 26.10.0（TLS / 明文-only / 错名证书）、Redis 8.12.2（明文 / 仅 TLS）与真实 SQLite**，并用 HTTP handler + 19 个 `db_*` 工具 + 数据服务层走了端到端。基线为 `8cf545c`、全量单测 763/763。全部改动未 commit。
+
+### 13.1 临时实例
+
+- PostgreSQL 16.2（`127.0.0.1:5432`，无 SSL）与 17.6（`localhost:5433`，SSL on，源码带 OpenSSL 编译）；`dsh_live` 库、`dsh` 非超管角色（另用 `postgres` 超管建「非 owner」夹具）。
+- MongoDB 8.0.14：27017 明文无认证、27018 明文 + `--auth`、27019 仅 TLS、27020 TLS + `--auth`；分别有 db 级 / admin 级用户。
+- MySQL 26.10.0：33306 TLS（自签 CA，SAN `DNS:localhost` + `IP:127.0.0.1`）、33307 明文-only、33308 `wrong.example` 证书、33309 仅 `localhost` 证书。
+- Redis 8.12.2：16390 明文、16391 仅 TLS、16392 错名 TLS（均 `requirepass`）。
+- 真实 SQLite：`node:sqlite` worker + /private/tmp 临时文件。
+- 证书为自签 CA 签发；verify-full 成功路径用启动时的 `NODE_EXTRA_CA_CERTS` 信任测试 CA（插件没有自定义 CA 字段）。HTTP live 测试每次用 /private/tmp 临时 DSH_HOME + 随机端口，不碰 `~/.dsh/state` 或运行中的 `dsh web`。
+
+### 13.2 修复明细
+
+#### PostgreSQL（`src/host/drivers/postgres.ts`）
+
+| # | 缺陷 | 修复 | 回归 |
+|---|---|---|---|
+| PG-1 | 非表 owner 的账号 `describe` 读不到外键（`information_schema.constraint_column_usage` 只对 owner 可见），复合外键列会叉乘 | 改查 `pg_constraint` + `unnest(conkey/confkey) WITH ORDINALITY` 按列序号配对 | `pg-live-fixes` + live「非表 owner…」 |
+| PG-2 | `WITH d AS (DELETE … RETURNING *) SELECT …` 走游标读路径，绕过 `maxAffectedRows`（无 `affectedRows`，10 行全删） | `appearsToAffectRows` 对 WITH 看全部深度；事务内用 `pg_stat_get_xact_tuples_*` 差分计量并计入上限；量不到就回滚报 `MULTI_ROW_AFFECTED` | `pg-live-fixes` 两条 + live |
+| PG-3 | `AbortSignal` 只销毁 socket，服务端 `pg_sleep(5)` 仍 active 到结束 | 中止时另开 `pg.Client` 发 `pg_cancel_backend(pid)`，再销毁原连接（`test()` 等元数据路径同样接上） | `pg-live-fixes` + live「…取消会中断服务端查询」 |
+| PG-4 | 请求 / 记录的 `schema` 只用于列表过滤，`runStatements` 未设 `search_path` | BEGIN 之前 `SET search_path = <标识符>`（`DISCARD ALL` 复位） | `pg-live-fixes` + live |
+| PG-5 | `useTransaction:false` + 显式 `BEGIN` 未 COMMIT：语句全 `ok:true`，收尾 DISCARD ALL 失败连带回滚（数据消失） | `getTransactionStatus()` 检测 `'T'/'E'`：先 ROLLBACK；脚本本身未失败时抛 `QUERY_FAILED`「脚本在未提交的事务中结束…已回滚」 | `pg-live-fixes` + live |
+
+实测通过项（不再一一列回归）：PG 连接错误映射（28P01→AUTH_FAILED、3D000→CONNECTION_FAILED）、`prefer` 对明文回落、TLS 四模式、类型可读名与值（int8 / numeric 字符串、jsonb、text[]、bytea、uuid…）、`maxRows` 流式中断、`statement_timeout`、只读事务兜底、`MULTI_ROW_AFFECTED` 回滚、脚本失败信封、`DISCARD ALL` 会话复位、`database`/`schema` 参数、URL 编码凭据、非 owner 外键与复合外键。
+
+#### MongoDB（`src/host/drivers/mongodb.ts` + `errors.ts` 数字码分类）
+
+| # | 缺陷 | 修复 |
+|---|---|---|
+| MG-1 | **默认 `sslMode=prefer` 连明文 MongoDB 永不回落**：10s 后 `CONNECTION_FAILED`（`Client network socket disconnected before secure TLS connection was established`；`isTlsUnsupportedError` 不看 `reason`/`servers`），加 `?tls=false` 就通 | 新增 Mongo 专用 `isMongoTlsUnsupportedError`（遍历 cause/reason/servers，排除认证/证书/拒绝连接/选择超时）；prefer 首个 TLS 尝试监听 `serverHeartbeatFailed` 提前回落一次明文 |
+| MG-2 | URL 的 `sslmode` / `ssl-mode` / `ssl_mode` / `sslMode` / `schema` 原样留在 URI，驱动 0–4ms 报 `connection string contains unsupported options` | `applyMongoTls` 统一剥离这些 host-only query 后再写 `tls` / `tlsAllowInvalidCertificates` |
+| MG-3 | `verify-full` 可被 URL `?tlsAllowInvalidHostnames=true`（或 `tlsInsecure`）绕过主机名校验 | 受控的 TLS query 键一律删除，由宿主 `sslMode` 决定 |
+| MG-4 | EJSON 写入 `{ $numberLong: "9007199254740993" }` 被 relaxed 解析成 number，存成 …992 | `parseEjson` 固定 `{ relaxed: false }`，写入路径全部走它 |
+| MG-5 | EJSON 读路径未反序列化：filter 的 `$oid` / `$numberDecimal` unknown operator、`$date` 条件静默变空结果 | find/count/distinct 的 filter/projection/sort 与 aggregate 整条 pipeline 均解析 EJSON |
+| MG-6 | `operation.limit` 被忽略（MongoView 只发 limit），UI 的 limit 不生效 | 新增 `normalizedRowLimit` / `rowCapOf`：find 取 `min(maxRows, limit)+1`，aggregate 追加 `$limit`；非法值 `INVALID_INPUT` |
+| MG-7 | 视图被 listTables 报成 collection；describe(视图) 因 `indexes()` 抛错 | 按 `listCollections.type` 映射 kind；视图跳过 indexes / count，给 options 的 `viewOn/pipeline/readOnly` |
+| MG-8 | `_id_` 主键索引 `unique` 错报 false | `unique: item.unique === true || primary` |
+| MG-9 | `--auth` 服务器无凭据时 `test()` 因 ping/buildInfo 允许匿名而 PASS | `test()` 查 `connectionStatus.authInfo`，未认证时试 `listDatabases` 遇 code 13 → `AUTH_FAILED` |
+| MG-10 | `MongoServerError` 数字 `code` 被丢弃：11000 重复键 / 121 validator / 50 maxTimeMS 全成 `QUERY_FAILED` + 英文原文 | `mongoServerErrorMapping`（`errors.ts` 与 `drivers/errors.ts` 共用）：11000 / 121 → `CONFLICT`（中文提示），50 → `TIMEOUT`；`hintForDriverError` 读数字 code |
+
+实测通过项：认证（错误密码快速 `AUTH_FAILED` 不回落、authSource、host/port 自动拼 authSource）、TLS 四模式、EJSON 输出类型保真、find/aggregate/count/distinct 过滤排序分页、写入计数与 upsert、只读白名单（`$where` / `$function` / `$accumulator` / `$out` / `$merge` / `$documents` 含嵌套一律拒绝且不建集合）、update pipeline / `$where` filter 拒绝、`maxTimeMS` → TIMEOUT、超长文档截断。
+
+#### MySQL / Redis / URL query / TLS
+
+| # | 缺陷 | 修复 |
+|---|---|---|
+| TL-1 | MySQL `verify-full` 对 IP 字面量 host 实际按 Node 默认 `localhost` 校验证书（mysql2 对 IP 不传 `servername`），只含 `localhost` 的证书被接受 | 每次 `pool.getConnection()` 后按真实 `endpoint.host` 用 `node:tls.checkServerIdentity` 复核 peer cert，失败销毁连接 + resetPool、不回落；TLS 1.3 续用无证书只对已校验过的 ssl 配置放行；生产路径拿不到 TLS stream 时 fail-closed |
+| TL-2 | 显式 `sslMode` 存在时 URL 的非法 `sslmode=nope` / `tls=maybe` 被静默忽略（与 README 的 400 承诺矛盾） | `normalizeComplete` 无论是否有显式 sslMode 都做 `strictSslModeFromUrl(url)`（显式字段仍优先）；新建 / 更新 / 历史再保存三条路径一致 |
+| TL-3 | MySQL 明文连接（`disable` / `prefer` 回落）在 caching_sha2_password 认证缓存冷启动时 `AUTH_FAILED`（`PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED`） | 仅非 TLS 分支设 `allowPublicKeyRetrieval: true`；require / verify-full 不设（安全取舍见 README） |
+| TL-4 | Redis URL query `?db=3` 不生效（只看路径），且两处既有单测把错误行为固化了 | 新增 `urlDatabaseOf()` 兜底，优先级：请求值 > record.database > URL 路径 `/N` > query `db` > 0；`test()` / `listSchemas()` 同样；更新 `redis-driver-lifecycle-boundary` 与 `coverage-drivers-nosql` 各一处旧断言 |
+| TL-5 | MySQL `useTransaction:false` + 显式 `BEGIN` 未 COMMIT / `SET autocommit=0` 后写入：脚本返回 `ok:true`，收尾无条件 ROLLBACK 把数据静默回滚（同 PG-5） | 用 mysql2 核心连接 `serverStatus & SERVER_STATUS_IN_TRANS` 检测遗留事务：先 ROLLBACK，脚本未失败则报 `QUERY_FAILED`；脚本本已失败时保留原 results 不覆盖 |
+
+实测通过项：MySQL 四模式与 Ssl_version 佐证、`prefer` 对明文-only 回落一次后成功（成功率与代理计数）、错误密码不回落、Redis `rediss://` 默认 prefer、`redis://` + require、verify-full 的 CA/IP/DNS 成功 / 无 CA / 错名失败、明文对 TLS 端口 ECONNRESET、`?db=13` 真正选库（`CLIENT INFO` 佐证）、URL query 各别名优先级。`ssl.ts` / `endpoint.ts` 实测无需改。
+
+#### 数据服务层（`data-sql.ts` / `data-nosql.ts` / `serialize.ts` / `values.ts`）
+
+| # | 缺陷 | 修复 |
+|---|---|---|
+| DL-1 | PG / SQLite 的事务性 DDL 不可回滚标记算错：`CREATE TABLE; COMMIT; INSERT(失败)` 实际表还在，信封却 `rolledBack:true`、无 `irreversible` | 新增 `pendingSchema`：事务内成功 DDL 只挂起，COMMIT / autocommit 才 `schemaChanged`，ROLLBACK 清除；补 `COMMENT/VACUUM/REINDEX/CLUSTER` |
+| DL-2 | PG `useTransaction:false` + 显式 BEGIN 失败时驱动已回滚，信封却 `rolledBack:false` | 跟踪脚本内 ROLLBACK 与 PG 结尾 inTransaction，计入 `rolledBack` |
+| DL-3 | PG `useTransaction:false` 写语句被宿主 `guardAutocommitWrites` 一律拒绝，驱动已实现的 `SELECT COUNT(*)` 估算进不去（FIXLOG §11 的口径与实现不符） | `dialect === 'postgres'` 透传驱动估算（可估算则估算，不可估算 fail-closed）；SQLite 保持宿主拒绝 |
+| DL-4 | `/rows/*` 行写把驱动稳定错误码塌缩成 `QUERY_FAILED`（真实 PG 唯一冲突 / 外键、MySQL 1062 全变 400） | `insertRow/updateRow/deleteRow/tablePage` 用 `asErrorCode(first.error.code)` 透传（未知仍回落） |
+| DL-5 | `tablePage.hasMore` 恰好满页误报：分页 SQL 用了 `LIMIT pageSize`，驱动看不到多余行，服务层按 `rows.length >= pageSize` 猜 | SQL 取 `pageSize + 1`（`maxRows` 仍 pageSize），只信驱动的 `hasMore`；更新一处 LIMIT 参数旧断言 10→11 |
+| DL-6 | Mongo distinct 未走截断（70000 字符原样返回、`truncated:false`）且把 maxRows 命中写成 `truncated:true` | 改走 `buildResult`（单格 64 KiB / 3 类预算 / hasMore 分离）；更新 `data-fixes` 旧断言 |
+| DL-7 | `importRows` dryRun 的错误列表未截断（可能整份超大列表进响应） | dryRun 同样只回前 100 条并带 `errorCount` / `errorsTruncated` |
+| DL-8 | JSON 列空字符串被当 NULL / 原样交库报错（应为 JSON 字符串 `""`） | `coerceValue` 的空串快速路径排除 `isJsonDataType`，让 JSON 分支序列化为 `""` |
+| DL-9 | 结果字节预算按 JS 字符数而非 UTF-8 字节数（中文低估 2–3 倍） | `costOf` 改 `Buffer.byteLength(..., 'utf8')` |
+
+#### HTTP / 工具层（`http-confirmation.ts` / `http.ts` / `tools.ts`）
+
+| # | 缺陷 | 修复 |
+|---|---|---|
+| HW-1 | 票据摘要把 JSON 自己的 `__proto__` 字段丢掉：只差该字段的两份 body 摘要相同，签给 A 的票可执行 B | `canonicalValue` / `payloadDigest` 用 `Object.create(null)`，保留自有 `__proto__` 键 |
+| HW-2 | `/history/clear` 的 `connectionId` 畸形（数字 / 空串 / null）静默清空**全部**连接历史（fail-open） | 消费票据前校验：非空字符串以外 400 `INVALID_INPUT`，畸形请求不消费票据 |
+| HW-3 | `db_mongo_write` 描述说「批量修改/删除才要审批」，实际 updateOne/updateMany/replaceOne/deleteOne/deleteMany（含单文档）都会 ask；`db_connection_delete`、写开关审批未写进描述 | tools.ts 四处 description 按实际行为改写（仅描述，无行为变化） |
+
+#### SQLite（`sqlite.ts`）
+
+**ATTACH 票据门禁被同连接会话绕过**：一次带票 `ATTACH other` 成功后，同一 worker 的别名一直保留——后续不带票的 `/script` `SELECT other.sqlite_master` 成功，甚至带票建表后再**不带票** `INSERT INTO other.leak` 也写入成功（只需 allowWrites）。根因是 worker 内一条 SQLite 连接跨请求永久复用，从不 DETACH。同源残留还复现了 `PRAGMA foreign_keys` / `busy_timeout`、`query_only=ON`、TEMP 表 / 视图 / 触发器、`BEGIN` 未结束等。
+修复：新增 `SQLITE_SESSION_SAFE_KEYWORDS` 白名单（SELECT/VALUES/TABLE/EXPLAIN/WITH/INSERT/UPDATE/DELETE/REPLACE），`splitStatements` 逐条判定；含 ATTACH / DETACH / PRAGMA / 事务控制 / 任意 DDL / failClosed 切片的请求结束后 `dropWorker(active)`（无 DISCARD ALL，关连接即彻底复位）；`broken` 路径也统一 drop（不再只置位不回收）。纯 SELECT / DML 仍复用连接。另修「错误文本含 timeout 但 worker 未失效 → broken 跳过事务收尾、留下 query_only / 事务」的路径（一并 drop）。
+
+#### 共享错误映射（lead 补）
+
+- `SQLSTATE_MAP` 新增：`23514` CHECK / `23502` NOT NULL → `CONFLICT`；`22P02` / `22001` / `22003` → `QUERY_FAILED`（中文 hint，detail 只留 SQLSTATE）。
+- `Connection terminated due to connection timeout` / `timeout expired` 曾被「connection terminated」断连分支抢走归 `CONNECTION_FAILED` → 先判 `TIMEOUT`（真实 PG 10s 连接超时实测）。
+- 回归：`test/sweep-error-mapping-fixes.test.mjs`（2 例）。
+
+### 13.3 测试与门禁
+
+| 命令 | 结果 |
+|---|---|
+| `node --test test/*.test.mjs` | **821 / 821 pass，0 fail，0 skipped**（基线 763 → 新增 58：pg 10、mongo 13、tls 13、data 9、http 4、sqlite 7、共享错误 2） |
+| `node --test test/live/*.test.mjs`（完整环境变量 + `NODE_EXTRA_CA_CERTS`） | **66 / 66 pass，0 fail，0 skipped**（adapters 4、postgres 15、mongo 10、tls 12、data 6、http 15、sqlite 4） |
+| 不设环境变量跑 live | 全部 skip（不失败） |
+| `pnpm --filter dsh-db-connections typecheck` | `tsc --noEmit` 0 错误 |
+| `git diff --check` | 通过 |
+
+新增 live 测试文件（均可重复运行、自建唯一对象并在 finally 清理）：`test/live/postgres.live.test.mjs`、`mongo.live.test.mjs`、`tls.live.test.mjs`、`data.live.test.mjs`、`http.live.test.mjs`、`sqlite.live.test.mjs`；原 `adapters.live.test.mjs` 保留。离线回归：`test/pg-live-fixes.test.mjs`、`mongo-live-fixes.test.mjs`、`tls-live-fixes.test.mjs`、`data-live-fixes.test.mjs`、`http-live-fixes.test.mjs`、`sqlite-live-fixes.test.mjs`、`sweep-error-mapping-fixes.test.mjs`。客户端未改，`lib/client.js` 无需重建。
+
+live 环境变量（按文件头）：`DSH_DB_POSTGRES_URL` / `DSH_DB_POSTGRES_ADMIN_URL` / `DSH_DB_POSTGRES_SSL_URL`、`DSH_DB_MYSQL_URL` / `DSH_DB_MYSQL_PLAIN_URL` / `DSH_DB_MYSQL_WRONG_NAME_URL`、`DSH_DB_MONGO_URL` / `DSH_DB_MONGO_AUTH_*` / `DSH_DB_MONGO_TLS_*`（`DSH_DB_MONGO_TLS_VERIFY=pass`）、`DSH_DB_REDIS_URL` / `DSH_DB_REDIS_TLS_URL` / `DSH_DB_REDIS_WRONG_NAME_URL`（`DSH_DB_TLS_VERIFY=1` 需进程信任测试 CA）。本轮临时环境的变量放在 `/private/tmp/dsh-live-db/live-env.sh`（不随仓库发行）。
+
+### 13.4 残余（未验证 / 未修）
+
+- TLS 只验到自签 CA + `NODE_EXTRA_CA_CERTS` 与 TLS 1.3；未测 TLS 1.2、过期 / 吊销证书、公网 CA、IPv6 监听。Redis `prefer + rediss://` 对「明文服务收到 ClientHello 不回应」仍挂到 10s 超时（第 12 节已知）。MySQL `verify-full` 主机名复核发生在认证包发出之后（mysql2 上游在拿到连接后才交还控制权）；无自定义 CA 配置字段。
+- PostgreSQL：元数据查询的服务端取消仍是调用方竞速（适配器契约没有 signal）；建连阶段 abort 不立即生效；`DO` 块 / `EXPLAIN ANALYZE DELETE` / 过程体与触发器里的 DML 无法计量，可能绕过 `maxAffectedRows`（分类为 dangerous、需审批）；物化视图不列在 `listTables`；verify-full 主机名不匹配只有手动探针。
+- MongoDB：只验单机（无副本集 / `mongodb+srv` / 事务）；认证只验 SCRAM；AbortSignal 真库中断仅离线覆盖；`verify-full` 失败仍等满 10s 才报；`test()` 未认证探测依赖 `connectionStatus.authInfo`；其余 MongoServerError 数字码仍 `QUERY_FAILED` + 英文 detail；URL 没有 path 的 `--auth` 连接仍按 admin 认证（host/port 形式会自动带 authSource）；`db_schema_context` 对集合只给 `_id` 占位列。**未修但已记录的边界**：URL 未编码 `#` / `?` / `@` 的密码段只保证脱敏，连接解析要求百分号编码。
+- 浏览器 UI 本轮未做可视验证；宿主 cookie 认证层未纳入 HTTP live 测试（直接调插件 handler）；body 10s 读取超时 / 客户端断开取消仅离线单测；`/rows/delete` 多 key dryRun 与 `/redis/write` dryRun 仍先要票（既有边角设计）；`?db=` 越界只在适配器层 `INVALID_INPUT`（模型层宽松，既有契约）。
+- 本轮未改的既有观察：MySQL `errno 1048` 等仍未逐一映射（SQLSTATE `23502` 已覆盖 PG 侧）；SQLite 触发器 `RAISE(ABORT,'…timeout…')` 的文本仍可能被通用 `timeout` 关键词映射成 `TIMEOUT`（本轮只修了它导致的状态残留，未改共享文本匹配）；Mongo `skip` 的类型未在 data 层校验（驱动会静默当 0 / 报英文错）；全部 19 工具描述由 `http-live` 用真库/审批语义复核。
+- 未提交 git：所有改动都在工作树（用户要求不主动 commit）。`git status` 中 `dsh-ui-conversation-reading` 的改动不是本轮产生。

@@ -167,6 +167,30 @@ interface ErrorMapping {
 }
 
 /**
+ * MongoDB `MongoServerError` 的数字 `code` → 稳定分类（`drivers/errors.ts` 与
+ * `hintForDriverError` 共用）。
+ *
+ * 这些错误的 `code` 是数字而不是字符串：以前 `readString(shape.code)` 直接丢弃，
+ * `MongoServerError` 整类落到 `QUERY_FAILED` + 驱动英文原文（重复键 / 文档校验 / maxTimeMS
+ * 超时都被报成「数据库操作失败：E11000 …」）。只收有明确稳定语义的三个：
+ * - 11000 DuplicateKey：与 MySQL 1062 / SQLSTATE 23505 对齐 → `CONFLICT`；
+ * - 121 DocumentValidationFailure：集合 validator 约束冲突，与 MySQL 3819（CHECK）对齐 → `CONFLICT`；
+ * - 50 MaxTimeMSExpired：服务端操作超时 → `TIMEOUT`。
+ */
+export function mongoServerErrorMapping(code: number): ErrorMapping | undefined {
+  switch (code) {
+    case 11000:
+      return { code: 'CONFLICT', hint: '违反唯一约束（重复键）：目标文档已存在，检查 _id / 唯一索引取值后重试。' }
+    case 121:
+      return { code: 'CONFLICT', hint: '文档未通过集合校验（validator）：按集合定义的 JSON Schema 修正字段与类型后重试。' }
+    case 50:
+      return { code: 'TIMEOUT', hint: 'MongoDB 操作超时（maxTimeMS）：检查慢查询、索引与服务器负载。' }
+    default:
+      return undefined
+  }
+}
+
+/**
  * MySQL / MariaDB 常见 errno → 映射。
  *
  * 数字码才是稳定的判据：mysql2 的 `sqlState` 是 `42S02` / `42000` 这类五字符 SQLSTATE，
@@ -208,6 +232,13 @@ const SQLSTATE_MAP: Record<string, ErrorMapping> = {
   '42702': { code: 'QUERY_FAILED', hint: '列名有歧义：给同名列加上表名 / 别名前缀。' },
   '23505': { code: 'CONFLICT', hint: '违反唯一约束：目标记录已存在，检查主键 / 唯一键取值。' },
   '23503': { code: 'CONFLICT', hint: '违反外键约束：被引用的记录不存在，或仍被其它记录引用。' },
+  // 真实 PG 只给 SQLSTATE 没有 errno：CHECK / NOT NULL 同属「约束冲突」（对应 MySQL 3819 / 1048）。
+  '23514': { code: 'CONFLICT', hint: '违反 CHECK 约束：写入值不满足表上定义的检查条件，请修正数据。' },
+  '23502': { code: 'CONFLICT', hint: '违反非空约束：必填列不能为 NULL。' },
+  // 值本身无法转换成列类型 / 超出长度或数值范围：改数据即可，不是驱动或连接故障。
+  '22P02': { code: 'QUERY_FAILED', hint: '数据格式与列类型不匹配：检查写入值的格式与类型。' },
+  '22001': { code: 'QUERY_FAILED', hint: '字符串超出列的长度限制：缩短值后重试。' },
+  '22003': { code: 'QUERY_FAILED', hint: '数值超出列类型的范围：检查数值大小后重试。' },
   '40001': { code: 'CONFLICT', hint: '事务冲突（序列化失败）：重试整个事务。' },
   '40P01': { code: 'CONFLICT', hint: '检测到死锁，事务已被回滚：重试整个事务。' },
   '55P03': { code: 'CONFLICT', hint: '目标对象被其它事务加锁：稍后重试或缩短事务。' },
@@ -248,11 +279,22 @@ export function hintForDriverError(
 ): { code: ErrorCode; hint: string; detail: string } {
   const shape = (typeof error === 'object' && error !== null ? error : {}) as DriverErrorShape
   const code = readString(shape.code) ?? ''
+  const driverName = readString(shape.name) ?? ''
+  const numericServerCode = readNumber(shape.code)
   const errno = readNumber(shape.errno)
   const sqlState = readSqlState(shape)
   const lower = message.toLowerCase()
   const detail = message
 
+  // MongoDB 的 MongoServerError 用数字 code（11000 / 121 / 50 …），先按 name + 数字码分类，
+  // 避免被消息关键词或末尾兜底吞成 QUERY_FAILED。
+  if (driverName.startsWith('Mongo') && numericServerCode !== undefined) {
+    const mapped = mongoServerErrorMapping(numericServerCode)
+    if (mapped !== undefined) return { ...mapped, detail }
+    if (numericServerCode === 18 || numericServerCode === 13 || numericServerCode === 8000) {
+      return { code: 'AUTH_FAILED', hint: 'MongoDB 认证失败：检查用户名、密码与 authSource。', detail }
+    }
+  }
   if (code === 'ECONNREFUSED' || lower.includes('econnrefused')) {
     return { code: 'CONNECTION_FAILED', hint: '目标端口没有服务在监听：确认数据库已启动、主机与端口填写正确。', detail }
   }

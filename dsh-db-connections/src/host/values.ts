@@ -181,8 +181,11 @@ export function coerceValue(value: unknown, dataType: string | undefined, dialec
   if (value === undefined) return null
   if (value === null) return null
   const type = dataType ?? ''
-  if (typeof value === 'string' && value === '') {
-    return isTextType(type) || isJsonDataType(type) || isBinaryDataType(type) ? '' : null
+  if (typeof value === 'string' && value === '' && !isJsonDataType(type)) {
+    // 文本 / 二进制空串保留；JSON 列的空串走下面的 JSON 分支序列化成 JSON 字符串 `""`
+    // （不是合法 JSON 文本的普通字符串都按 JSON 字符串字面量处理，见 P2-11），
+    // 不能原样交给数据库或当 NULL（其它非文本列的空串按 NULL 处理）。
+    return isTextType(type) || isBinaryDataType(type) ? '' : null
   }
   // 二进制列的导入约定（P2-12）：CSV / JSON 导出写成 `0x<hex>`，
   // 旧版 JSON 导出的 `{type:'binary',base64}` 也继续接受。

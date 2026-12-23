@@ -84,10 +84,12 @@ function normalizeValue(value: unknown, context: NormalizeContext, depth: number
 /** 估算一个归一化值的 JSON 字节数。 */
 function costOf(value: unknown): number {
   if (value === null) return 4
-  if (typeof value === 'string') return value.length + 2
+  // 预算按 JSON 输出的 UTF-8 字节数计算：只算字符长度会让中文等多字节文本低估 2–3 倍。
+  if (typeof value === 'string') return Buffer.byteLength(value, 'utf8') + 2
   if (typeof value === 'number' || typeof value === 'boolean') return 12
   try {
-    return JSON.stringify(value)?.length ?? 8
+    const text = JSON.stringify(value)
+    return text === undefined ? 8 : Buffer.byteLength(text, 'utf8')
   } catch {
     return 8
   }

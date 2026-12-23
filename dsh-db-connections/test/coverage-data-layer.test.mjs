@@ -382,10 +382,10 @@ test('分页参数边界：pageSize 取整与钳制、page 下限、坏 sort / f
   for (const [page, expected] of [[0, 1], [-3, 1], [Number.NaN, 1], [2.9, 2]]) {
     const result = await h.data.tablePage({ connectionId: 's1', table: 't', page, pageSize: 10 })
     assert.equal(result.page, expected, `page=${String(page)}`)
-    assert.deepEqual(adapter.calls.runStatements.at(-1).statements[0].params, [10, (expected - 1) * 10])
+    assert.deepEqual(adapter.calls.runStatements.at(-1).statements[0].params, [11, (expected - 1) * 10])
   }
   const third = await h.data.tablePage({ connectionId: 's1', table: 't', page: 3, pageSize: 10 })
-  assert.deepEqual(adapter.calls.runStatements.at(-1).statements[0].params, [10, 20])
+  assert.deepEqual(adapter.calls.runStatements.at(-1).statements[0].params, [11, 20])
   assert.equal(third.hasMore, false)
 
   // 表名 / filter / sort 形状错误。

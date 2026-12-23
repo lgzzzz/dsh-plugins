@@ -627,6 +627,10 @@ const SCHEMA_CHANGE_KEYWORDS = new Set([
   'TRUNCATE',
   'GRANT',
   'REVOKE',
+  'COMMENT',
+  'VACUUM',
+  'REINDEX',
+  'CLUSTER',
   'INSTALL',
   'UNINSTALL',
 ])
@@ -684,8 +688,15 @@ function evaluateScriptOutcome(
   let pendingWrites = false
   /** 已经无法回滚的写入。 */
   let committedWrites = false
-  /** 已经执行的 schema / 权限变更（本身就不可回滚）。 */
+  /** 已经提交 / 自动提交、无法回滚的 schema / 权限变更（MySQL 的 DDL 总是落这一档）。 */
   let schemaChanged = false
+  /**
+   * 事务内已成功执行、尚未提交的 DDL（PostgreSQL / SQLite 的 DDL 是事务性的）：
+   * 失败时随事务一起回滚，只有显式 COMMIT 或本来就处于 autocommit 时才真正落库。
+   */
+  let pendingSchema = false
+  /** 非 MySQL 脚本里显式执行过 ROLLBACK（脚本自己回滚过事务）。 */
+  let explicitRollback = false
   /** 当前是否处在数据库事务里（useTransaction:false + 脚本内 BEGIN 也会进入事务）。 */
   let inTransaction = useTransaction
   /** 会话 autocommit 状态：默认 1；脚本里的 `SET autocommit=0` 会把它关掉。 */
@@ -715,12 +726,16 @@ function evaluateScriptOutcome(
     // 以下都是 dangerous 语句。
     if (keyword === 'COMMIT') {
       if (pendingWrites) committedWrites = true
+      if (pendingSchema) schemaChanged = true
       pendingWrites = false
+      pendingSchema = false
       inTransaction = false
       continue
     }
     if (keyword === 'ROLLBACK') {
       pendingWrites = false
+      pendingSchema = false
+      if (result.ok) explicitRollback = true
       inTransaction = false
       continue
     }
@@ -747,15 +762,47 @@ function evaluateScriptOutcome(
       if (result.ok && SCHEMA_CHANGE_KEYWORDS.has(keyword)) schemaChanged = true
       continue
     }
+    if (dialect !== 'mysql') {
+      // PostgreSQL / SQLite 的 DDL 可以随事务回滚（与 MySQL 不同）：
+      // - useTransaction:true 且尚未提交时成功执行 DDL 只记 pendingSchema；
+      //   之后的 COMMIT 才把它变成 irreversible，ROLLBACK / 事务末尾自动回滚则清除；
+      // - useTransaction:false（autocommit）或脚本自己 COMMIT 之后再执行 DDL：
+      //   语句一成功就已经落库，直接记 schemaChanged，后续失败不能再谎称没有变更。
+      // BEGIN / START 在事务外开始事务；PostgreSQL 里在已有事务中只是 warning、不提交任何东西。
+      if (keyword === 'BEGIN' || keyword === 'START') {
+        if (result.ok && !inTransaction) inTransaction = true
+        continue
+      }
+      if (SCHEMA_CHANGE_KEYWORDS.has(keyword)) {
+        if (result.ok) {
+          if (inTransaction) pendingSchema = true
+          else schemaChanged = true
+        }
+        continue
+      }
+    }
     // CALL / DO 可能执行包含 COMMIT 的过程体；保守地视为已提交（仅当确有写入待提交）。
-    if ((keyword === 'CALL' || keyword === 'DO') && pendingWrites) {
-      committedWrites = true
-      pendingWrites = false
+    if (keyword === 'CALL' || keyword === 'DO') {
+      if (pendingWrites) {
+        committedWrites = true
+        pendingWrites = false
+      }
+      if (pendingSchema) {
+        schemaChanged = true
+        pendingSchema = false
+      }
     }
   }
   const irreversible = failedCount > 0 && (committedWrites || schemaChanged)
   // autocommit 被脚本关掉时，驱动的收尾 ROLLBACK 会撤销隐式事务里的写入，按「回滚执行过」处理。
-  const rolledBack = failedCount > 0 && (useTransaction || autocommitDisabled)
+  // PostgreSQL 的 driver 还会在 useTransaction:false + 脚本显式 BEGIN 失败时主动回滚
+  // 未提交事务（状态 T/E）；这种真实发生过的回滚同样要计入 rolledBack，不能只报 false。
+  const rolledBack = failedCount > 0 && (
+    useTransaction
+    || autocommitDisabled
+    || explicitRollback
+    || (dialect === 'postgres' && inTransaction)
+  )
   return {
     failedCount,
     rolledBack,
@@ -1150,6 +1197,12 @@ export function createSqlDataService(context: DataContext): SqlDataService {
         continue
       }
       if (dialect !== 'mysql') {
+        if (dialect === 'postgres') {
+          // PostgreSQL 驱动自己在执行前用 SELECT COUNT(*) 估算单表 UPDATE / DELETE、
+          // INSERT … VALUES / SELECT，估不出的形状（CALL、WITH 数据修改 CTE 等）由驱动
+          // fail-closed 拒绝；宿主这里再一刀切会把驱动已能安全估算的语句也挡死（S3）。
+          continue
+        }
         throw unestimableAutocommitWrite(item.text, '当前方言下无法在执行前可靠估算影响行数')
       }
       const countSql = plainCountQuery(item.text, dialect)
@@ -1552,7 +1605,10 @@ export function createSqlDataService(context: DataContext): SqlDataService {
           table: tableRef,
           filters,
           ...(sort === undefined ? {} : { sort }),
-          limit: pageSize,
+          // 多取一行交给驱动判断 hasMore（驱动最多读到 maxRows + 1 行，buildResult 按
+          // maxRows=pageSize 截回并只由真实多出来的那一行决定 hasMore）；SQL 自身只取
+          // pageSize 时驱动永远看不到第 pageSize+1 行，恰好满页的最后一页无法区分是否还有下一页。
+          limit: pageSize + 1,
           offset: (page - 1) * pageSize,
         }), dialect, sort, primaryKey)
         const started = Date.now()
@@ -1569,7 +1625,7 @@ export function createSqlDataService(context: DataContext): SqlDataService {
         })
         const first = results[0]
         if (first === undefined || !first.ok) {
-          throw new DbError('QUERY_FAILED', first?.error?.message ?? '读取表数据失败')
+          throw new DbError(asErrorCode(first?.error?.code) ?? 'QUERY_FAILED', first?.error?.message ?? '读取表数据失败')
         }
         const warnings: string[] = []
         let total: number | undefined
@@ -1607,8 +1663,9 @@ export function createSqlDataService(context: DataContext): SqlDataService {
           rows,
           page,
           pageSize,
-          // 驱动明确还有更多行，或当前页正好满页（可能还有下一页）。
-          hasMore: first.hasMore === true || rows.length >= pageSize,
+          // 只信驱动多读一行 / 字节预算给出的 hasMore：正好满页不等于还有下一页
+          // （否则恰好 N×pageSize 的表最后一页会谎报还有更多行）。
+          hasMore: first.hasMore === true,
           ...(total === undefined ? {} : { total }),
           durationMs: Date.now() - started,
           // 如实返回驱动的截断标记：字节 / 单元格上限命中时为 true，而不是靠行数猜。
@@ -1648,7 +1705,9 @@ export function createSqlDataService(context: DataContext): SqlDataService {
           signal: input.signal,
         })
         const first = results[0]
-        if (first === undefined || !first.ok) throw new DbError('QUERY_FAILED', first?.error?.message ?? '插入失败')
+        if (first === undefined || !first.ok) {
+          throw new DbError(asErrorCode(first?.error?.code) ?? 'QUERY_FAILED', first?.error?.message ?? '插入失败')
+        }
         return { ok: true, affectedRows: first.affectedRows ?? 0 }
       } catch (error) {
         return failureOf(error)
@@ -1689,7 +1748,9 @@ export function createSqlDataService(context: DataContext): SqlDataService {
           signal: input.signal,
         })
         const first = results[0]
-        if (first === undefined || !first.ok) throw new DbError('QUERY_FAILED', first?.error?.message ?? '更新失败')
+        if (first === undefined || !first.ok) {
+          throw new DbError(asErrorCode(first?.error?.code) ?? 'QUERY_FAILED', first?.error?.message ?? '更新失败')
+        }
         const affectedRows = first.affectedRows ?? 0
         // 主键覆盖校验之后仍命中多行，说明主键元数据不可靠：宁可报错，不假装成功。
         if (affectedRows > 1) {
@@ -1758,7 +1819,9 @@ export function createSqlDataService(context: DataContext): SqlDataService {
           signal: input.signal,
         })
         const failed = results.find(result => !result.ok)
-        if (failed !== undefined) throw new DbError('QUERY_FAILED', failed.error?.message ?? '删除失败')
+        if (failed !== undefined) {
+          throw new DbError(asErrorCode(failed.error?.code) ?? 'QUERY_FAILED', failed.error?.message ?? '删除失败')
+        }
         const over = results.find(result => (result.affectedRows ?? 0) > 1)
         if (over !== undefined) {
           throw new DbError('MULTI_ROW_AFFECTED', `一条删除语句影响了 ${over.affectedRows} 行：主键定位不唯一`, {
@@ -1810,7 +1873,18 @@ export function createSqlDataService(context: DataContext): SqlDataService {
         if (readBoolean(input.dryRun, false)) {
           // 预览里把「省略列」显示成 null（JSON 里不存在对应值），不影响实际执行的 DEFAULT 语义。
           const preview = plan.rows.slice(0, 20).map(row => row.map(cell => (cell === OMIT_COLUMN ? null : cell)))
-          return { ok: true, columns: plan.columns, total: plan.total, preview, errors: plan.errors }
+          const errorCount = plan.errors.length
+          // 与正式执行结果同一套截断约定：宿主最多返回前 100 条，其余只报 errorCount / errorsTruncated，
+          // 预览接口同样不能把整份超大错误列表塞进响应。
+          return {
+            ok: true,
+            columns: plan.columns,
+            total: plan.total,
+            preview,
+            errors: plan.errors.slice(0, HOST_LIMITS.importErrorPreview),
+            ...(errorCount === 0 ? {} : { errorCount }),
+            ...(errorCount > HOST_LIMITS.importErrorPreview ? { errorsTruncated: true as const } : {}),
+          }
         }
         if (plan.errors.length > 0 && stopOnError) {
           throw new DbError('IMPORT_FAILED', '存在无法转换的行', {

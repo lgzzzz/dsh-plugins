@@ -26,7 +26,7 @@ import { CONNECT_TIMEOUT_MS } from '../limits.ts'
 import { buildResult } from '../serialize.ts'
 import { DbError } from '../errors.ts'
 import { quoteIdentifier } from '../sql/identifiers.ts'
-import { firstKeyword, scanTokens } from '../sql/tokenize.ts'
+import { firstKeyword, scanTokens, splitStatements } from '../sql/tokenize.ts'
 import { wrapDriverError } from './errors.ts'
 import { createLikeMatcher } from './like.ts'
 import type {
@@ -223,6 +223,47 @@ function appearsToAffectRows(sql: string): boolean {
     )
   }
   return SQLITE_ROW_WRITE_KEYWORDS.has(firstKeyword(sql, 'sqlite'))
+}
+
+/**
+ * 可以确定不会改动 SQLite 连接级会话状态的语句首关键字。
+ *
+ * - 只读：SELECT / VALUES / TABLE / EXPLAIN（EXPLAIN 只编译、不执行）/ WITH；
+ * - 普通 DML：INSERT / UPDATE / DELETE / REPLACE（WITH 前缀的 DML 也走 WITH）。
+ *
+ * SQLite 没有 PostgreSQL 的 `DISCARD ALL`，也没有 MySQL 那种「归还连接前逐项复位」的廉价手段。
+ * ATTACH / DETACH（数据库别名）、PRAGMA（连接级开关，例如 query_only / foreign_keys /
+ * busy_timeout）、CREATE TEMP …（TEMP 表 / 视图 / 触发器会遮蔽 main 表、在后续写入时触发）、
+ * BEGIN / COMMIT / ROLLBACK（显式事务控制）以及所有 DDL（可能带 TEMP 关键字或指向 temp /
+ * 已 ATTACH 的 schema）都会把状态保存在物理连接上，因此一律不在白名单里，请求结束后丢弃 worker。
+ *
+ * 读取类 pragma 表值函数（`SELECT * FROM pragma_busy_timeout`）在 SQLite 中只能查询、不能赋值
+ * （含参数的 `pragma_xxx(value)` 会报「too many arguments」），所以 SELECT 仍可留在白名单。
+ */
+const SQLITE_SESSION_SAFE_KEYWORDS = new Set([
+  'SELECT',
+  'VALUES',
+  'TABLE',
+  'EXPLAIN',
+  'WITH',
+  'INSERT',
+  'UPDATE',
+  'DELETE',
+  'REPLACE',
+])
+
+/**
+ * 一段 SQL 里是否可能有语句改动连接级会话状态。
+ *
+ * 按 `splitStatements` 逐条对照白名单：切分失败（failClosed）、不是已知无状态首关键字
+ * （ATTACH / DETACH / PRAGMA / 事务控制 / 任意 DDL / VACUUM 等）都算「可能弄脏」。
+ * 宁可多销毁一次 worker，也不能把 ATTACH 别名、TEMP 对象或 PRAGMA 开关留给下一个请求：
+ * 那会让下一次不需要票据的读写继承上一次已获许可的会话状态，绕过 ATTACH 的票据门禁。
+ */
+function mayTouchSessionState(sql: string): boolean {
+  return splitStatements(sql, 'sqlite').some(
+    slice => slice.failClosed === true || !SQLITE_SESSION_SAFE_KEYWORDS.has(slice.keyword),
+  )
 }
 
 /** 跳过一个带括号的片段，返回右括号之后的偏移；结构不完整时返回 undefined。 */
@@ -678,6 +719,11 @@ export function createSqliteAdapter(record: ConnectionRecord, deps: DriverDeps =
      */
     const affectedLimit = options.maxAffectedRows
     let affectedTotal = 0
+    /**
+     * 本次脚本是否可能出现连接级会话状态（ATTACH / PRAGMA / TEMP 对象 / 显式事务控制 / DDL）。
+     * 即使语句执行失败也不能假设状态没留下：ATTACH 别名不受 ROLLBACK 影响，PRAGMA 可能已生效。
+     */
+    const sessionStateRisk = options.statements.some(statement => mayTouchSessionState(statement.sql))
     // 事务期间独占适配器：别的请求（读或写）不会插进 BEGIN…COMMIT 之间。
     const release = await acquireLock(options.signal)
     try {
@@ -824,9 +870,14 @@ export function createSqliteAdapter(record: ConnectionRecord, deps: DriverDeps =
             await sendRequest(active, { op: 'queryOnly', value: false }, options.timeoutMs)
           } catch {
             broken = true
-            await dropWorker(active)
           }
         }
+        // 两类情况连接都不能继续复用：
+        // - broken：worker 失效或事务状态未知（例如错误消息含 timeout 被映射成 TIMEOUT、但
+        //   worker 其实还活着），连接里可能留着未提交事务或 query_only=ON；
+        // - sessionStateRisk：本次脚本可能出现 ATTACH 别名、PRAGMA 开关、TEMP 对象或未结束的
+        //   事务。SQLite 没有 DISCARD ALL，彻底复位只能关闭连接（连同别名 / TEMP 对象 / 事务一起消失）。
+        if (broken || sessionStateRisk) await dropWorker(active)
       }
       if (isAborted(options.signal)) throw new DbError('CANCELLED', '操作已取消')
       return results

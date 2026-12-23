@@ -225,9 +225,19 @@ export function createRedisAdapter(record: ConnectionRecord, deps: DriverDeps = 
   let redisCtorPromise: Promise<any> | undefined
   let closed = false
 
-  /** 解析本次操作的目标库：请求值优先，其次连接记录，最后连接串里的库编号。 */
+  /**
+   * URL 里的库编号：路径 `/3` 或 query `?db=3`（路径优先，databaseFromUrl 负责校验 0–15）。
+   * 返回文本形式，交给 databaseIndexOf 统一校验 / 转数字。
+   */
+  const urlDatabaseOf = (): string | undefined => {
+    if (typeof endpoint.url !== 'string' || endpoint.url === '') return undefined
+    const index = databaseFromUrl(endpoint.url)
+    return index === undefined ? undefined : String(index)
+  }
+
+  /** 解析本次操作的目标库：请求值优先，其次连接记录，最后 URL（路径优先于 query `db`）。 */
   const databaseOf = (value: string | undefined): number =>
-    databaseIndexOf(value ?? record.database ?? endpoint.database)
+    databaseIndexOf(value ?? record.database ?? endpoint.database ?? urlDatabaseOf())
 
   /** 把 ioredis 的通用断连文案还原成 error 事件里的原始错误。 */
   const rootError = (client: any, error: unknown): unknown => {
@@ -799,7 +809,7 @@ export function createRedisAdapter(record: ConnectionRecord, deps: DriverDeps = 
     type: 'redis',
 
     async test(signal?: AbortSignal): Promise<TestResult> {
-      const database = databaseIndexOf(record.database ?? endpoint.database)
+      const database = databaseIndexOf(record.database ?? endpoint.database ?? urlDatabaseOf())
       if (isAborted(signal)) throw cancelledError()
       let client: any
       try {
@@ -836,7 +846,7 @@ export function createRedisAdapter(record: ConnectionRecord, deps: DriverDeps = 
     },
 
     async listSchemas(database?: string): Promise<SchemaInfo[]> {
-      return [{ name: String(databaseIndexOf(database ?? record.database ?? endpoint.database)) }]
+      return [{ name: String(databaseIndexOf(database ?? record.database ?? endpoint.database ?? urlDatabaseOf())) }]
     },
 
     async listTables(): Promise<TableInfo[]> {

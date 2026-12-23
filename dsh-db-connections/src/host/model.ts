@@ -316,9 +316,11 @@ export function normalizeComplete(record: unknown): NormalizedProfile {
   const database = file ? undefined : normalizeDatabaseText(record.database)
   assertDatabaseForType(database, entry.key)
   const schema = file ? undefined : optionalText(record.schema, 'schema', SCHEMA_MAX, 'schema')
-  const sslMode = file
-    ? undefined
-    : (normalizeSslMode(record.sslMode) ?? strictSslModeFromUrl(url) ?? DEFAULT_SSL_MODE)
+  const explicitSslMode = file ? undefined : normalizeSslMode(record.sslMode)
+  // 显式 sslMode 优先，但 URL 里的 ssl / tls 取值照样要校验：非法值不能因为旁边有显式字段
+  // 就被静默忽略（README 承诺新建 / 修改报 INVALID_INPUT；无显式字段的历史记录在下次保存时被拒）。
+  const urlSslMode = file ? undefined : strictSslModeFromUrl(url)
+  const sslMode = file ? undefined : (explicitSslMode ?? urlSslMode ?? DEFAULT_SSL_MODE)
   const notes = optionalText(record.notes, '备注', NOTES_MAX, 'notes')
   const allowWrites = normalizeBoolean(record.allowWrites, 'allowWrites', 'allowWrites') ?? false
   const color = normalizeColor(record.color) ?? 'default'

@@ -257,7 +257,7 @@ function lateAbortSignal() {
 // 库号来源与解析
 // ===========================================================================
 
-test('Redis 库号来源：请求值 > record > URL 路径，query db 不参与目标库选择', async () => {
+test('Redis 库号来源：请求值 > record > URL 路径 > URL query db', async () => {
   const fake = fakeRedisFactory()
   const adapter = redisAdapter(fake, {
     database: '5',
@@ -280,7 +280,7 @@ test('Redis 库号来源：请求值 > record > URL 路径，query db 不参与�
     await adapter.close()
   }
 
-  // record 未填时用 URL 路径；URL 的 ?db= 不参与目标库选择，只在连接后影响切库。
+  // record 未填时用 URL 路径；URL query 的 db 在没有路径时同样作为默认库。
   const pathFake = fakeRedisFactory()
   const pathAdapter = redisAdapter(pathFake, {
     database: undefined,
@@ -300,9 +300,9 @@ test('Redis 库号来源：请求值 > record > URL 路径，query db 不参与�
     url: 'redis://127.0.0.1:6379?db=4',
   })
   try {
-    assert.deepEqual(await queryAdapter.listSchemas(), [{ name: '0' }])
-    assert.equal((await queryAdapter.test()).database, '0')
-    assert.deepEqual(selectsOf(queryFake.instances[0]), [['SELECT', '0']])
+    assert.deepEqual(await queryAdapter.listSchemas(), [{ name: '4' }])
+    assert.equal((await queryAdapter.test()).database, '4')
+    assert.deepEqual(selectsOf(queryFake.instances[0]), [])
   } finally {
     await queryAdapter.close()
   }
