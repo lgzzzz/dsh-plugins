@@ -1,5 +1,5 @@
 /**
- * 对话区阅读辅助的样式表：六组锚点都在，手机端只在媒体条件内藏轨道 + 给三枚按钮定形，
+ * 对话区阅读辅助的样式表：五组锚点都在，手机端只在媒体条件内藏轨道 + 给三枚按钮定形，
  * 整张表不碰字号与布局宽度，消息内插件引用胶囊按基线链对齐、不写死构建哈希。
  *
  * 运行：`node test/css-reading.test.mjs`（或 pnpm test）。
@@ -37,7 +37,6 @@ checkTrue('胶囊不写死 CSS Module 构建哈希', !/\.[A-Za-z0-9]{4,}_(chip|c
 for (const [label, needle] of [
   ['轮次导航轨道', '[data-conversation-scroll]'],
   ['轨道 frame 局部类名', '_frame'],
-  ['过程组展开体', '[data-step-process-body]'],
   ['提问卡片热区', '[data-question-key]'],
   ['工具行体量后缀', '_summarySuffix'],
   ['消息内插件引用胶囊', 'data-message-bubble'],
@@ -60,7 +59,6 @@ if (headerCheck !== undefined) {
   check('契约不接受 header 挪出 section', pattern.test(siblingHeader), false)
 }
 
-checkTrue('过程组取消内层限高', declarations.includes('max-height: none'))
 checkTrue('不碰字号', !/font-size\s*:/.test(declarations))
 checkTrue('不碰正文限宽', !declarations.includes('--dsh-chat-content-width'))
 checkTrue('不碰左右栏宽度', !declarations.includes('[data-side="sidebar"]'))

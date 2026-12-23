@@ -5,7 +5,7 @@
 - `binding.ts`：固定行 / 普通绑定与手势匹配、逻辑修饰键 `primary` 的平台展开、键帽格式化；
 - `capture.ts`：捕获阶段读取按键元素、物理手势、输入区域与模态状态。
 
-使用方是 [`dsh-keyboard-bridge`](dsh-keyboard-bridge.md)、[`dsh-keyboard-scroll-paging`](dsh-keyboard-scroll-paging.md) 与 [`dsh-turn-process-collapse`](dsh-turn-process-collapse.md)。它的客户端 bundle 会把这几个模块内联进去（没有需要共享的运行时标识），因此包本身不引入任何全局状态，也不会在浏览器里成为单例。
+使用方是 [`dsh-keyboard-bridge`](dsh-keyboard-bridge.md)、[`dsh-keyboard-scroll-paging`](dsh-keyboard-scroll-paging.md) 与 [`dsh-turn-process-control`](dsh-turn-process-control.md)。它的客户端 bundle 会把这几个模块内联进去（没有需要共享的运行时标识），因此包本身不引入任何全局状态，也不会在浏览器里成为单例。
 
 -----
 

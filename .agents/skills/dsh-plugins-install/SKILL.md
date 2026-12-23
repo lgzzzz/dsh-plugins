@@ -66,8 +66,8 @@ plugin_manager { action: "install_bundle", target: "<仓库根>/<目录名>" }
 
 - 每装一个看返回：成功且 `enabled` 为真再装下一个；失败就停下报告，不要跳过去继续。
 - `dsh-git-guard` 会额外弹一张卡，这是设计行为；拒绝则这次调用失败、profile 不变。
-- 只装带 `dsh.bundle` 的 `dsh-*` 目录。`dsh-shortcut-utils`、`dsh-dom-anchor-utils`、
-  `dsh-turn-process-utils` 是共享工具包；`example/`、`dbx/`、`scripts/`、`.agents/` 不是插件。
+- 只装带 `dsh.bundle` 的 `dsh-*` 目录。`dsh-shortcut-utils`、`dsh-dom-anchor-utils`
+  是共享工具包；`example/`、`dbx/`、`scripts/`、`.agents/` 不是插件。
 - 不要用 `dsh plugin add`（改 profile 的 bash 调用会走沙箱升级授权），也不要用
   `add-plugins.sh`（整仓一次性挂载，不是这里的逐个安装）。
 

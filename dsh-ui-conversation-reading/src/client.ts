@@ -1,12 +1,12 @@
 /**
  * 浏览器半部：挂一条样式表（`css-reading.ts`），并在手机档装上轮次按钮（`turn-controls.ts`）。
  *
- * 样式表里的规则是纯呈现调整：轮次导航轨道常显、过程组展开体平铺、提问卡片整条标题栏可点、
+ * 样式表里的规则是纯呈现调整：轮次导航轨道常显、提问卡片整条标题栏可点、
  * 编辑 / 写入 / apply_patch 工具行的体量后缀隐藏；另一条只在手机档（粗指针且 ≤1023px）把
  * 轨道整条藏起来、把三枚按钮交给轮次控件。
  *
  * 轮次控件只在手机档安装：桌面（细指针或 ≥1024 触屏）既不挂按钮也不挂观察器。折叠能力来自
- * `dsh-turn-process-collapse` 的客户端服务，插件被关掉时服务消失、中间按钮置灰。
+ * `dsh-turn-process-control` 的客户端服务，插件被关掉时服务消失、中间按钮置灰。
  */
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
@@ -36,7 +36,7 @@ export function apply(ctx?: Context): void {
   let controls: TurnControls | null = null
   const resync = (): void => { controls?.sync() }
 
-  // 折叠能力来自 dsh-turn-process-collapse 的客户端服务；那个插件没启用时服务永远不就绪，
+  // 折叠能力来自 dsh-turn-process-control 的客户端服务；那个插件没启用时服务永远不就绪，
   // 中间按钮保持置灰。
   ctx.inject(['turnProcessCollapse'], (scope) => {
     scope.effect(() => {

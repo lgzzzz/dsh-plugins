@@ -30,7 +30,7 @@ const MAX_DESCRIPTION = 80
  */
 const DSH_RANGE = '>=0.3.0-rc.4 <0.3.1-0'
 /** 插件允许 import 的共享包（见 docs/plugin-scope.md「共享包白名单」）。 */
-const SHARED_PACKAGES = new Set(['dsh-shortcut-utils', 'dsh-dom-anchor-utils', 'dsh-turn-process-utils'])
+const SHARED_PACKAGES = new Set(['dsh-shortcut-utils', 'dsh-dom-anchor-utils'])
 /** 不参与校验的目录（避免把依赖目录当成插件）。 */
 const IGNORED_DIRECTORIES = new Set(['node_modules'])
 const JSON_OUTPUT = process.argv.includes('--json')

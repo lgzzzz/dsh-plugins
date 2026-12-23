@@ -67,7 +67,6 @@ DSH 的插件是装卸的最小单位：用户在「设置 → 插件」里开�
 | --- | --- |
 | `dsh-shortcut-utils` | 固定行绑定匹配、键帽格式化、捕获阶段手势 / 归属读取、键盘桥接共用的运行时查询 |
 | `dsh-dom-anchor-utils` | 浏览器半部的 DOM 形状、点击模拟、fiber 遍历与 `<style>` 安装 |
-| `dsh-turn-process-utils` | 轮次过程开合两包共用的锚点常量与作用域解析 |
 
 插件的 `src` 不允许 import 另一个插件的 `src`；只允许 import 上表共享包的子路径。共享包在客户端构建时内联进各自的 bundle，没有独立运行时。
 

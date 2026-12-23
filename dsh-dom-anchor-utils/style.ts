@@ -2,7 +2,8 @@
  * 往文档里装一条插件 `<style>`，并返回卸载函数。
  *
  * 本模块属于共享包 `dsh-dom-anchor-utils`：`dsh-ui-motion-off` / `dsh-ui-typography` /
- * `dsh-ui-layout-pins` / `dsh-ui-conversation-reading` 四个浏览器半部按子路径引用，
+ * `dsh-ui-layout-pins` / `dsh-ui-conversation-reading` / `dsh-turn-process-control`
+ * 五个浏览器半部按子路径引用，
  * 构建时内联进各自的 bundle；包本身没有独立运行时，模块级也没有可变状态，每次调用
  * 各自安装、各自卸载。
  */

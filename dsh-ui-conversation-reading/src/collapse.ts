@@ -1,9 +1,9 @@
 /**
- * 「折叠中间步骤」的能力面：由 `dsh-turn-process-collapse` 以客户端服务
+ * 「折叠中间步骤」的能力面：由 `dsh-turn-process-control` 以客户端服务
  * `turnProcessCollapse` 暴露，手机端轮次按钮按名字取用。
  *
  * 跨插件协作只走服务、不 import 另一个插件的 `src`（见 docs/plugin-scope.md）。服务名的
- * 字符串与 `dsh-turn-process-collapse/src/service.ts` 的 `COLLAPSE_SERVICE_NAME` 必须一致，
+ * 字符串与 `dsh-turn-process-control/src/service.ts` 的 `COLLAPSE_SERVICE_NAME` 必须一致，
  * 由 `test/turn-controls.test.mjs` 对照那边的导出断言。
  */
 

@@ -31,8 +31,7 @@
 | `dsh-models-page-hide-deepseek-api` | 「设置 → 模型」页里**不再出现** DeepSeek API 提供方那张卡片（连同它的凭据状态与编辑入口），DeepSeek 账号与其它提供方照常：在卡片内部渲染一个不可见的标记元素，一条 CSS 规则按标记隐藏整张卡片；不改 provider 路由，模型选择器与网页搜索的计费规则都不受影响 | [说明](dsh-models-page-hide-deepseek-api.md) |
 | `dsh-jobs-detail-reveal` | 点开「后台任务」里某条命令的输出后，会话面板自动把这块命令输出整块滚进可视区，并多让一个任务行（28px）：输出的下沿不压在面板底边上，下一条任务（状态点、名称、时长）整行露出来（按最少滚动对齐，已经在眼里就不动；输出本身比面板还高时对齐顶边）；详情挂载后逐帧校正，跟着流式变高的输出把下沿留在可视区里。只动面板的 `scrollTop`，不改上游产物 | [说明](dsh-jobs-detail-reveal.md) |
 | `dsh-jobs-steady-rows` | 会话面板分两栏：「后台任务」只显示后台任务；前台命令单开一栏「前台任务」——跑满 1 秒才出现（几十毫秒到几百毫秒的命令完全不出现），一结束就消失（不合成「已结束」行，也不留停留时间）。点一行可展开实时输出（面板内容槽 + 上游终端卡片）；展开着的输出在行搬家、上方行增减时补面板 `scrollTop` 停在屏幕原处（两个分区都适用）；读者自己滚过就把镜头交还。前台一栏是自己注册的会话面板活动（不画行、由面板统一渲染），不改显示顺序、不改上游产物、不改 profile | [说明](dsh-jobs-steady-rows.md) |
-| `dsh-turn-process-pin` | 把已结束轮次的中间过程锁定为展开（详细模式下新消息 / 自动收起不再折叠整轮），锁定后标题右侧的展开箭头随之隐藏 | [说明](dsh-turn-process-pin.md) |
-| `dsh-turn-process-collapse` | `⌘⌥.` / `Ctrl+Alt+.` 折叠当前会话已展开的工作步骤（锁定轮次除外），把所有仍在平铺的过程组封口成历史轮次的组头形态，并按阅读线保持阅读位置；同一份折叠实现以客户端服务 `turnProcessCollapse` 暴露给其它插件（手机端轮次按钮的「折叠中间步骤」直接调用它） | [说明](dsh-turn-process-collapse.md) |
+| `dsh-turn-process-control` | 轮次过程控制：把已结束轮次的中间过程锁定为展开（锁定后标题右侧的展开箭头隐藏）；`⌘⌥.` / `Ctrl+Alt+.` 折叠当前会话已展开的工作步骤（锁定轮次除外），把所有仍在平铺的过程组封口成历史轮次的组头形态，并按阅读线保持阅读位置（同一份折叠实现以客户端服务 `turnProcessCollapse` 暴露给其它插件，手机端轮次按钮的「折叠中间步骤」直接调用它）；运行中最后一个仍在流式输出的过程组也可封口：更早的非流式成员冻结（组头收起时隐藏），活跃成员与新输出继续显示在组头之后，组头在组仍流式期间显示静态摘要；取消过程组展开体的内层限高滚动口（平铺）；宿主半部把 `ui-chat` 的三项工作步骤设置持续回写为固定值（`transcriptView=detailed`、`collapseTiming=next-input`、`foldedReplies=all`），浏览器半部禁用设置页里这三行的下拉按钮（行保持显示） | [说明](dsh-turn-process-control.md) |
 | `dsh-changes-open-defaults` | 改动视图默认呈现：改动卡片标题与会话面板那行「本地变更」打开 changes 页面时默认全屏，其余任何打开右栏的入口默认非全屏；审查标签页按呈现方式默认分栏并默认换行 | [说明](dsh-changes-open-defaults.md) |
 | `dsh-changes-card-presentation` | 改动卡片呈现：关掉卡片 500ms 悬停浮层；宿主启动时给上游产物打一行带版本标记的补丁，让单文件改动卡片也按「已编辑 1 个文件 + 文件行」的汇总形制渲染；干净首次打补丁写原文备份，重启后卸载仍可恢复 | [说明](dsh-changes-card-presentation.md) |
 | `dsh-changes-comment-keys` | 行内评论框键盘：Enter 添加到输入框、Shift+Enter 换行、Esc 取消；输入法组合中与空文本放行 | [说明](dsh-changes-comment-keys.md) |
@@ -48,7 +47,7 @@
 | `dsh-ui-layout-pins` | 布局固定：左右栏 / 右栏文件列表 / 主对话正文宽度都不可拖动改宽（含固定 280px 与宽度把手隐藏）；会话面板常开、停靠探针与固定宽高、层级抬高，启动期恢复被历史关掉的面板；左栏只允许因窗口变窄自动收起（守卫、按钮隐藏与官方绑定清空）；「本地变更」「变更请求」文件列表 280px | [说明](dsh-ui-layout-pins.md) |
 | `dsh-ui-typography` | 字号统一 14px：右栏预览 / 文档 / 计划、对话卡片、触发条、后台任务区、子智能体会话树、过程组成员区、改动文件卡片、侧栏时间戳、命令结果行、授权卡小字、会话面板整棵子树，以及「本地变更」「变更请求」两页；轨迹视图（账本表格 / 时间轴 / 工具栏，含事件列左侧「第 N 轮」与种类两个徽标）固定 13px，两枚徽标同一条中心线、事件列宽同步加宽让它们不重叠 | [说明](dsh-ui-typography.md) |
 | `dsh-ui-motion-off` | 关闭动画：开关左右栏不做轨道动画、右栏打开 / 关闭不做滑入滑出、左栏开关不做内容淡入淡出与轨道滑入、窄屏抽屉左栏开合不滑动、左栏列表的行排序不再播放 FLIP 位移与淡入淡出（包住 `Element.prototype.animate`） | [说明](dsh-ui-motion-off.md) |
-| `dsh-ui-conversation-reading` | 对话区阅读辅助：轮次导航轨道常显（悬停预览与点击跳转不变）、手机端把轨道换成左缘三枚 30px 小圆钮（上一轮 / 折叠中间步骤 / 下一轮，折叠走 `dsh-turn-process-collapse` 的服务）、过程组展开体平铺不内层限高、提问卡片整条标题栏可点、编辑 / 写入 / apply_patch 工具行不显示体量后缀、用户消息气泡内插件引用胶囊的标签文字与相邻正文基线对齐（实测差 0px） | [说明](dsh-ui-conversation-reading.md) |
+| `dsh-ui-conversation-reading` | 对话区阅读辅助：轮次导航轨道常显（悬停预览与点击跳转不变）、手机端把轨道换成左缘三枚 30px 小圆钮（上一轮 / 折叠中间步骤 / 下一轮，折叠走 `dsh-turn-process-control` 的服务）、提问卡片整条标题栏可点、编辑 / 写入 / apply_patch 工具行不显示体量后缀、用户消息气泡内插件引用胶囊的标签文字与相邻正文基线对齐（实测差 0px） | [说明](dsh-ui-conversation-reading.md) |
 | `dsh-sidebar-session-highlight` | 左栏当前会话高亮：会话行与搜索视图里命中当前会话的结果行，把与悬停同值的底色换成品牌色浅底（浅色 24% / 深色 36%，与左栏底色混成实色，选中行跨平台同色）；只改背景色，不画左缘色条、不加粗标题，字号 / 行高 / 内边距 / 边框 / 布局与行的点击、重命名、拖拽、键盘行为都不动 | [说明](dsh-sidebar-session-highlight.md) |
 | `dsh-desktop-notify` | 桌面通知 | — |
 | `dsh-directory-picker-browse` | 目录选择固定为应用内浏览对话框：停用上游自适应选择器，直接组合浏览后端，并由浏览器半部占用三个目录流位置（空白页、左栏、`workspace.picker` 实例），把入口交给常驻的 `directory.browser.web` 工厂 | [说明](dsh-directory-picker-browse.md) |
@@ -65,7 +64,7 @@
 
 > `dsh-jobs-optimize` 已退役并从仓库移除：0.2.2-rc.2 起上游后台任务控件原生实现悬停 150ms 展开、离开 120ms 折叠与点击钉住，插件不再必要。
 
-> 以下三个不是可安装插件，不在上表：`dsh-shortcut-utils`（固定行匹配、键帽格式化、捕获层手势 / 归属读取与键盘桥接共用查询，见[说明](dsh-shortcut-utils.md)）、`dsh-dom-anchor-utils`（DOM 形状、点击模拟、fiber 遍历、`<style>` 安装）、`dsh-turn-process-utils`（轮次过程锁定与折叠共用的锚点常量）。它们没有 `dsh.bundle`，只在构建期内联进使用方。
+> 以下两个不是可安装插件，不在上表：`dsh-shortcut-utils`（固定行匹配、键帽格式化、捕获层手势 / 归属读取与键盘桥接共用查询，见[说明](dsh-shortcut-utils.md)）、`dsh-dom-anchor-utils`（DOM 形状、点击模拟、fiber 遍历、`<style>` 安装）。它们没有 `dsh.bundle`，只在构建期内联进使用方。
 
 ## 主题文档
 
@@ -91,7 +90,7 @@
 | `dsh-ui-layout-pins` | [`css-contract.json`](../dsh-ui-layout-pins/css-contract.json) | 布局宽度 / 拖动柄 / 右栏文件列表 / 正文限宽与面板停靠算式 + 会话面板开关 / 探针 / pinned 键 + 左栏收起按钮与公开 `toggleSidebar` + 左栏开关命令与 `edit` 写入面 + 改动文件树分隔条与 280px 对齐列（共 51 条） |
 | `dsh-ui-typography` | [`css-contract.json`](../dsh-ui-typography/css-contract.json) | 14px 覆盖依赖的 `data-*` 锚点、`role` / `aria-label` 的中英文文案、CSS 令牌、槽位键 + 轨迹页 13px 与轨道算式（浮层标记与子树、轮次 / 种类标签尺寸与两个宽度上限、620px 容器断点、事件列 / 种类槽类名）+ 两个 forge 字号锚点与反向 `!important`（共 58 条） |
 | `dsh-ui-motion-off` | [`css-contract.json`](../dsh-ui-motion-off/css-contract.json) | 轨道动画 `data-animating` + 右栏面板 / dockkit 的 host / empty / divider 过渡锚点 + 左栏 `sidebar` 槽位与 `AnimatedRows` 的导出 / 行查询 / `animate` / `_exits`（共 20 条） |
-| `dsh-ui-conversation-reading` | [`css-contract.json`](../dsh-ui-conversation-reading/css-contract.json) | 轮次导航 frame / slot 与窄容器隐藏规则 + 刻度 `data-index` / `aria-current` + ChatView `data-chat-flow` / 浮动层类名 + 两个布局变量 + 过程组平铺 + 提问卡片热区 + 工具行 summarySuffix / diffStat + 消息气泡 `data-message-bubble` 与插件引用胶囊 `_chip` / `_content` / `title^="@["` / Tag `data-tone` / 提及前缀 `@[` / 结构（共 28 条） |
+| `dsh-ui-conversation-reading` | [`css-contract.json`](../dsh-ui-conversation-reading/css-contract.json) | 轮次导航 frame / slot 与窄容器隐藏规则 + 刻度 `data-index` / `aria-current` + ChatView `data-chat-flow` / 浮动层类名 + 两个布局变量 + 提问卡片热区 + 工具行 summarySuffix / diffStat + 消息气泡 `data-message-bubble` 与插件引用胶囊 `_chip` / `_content` / `title^="@["` / Tag `data-tone` / 提及前缀 `@[` / 结构（共 26 条） |
 | `dsh-sidebar-session-highlight` | [`css-contract.json`](../dsh-sidebar-session-highlight/css-contract.json) | 左栏会话行 / 搜索结果行的 `data-row-key` / `aria-selected` / `role` 锚点 + 上游两条与悬停同值的选中底色与悬停底色 + `searchTree` 类名与 `role="tree"` + 品牌色与左栏底色令牌 + 深色主题标记 + 反向契约「选中态没有 `!important`」（共 12 条） |
 | `dsh-keyboard-bridge` | [`css-contract.json`](../dsh-keyboard-bridge/css-contract.json) | 固定行命令 id + 审批 / 提问 / 终端 / 导航 / 分屏 / 聚焦桥接依赖的 DOM 锚点与上游字面量 + 会话切换后滚动侧栏的两级容器锚点与归档行判定（共 30 条） |
 | `dsh-keyboard-scroll-paging` | [`css-contract.json`](../dsh-keyboard-scroll-paging/css-contract.json) | 消息滚动口 `data-conversation-scroll`、composer 座位 `data-composer-seat`、搜索菜单的 `data-menu-popup`，以及右栏页面容器 `data-sidebar-right-session` / `data-sidebar-right-open` 与 dockkit 的 pane / float 锚点（共 7 条） |
@@ -104,8 +103,7 @@
 | `dsh-trigger-fuzzy-search` | [`contract.json`](../dsh-trigger-fuzzy-search/contract.json) | 输入触发服务与名册形状 + 四个候选源名 + 文件搜索索引 / 缓存 / 上限字段 + 会话候选索引 / 上限字段与 Remote 转发层 + Cordis 原始实例符号（共 17 条） |
 | `dsh-changes-card-presentation` | [`contract.json`](../dsh-changes-card-presentation/contract.json) | 改动卡片锚点、`singleFile` 初始化、文件行结构、折叠按钮、悬停延迟与浮层内容（共 8 条） |
 | `dsh-changes-comment-keys` | [`contract.json`](../dsh-changes-comment-keys/contract.json) | 评论框 section / props / textarea、「添加到输入框」按钮与取消按钮（共 7 条） |
-| `dsh-turn-process-pin` | [`css-contract.json`](../dsh-turn-process-pin/css-contract.json) | 轮次过程标题 / 计数锚点 + 箭头图标与 `chevron` + fiber 的 `turnProcess` / `setTurnProcessOpen` + 主会话作用域（共 15 条） |
-| `dsh-turn-process-collapse` | [`css-contract.json`](../dsh-turn-process-collapse/css-contract.json) | 折叠目标 / 聊天行 / 轮次 / 跟随尾部 / 上游动画 / 封口 / 右栏会话页锚点（含与锁定包共用的 4 条，共 24 条） |
+| `dsh-turn-process-control` | [`css-contract.json`](../dsh-turn-process-control/css-contract.json) | 轮次过程标题 / 计数锚点 + 箭头图标与 `chevron` + fiber 的 `turnProcess` / `setTurnProcessOpen` + 主会话作用域 + 折叠目标 / 聊天行 / 轮次 / 跟随尾部 / 上游动画 / 封口 / 右栏会话页锚点 + 过程组平铺锚点 + 组内容容器 / 流式标记与静态标题（组 key / chat 词条 / groupSource API） + 设置锁定的显示槽 / 事件 / 命名空间 / 字段 / 可选值（共 51 条） |
 | `dsh-stats-ttft` | [`contract.json`](../dsh-stats-ttft/contract.json) | `conversation.composer.dock` 槽与 `activity` 注册 / order + 同 id 遮蔽规则 + 渲染期读取条目 component + `stats.counts` 键与调用 + 两个时长单位与上游取整规则 + `sessionStats` 的 TTFT 字段 + `useProjection` / `useChat` 标准 props |
 | `dsh-context-meter-tokens` | [`contract.json`](../dsh-context-meter-tokens/contract.json) | `conversation.composer.dock` 槽与 `data-composer-dock` 标记 + 上游 `ContextMeter` 根类名 / 圆环按钮结构 + `context.*` 字典键 + 共享字典 `number.thousand` / `number.million` + `formatTokens` 取整与占用口径 + 两个投影键与文档 Portal 标准 props（共 19 条） |
 | `dsh-agent-team-hero-toggle` | [`css-contract.json`](../dsh-agent-team-hero-toggle/css-contract.json) | `conversation.hero.options` 槽 + forge 工作树注册 id + `agentTeam` 投影 + `agentTeams/setEnabled` 端点 + 11 个 `--dsw-*` 令牌 |
@@ -125,18 +123,19 @@
 | `dsh-git-guard` | [`contract.json`](../dsh-git-guard/contract.json) | `tools/pre-execute` 与 `PreToolDecision` 的 ask 形状 + 提示词区段 `getSectionOrder` / `TEAM_POLICY` + 沙箱策略服务与 `danger-full-access` + 工作目录服务（共 7 条） |
 | `dsh-plugin-manager-auto-approve` | [`contract.json`](../dsh-plugin-manager-auto-approve/contract.json) | `tools/pre-execute` / `approval/request` 事件 + `plugin_manager` 工具名与 `approvedBuilds` 字段 + 提示词区段排序 + `allowed-once` 结果字面量（共 7 条） |
 | `dsh-approval-reject-stops-turn` | [`contract.json`](../dsh-approval-reject-stops-turn/contract.json) | `approval/request` 瀑布事件 + `approval/decided` 审计事件与 `rejected` 结果字面量 + `session/event` 发布 + `CancelOptions.keepInbox`（共 5 条） |
-| `dsh-question-skip-stops-turn` | [`contract.json`](../dsh-question-skip-stops-turn/contract.json) | `ask_user_question` 工具名 + 跳过答案的 `answers` / `selected` 字段 + `ASK_CANCELLED` 取消码 + `user-question-reply` 消息来源与 `answer_to_pending_question` kind + `session/event` 发布与 `tool/call` 事件 + `CancelOptions.keepInbox`（共 8 条） |
+| `dsh-question-skip-stops-turn` | [`contract.json`](../dsh-question-skip-stops-turn/contract.json) | `ask_user_question` 工具名 + 跳过答案的 `answers` / `selected` 字段 + `ASK_CANCELLED` 取消码 + `ASK_TIMED_OUT` 超时码与 `timeoutMs` + `user-question-reply` 消息来源与 `answer_to_pending_question` kind + `session/event` 发布与 `tool/call` 事件 + `CancelOptions.keepInbox`（共 10 条） |
 | `dsh-restart` | [`contract.json`](../dsh-restart/contract.json) | 技能注册 `registerProvider` + `tools/pre-execute` 与 `callId` + `approval/request` 与 `allowed-once` + 沙箱升级 reason 前缀 `escalate sandbox to `（共 6 条） |
 | `dsh-auto-resume-card-off` | [`css-contract.json`](../dsh-auto-resume-card-off/css-contract.json) | `shell.overlay` 槽声明成 list 并渲染 + 上游恢复卡片的 id 与「不显式设 priority」+ slots 的默认 priority / 升序排列 / 同 id 只取首条 —— 遮蔽卡片所依赖的全部事实（共 7 条） |
 | `dsh-email` | [`contract.json`](../dsh-email/contract.json) | 侧栏入口 `sidebar.panellist` 与主面板 `main` 槽的声明 / 渲染 + 面板实际使用的 14 个 `--dsw-alias-*` 主题令牌（共 18 条） |
 | `dsh-proxy` | [`css-contract.json`](../dsh-proxy/css-contract.json) | `sidebar.panellist` / `main` / `conversation.session.panel.section` 三个槽的声明与渲染 + 会话面板行标记 `data-session-panel-row` 与六个 `data-row-part` 取值 + 12 个 `--dsw-alias-*` 令牌（共 25 条） |
 | `dsh-reverse-proxy` | [`css-contract.json`](../dsh-reverse-proxy/css-contract.json) | `sidebar.panellist` / `main` 两个槽的声明与渲染 + 12 个 `--dsw-alias-*` 令牌（共 16 条） |
+| `dsh-db-connections` | [`css-contract.json`](../dsh-db-connections/css-contract.json) | 侧栏入口 `sidebar.panellist`（list 槽）与主面板 `main`（keyed 槽）的声明 / 渲染 + 面板使用的 22 个 `--dsw-alias-*` 主题令牌与 `--dsw-radius-md` / `--dsw-radius-lg` / `--dsw-font-family`（共 29 条） |
 
 `dsh-changes-card-presentation` 另有 `pnpm check:upstream`：直接对本机 DSH 安装目录里的产物跑
 `patchBundleText()`（已打补丁时用原文备份重放），把锚点漂移纳入校验；对应 `test/upstream.test.mjs`，
 找不到 DSH 安装目录时跳过。
 
-根目录 `pnpm check` 跑各插件产物的 lib 语法检查，`pnpm check:css` 跑上面 38 份契约清单
+根目录 `pnpm check` 跑各插件产物的 lib 语法检查，`pnpm check:css` 跑上面 43 份契约清单
 （`pnpm -r --no-bail`：某个插件失败也照样跑完其余插件）。单个插件内也可 `pnpm check:css` 只跑契约。
 `pnpm check:shape` 跑 [`scripts/check-plugin-shape.mjs`](../scripts/check-plugin-shape.mjs)：包名 / patch id /
 导出 name 一致、描述不超过 80 字符、`engines.dsh` 落在仓库统一的补丁内区间、`icon.svg` 与 `locale` 齐全、`docs/README.md` 插件表双向对齐、
@@ -166,7 +165,7 @@ pnpm check:shape             # 插件形状与作用边界校验
 插件清单：
 
 - `add-plugins` 运行时发现仓库根下所有 `dsh-*` 目录，但只挂载 `package.json` 里带 `dsh.bundle` 的目录；
-  `example/` 等非 `dsh-*` 目录与 `dsh-shortcut-utils` / `dsh-dom-anchor-utils` / `dsh-turn-process-utils` 这类共享工具包不参与。新增插件只要建好
+  `example/` 等非 `dsh-*` 目录与 `dsh-shortcut-utils` / `dsh-dom-anchor-utils` 这类共享工具包不参与。新增插件只要建好
   目录，删除插件只要删掉目录。
 - `add-plugins` 在挂载每个插件前先补齐客户端半部产物：仓库根的 `node_modules/.bin/tsdown` 缺失时先跑一次
   `pnpm install`，然后对 `package.json` 的 `exports` 里写明、但磁盘上不存在的 `.js`（即 `.gitignore` 里的

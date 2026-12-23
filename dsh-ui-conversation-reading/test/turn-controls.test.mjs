@@ -9,7 +9,7 @@
  */
 import { COLLAPSE_SERVICE_NAME as CONSUMER_SERVICE_NAME } from '../src/collapse.ts'
 import { installTurnControls } from '../src/turn-controls.ts'
-import { COLLAPSE_SERVICE_NAME as PROVIDER_SERVICE_NAME } from '../../dsh-turn-process-collapse/src/service.ts'
+import { COLLAPSE_SERVICE_NAME as PROVIDER_SERVICE_NAME } from '../../dsh-turn-process-control/src/service.ts'
 import {
   CHAT_COLUMN_QUERY,
   CHAT_FRAME_SELECTOR,

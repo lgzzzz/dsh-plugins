@@ -1,5 +1,5 @@
 {
-  "description": "dsh-ui-conversation-reading 的构建后契约：轮次导航（含手机端三按钮）、过程组平铺、提问卡片热区、工具行体量后缀隐藏、用户消息气泡内插件引用胶囊基线对齐所依赖的上游锚点、局部类名与布局变量。",
+  "description": "dsh-ui-conversation-reading 的构建后契约：轮次导航（含手机端三按钮）、提问卡片热区、工具行体量后缀隐藏、用户消息气泡内插件引用胶囊基线对齐所依赖的上游锚点、局部类名与布局变量。",
   "checks": [
     {
       "id": "tool-name-attr",
@@ -53,24 +53,6 @@
         "dsh-client-ui-tool/lib"
       ],
       "hint": "FileMutationRow 不再把体量 size 交给 summarySuffix（上游改了体量显示方式或文案键）：隐藏规则无事可做，可连同本补丁一起删除",
-      "plugin": "dsh-ui-conversation-reading"
-    },
-    {
-      "id": "step-process-root",
-      "pattern": "\"data-step-process\":\\s*true",
-      "paths": [
-        "dsh-client-ui-chat/lib"
-      ],
-      "hint": "过程组根标记 [data-step-process] 消失，取消过程组内层限高的规则锚不到组根：展开的过程组重新出现上游 max-height:min(400px,50vh) 的内层滚动口，超出 400px 的内容要滚内层才能看到",
-      "plugin": "dsh-ui-conversation-reading"
-    },
-    {
-      "id": "step-process-body-attr",
-      "pattern": "\"data-step-process-body\":\\s*true",
-      "paths": [
-        "dsh-client-ui-chat/lib"
-      ],
-      "hint": "过程组滚动体 [data-step-process-body] 消失，[data-step-process] > [data-step-process-body] 整条落空：展开的过程组重新出现上游 max-height:min(400px,50vh) + overflow-y:auto 的内层滚动口，超出部分不再平铺",
       "plugin": "dsh-ui-conversation-reading"
     },
     {

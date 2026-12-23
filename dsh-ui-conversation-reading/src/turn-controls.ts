@@ -7,7 +7,7 @@
  *
  *   - 上一轮 / 下一轮：点轨道里当前刻度的前 / 后一格——与桌面点轨道同一条路径，未加载的轮次
  *     照常翻页加载；到首 / 尾或没有当前轮时置灰；
- *   - 折叠中间步骤：调用 `dsh-turn-process-collapse` 的客户端服务 `turnProcessCollapse`，
+ *   - 折叠中间步骤：调用 `dsh-turn-process-control` 的客户端服务 `turnProcessCollapse`，
  *     行为与该插件的 `⌘⌥.` 完全一致（外层 / 单步、锁定跳过、封口、阅读线补偿都是同一份实现）；
  *     服务缺席时置灰。
  *
