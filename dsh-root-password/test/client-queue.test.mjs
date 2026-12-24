@@ -5,10 +5,13 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   EMPTY_QUEUE_ORDER,
+  MAX_APPROVAL_ARGUMENT_CHARS,
+  approvalArguments,
   approvalCommandFromEntries,
   approvalQueueKey,
   approvalReasonText,
   approvalRequester,
+  approvalToolCallFromEntries,
   collectApprovals,
   collectQueue,
   commandOfToolCall,
@@ -402,4 +405,114 @@ test('approvalCommandFromEntries 按 callId 找 tool/call 并返回完整命令'
     }], 'call-1'),
     null,
   )
+})
+
+test('approvalToolCallFromEntries 按 callId 返回工具名与原始 arguments', () => {
+  const call = (callId, name, args) => ({
+    type: 'event',
+    event: { type: 'tool/call', data: { callId, name, arguments: args } },
+  })
+  assert.deepEqual(
+    approvalToolCallFromEntries([
+      call('other', 'bash', '{"command":"no"}'),
+      call('call-1', 'read', '{"file_path":"/tmp/a.ts","offset":1}'),
+    ], 'call-1'),
+    { name: 'read', arguments: '{"file_path":"/tmp/a.ts","offset":1}' },
+  )
+  assert.equal(approvalToolCallFromEntries([call('other', 'bash', '{}')], 'call-1'), null)
+  assert.equal(approvalToolCallFromEntries([call('call-1', 'bash', '{}')], 'other'), null)
+  assert.equal(approvalToolCallFromEntries([{ type: 'event', event: { type: 'tool/call', data: { callId: 'call-1', name: 'bash' } } }], 'call-1'), null)
+  assert.equal(approvalToolCallFromEntries([null, {}, { type: 'event' }, { type: 'event', event: { type: 'tool/call' } }], 'call-1'), null)
+})
+
+test('approvalArguments：按顶层参数顺序显示字符串、标量、对象与数组', () => {
+  const view = approvalArguments(JSON.stringify({
+    description: '查看文件',
+    file_path: '/tmp/a b.ts',
+    offset: 1,
+    replace_all: false,
+    nil: null,
+    queries: ['a', 'b'],
+    options: { deep: true },
+    empty_content: '',
+    multiline: 'one\ntwo',
+  }))
+  assert.equal(view.rawFallback, false)
+  assert.equal(view.malformed, false)
+  assert.equal(view.empty, false)
+  assert.deepEqual(view.rows.map(row => row.key), [
+    'description', 'file_path', 'offset', 'replace_all', 'nil', 'queries', 'options', 'empty_content', 'multiline',
+  ])
+  const row = key => view.rows.find(item => item.key === key)
+  assert.equal(row('description').text, '查看文件')
+  assert.equal(row('file_path').text, '/tmp/a b.ts')
+  assert.equal(row('offset').text, '1')
+  assert.equal(row('replace_all').text, 'false')
+  assert.equal(row('nil').text, 'null')
+  assert.equal(row('queries').text, '[\n  "a",\n  "b"\n]')
+  assert.equal(row('queries').block, true)
+  assert.equal(row('options').text, '{\n  "deep": true\n}')
+  assert.equal(row('options').block, true)
+  assert.equal(row('empty_content').text, '""')
+  assert.equal(row('multiline').text, 'one\ntwo')
+  assert.equal(row('multiline').block, true)
+  for (const item of view.rows) {
+    assert.equal(item.truncated, false)
+    assert.equal(item.totalChars, item.text.length)
+  }
+})
+
+test('approvalArguments：实际 bash / read / write / edit / apply_patch / terminal_send 参数夹具', () => {
+  const fixtures = [
+    ['bash', { description: '列出目录', command: 'ls -la', timeoutMs: 30000 }, 'ls -la'],
+    ['read', { file_path: '/Users/lz/demo/src/index.ts', offset: 10, limit: 50 }, null],
+    ['write', { file_path: '/tmp/example.ts', content: 'export const value = 1\n' }, null],
+    ['edit', { file_path: '/tmp/example.ts', old_string: 'const value = 1', new_string: 'const value = 2', replace_all: false }, null],
+    ['apply_patch', { input: '*** Begin Patch\n*** Update File: /tmp/example.ts\n@@\n-old\n+new\n*** End Patch' }, null],
+    ['terminal_send', { sessionId: 'term-1', text: 'npm test\n', submit: true }, 'npm test\n'],
+  ]
+  for (const [name, args, command] of fixtures) {
+    const view = approvalArguments(JSON.stringify(args))
+    assert.equal(view.rawFallback, false, name)
+    assert.deepEqual(view.rows.map(row => row.key), Object.keys(args), name)
+    if (command !== null) assert.equal(commandOfToolCall(name, JSON.stringify(args)), command)
+  }
+  const readView = approvalArguments(JSON.stringify(fixtures[1][1]))
+  assert.equal(readView.rows.find(row => row.key === 'file_path').text, '/Users/lz/demo/src/index.ts')
+  const patchView = approvalArguments(JSON.stringify(fixtures[4][1]))
+  assert.equal(patchView.rows.find(row => row.key === 'input').block, true)
+  const editView = approvalArguments(JSON.stringify(fixtures[3][1]))
+  assert.equal(editView.rows.find(row => row.key === 'old_string').text, 'const value = 1')
+  assert.equal(editView.rows.find(row => row.key === 'new_string').text, 'const value = 2')
+})
+
+test('approvalArguments：空参数、坏 JSON、非对象 JSON 与超长值边界', () => {
+  for (const raw of ['', '   ', '{}']) {
+    assert.deepEqual(approvalArguments(raw), { rows: [], rawFallback: false, malformed: false, empty: true })
+  }
+  const bad = approvalArguments('{"file_path":')
+  assert.equal(bad.malformed, true)
+  assert.equal(bad.rawFallback, true)
+  assert.equal(bad.empty, false)
+  assert.equal(bad.rows.length, 1)
+  assert.equal(bad.rows[0].key, 'arguments')
+  assert.equal(bad.rows[0].text, '{"file_path":')
+  assert.equal(bad.rows[0].block, true)
+  const array = approvalArguments('[1,2]')
+  assert.equal(array.malformed, false)
+  assert.equal(array.rawFallback, true)
+  assert.equal(array.rows[0].text, '[\n  1,\n  2\n]')
+  assert.equal(array.rows[0].block, true)
+  assert.equal(approvalArguments('null').rows[0].text, 'null')
+  assert.equal(approvalArguments('"text"').rows[0].text, '"text"')
+
+  const content = 'x'.repeat(MAX_APPROVAL_ARGUMENT_CHARS + 25)
+  const long = approvalArguments(JSON.stringify({ file_path: '/tmp/big.txt', content }))
+  const row = long.rows.find(item => item.key === 'content')
+  assert.equal(row.text.length, MAX_APPROVAL_ARGUMENT_CHARS)
+  assert.equal(row.truncated, true)
+  assert.equal(row.totalChars, MAX_APPROVAL_ARGUMENT_CHARS + 25)
+  assert.equal(row.block, false)
+  const command = `echo ${'y'.repeat(MAX_APPROVAL_ARGUMENT_CHARS + 100)}`
+  assert.equal(commandOfToolCall('bash', JSON.stringify({ command })), command, '命令提取保持完整，不受参数展示上限影响')
 })

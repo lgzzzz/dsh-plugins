@@ -132,6 +132,34 @@ export const CARD_CSS = `
   line-height: 18px;
   color: var(--dsw-alias-label-secondary);
 }
+.dsh-root-password-params {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+.dsh-root-password-params-title {
+  font-size: 14px;
+  line-height: 22px;
+  font-weight: 600;
+  color: var(--dsw-alias-label-primary);
+}
+.dsh-root-password-param-key {
+  font-family: var(--ds-font-family-code, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace);
+}
+.dsh-root-password-param-value {
+  min-width: 0;
+  color: var(--dsw-alias-label-primary);
+  font-size: 14px;
+  line-height: 22px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.dsh-root-password-param-empty {
+  font-size: 14px;
+  line-height: 22px;
+  color: var(--dsw-alias-label-secondary);
+}
 .dsh-root-password-command {
   margin: 0;
   padding: 10px 12px;
@@ -249,6 +277,27 @@ export const CARD_CSS = `
 .dsh-root-password-command:focus-visible {
   outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
   outline-offset: 2px;
+}
+/* 工具审批卡：标题、说明、工具标签 / 值、参数、命令、错误与按钮统一 14px / 22px；
+   层级仍由字重、颜色与等宽字体区分。sudo / root 卡片保持原字号。 */
+.dsh-root-password-card[data-root-password-source="approval"] {
+  font-size: 14px;
+  line-height: 22px;
+}
+.dsh-root-password-card[data-root-password-source="approval"] .dsh-root-password-title,
+.dsh-root-password-card[data-root-password-source="approval"] .dsh-root-password-intro,
+.dsh-root-password-card[data-root-password-source="approval"] .dsh-root-password-meta,
+.dsh-root-password-card[data-root-password-source="approval"] .dsh-root-password-label,
+.dsh-root-password-card[data-root-password-source="approval"] .dsh-root-password-params-title,
+.dsh-root-password-card[data-root-password-source="approval"] .dsh-root-password-param-value,
+.dsh-root-password-card[data-root-password-source="approval"] .dsh-root-password-param-empty,
+.dsh-root-password-card[data-root-password-source="approval"] .dsh-root-password-command,
+.dsh-root-password-card[data-root-password-source="approval"] .dsh-root-password-error,
+.dsh-root-password-card[data-root-password-source="approval"] .dsh-root-password-offline,
+.dsh-root-password-card[data-root-password-source="approval"] .dsh-root-password-foot,
+.dsh-root-password-card[data-root-password-source="approval"] .dsh-root-password-button {
+  font-size: 14px;
+  line-height: 22px;
 }
 @media (pointer: coarse) {
   .dsh-root-password-input {

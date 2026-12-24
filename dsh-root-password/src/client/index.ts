@@ -30,6 +30,9 @@ export const name = 'dsh-root-password'
 /** 需要槽位、词条、待处理交互与会话列表服务；任一缺席就不激活。 */
 export const inject = ['slots', 'locale', 'uiSession', 'sessions']
 
+/** 纯展示组件，额外导出供无浏览器的 SSR 测试直接渲染参数夹具。 */
+export { ApprovalArguments } from './ApprovalArguments.tsx'
+
 /** 判断一条待处理交互是否是工具审批（question / plan-review 不归 root 队列）。 */
 function isPendingApproval(interaction: SessionPendingInteraction | undefined): interaction is PendingApproval {
   return interaction !== undefined && interaction.kind === 'approval'

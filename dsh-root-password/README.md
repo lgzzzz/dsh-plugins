@@ -12,8 +12,8 @@
   - `workdir`（可选）：工作目录，省略时用当前会话目录（远程时用会话选中的主机目录）；
   - `timeoutMs`（可选）：命令超时，**从用户提交 / 确认后开始计**；沿用 shell 执行器的默认值与上限。
 - **模态卡片**（`shell.overlay` → `document.body` portal）：显示目标（本机 / 远程主机名）、解析后的工作目录、模型给出的用途说明、**逐字显示的完整命令**、当前用户；密码卡片带遮罩输入框、显示 / 隐藏切换、剩余等待时间、尝试次数和上一次 sudo 的错误摘要；确认卡片没有密码框。卡片通过 `useDocumentPortal` 挂到 body，层级高于 DSH Modal 和移动端抽屉；打开期间阻止与下层页面交互，`Enter` 提交当前表单、`Escape` 取消，`Tab` 在卡片内循环（document 捕获阶段监听，焦点暂时落到 body 或下层 modal 打开时仍有效）；关闭后把焦点还给之前的元素（通常是会话输入框）。
-- **统一等待队列（审批 + sudo）**：sudo 的确认 / 密码提示与所有会话的 `PendingApproval`（`kind: 'approval'`）合并；按页面首次发现的顺序只显示队首，底部显示「还有 N 个等待中的请求」。审批卡显示工具、本地化原因（`displayReason` 优先，其次 `reason`）、关联 `tool/call` 的完整命令，以及请求来源；按钮「允许一次 / 拒绝」，卡内 Enter 允许、Esc 拒绝（焦点在输入框或按钮上时交给控件原生行为）。审批没有超时；`allowed-once` 只放行该次调用；拒绝仍触发本仓库的 `dsh-approval-reject-stops-turn`。被 auto-approve 或 `never` 提前决定的审批不会入队；`ask_user_question`、计划确认与 CUA 应用授权不在队列中。
-- **请求来源**：卡片按「主智能体 → 子智能体」两行显示对应对话的标题：主智能体一行是主智能体对话的标题（子代理请求时为其父会话的标题），子智能体一行是子智能体自己对话的标题（不显示代理名与短 id）；主智能体自己的请求只有主智能体一行。`sudo_bash` 的 requester 由宿主从 `exec.agent`（session title 投影、`subagents.namesOf`、origin/parentSession）取得，审批的 requester 由客户端从 `sessions.list` 与父会话 `subagentCatalog` 推导；取不到就退回短 id / 「子智能体」。会话标题或服务缺席不影响提示本身。
+- **统一等待队列（审批 + sudo）**：sudo 的确认 / 密码提示与所有会话的 `PendingApproval`（`kind: 'approval'`）合并；按页面首次发现的顺序只显示队首，底部显示「还有 N 个等待中的请求」。审批卡显示本地化原因（`displayReason` 优先，其次 `reason`）、工具名、**主智能体 / 子智能体及对应会话标题**（不再显示「请求来源」标题，行的内容保留）、**具体工具参数**与按钮「允许一次 / 拒绝」；不显示黄色警告和按键说明。工具参数来自关联的 `tool/call`：带 `command` 的工具（如 `bash`）与 `terminal_send` 的 `text` 仍以「将执行的命令」展示完整命令；其余顶层参数按参数名 / 值显示（如 `file_path`、`old_string`、`url`、`timeoutMs`），对象 / 数组格式化为缩进 JSON，多行值用可滚动代码块展示，超过 8000 字符的值截断并标注原长度，损坏的 JSON 回退显示原始参数，空对象显示「（无参数）」，取不到 `tool/call` 时不显示参数区。审批卡剩余文字统一 14px（标题、说明、工具标签 / 值、来源、参数、命令、按钮；层级仍由字重、颜色与等宽字体区分），sudo / root 卡片保持原字号。卡内 Enter 允许、Esc 拒绝（焦点在输入框或按钮上时交给控件原生行为），只是不再显示按键提示。审批没有超时；`allowed-once` 只放行该次调用；拒绝仍触发本仓库的 `dsh-approval-reject-stops-turn`。被 auto-approve 或 `never` 提前决定的审批不会入队；`ask_user_question`、计划确认与 CUA 应用授权不在队列中。
+- **请求来源**：sudo 卡片有「请求来源」标题，按「主智能体 → 子智能体」两行显示对应对话的标题：主智能体一行是主智能体对话的标题（子代理请求时为其父会话的标题），子智能体一行是子智能体自己对话的标题（不显示代理名与短 id）；主智能体自己的请求只有主智能体一行。工具审批卡不显示「请求来源」标题，但仍显示主智能体 / 子智能体及对应会话标题行；审批的 requester 由客户端从 `sessions.list` 与父会话 `subagentCatalog` 推导。`sudo_bash` 的 requester 由宿主从 `exec.agent`（session title 投影、`subagents.namesOf`、origin/parentSession）取得；取不到就退回短 id / 「子智能体」。会话标题或服务缺席不影响提示本身。
 - **composer 占位**：`dsh-client-ui-approval` 的审批卡仍然存在，但被本插件在 `conversation.composer`（priority 0）用无按钮占位压住；审批回答后占位消失，原输入区恢复。若本插件停用，原审批卡自动恢复。
 - **免密 / root 分支**：当前 uid 为 0，或 `sudo -n true` 成功时，弹无密码确认卡片（`confirmWithoutPassword: false` 可关掉）。确认卡片会注明是「已是 root」还是「sudo 无需密码」。
 - **错误密码重试**：密码错误时 sudo 不会启动命令；卡片自动换成下一次尝试（默认最多 3 次），并显示 sudo 返回的错误。次数耗尽、取消、等待超时、工具调用被取消都不会执行命令。
@@ -98,8 +98,9 @@ pnpm --dir dsh-root-password build   # 产出 lib/client.js
 | `src/host/requester.ts` | 从 `exec.agent` 取请求会话 / 代理（title 投影、`subagents.namesOf`）并带兜底 |
 | `src/host/guard.ts`、`src/host/shell-scan.ts` | bash sudo 拦截与轻量 shell 词法扫描 |
 | `src/client/index.ts` | 注册字典、样式、`shell.overlay` 卡片与 `conversation.composer` 审批占位 |
-| `src/client/PromptCard.tsx` | 合并队列队首、审批 / sudo 模态卡、焦点 / 键盘 / 倒计时与请求来源 |
-| `src/client/queue.ts` | 审批 + sudo 的合并、排序、作答去重、请求者与命令提取（纯逻辑） |
+| `src/client/PromptCard.tsx` | 合并队列队首、审批 / sudo 模态卡、焦点 / 键盘 / 倒计时、来源与参数展示接线 |
+| `src/client/ApprovalArguments.tsx` | 审批卡的参数区：按参数名 / 值显示、命令去重、空参数与截断提示 |
+| `src/client/queue.ts` | 审批 + sudo 的合并、排序、作答去重、请求者、tool/call 参数格式化与命令提取（纯逻辑） |
 | `src/client/ApprovalQueuePlaceholder.tsx` | 替换会话输入区原审批卡的无按钮占位 |
 | `src/client/model.ts` | 浏览器纯逻辑（排序、剩余时间、回答体、明文判定） |
 | `src/client/style.ts`、`src/client/locale.ts` | 主题令牌样式与 zh / en 文案 |

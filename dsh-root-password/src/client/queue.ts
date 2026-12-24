@@ -375,14 +375,118 @@ export function commandOfToolCall(toolName: string, argsRaw: string): string | n
   }
 }
 
+/** 审批卡上单个参数值最多展示的字符数；命令块不走这个截断，仍显示完整命令。 */
+export const MAX_APPROVAL_ARGUMENT_CHARS = 8000
+
+/** 一条可展示的工具调用参数（键 + 已格式化文本）。 */
+export interface ApprovalArgumentRow {
+  /** 参数名；无法解析参数时是占位用的 `arguments`。 */
+  readonly key: string
+  /** 已按上限截断、可直接渲染的文本。 */
+  readonly text: string
+  /** 是否用保留换行的块（`pre`）展示（多行文本、结构化值、原始参数）。 */
+  readonly block: boolean
+  /** 文本是否超过 {@link MAX_APPROVAL_ARGUMENT_CHARS}。 */
+  readonly truncated: boolean
+  /** 截断前的原始字符数（未截断时等于 `text.length`）。 */
+  readonly totalChars: number
+}
+
+/** 解析后的工具调用参数视图。 */
+export interface ApprovalArgumentView {
+  /** 可展示的参数行，保留 JSON 里的键顺序。 */
+  readonly rows: readonly ApprovalArgumentRow[]
+  /** 参数不是 JSON 对象（坏 JSON、数组、标量等），仅显示原始文本。 */
+  readonly rawFallback: boolean
+  /** 参数 JSON 无法解析。 */
+  readonly malformed: boolean
+  /** 参数是空对象或空字符串，没有可展示的键。 */
+  readonly empty: boolean
+}
+
 /**
- * 在会话事件窗口里找与审批 callId 对应的 tool/call，并取出可展示的完整命令。
- * 取不到（没有该 call、窗口未加载到、坏 JSON、非命令类工具）时返回 null，卡片只是不显示命令。
+ * 按展示上限截断参数文本。
+ * @param key - 参数名。
+ * @param text - 完整展示文本。
+ * @param block - 是否使用块展示。
+ * @returns 可渲染的参数行。
+ */
+function argumentRow(key: string, text: string, block: boolean): ApprovalArgumentRow {
+  const totalChars = text.length
+  const truncated = totalChars > MAX_APPROVAL_ARGUMENT_CHARS
+  return {
+    key,
+    text: truncated ? text.slice(0, MAX_APPROVAL_ARGUMENT_CHARS) : text,
+    block,
+    truncated,
+    totalChars,
+  }
+}
+
+/**
+ * 格式化一个 JSON 参数值：字符串原样显示（空串显示为 `""`），对象 / 数组缩进为 JSON，
+ * 布尔、数字、null 显示为字面量。含换行的字符串用块展示。
+ * @param key - 参数名。
+ * @param value - JSON 解析后的值。
+ * @returns 可展示的参数行。
+ */
+function argumentValueRow(key: string, value: unknown): ApprovalArgumentRow {
+  if (typeof value === 'string') {
+    return argumentRow(key, value === '' ? '""' : value, value.includes('\n') || value.includes('\r'))
+  }
+  if (typeof value === 'boolean' || typeof value === 'number' || value === null) {
+    return argumentRow(key, String(value), false)
+  }
+  const text = JSON.stringify(value, null, 2) ?? String(value)
+  return argumentRow(key, text, text.includes('\n'))
+}
+
+/**
+ * 把 tool/call 的原始 arguments JSON 变成审批卡可展示的键值行。坏 JSON 回退为原始文本；
+ * 非对象 JSON 显示格式化值；空对象 / 空字符串视为无参数。任何值超过展示上限都会截断并
+ * 在结果里保留原长度，由 UI 标注。
+ * @param argsRaw - tool/call 事件里的未解析 arguments 字符串。
+ * @returns 参数视图。
+ */
+export function approvalArguments(argsRaw: string): ApprovalArgumentView {
+  const raw = typeof argsRaw === 'string' ? argsRaw : ''
+  if (raw.trim() === '') return { rows: [], rawFallback: false, malformed: false, empty: true }
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(raw)
+  } catch {
+    return { rows: [argumentRow('arguments', raw, true)], rawFallback: true, malformed: true, empty: false }
+  }
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+    const text = JSON.stringify(parsed, null, 2) ?? String(parsed)
+    return { rows: [argumentRow('arguments', text, text.includes('\n'))], rawFallback: true, malformed: false, empty: false }
+  }
+  const entries = Object.entries(parsed as Record<string, unknown>)
+  if (entries.length === 0) return { rows: [], rawFallback: false, malformed: false, empty: true }
+  return {
+    rows: entries.map(([key, value]) => argumentValueRow(key, value)),
+    rawFallback: false,
+    malformed: false,
+    empty: false,
+  }
+}
+
+/** 与审批 callId 对应的 tool/call 事件原始内容。 */
+export interface ApprovalToolCall {
+  /** tool/call 事件里的工具名。 */
+  readonly name: string
+  /** tool/call 事件里的原始 arguments 字符串（尚未解析）。 */
+  readonly arguments: string
+}
+
+/**
+ * 在会话事件窗口里找与审批 callId 对应的 tool/call。
+ * 取不到（没有该 call、窗口未加载到、事件缺少字段）时返回 null。
  * @param entries - `eventSource.getSnapshot().entries`（结构子集）。
  * @param callId - PendingApproval.callId。
- * @returns 命令文本，或 null。
+ * @returns 工具名与原始参数，或 null。
  */
-export function approvalCommandFromEntries(entries: readonly unknown[], callId: string): string | null {
+export function approvalToolCallFromEntries(entries: readonly unknown[], callId: string): ApprovalToolCall | null {
   for (const entry of entries) {
     if (typeof entry !== 'object' || entry === null) continue
     const record = entry as { readonly type?: unknown; readonly event?: unknown }
@@ -394,9 +498,21 @@ export function approvalCommandFromEntries(entries: readonly unknown[], callId: 
     const data = event.data as { readonly callId?: unknown; readonly name?: unknown; readonly arguments?: unknown }
     if (data.callId !== callId) continue
     if (typeof data.name !== 'string' || typeof data.arguments !== 'string') return null
-    return commandOfToolCall(data.name, data.arguments)
+    return { name: data.name, arguments: data.arguments }
   }
   return null
+}
+
+/**
+ * 在会话事件窗口里找与审批 callId 对应的 tool/call，并取出可展示的完整命令。
+ * 取不到（没有该 call、窗口未加载到、坏 JSON、非命令类工具）时返回 null，卡片只是不显示命令。
+ * @param entries - `eventSource.getSnapshot().entries`（结构子集）。
+ * @param callId - PendingApproval.callId。
+ * @returns 命令文本，或 null。
+ */
+export function approvalCommandFromEntries(entries: readonly unknown[], callId: string): string | null {
+  const call = approvalToolCallFromEntries(entries, callId)
+  return call === null ? null : commandOfToolCall(call.name, call.arguments)
 }
 
 declare module '@deepseek-ai/dsh-api-session-controller/client' {

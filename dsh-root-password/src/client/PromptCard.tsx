@@ -5,8 +5,9 @@
  *
  * — sudo 提示：显示目标、目录、模型用途与**完整命令**；用户确认或输入 sudo 密码。密码只存在于
  *   本地 React 状态和一次 POST 请求体里，不写 storage、不写草稿、不打印日志。
- * — 工具审批：显示工具名、本地化原因、请求会话 / 代理与从会话事件窗口里读到的完整命令；
- *   调用 `PendingApproval.answer('allowed-once' | 'rejected')` 作答，不复制也不改写宿主审批。
+ * — 工具审批：显示工具名、本地化原因、主智能体 / 子智能体（不显示「请求来源」标题）与从
+ *   关联 `tool/call` 读到的命令 / 参数；调用 `PendingApproval.answer('allowed-once' | 'rejected')`
+ *   作答，不复制也不改写宿主审批。
  *
  * 没有候选时返回 `null`。卡片通过 `useDocumentPortal` 挂到 document.body，键盘归属由 document
  * 捕获阶段监听器持有（Escape 拒绝/取消、Enter 允许一次、Tab 在卡片内循环）。
@@ -41,6 +42,7 @@ import type {
 } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { SessionPendingInteraction } from '@deepseek-ai/dsh-client-ui-session/client'
 import type { Translate } from './locale.ts'
+import { ApprovalArguments } from './ApprovalArguments.tsx'
 import {
   buildAnswer,
   formatRemaining,
@@ -49,9 +51,11 @@ import {
   sortPrompts,
 } from './model.ts'
 import {
-  approvalCommandFromEntries,
+  approvalArguments,
   approvalReasonText,
   approvalRequester,
+  approvalToolCallFromEntries,
+  commandOfToolCall,
   collectApprovals,
   collectQueue,
   createApprovalAnswerGate,
@@ -61,6 +65,7 @@ import {
   type ApprovalAnswerGate,
   type ApprovalDecision,
   type ApprovalDisplayReason,
+  type ApprovalToolCall,
   type QueueOrderState,
   type RequesterDisplay,
 } from './queue.ts'
@@ -164,8 +169,8 @@ export function PromptCard({
   const [busyKey, setBusyKey] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [offline, setOffline] = useState(false)
-  /** 当前队首审批对应的 tool/call 命令；取不到时为 null（不显示命令块）。 */
-  const [command, setCommand] = useState<string | null>(null)
+  /** 当前队首审批对应的 tool/call 原始参数（带审批键，避免切换队首时短暂显示旧参数）。 */
+  const [toolCall, setToolCall] = useState<{ readonly approvalKey: string; readonly call: ApprovalToolCall } | null>(null)
 
   const cardRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
@@ -191,6 +196,7 @@ export function PromptCard({
   const warningId = `${baseId}-warning`
   const insecureId = `${baseId}-insecure`
   const commandId = `${baseId}-command`
+  const paramsId = `${baseId}-params`
   const lastErrorId = `${baseId}-last-error`
 
   // 订阅：所有会话的待处理交互（跨会话审批）与会话列表（解析请求来源）。
@@ -357,13 +363,13 @@ export function PromptCard({
     }
   }, [busy, currentKey, kind, expired])
 
-  // 审批卡显示期间短暂 retain 对应会话，从事件窗口里找该 callId 的 tool/call 取完整命令；
-  // 答完 / 换队首 / 卸载时释放。取不到就只是不显示命令块，不影响作答。
+  // 审批卡显示期间短暂 retain 对应会话，从事件窗口里找该 callId 的 tool/call 取完整参数；
+  // 答完 / 换队首 / 卸载时释放。取不到就只是不显示参数区，不影响作答。
   const approvalCallId = approval?.callId === undefined ? null : String(approval.callId)
   const approvalSessionId = approval?.sessionId ?? null
   useEffect(() => {
-    setCommand(null)
-    if (approvalSessionId === null || approvalCallId === null) return
+    setToolCall(null)
+    if (approvalSessionId === null || approvalCallId === null || currentKey === null) return
     let cancelled = false
     let reference: SessionReference | undefined
     try {
@@ -376,10 +382,10 @@ export function PromptCard({
     }
     void reference.ready.then((binding) => {
       if (cancelled) return
-      const found = approvalCommandFromEntries(binding.eventSource.getSnapshot().entries, approvalCallId)
-      if (!cancelled && found !== null) setCommand(found)
+      const found = approvalToolCallFromEntries(binding.eventSource.getSnapshot().entries, approvalCallId)
+      if (!cancelled && found !== null) setToolCall({ approvalKey: currentKey, call: found })
     }).catch(() => {
-      // 会话打不开 / 历史没加载到：不显示命令。
+      // 会话打不开 / 历史没加载到：不显示参数。
     })
     return () => {
       cancelled = true
@@ -543,6 +549,14 @@ export function PromptCard({
   const reasonText = approval === null
     ? ''
     : approvalReasonText(approval, resolveText, t('approvalNoReason'))
+  const activeToolCall = approval !== null && toolCall !== null && toolCall.approvalKey === currentKey
+    ? toolCall.call
+    : null
+  const command = activeToolCall === null ? null : commandOfToolCall(activeToolCall.name, activeToolCall.arguments)
+  const argumentView = activeToolCall === null ? null : approvalArguments(activeToolCall.arguments)
+  const commandParameterKey = activeToolCall === null
+    ? null
+    : activeToolCall.name === 'terminal_send' ? 'text' : 'command'
   const requesterInfo = approval !== null
     ? requesterDisplay(approvalRequester(approval.sessionId, sessionSnapshot), sessionSnapshot)
     : prompt === null
@@ -557,11 +571,14 @@ export function PromptCard({
     || expired
     || (approval !== null && !approval.answerable)
     || (prompt !== null && prompt.kind === 'password' && password.length === 0)
+  const hasParamsSection = argumentView !== null
+    && (argumentView.empty || argumentView.rows.some(row => command === null || row.key !== commandParameterKey))
   const describedBy = [
     introId,
-    warningId,
+    prompt !== null ? warningId : null,
     insecure ? insecureId : null,
     prompt !== null || command !== null ? commandId : null,
+    hasParamsSection ? paramsId : null,
     hasLastError ? lastErrorId : null,
   ]
     .filter((id): id is string => id !== null)
@@ -622,13 +639,11 @@ export function PromptCard({
           {approval !== null ? (
             <>
               <p id={introId} className="dsh-root-password-intro">{reasonText}</p>
-              <p id={warningId} className="dsh-root-password-warning">{t('approvalWarning')}</p>
               <div className="dsh-root-password-meta">
                 <span className="dsh-root-password-meta-label">{t('approvalToolLabel')}</span>
                 <span className="dsh-root-password-meta-value">{approval.toolName}</span>
                 {requesterInfo !== null ? (
                   <>
-                    <span className="dsh-root-password-requester-heading">{t('approvalRequesterLabel')}</span>
                     {requesterMainText !== null ? (
                       <>
                         <span className="dsh-root-password-meta-label">{t('requesterMain')}</span>
@@ -654,6 +669,12 @@ export function PromptCard({
                   <pre id={commandId} className="dsh-root-password-command" tabIndex={0} data-root-password-command="">{command}</pre>
                 </div>
               ) : null}
+              <ApprovalArguments
+                id={paramsId}
+                view={argumentView}
+                omitKey={command === null ? null : commandParameterKey}
+                t={t}
+              />
             </>
           ) : prompt !== null ? (
             <>
@@ -746,19 +767,19 @@ export function PromptCard({
           {error !== null ? <p className="dsh-root-password-error" role="alert">{error}</p> : null}
           {offline ? <p className="dsh-root-password-offline" role="status">{t('offline')}</p> : null}
 
-          <div className="dsh-root-password-foot">
-            {approval !== null ? (
-              <span>{t('approvalKeyboardHint')}</span>
-            ) : (
-              <span
-                className={expired ? 'dsh-root-password-expired' : undefined}
-                role={expired ? 'status' : undefined}
-              >
-                {expired ? t('expired') : t('remaining', { time: formatRemaining(remaining) })}
-              </span>
-            )}
-            {queued > 0 ? <span>{t('queued', { count: queued })}</span> : null}
-          </div>
+          {approval === null || queued > 0 ? (
+            <div className="dsh-root-password-foot">
+              {approval === null ? (
+                <span
+                  className={expired ? 'dsh-root-password-expired' : undefined}
+                  role={expired ? 'status' : undefined}
+                >
+                  {expired ? t('expired') : t('remaining', { time: formatRemaining(remaining) })}
+                </span>
+              ) : null}
+              {queued > 0 ? <span>{t('queued', { count: queued })}</span> : null}
+            </div>
+          ) : null}
 
           <div className="dsh-root-password-actions">
             <button

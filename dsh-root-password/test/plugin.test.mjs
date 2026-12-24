@@ -9,10 +9,15 @@ import { runInNewContext } from 'node:vm'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { ANSWER_PATH, PENDING_PATH } from '../src/protocol.ts'
+import { CARD_CSS } from '../src/client/style.ts'
+import { zh } from '../src/client/locale.ts'
+import { approvalArguments, MAX_APPROVAL_ARGUMENT_CHARS } from '../src/client/queue.ts'
 import { name, inject, apply, Config } from '../index.ts'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const manifest = JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8'))
+const translateZh = (key, params) => String(zh[key] ?? key)
+  .replace(/\{(\w+)\}/g, (_, name) => String(params?.[name] ?? ''))
 
 function fakeContext({ withSystemPrompt = false } = {}) {
   const registeredTools = []
@@ -135,10 +140,30 @@ test('客户端产物：模块加载格式、必要的 UI 字符串与不使用�
   assert.ok(bundle.includes('"dialog"') || bundle.includes("'dialog'"))
   assert.ok(bundle.includes('conversation.composer'))
   assert.ok(bundle.includes('该审批已在全局等待队列中处理'))
+  assert.ok(bundle.includes('工具参数'))
+  assert.ok(bundle.includes('原始参数'))
+  assert.ok(bundle.includes('已截断'))
   assert.ok(!bundle.includes('localStorage'))
   assert.ok(!bundle.includes('sessionStorage'))
   assert.ok(!bundle.includes('indexedDB'))
+  assert.ok(!bundle.includes('批准后该工具调用会继续执行'))
+  assert.ok(!bundle.includes('按 Enter 允许一次'))
+  assert.ok(!bundle.includes('Approving lets this tool call continue'))
+  assert.ok(!bundle.includes('Enter allows once'))
   assert.equal(typeof Config, 'function')
+})
+
+test('审批卡样式：只对 approval 分支统一 14px，sudo 卡片保持原字号', () => {
+  const scope = '.dsh-root-password-card[data-root-password-source="approval"]'
+  for (const className of [
+    'title', 'intro', 'meta', 'label', 'params-title', 'param-value', 'param-empty',
+    'command', 'error', 'offline', 'foot', 'button',
+  ]) {
+    assert.ok(CARD_CSS.includes(`${scope} .dsh-root-password-${className}`), `${className} 应有审批卡作用域字号规则`)
+  }
+  assert.match(CARD_CSS, /data-root-password-source="approval"\]\s*\{\s*font-size:\s*14px;\s*line-height:\s*22px;/)
+  assert.match(CARD_CSS, /\.dsh-root-password-title\s*\{\s*margin: 0;\s*font-size: 16px;/)
+  assert.match(CARD_CSS, /\.dsh-root-password-meta\s*\{[^}]*font-size: 12px;/)
 })
 
 /**
@@ -302,7 +327,16 @@ test('客户端 apply：注册全局等待卡片注入与 composer 审批占位�
   assert.ok(markup.includes('确认工具调用'))
   assert.ok(markup.includes('bash'))
   assert.ok(markup.includes('列出目录'))
-  assert.ok(markup.includes('请求来源'))
+  assert.ok(markup.includes('工具'))
+  assert.ok(markup.includes('允许一次'))
+  assert.ok(markup.includes('拒绝'))
+  assert.ok(!markup.includes('sudo 密码'))
+  // 审批卡移除按键说明、黄色警告与「请求来源」标题；主 / 子智能体及其会话标题行保留。
+  assert.ok(!markup.includes('按 Enter 允许一次'))
+  assert.ok(!markup.includes('Esc 拒绝'))
+  assert.ok(!markup.includes('批准后该工具调用会继续执行'))
+  assert.ok(!markup.includes('dsh-root-password-warning'))
+  assert.ok(!markup.includes('请求来源'))
   assert.ok(markup.includes('主智能体'))
   assert.ok(markup.includes('子智能体'))
   assert.ok(markup.includes('主会话'))
@@ -310,9 +344,6 @@ test('客户端 apply：注册全局等待卡片注入与 composer 审批占位�
   assert.ok(!markup.includes('log-reader'), '请求来源不显示子智能体名')
   assert.ok(!markup.includes('sub-1）'), '请求来源不显示短会话 id')
   assert.ok(markup.indexOf('主智能体') < markup.indexOf('子智能体'), '主智能体应排在子智能体前面')
-  assert.ok(markup.includes('允许一次'))
-  assert.ok(markup.includes('拒绝'))
-  assert.ok(!markup.includes('sudo 密码'))
 
   // composer 占位：只是一条无按钮的短文案，不重复渲染审批卡。
   const placeholder = renderToStaticMarkup(react.createElement(composer.component, { t: translate }))
@@ -322,4 +353,82 @@ test('客户端 apply：注册全局等待卡片注入与 composer 审批占位�
 
   // 卸载：effect 的清理函数全部应可安全调用。
   for (const dispose of effects) dispose()
+})
+
+test('审批卡参数区：实际工具参数夹具 SSR 显示、命令去重、转义与边界', () => {
+  const clientExports = loadClientExports()
+  const { ApprovalArguments } = clientExports
+  assert.equal(typeof ApprovalArguments, 'function')
+  const require = createRequire(import.meta.url)
+  const react = require('react')
+  const { renderToStaticMarkup } = require('react-dom/server')
+  const render = (view, omitKey = null) => renderToStaticMarkup(react.createElement(ApprovalArguments, {
+    id: 'params',
+    view,
+    omitKey,
+    t: translateZh,
+  }))
+
+  // read：file_path / offset / limit 等关键参数必须显示出来。
+  const readHtml = render(approvalArguments(JSON.stringify({
+    file_path: '/Users/lz/demo/src/index.ts',
+    offset: 10,
+    limit: 50,
+  })))
+  assert.ok(readHtml.includes('data-root-password-params=""'))
+  assert.ok(readHtml.includes('工具参数'))
+  assert.ok(readHtml.includes('file_path'))
+  assert.ok(readHtml.includes('/Users/lz/demo/src/index.ts'))
+  assert.ok(readHtml.includes('offset') && readHtml.includes('>10<'))
+  assert.ok(readHtml.includes('limit') && readHtml.includes('>50<'))
+
+  // edit：路径与替换前后文本都要显示。
+  const editHtml = render(approvalArguments(JSON.stringify({
+    file_path: '/tmp/example.ts',
+    old_string: 'const value = 1',
+    new_string: 'const value = 2',
+    replace_all: false,
+  })))
+  assert.ok(editHtml.includes('/tmp/example.ts'))
+  assert.ok(editHtml.includes('old_string') && editHtml.includes('const value = 1'))
+  assert.ok(editHtml.includes('new_string') && editHtml.includes('const value = 2'))
+  assert.ok(editHtml.includes('replace_all'))
+
+  // bash / terminal_send：命令键已被命令块占用，这里只展示其余参数。
+  const bashHtml = render(approvalArguments(JSON.stringify({
+    description: '列出目录',
+    command: 'ls -la',
+    timeoutMs: 30000,
+  })), 'command')
+  assert.ok(bashHtml.includes('description') && bashHtml.includes('列出目录'))
+  assert.ok(bashHtml.includes('timeoutMs') && bashHtml.includes('30000'))
+  assert.ok(!bashHtml.includes('>command<'))
+  assert.ok(!bashHtml.includes('ls -la'))
+  const terminalHtml = render(approvalArguments(JSON.stringify({
+    sessionId: 'term-1',
+    text: 'echo hi\n',
+    submit: true,
+  })), 'text')
+  assert.ok(terminalHtml.includes('sessionId') && terminalHtml.includes('term-1'))
+  assert.ok(terminalHtml.includes('submit'))
+  assert.ok(!terminalHtml.includes('>text<'))
+  assert.ok(!terminalHtml.includes('echo hi'))
+
+  // 空参数仍明确告知；坏 JSON 回退原文；结构化值格式化为缩进 JSON。
+  const emptyHtml = render(approvalArguments('{}'))
+  assert.ok(emptyHtml.includes('工具参数') && emptyHtml.includes('（无参数）'))
+  const badHtml = render(approvalArguments('{"file_path":'))
+  assert.ok(badHtml.includes('原始参数') && badHtml.includes('file_path'))
+  const structureHtml = render(approvalArguments(JSON.stringify({ queries: ['a', 'b'], options: { deep: true } })))
+  assert.ok(structureHtml.includes('queries') && structureHtml.includes('&quot;a&quot;'))
+  assert.ok(structureHtml.includes('options') && structureHtml.includes('&quot;deep&quot;'))
+  assert.ok(renderToStaticMarkup(react.createElement(ApprovalArguments, { view: null, t: translateZh })) === '')
+
+  // 参数是不可信文本：HTML 必须被转义；超长值截断并标注原长度。
+  const evilHtml = render(approvalArguments(JSON.stringify({ content: '<img src=x onerror=alert(1)>' })))
+  assert.ok(!evilHtml.includes('<img'))
+  assert.ok(evilHtml.includes('&lt;img'))
+  const longContent = 'A'.repeat(MAX_APPROVAL_ARGUMENT_CHARS + 123)
+  const longHtml = render(approvalArguments(JSON.stringify({ content: longContent })))
+  assert.ok(longHtml.includes(`…（已截断，共 ${MAX_APPROVAL_ARGUMENT_CHARS + 123} 字符）`))
 })
