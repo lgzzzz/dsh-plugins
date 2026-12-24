@@ -143,6 +143,7 @@ minimumReleaseAgeExclude:
   - '@deepseek-ai/dsh-auxiliary-model@0.4.0-alpha.1'
   - '@deepseek-ai/dsh-client-ui-worktree@0.4.0-alpha.1'
   - '@deepseek-ai/dsh-session-auto-resume@0.4.0-alpha.1'
+  - '@deepseek-ai/dsh-session-title-llm@0.4.0-alpha.1'
 
 allowBuilds:
   '@google/genai': false
