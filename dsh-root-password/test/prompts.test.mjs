@@ -165,3 +165,27 @@ test('多个提示按创建时间排序，带上次错误与尝试次数', async
   assert.equal((await second).action, 'submit')
   store.dispose()
 })
+
+test('pending 带 requester：省略或 null 时为 null，传入时原样出现在公开视图', async () => {
+  const store = createPromptStore({ timeoutMs: 5000 })
+  const first = store.ask(request(), new AbortController().signal)
+  const second = store.ask(request({ requester: null }), new AbortController().signal)
+  const requester = {
+    sessionId: 'sess-1',
+    sessionTitle: 'Deploy the app',
+    agentName: 'lead',
+    agentKind: 'main',
+  }
+  const third = store.ask(request({ requester }), new AbortController().signal)
+  const pending = store.pending()
+  assert.equal(pending.length, 3)
+  assert.equal(pending[0].requester, null)
+  assert.equal(pending[1].requester, null)
+  assert.deepEqual(pending[2].requester, requester)
+  assert.equal(pending[2].requester, requester, '公开视图原样带出请求者对象')
+  store.answer(pending[0].id, 'submit', 'pw-a')
+  store.answer(pending[1].id, 'submit', 'pw-b')
+  store.answer(pending[2].id, 'submit', 'pw-c')
+  await Promise.all([first, second, third])
+  store.dispose()
+})

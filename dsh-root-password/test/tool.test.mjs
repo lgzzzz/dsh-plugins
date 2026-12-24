@@ -62,12 +62,13 @@ const defaultConfig = {
   redirectBashSudo: true,
 }
 
-function toolWith({ store, config = {}, executor, workingDirectory }) {
+function toolWith({ store, config = {}, executor, workingDirectory, describeRequester }) {
   return createSudoTool({
     config: { ...defaultConfig, ...config },
     prompts: store,
     executor,
     getWorkingDirectory: () => workingDirectory,
+    ...(describeRequester === undefined ? {} : { describeRequester }),
   })
 }
 
@@ -465,5 +466,133 @@ test('超时结果与信号结果按 bash 风格渲染，不触发密码重试',
   assert.match(text, /\[exit code: null\]/)
   assert.equal(calls.run.length, 1)
   assert.deepEqual(store.pending(), [])
+  store.dispose()
+})
+
+test('请求者：没有 describeRequester 或没有 agent 时 requester 为 null', async () => {
+  for (const withAgent of [false, true]) {
+    const store = createPromptStore({ timeoutMs: 5000 })
+    const { executor } = makeExecutor(probeWith())
+    const tool = toolWith({ store, executor })
+    const done = tool.execute(ARGS, execContext(withAgent ? { agent: { id: 'sess-1' } } : {}))
+    done.catch(() => {})
+    const prompt = await waitForPrompt(store)
+    assert.equal(prompt.requester, null)
+    store.answer(prompt.id, 'cancel')
+    await assert.rejects(done, /cancelled the root permission card/)
+    store.dispose()
+  }
+
+  // 提供了读取器但没有 agent：不调用它，requester 仍为 null。
+  const store = createPromptStore({ timeoutMs: 5000 })
+  const { executor } = makeExecutor(probeWith())
+  let calls = 0
+  const tool = toolWith({
+    store,
+    executor,
+    describeRequester: () => {
+      calls += 1
+      return { sessionId: 'sess-1', agentKind: 'main' }
+    },
+  })
+  const done = tool.execute(ARGS, execContext())
+  done.catch(() => {})
+  const prompt = await waitForPrompt(store)
+  assert.equal(prompt.requester, null)
+  assert.equal(calls, 0)
+  store.answer(prompt.id, 'cancel')
+  await assert.rejects(done, /cancelled the root permission card/)
+  store.dispose()
+})
+
+test('请求者：root 确认、免密确认、密码三类卡片带同一份 requester 与 agent', async () => {
+  const requester = {
+    sessionId: 'sess-42',
+    sessionTitle: 'Deploy the app',
+    agentName: 'lead',
+    agentKind: 'main',
+  }
+  const agent = { id: 'sess-42' }
+  for (const probe of [
+    probeWith({ uid: 0, user: 'root' }),
+    probeWith({ passwordless: true }),
+    probeWith(),
+  ]) {
+    const store = createPromptStore({ timeoutMs: 5000 })
+    const { executor } = makeExecutor(probe)
+    const seen = []
+    const tool = toolWith({
+      store,
+      executor,
+      describeRequester: (value) => {
+        seen.push(value)
+        return requester
+      },
+    })
+    const done = tool.execute(ARGS, execContext({ agent }))
+    done.catch(() => {})
+    const prompt = await waitForPrompt(store)
+    assert.equal(prompt.requester, requester, '卡片带同一个 requester 对象')
+    assert.deepEqual(prompt.requester, requester)
+    assert.deepEqual(seen, [agent], 'describeRequester 收到 exec.agent')
+    store.answer(prompt.id, 'cancel')
+    await assert.rejects(done, /cancelled the root permission card/)
+    store.dispose()
+  }
+})
+
+test('请求者：密码重试的新卡片仍带同一份 requester', async () => {
+  const requester = {
+    sessionId: 'child-7',
+    sessionTitle: 'Sub task',
+    agentName: 'lead/worker',
+    agentKind: 'subagent',
+    parentSessionId: 'sess-1',
+  }
+  const store = createPromptStore({ timeoutMs: 5000 })
+  const { executor, calls } = makeExecutor(
+    probeWith(),
+    (_request, index) => index === 1
+      ? runOk('', {
+        completed: false,
+        exitCode: 1,
+        stderr: { text: 'Sorry, try again.\nsudo: 1 incorrect password attempt', truncated: false },
+      })
+      : runOk('0\n'),
+  )
+  const tool = toolWith({ store, executor, describeRequester: () => requester })
+  const done = tool.execute(ARGS, execContext({ agent: { id: 'child-7' } }))
+  done.catch(() => {})
+  const first = await waitForPrompt(store)
+  assert.deepEqual(first.requester, requester)
+  store.answer(first.id, 'submit', 'wrong-pw')
+  const second = await waitForPrompt(store, prompt => prompt.id !== first.id)
+  assert.deepEqual(second.requester, requester)
+  assert.equal(second.requester, first.requester)
+  store.answer(second.id, 'submit', 'right-pw')
+  const value = await done
+  assert.equal(value.exitCode, 0)
+  assert.equal(calls.run.length, 2)
+  store.dispose()
+})
+
+test('请求者：describeRequester 抛错时 requester 为 null，提示与执行不受影响', async () => {
+  const store = createPromptStore({ timeoutMs: 5000 })
+  const { executor, calls } = makeExecutor(probeWith(), () => runOk('0\n'))
+  const tool = toolWith({
+    store,
+    executor,
+    describeRequester: () => {
+      throw new Error('lookup failed')
+    },
+  })
+  const done = tool.execute(ARGS, execContext({ agent: { id: 'sess-3' } }))
+  done.catch(() => {})
+  const prompt = await waitForPrompt(store)
+  assert.equal(prompt.requester, null)
+  store.answer(prompt.id, 'submit', 'pw')
+  const value = await done
+  assert.equal(value.exitCode, 0)
+  assert.equal(calls.run.length, 1)
   store.dispose()
 })

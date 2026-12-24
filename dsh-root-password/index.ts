@@ -16,6 +16,7 @@ import { createExecutor } from './src/host/executor.ts'
 import { installBashGuard } from './src/host/guard.ts'
 import { registerApi } from './src/host/http.ts'
 import { createPromptStore } from './src/host/prompts.ts'
+import { describeRequester } from './src/host/requester.ts'
 import { createSudoTool, TOOL_SECTION_NAME, TOOL_SECTION_TEXT } from './src/host/tool.ts'
 
 /** 插件 id：patch 行、日志前缀与客户端 bundle 名都用它。 */
@@ -58,6 +59,7 @@ export function apply(ctx: HostContext, config: unknown): void {
     prompts,
     executor,
     getWorkingDirectory: () => ctx.get('workingDirectory') as WorkingDirectoryLike | undefined,
+    describeRequester: agent => describeRequester(agent, ctx),
   })
   ctx.effect(() => ctx.tools.register(tool), `${name}: sudo_bash tool`)
 

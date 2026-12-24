@@ -14,6 +14,7 @@ import {
   type PromptAction,
   type PromptKind,
   type PromptReason,
+  type PromptRequester,
   type PromptView,
 } from '../protocol.ts'
 
@@ -38,6 +39,8 @@ export interface PromptRequest {
   readonly lastError?: string | undefined
   /** 确认卡片的原因；密码提示省略或为 null。 */
   readonly reason?: PromptReason | null | undefined
+  /** 发起本次 sudo_bash 的会话/代理；无法确定时省略或为 null。 */
+  readonly requester?: PromptRequester | null | undefined
 }
 
 /** 用户在提示上的回答。 */
@@ -219,6 +222,7 @@ export function createPromptStore(options: PromptStoreOptions): PromptStore {
         maxAttempts: entry.request.maxAttempts,
         lastError: entry.request.lastError ?? null,
         reason: entry.request.reason ?? null,
+        requester: entry.request.requester ?? null,
         createdAt: entry.createdAt,
         remainingMs: Math.max(0, entry.expiresAt - current),
       }))

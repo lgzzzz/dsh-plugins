@@ -1,0 +1,404 @@
+/**
+ * 全局等待队列的纯逻辑：把 `sudo_bash` 的 sudo 提示与 `uiSession.pendingInteractions` 里的
+ * 工具审批合并成一条队列，一次只显示队首。
+ *
+ * 这里不依赖 DOM 或 React，也不引用任何 DSH 包的运行时值（仅 type-only 导入），
+ * Node 测试可以直接导入验证。真实的 `PendingApproval` 与 `SessionListState` 通过结构子集
+ * 参与类型检查，不复制也不改写宿主审批。
+ */
+import type { PromptRequester, PromptView } from '../protocol.ts'
+import type { SessionListState } from '@deepseek-ai/dsh-api-session-controller/client'
+// 触发 `SessionProjectionMap.subagentCatalog` 的模块声明合并（只用于读显示名）。
+import type {} from '@deepseek-ai/dsh-subagent/client'
+
+/** 用户在一条工具审批上做的决定（与 dsh-client-ui-approval 的 ApprovalDecision 逐字一致）。 */
+export type ApprovalDecision = 'allowed-once' | 'rejected'
+
+/** 审批的本地化展示文案：`en` 必填，其余语言可缺省。 */
+export interface ApprovalDisplayReason {
+  readonly en: string
+  readonly [locale: string]: string
+}
+
+/**
+ * 统一队列只依赖 `PendingApproval` 的结构子集：显示与排队用 kind/key/sessionId/toolName，
+ * 作答只用 answerable/answer。真实的 `PendingApproval` 实例天然满足。
+ */
+export interface ApprovalLike {
+  readonly kind: 'approval'
+  readonly key: string
+  readonly sessionId: string
+  readonly toolName: string
+  readonly callId?: unknown
+  readonly reason?: string
+  readonly displayReason?: ApprovalDisplayReason
+  readonly answerable: boolean
+  answer(outcome: ApprovalDecision): Promise<void>
+}
+
+/** 统一队列中的一项：一条 sudo 提示，或一条工具审批。 */
+export type QueueItem<TApproval extends ApprovalLike = ApprovalLike> =
+  | QueueItemBase & { readonly source: 'sudo'; readonly prompt: PromptView }
+  | QueueItemBase & { readonly source: 'approval'; readonly approval: TApproval }
+
+/** 队列内唯一的稳定键。 */
+export interface QueueItemBase {
+  readonly key: string
+}
+
+/**
+ * sudo 提示在合并队列里的键。
+ * @param id - PromptView.id（每次提示随机生成）。
+ * @returns 带来源前缀的队列键。
+ */
+export function sudoQueueKey(id: string): string {
+  return `sudo:${id}`
+}
+
+/**
+ * 审批在合并队列里的键。
+ * @param sessionId - 审批所属会话。
+ * @param key - PendingApproval.key（宿主审批域内的一次性渲染标识）。
+ * @returns 带来源前缀与会话的队列键。
+ */
+export function approvalQueueKey(sessionId: string, key: string): string {
+  return `approval:${sessionId}:${key}`
+}
+
+/**
+ * 只从待处理交互里挑出审批（kind === 'approval'）；question / plan-review 等不参与 root 队列。
+ * @param pending - pendingInteractions 快照的 values（或任意迭代器）。
+ * @returns 审批数组；顺序保持输入顺序。
+ */
+export function collectApprovals<T extends { readonly kind: string }>(
+  pending: Iterable<T>,
+): Extract<T, { readonly kind: 'approval' }>[] {
+  const approvals: T[] = []
+  for (const interaction of pending) {
+    if (interaction.kind === 'approval') approvals.push(interaction)
+  }
+  return approvals as Extract<T, { readonly kind: 'approval' }>[]
+}
+
+/**
+ * 把 sudo 提示与审批合并成候选列表（不排序；排序见 {@link orderQueue}）。
+ * 同一键只保留一份，避免同一次快照重复计数。
+ * @param prompts - 轮询得到的 sudo 提示（任意顺序）。
+ * @param approvals - 从 pendingInteractions 收集的审批。
+ * @returns 带稳定键的候选。
+ */
+export function collectQueue<TApproval extends ApprovalLike>(
+  prompts: readonly PromptView[],
+  approvals: readonly TApproval[],
+): QueueItem<TApproval>[] {
+  const items = new Map<string, QueueItem<TApproval>>()
+  for (const prompt of prompts) {
+    const key = sudoQueueKey(prompt.id)
+    items.set(key, { key, source: 'sudo', prompt })
+  }
+  for (const approval of approvals) {
+    const key = approvalQueueKey(approval.sessionId, approval.key)
+    items.set(key, { key, source: 'approval', approval })
+  }
+  return [...items.values()]
+}
+
+/** 跨渲染保留的到队状态：已见队列键 → 本页首次发现时分配的递增序号（越小越靠前）。 */
+export interface QueueOrderState {
+  readonly ranks: Readonly<Record<string, number>>
+  readonly nextRank: number
+}
+
+/** 初始（空）到队状态。 */
+export const EMPTY_QUEUE_ORDER: QueueOrderState = { ranks: {}, nextRank: 0 }
+
+/** 一次排序的结果：新状态、排好序的候选与队首。 */
+export interface OrderedQueue<TApproval extends ApprovalLike> {
+  readonly state: QueueOrderState
+  readonly items: readonly QueueItem<TApproval>[]
+  readonly head: QueueItem<TApproval> | null
+}
+
+/** 同一批新候选里的排序时间：sudo 用宿主给的 createdAt，审批用发现时刻 `now`。 */
+function batchTime(item: QueueItem<ApprovalLike>, now: number): number {
+  return item.source === 'sudo' ? item.prompt.createdAt : now
+}
+
+/** 与运行环境的 locale 无关的稳定字符串比较（用于同批 tie-break）。 */
+function compareText(left: string, right: string): number {
+  if (left < right) return -1
+  if (left > right) return 1
+  return 0
+}
+
+/**
+ * 按「本页首次发现 / 到队顺序」排序：已在队列里的候选保留原位置（新来的不会抢占当前队首），
+ * 本批新候选排到队尾；同一批内部 sudo 按 createdAt、审批按队列键做确定性 tie-break。
+ * 已消失的键保留自己的序号记录，短暂被更高优先级交互遮住后又出现的审批不会被当成新到队。
+ * @param state - 上一次的到队状态（首次传 {@link EMPTY_QUEUE_ORDER}）。
+ * @param items - 本批候选（来自 {@link collectQueue}）。
+ * @param now - 本次观察的本地时刻（毫秒时间戳）。
+ * @returns 新状态（没有新键时就是原对象）、排序后的候选与队首。
+ */
+export function orderQueue<TApproval extends ApprovalLike>(
+  state: QueueOrderState,
+  items: readonly QueueItem<TApproval>[],
+  now: number,
+): OrderedQueue<TApproval> {
+  const ranks: Record<string, number> = { ...state.ranks }
+  let nextRank = state.nextRank
+  const fresh = items.filter(item => ranks[item.key] === undefined)
+  if (fresh.length > 0) {
+    const orderedFresh = [...fresh].sort((left, right) => {
+      const delta = batchTime(left, now) - batchTime(right, now)
+      return delta !== 0 ? delta : compareText(left.key, right.key)
+    })
+    for (const item of orderedFresh) {
+      ranks[item.key] = nextRank
+      nextRank += 1
+    }
+  }
+  const sorted = [...items].sort((left, right) =>
+    (ranks[left.key] as number) - (ranks[right.key] as number) || compareText(left.key, right.key))
+  return {
+    state: fresh.length === 0 ? state : { ranks, nextRank },
+    items: sorted,
+    head: sorted[0] ?? null,
+  }
+}
+
+/**
+ * 审批作答去重闸门：同一个队列键在「进行中 / 已转发」时只调用一次 `PendingApproval.answer`。
+ * 转发失败（例如它刚被别处作答、已经 settled）会解除闸门，让用户能在它仍被显示时重试。
+ * @returns 带 `answer` / `has` 的闸门。
+ */
+export interface ApprovalAnswerGate {
+  /**
+   * 向宿主转发一次决定。
+   * @param approval - 当前队首的审批。
+   * @param outcome - 允许一次或拒绝。
+   * @returns 转发 Promise；已在进行中、已转发或不可作答时返回 undefined。
+   */
+  answer(approval: ApprovalLike, outcome: ApprovalDecision): Promise<void> | undefined
+  /** 该审批是否已经转发过（进行中或已完成）。 */
+  has(approval: ApprovalLike): boolean
+}
+
+/**
+ * 新建一个审批作答去重闸门。
+ * @returns 新闸门。
+ */
+export function createApprovalAnswerGate(): ApprovalAnswerGate {
+  const started = new Set<string>()
+  const keyOf = (approval: ApprovalLike): string => approvalQueueKey(approval.sessionId, approval.key)
+  return {
+    has: approval => started.has(keyOf(approval)),
+    answer(approval, outcome) {
+      const key = keyOf(approval)
+      if (started.has(key) || !approval.answerable) return undefined
+      started.add(key)
+      let pending: Promise<void>
+      try {
+        pending = approval.answer(outcome)
+      } catch (error) {
+        started.delete(key)
+        throw error
+      }
+      return pending.catch((error: unknown) => {
+        started.delete(key)
+        throw error
+      })
+    },
+  }
+}
+
+/** 审批原因文案的来源：displayReason（本地化映射）优先，reason 兜底。 */
+export interface ApprovalReasonSource {
+  readonly reason?: string | undefined
+  readonly displayReason?: ApprovalDisplayReason | undefined
+}
+
+/**
+ * 审批的展示文本：优先用当前语言解析 displayReason，其次原来的 reason，最后兜底文案。
+ * @param approval - 审批（或其结构子集）。
+ * @param resolveText - 本地化解析函数（`ctx.locale.resolveText`）。
+ * @param fallback - 两者都取不到时的文案。
+ * @returns 要显示的文本。
+ */
+export function approvalReasonText(
+  approval: ApprovalReasonSource,
+  resolveText: (text: ApprovalDisplayReason) => string,
+  fallback: string,
+): string {
+  if (approval.displayReason !== undefined) {
+    try {
+      const text = resolveText(approval.displayReason)
+      if (text.length > 0) return text
+    } catch {
+      // 解析失败时退回 reason / 兜底，不能让卡片因此打不开。
+    }
+  }
+  if (typeof approval.reason === 'string' && approval.reason.trim().length > 0) return approval.reason
+  return fallback
+}
+
+/** 非空字符串归一化：其余一律视为「没有」。 */
+function nonEmpty(value: unknown): string | undefined {
+  return typeof value === 'string' && value.trim().length > 0 ? value : undefined
+}
+
+/**
+ * 会话 id 的短形式（标题缺失时显示）。
+ * @param sessionId - 完整会话 id。
+ * @returns 短 id；很短的 id 原样返回。
+ */
+export function shortSessionId(sessionId: string): string {
+  return sessionId.length <= 12 ? sessionId : `${sessionId.slice(0, 8)}…`
+}
+
+/** 卡片上展示的请求来源：会话标题（或短 id）与代理标签所需的字段。 */
+export interface RequesterDisplay {
+  readonly sessionId: string
+  /** 会话标题；没有标题时是短 id。 */
+  readonly sessionLabel: string
+  readonly agentKind: 'main' | 'subagent'
+  /** 子代理名（取不到时省略；UI 会退回「子代理」）。 */
+  readonly agentName?: string
+  /** 子代理的父会话标题（或短 id）；主会话与取不到时省略。 */
+  readonly parentSessionLabel?: string
+}
+
+/**
+ * 把 PromptView.requester（或客户端推导出的 requester）变成可显示的标签数据。
+ * 可选的 `list` 只用来补缺失的会话标题 / 子代理名；已有字段优先。
+ * @param requester - 请求来源；null 表示宿主没拿到。
+ * @param list - 会话列表快照（可选）。
+ * @returns 显示数据；requester 为 null 时返回 null。
+ */
+export function requesterDisplay(
+  requester: PromptRequester | null | undefined,
+  list?: SessionListState,
+): RequesterDisplay | null {
+  if (requester === null || requester === undefined) return null
+  let sessionTitle = nonEmpty(requester.sessionTitle)
+  let agentName = nonEmpty(requester.agentName)
+  if (list !== undefined && (sessionTitle === undefined || agentName === undefined)) {
+    const derived = approvalRequester(requester.sessionId, list)
+    sessionTitle ??= nonEmpty(derived.sessionTitle)
+    agentName ??= nonEmpty(derived.agentName)
+  }
+  let parentSessionLabel: string | undefined
+  if (requester.parentSessionId !== undefined) {
+    const parent = list?.byId[requester.parentSessionId as SessionKey]
+    parentSessionLabel = nonEmpty(parent?.title) ?? nonEmpty(parent?.displayTitle) ?? shortSessionId(requester.parentSessionId)
+  }
+  return {
+    sessionId: requester.sessionId,
+    sessionLabel: sessionTitle ?? shortSessionId(requester.sessionId),
+    agentKind: requester.agentKind,
+    ...(agentName === undefined ? {} : { agentName }),
+    ...(parentSessionLabel === undefined ? {} : { parentSessionLabel }),
+  }
+}
+
+/** 父会话 subagentCatalog 里的一个条目（只取显示名用到的字段）。 */
+interface CatalogEntryLike {
+  readonly id: string
+  readonly name?: string
+  readonly label?: string
+}
+
+/** `SessionListState` 的 byId / projectionsBySession 都用 SessionId 作键。 */
+type SessionKey = Extract<keyof SessionListState['byId'], string>
+
+/** 在一个父会话的 subagentCatalog 里找某个子会话的条目。 */
+function catalogEntryOf(list: SessionListState, parentId: string, sessionId: string): CatalogEntryLike | undefined {
+  const entries = list.projectionsBySession[parentId as SessionKey]?.values.subagentCatalog
+  return entries?.find(entry => entry.id === sessionId) as CatalogEntryLike | undefined
+}
+
+/** 在会话列表的所有 subagentCatalog 里找某个子会话（summary 缺席时的兜底）。 */
+function locateCatalogEntry(list: SessionListState, sessionId: string): { parentId: string; entry: CatalogEntryLike } | undefined {
+  for (const [parentId, snapshot] of Object.entries(list.projectionsBySession)) {
+    const entry = snapshot?.values.subagentCatalog?.find(candidate => candidate.id === sessionId)
+    if (entry !== undefined) return { parentId, entry: entry as CatalogEntryLike }
+  }
+  return undefined
+}
+
+/**
+ * 客户端从 `sessions.list` 推导一条审批的 requester（审批对象只带 sessionId）。
+ * 会话标题取 title，再退 displayTitle，再退短 id；子代理名取父会话 subagentCatalog 的
+ * name / label，再退会话标题。
+ * @param sessionId - 审批所属会话。
+ * @param list - 会话列表快照；缺席时只用短 id。
+ * @returns 可展示的 requester。
+ */
+export function approvalRequester(sessionId: string, list: SessionListState | undefined): PromptRequester {
+  const summary = list?.byId[sessionId as SessionKey]
+  const located = list === undefined ? undefined : locateCatalogEntry(list, sessionId)
+  const parentSessionId = summary?.parentId ?? located?.parentId
+  const isSubagent = summary?.origin === 'subagent' || located !== undefined
+  const title = nonEmpty(summary?.title) ?? nonEmpty(summary?.displayTitle)
+  const sessionTitle = title !== undefined && title !== sessionId ? title : undefined
+  const agentName = isSubagent
+    ? nonEmpty(located?.entry.name) ?? nonEmpty(located?.entry.label) ?? nonEmpty(summary?.title)
+    : undefined
+  return {
+    sessionId,
+    ...(sessionTitle === undefined ? {} : { sessionTitle }),
+    ...(agentName === undefined ? {} : { agentName }),
+    agentKind: isSubagent ? 'subagent' : 'main',
+    ...(isSubagent && parentSessionId !== undefined ? { parentSessionId } : {}),
+  }
+}
+
+/**
+ * 读一次 tool/call 的参数并取「完整命令」：`terminal_send` 取 `text`，其他工具（如 `bash`）取
+ * `command`——与 dsh-client-ui-chat 的 ApprovalCommand 同口径。非对象、坏 JSON、缺失或空串都返回 null。
+ * @param toolName - tool/call 事件里的工具名。
+ * @param argsRaw - 事件里未解析的 arguments JSON 字符串。
+ * @returns 命令文本，或 null。
+ */
+export function commandOfToolCall(toolName: string, argsRaw: string): string | null {
+  try {
+    const parsed: unknown = JSON.parse(argsRaw)
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return null
+    const args = parsed as Record<string, unknown>
+    const value = toolName === 'terminal_send' ? args.text : args.command
+    return typeof value === 'string' && value.length > 0 ? value : null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * 在会话事件窗口里找与审批 callId 对应的 tool/call，并取出可展示的完整命令。
+ * 取不到（没有该 call、窗口未加载到、坏 JSON、非命令类工具）时返回 null，卡片只是不显示命令。
+ * @param entries - `eventSource.getSnapshot().entries`（结构子集）。
+ * @param callId - PendingApproval.callId。
+ * @returns 命令文本，或 null。
+ */
+export function approvalCommandFromEntries(entries: readonly unknown[], callId: string): string | null {
+  for (const entry of entries) {
+    if (typeof entry !== 'object' || entry === null) continue
+    const record = entry as { readonly type?: unknown; readonly event?: unknown }
+    if (record.type !== 'event') continue
+    if (typeof record.event !== 'object' || record.event === null) continue
+    const event = record.event as { readonly type?: unknown; readonly data?: unknown }
+    if (event.type !== 'tool/call') continue
+    if (typeof event.data !== 'object' || event.data === null) continue
+    const data = event.data as { readonly callId?: unknown; readonly name?: unknown; readonly arguments?: unknown }
+    if (data.callId !== callId) continue
+    if (typeof data.name !== 'string' || typeof data.arguments !== 'string') return null
+    return commandOfToolCall(data.name, data.arguments)
+  }
+  return null
+}
+
+declare module '@deepseek-ai/dsh-api-session-controller/client' {
+  interface SessionReferenceSourceMap {
+    /** root 提示卡显示审批时短暂 retain 会话，读一次对应 tool/call 的事件窗口。 */
+    'dsh-root-password': unknown
+  }
+}

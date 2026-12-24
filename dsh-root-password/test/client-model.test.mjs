@@ -24,6 +24,7 @@ const prompt = (overrides = {}) => ({
   reason: null,
   createdAt: 1000,
   remainingMs: 5000,
+  requester: null,
   ...overrides,
 })
 

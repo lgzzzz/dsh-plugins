@@ -72,6 +72,8 @@ export const CARD_CSS = `
   font-size: 14px;
   line-height: 22px;
   color: var(--dsw-alias-label-secondary);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 .dsh-root-password-warning,
 .dsh-root-password-insecure,
@@ -245,6 +247,17 @@ export const CARD_CSS = `
   .dsh-root-password-input {
     font-size: 16px;
   }
+}
+.dsh-root-password-composer-placeholder {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 12px 14px;
+  border: 0.5px solid var(--dsw-alias-border-l2);
+  border-radius: 12px;
+  background: var(--dsw-alias-bg-layer-2);
+  color: var(--dsw-alias-label-secondary);
+  font-size: 13px;
+  line-height: 20px;
 }
 `
 

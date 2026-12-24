@@ -1,0 +1,405 @@
+/**
+ * 统一全局等待队列的纯逻辑：候选合并、到队顺序、作答去重、原因与请求者标签、命令提取。
+ */
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {
+  EMPTY_QUEUE_ORDER,
+  approvalCommandFromEntries,
+  approvalQueueKey,
+  approvalReasonText,
+  approvalRequester,
+  collectApprovals,
+  collectQueue,
+  commandOfToolCall,
+  createApprovalAnswerGate,
+  orderQueue,
+  requesterDisplay,
+  shortSessionId,
+  sudoQueueKey,
+} from '../src/client/queue.ts'
+
+/** 一张最简 sudo 提示。 */
+const prompt = (overrides = {}) => ({
+  id: 'p1',
+  kind: 'password',
+  description: '查看目录',
+  command: 'id',
+  cwd: '/tmp',
+  hostLabel: null,
+  user: 'lz',
+  attempt: 1,
+  maxAttempts: 3,
+  lastError: null,
+  reason: null,
+  createdAt: 1000,
+  remainingMs: 5000,
+  requester: null,
+  ...overrides,
+})
+
+/** 一条最简审批（PendingApproval 的结构子集）。 */
+const approval = (overrides = {}) => ({
+  kind: 'approval',
+  key: 'approval:1',
+  sessionId: 's1',
+  toolName: 'bash',
+  callId: 'call-1',
+  reason: '查看目录',
+  displayReason: undefined,
+  answerable: true,
+  answer: async () => {},
+  ...overrides,
+})
+
+/** 一条会话摘要（SessionSummary 的结构子集）。 */
+const summary = (id, overrides = {}) => ({
+  id,
+  displayTitle: id,
+  running: false,
+  retainedBy: {},
+  blank: false,
+  updatedAt: 0,
+  ...overrides,
+})
+
+/** 会话列表快照（SessionListState 的结构子集）。 */
+const sessionList = (byId = {}, projectionsBySession = {}) => ({
+  ids: Object.keys(byId),
+  byId,
+  phase: 'ready',
+  projectionsBySession,
+})
+
+test('collectApprovals 只保留 kind === approval，忽略 question / plan-review', () => {
+  const a = approval({ sessionId: 's1', key: 'approval:1' })
+  const values = [
+    { kind: 'question', key: 'q1', sessionId: 's1' },
+    a,
+    { kind: 'plan-review', key: 'pr1', sessionId: 's2' },
+  ]
+  assert.deepEqual(collectApprovals(values), [a])
+  const map = new Map([['s1', a], ['s2', { kind: 'question' }]])
+  assert.deepEqual(collectApprovals(map.values()), [a])
+  assert.deepEqual(collectApprovals([]), [])
+})
+
+test('collectQueue 合并 sudo 与跨会话审批，键稳定且去重', () => {
+  const p1 = prompt()
+  const p2 = prompt({ id: 'p2' })
+  const a = approval({ sessionId: 's1', key: 'approval:1' })
+  const b = approval({ sessionId: 's2', key: 'approval:2', toolName: 'terminal_send' })
+  const c = approval({ sessionId: 's3', key: 'approval:1' })
+  const items = collectQueue([p1, p2], [a, b, c])
+  assert.deepEqual(items.map(item => item.key).sort(), [
+    approvalQueueKey('s1', 'approval:1'),
+    approvalQueueKey('s2', 'approval:2'),
+    approvalQueueKey('s3', 'approval:1'),
+    sudoQueueKey('p1'),
+    sudoQueueKey('p2'),
+  ].sort())
+
+  const sudoItem = items.find(item => item.key === sudoQueueKey('p1'))
+  assert.equal(sudoItem.source, 'sudo')
+  assert.equal(sudoItem.prompt, p1)
+  const approvalItem = items.find(item => item.key === approvalQueueKey('s2', 'approval:2'))
+  assert.equal(approvalItem.source, 'approval')
+  assert.equal(approvalItem.approval, b)
+
+  // 同一键只保留一份（避免同一次快照重复计数）。
+  assert.equal(collectQueue([p1, p1], [a, a]).length, 2)
+  assert.deepEqual(collectQueue([], []), [])
+})
+
+test('orderQueue 同一批新候选按到队时间排序并给出队首；没有候选时队首为 null', () => {
+  const older = prompt({ id: 'older', createdAt: 1000 })
+  const newer = prompt({ id: 'newer', createdAt: 2000 })
+  const a = approval({ sessionId: 's1', key: 'approval:1' })
+  const first = orderQueue(EMPTY_QUEUE_ORDER, collectQueue([newer, older], [a]), 1500)
+  assert.deepEqual(first.items.map(item => item.key), [
+    sudoQueueKey('older'),
+    approvalQueueKey('s1', 'approval:1'),
+    sudoQueueKey('newer'),
+  ])
+  assert.equal(first.head.key, sudoQueueKey('older'))
+
+  const none = orderQueue(EMPTY_QUEUE_ORDER, collectQueue([], []), 1500)
+  assert.equal(none.head, null)
+  assert.deepEqual(none.items, [])
+  assert.equal(none.state, EMPTY_QUEUE_ORDER)
+})
+
+test('orderQueue 保持审批首次出现的顺序；队首被别处答掉后自动前进', () => {
+  const a1 = approval({ sessionId: 's1', key: 'approval:1' })
+  const a2 = approval({ sessionId: 's2', key: 'approval:2' })
+  const step1 = orderQueue(EMPTY_QUEUE_ORDER, collectQueue([], [a1]), 100)
+  const step2 = orderQueue(step1.state, collectQueue([], [a1, a2]), 200)
+  assert.deepEqual(step2.items.map(item => item.approval.key), ['approval:1', 'approval:2'])
+  assert.equal(step2.head.approval.key, 'approval:1')
+
+  // a1 在别处被答掉：pendingInteractions 里消失 → 队列只剩 a2，队首换成 a2。
+  const step3 = orderQueue(step2.state, collectQueue([], [a2]), 300)
+  assert.equal(step3.head.approval.key, 'approval:2')
+  assert.equal(step3.items.length, 1)
+
+  // 短暂消失后又出现（例如被更高优先级交互遮住）：仍保留原来的到队位置。
+  const a3 = approval({ sessionId: 's3', key: 'approval:3' })
+  const step4 = orderQueue(step3.state, collectQueue([], [a1, a2, a3]), 400)
+  assert.deepEqual(step4.items.map(item => item.approval.key), [
+    'approval:1',
+    'approval:2',
+    'approval:3',
+  ])
+})
+
+test('orderQueue 同一批、同一时间用队列键做确定性 tie-break', () => {
+  const a = approval({ sessionId: 's1', key: 'approval:1' })
+  const b = approval({ sessionId: 's2', key: 'approval:1' })
+  const forward = orderQueue(EMPTY_QUEUE_ORDER, collectQueue([], [a, b]), 500)
+  const backward = orderQueue(EMPTY_QUEUE_ORDER, collectQueue([], [b, a]), 500)
+  assert.deepEqual(forward.items.map(item => item.key), [
+    approvalQueueKey('s1', 'approval:1'),
+    approvalQueueKey('s2', 'approval:1'),
+  ])
+  assert.deepEqual(backward.items.map(item => item.key), forward.items.map(item => item.key))
+
+  // 同一 createdAt 的两条 sudo 也按 id 确定性排序。
+  const p1 = prompt({ id: 'b', createdAt: 10 })
+  const p2 = prompt({ id: 'a', createdAt: 10 })
+  const sorted = orderQueue(EMPTY_QUEUE_ORDER, collectQueue([p1, p2], []), 1000)
+  assert.deepEqual(sorted.items.map(item => item.key), [sudoQueueKey('a'), sudoQueueKey('b')])
+})
+
+test('orderQueue 新候选排到队尾不抢占当前队首；同一批的 sudo 仍按 createdAt 排序', () => {
+  const a1 = approval({ sessionId: 's1', key: 'approval:1' })
+  const a2 = approval({ sessionId: 's2', key: 'approval:2' })
+  let state = orderQueue(EMPTY_QUEUE_ORDER, collectQueue([], [a1]), 100).state
+  state = orderQueue(state, collectQueue([], [a1, a2]), 200).state
+  // 即使新发现的 sudo 有更早的 createdAt，也排到已经看到的审批之后。
+  const early = prompt({ id: 'early', createdAt: 150 })
+  const out = orderQueue(state, collectQueue([early], [a1, a2]), 300)
+  assert.deepEqual(out.items.map(item => item.key), [
+    approvalQueueKey('s1', 'approval:1'),
+    approvalQueueKey('s2', 'approval:2'),
+    sudoQueueKey('early'),
+  ])
+  // 同一批新到的 sudo 之间仍按 createdAt 排序。
+  const late = prompt({ id: 'late', createdAt: 400 })
+  const earliest = prompt({ id: 'earliest', createdAt: 10 })
+  const next = orderQueue(out.state, collectQueue([early, late, earliest], [a1, a2]), 500)
+  assert.deepEqual(next.items.map(item => item.key), [
+    approvalQueueKey('s1', 'approval:1'),
+    approvalQueueKey('s2', 'approval:2'),
+    sudoQueueKey('early'),
+    sudoQueueKey('earliest'),
+    sudoQueueKey('late'),
+  ])
+})
+
+test('createApprovalAnswerGate 对同一审批只转发一次 answer', async () => {
+  const calls = []
+  const gate = createApprovalAnswerGate()
+  const a = approval({
+    answer(outcome) {
+      calls.push(outcome)
+      return Promise.resolve()
+    },
+  })
+  const first = gate.answer(a, 'allowed-once')
+  assert.ok(first instanceof Promise)
+  assert.equal(gate.answer(a, 'allowed-once'), undefined)
+  assert.equal(gate.answer(a, 'rejected'), undefined)
+  await first
+  assert.deepEqual(calls, ['allowed-once'])
+  assert.equal(gate.has(a), true)
+  assert.equal(gate.answer(a, 'rejected'), undefined)
+  assert.deepEqual(calls, ['allowed-once'])
+})
+
+test('createApprovalAnswerGate 不转发不可作答的审批，失败后允许重试', async () => {
+  const gate = createApprovalAnswerGate()
+  const notAnswerable = approval({ answerable: false })
+  assert.equal(gate.answer(notAnswerable, 'allowed-once'), undefined)
+
+  let attempts = 0
+  const flaky = approval({
+    answer() {
+      attempts += 1
+      return attempts === 1
+        ? Promise.reject(new Error('pending approval is already settled'))
+        : Promise.resolve()
+    },
+  })
+  await assert.rejects(gate.answer(flaky, 'allowed-once'), /already settled/)
+  assert.equal(gate.has(flaky), false)
+  await gate.answer(flaky, 'rejected')
+  assert.equal(attempts, 2)
+  assert.equal(gate.has(flaky), true)
+})
+
+test('approvalReasonText：displayReason 优先，其次 reason，最后兜底', () => {
+  const resolve = text => text.zh ?? text.en
+  assert.equal(
+    approvalReasonText({ displayReason: { en: 'Allow?', zh: '允许？' }, reason: 'old' }, resolve, 'fallback'),
+    '允许？',
+  )
+  assert.equal(approvalReasonText({ displayReason: { en: 'Only English' } }, resolve, 'fallback'), 'Only English')
+  assert.equal(approvalReasonText({ reason: 'raw reason' }, resolve, 'fallback'), 'raw reason')
+  assert.equal(approvalReasonText({}, resolve, 'fallback'), 'fallback')
+  assert.equal(approvalReasonText({ reason: '   ' }, resolve, 'fallback'), 'fallback')
+  assert.equal(
+    approvalReasonText({ displayReason: { en: '' }, reason: 'raw reason' }, resolve, 'fallback'),
+    'raw reason',
+  )
+  assert.equal(
+    approvalReasonText({ displayReason: { en: 'x', zh: '' } }, resolve, 'fallback'),
+    'fallback',
+  )
+  assert.equal(
+    approvalReasonText({ displayReason: { en: 'x' }, reason: 'raw' }, () => { throw new Error('no locale') }, 'fallback'),
+    'raw',
+  )
+})
+
+test('shortSessionId 与 requesterDisplay：无标题用短 id，主 / 子代理标签数据', () => {
+  assert.equal(shortSessionId('abc'), 'abc')
+  assert.equal(shortSessionId('123456789012'), '123456789012')
+  assert.equal(shortSessionId('1234567890123'), '12345678…')
+
+  assert.equal(requesterDisplay(null), null)
+  assert.equal(requesterDisplay(undefined), null)
+
+  const main = requesterDisplay({ sessionId: '1234567890abcdef', agentKind: 'main' })
+  assert.equal(main.sessionLabel, '12345678…')
+  assert.equal(main.agentKind, 'main')
+  assert.equal('agentName' in main, false)
+
+  const sub = requesterDisplay({
+    sessionId: 's-1',
+    sessionTitle: '修复登录',
+    agentKind: 'subagent',
+    agentName: 'reviewer',
+  })
+  assert.equal(sub.sessionLabel, '修复登录')
+  assert.equal(sub.agentKind, 'subagent')
+  assert.equal(sub.agentName, 'reviewer')
+})
+
+test('approvalRequester 从会话列表推导标题、主 / 子代理与父会话名称', () => {
+  const list = sessionList({
+    'main-1': summary('main-1', { title: '主会话', displayTitle: '主会话' }),
+    'sub-1': summary('sub-1', {
+      title: '查日志', displayTitle: '查日志', origin: 'subagent', parentId: 'main-1',
+    }),
+    'sub-2': summary('sub-2', { displayTitle: 'sub-2', origin: 'subagent', parentId: 'main-1' }),
+  }, {
+    'main-1': {
+      state: 'ready',
+      error: null,
+      values: {
+        subagentCatalog: [
+          { id: 'sub-1', createdAt: 1, mode: 'continuable', label: '查一下日志', name: 'log-reader' },
+          { id: 'sub-2', createdAt: 2, mode: 'one-shot', label: '一次性任务' },
+        ],
+      },
+    },
+  })
+
+  const mainReq = approvalRequester('main-1', list)
+  assert.equal(mainReq.sessionId, 'main-1')
+  assert.equal(mainReq.sessionTitle, '主会话')
+  assert.equal(mainReq.agentKind, 'main')
+  assert.equal(mainReq.agentName, undefined)
+  assert.equal(mainReq.parentSessionId, undefined)
+
+  const subReq = approvalRequester('sub-1', list)
+  assert.equal(subReq.agentKind, 'subagent')
+  assert.equal(subReq.parentSessionId, 'main-1')
+  assert.equal(subReq.agentName, 'log-reader')
+  assert.equal(subReq.sessionTitle, '查日志')
+  assert.equal(requesterDisplay(subReq, list).parentSessionLabel, '主会话')
+
+  // 目录里没有 name 时退回 label；displayTitle 等于 id 时不当作标题。
+  const sub2 = approvalRequester('sub-2', list)
+  assert.equal(sub2.agentName, '一次性任务')
+  assert.equal(sub2.sessionTitle, undefined)
+  assert.equal(requesterDisplay(sub2, list).sessionLabel, shortSessionId('sub-2'))
+
+  // 列表里找不到的会话只剩 sessionId 与默认的主智能体。
+  assert.deepEqual(approvalRequester('ghost', list), { sessionId: 'ghost', agentKind: 'main' })
+  assert.equal(requesterDisplay(approvalRequester('ghost', list)).sessionLabel, shortSessionId('ghost'))
+  assert.deepEqual(approvalRequester('ghost', undefined), { sessionId: 'ghost', agentKind: 'main' })
+})
+
+test('requesterDisplay 在 prompt requester 缺标题 / 名字时用会话列表补齐', () => {
+  const list = sessionList({
+    'main-1': summary('main-1', { title: '主会话', displayTitle: '主会话' }),
+    'sub-1': summary('sub-1', {
+      title: '查日志', displayTitle: '查日志', origin: 'subagent', parentId: 'main-1',
+    }),
+  }, {
+    'main-1': {
+      state: 'ready',
+      error: null,
+      values: { subagentCatalog: [{ id: 'sub-1', createdAt: 1, mode: 'continuable', label: '查一下日志', name: 'log-reader' }] },
+    },
+  })
+  const main = requesterDisplay({ sessionId: 'main-1', agentKind: 'main' }, list)
+  assert.equal(main.sessionLabel, '主会话')
+  const sub = requesterDisplay({ sessionId: 'sub-1', agentKind: 'subagent' }, list)
+  assert.equal(sub.sessionLabel, '查日志')
+  assert.equal(sub.agentName, 'log-reader')
+  // 已有字段优先，不被列表覆盖。
+  const explicit = requesterDisplay({ sessionId: 'sub-1', sessionTitle: '已给标题', agentKind: 'subagent', agentName: 'explicit' }, list)
+  assert.equal(explicit.sessionLabel, '已给标题')
+  assert.equal(explicit.agentName, 'explicit')
+})
+
+test('commandOfToolCall：bash 取 command，terminal_send 取 text，坏 JSON / 缺失返回 null', () => {
+  assert.equal(commandOfToolCall('bash', '{"command":"ls -la"}'), 'ls -la')
+  assert.equal(commandOfToolCall('terminal_send', '{"text":"echo hi"}'), 'echo hi')
+  assert.equal(commandOfToolCall('bash', '{"command":""}'), null)
+  assert.equal(commandOfToolCall('bash', '{"command":123}'), null)
+  assert.equal(commandOfToolCall('bash', '{not json'), null)
+  assert.equal(commandOfToolCall('bash', 'null'), null)
+  assert.equal(commandOfToolCall('bash', '[]'), null)
+  assert.equal(commandOfToolCall('bash', '"just a string"'), null)
+  assert.equal(commandOfToolCall('read_file', '{"path":"/tmp/x"}'), null)
+  assert.equal(commandOfToolCall('bash', '{"text":"no command"}'), null)
+})
+
+test('approvalCommandFromEntries 按 callId 找 tool/call 并返回完整命令', () => {
+  const call = (callId, name, args) => ({
+    type: 'event',
+    event: { type: 'tool/call', data: { callId, name, arguments: args } },
+  })
+  assert.equal(
+    approvalCommandFromEntries([call('call-1', 'bash', '{"command":"echo ok"}')], 'call-1'),
+    'echo ok',
+  )
+  assert.equal(
+    approvalCommandFromEntries([
+      call('other', 'bash', '{"command":"no"}'),
+      call('call-1', 'terminal_send', '{"text":"pwd"}'),
+    ], 'call-1'),
+    'pwd',
+  )
+  assert.equal(approvalCommandFromEntries([call('other', 'bash', '{"command":"no"}')], 'call-1'), null)
+  assert.equal(approvalCommandFromEntries([call('call-1', 'bash', '{bad')], 'call-1'), null)
+  assert.equal(approvalCommandFromEntries([], 'call-1'), null)
+  assert.equal(approvalCommandFromEntries([null, 'x', {}, { type: 'event' }], 'call-1'), null)
+  assert.equal(
+    approvalCommandFromEntries([{
+      type: 'transient',
+      event: { type: 'tool/call', data: { callId: 'call-1', name: 'bash', arguments: '{"command":"no"}' } },
+    }], 'call-1'),
+    null,
+  )
+  assert.equal(
+    approvalCommandFromEntries([{
+      type: 'event',
+      event: { type: 'tool/call', data: { callId: 'call-1' } },
+    }], 'call-1'),
+    null,
+  )
+})

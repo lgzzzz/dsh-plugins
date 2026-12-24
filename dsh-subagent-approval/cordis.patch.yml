@@ -1,0 +1,7 @@
+# dsh-subagent-approval 的挂载行：随 dsh.profile.bundles 自动挂载。
+# 宿主半部把 in-process 子智能体的委派期 approval/policy=never 在父会话为 ask 时
+# 恢复成 ask 并改写子智能体那句“审批会被自动拒绝”的提示词。
+# 只有宿主半部：不在页面添加提示；在子智能体会话里用既有审批卡片逐次授权。
+- insert:
+    - id: dsh-subagent-approval
+      name: dsh-subagent-approval

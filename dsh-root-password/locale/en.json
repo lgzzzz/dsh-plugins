@@ -1,6 +1,6 @@
 {
   "meta": {
-    "title": "Root password prompt",
-    "description": "Shows a Web card containing the complete command and asks for the sudo password before a command runs as root on the local machine or the selected remote execution host. The password is used only for that sudo check and never enters the model context, session log, or command arguments."
+    "title": "Global approvals and root password",
+    "description": "Puts DSH tool approvals and sudo_bash prompts in one global modal queue, each labeled with its requesting session and agent."
   }
 }

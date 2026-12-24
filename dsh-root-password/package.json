@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "需要 root 权限时在 DSH 里弹出密码输入框，支持本地与远程主机。",
+  "description": "把 DSH 工具审批和 sudo_bash 提示放进同一条全局等待队列，并显示请求会话与代理。",
   "engines": {
     "dsh": ">=0.4.0-alpha.1 <0.4.1-0"
   },
@@ -48,10 +48,15 @@
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "~4.2.2-alpha.3",
+    "@deepseek-ai/dsh-api-session-controller": "^0.4.0-alpha.1",
     "@deepseek-ai/dsh-client-locale": "^0.4.0-alpha.1",
+    "@deepseek-ai/dsh-client-ui-approval": "^0.4.0-alpha.1",
+    "@deepseek-ai/dsh-client-ui-conversation": "^0.4.0-alpha.1",
     "@deepseek-ai/dsh-client-ui-layout": "^0.4.0-alpha.1",
     "@deepseek-ai/dsh-client-ui-renderer": "^0.4.0-alpha.1",
+    "@deepseek-ai/dsh-client-ui-session": "^0.4.0-alpha.1",
     "@deepseek-ai/dsh-client-ui-slots": "^0.4.0-alpha.1",
+    "@deepseek-ai/dsh-subagent": "^0.4.0-alpha.1",
     "@deepseek-ai/dsh-tools": "^0.4.0-alpha.1",
     "@types/node": "^24.19.2",
     "@types/react": "~19.3",

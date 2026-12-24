@@ -1,6 +1,8 @@
-# Root 密码输入框（dsh-root-password）
+# 全局等待队列：工具审批与 Root 密码（dsh-root-password）
 
 当模型在**本机**或当前选中的 **DSH 远程执行主机**上需要 root / sudo 权限时，由 DSH 在 Web 页面弹出一张显示**完整命令**的模态卡片：需要密码就输入密码，已免密 / 已是 root 就确认一次。只有用户提交或确认之后命令才会真正执行；密码只用于这一次 sudo 验证，不进入模型上下文、会话日志、命令参数或浏览器存储。
+
+同一张全局模态卡也承载 DSH 的**工具审批**（`uiSession.pendingInteractions` 里 `kind: 'approval'` 的项，主会话与子智能体都包括）。审批和 sudo 提示**共用同一个队列**：不管当前浏览哪个会话，只要有待处理项就在当前页面弹出队首，一次一项；答完、拒绝或取消后自动轮到下一项。原会话输入区的审批卡由 `conversation.composer` 上的占位替代，避免同一审批出现两次。
 
 ## 功能
 
@@ -10,6 +12,9 @@
   - `workdir`（可选）：工作目录，省略时用当前会话目录（远程时用会话选中的主机目录）；
   - `timeoutMs`（可选）：命令超时，**从用户提交 / 确认后开始计**；沿用 shell 执行器的默认值与上限。
 - **模态卡片**（`shell.overlay` → `document.body` portal）：显示目标（本机 / 远程主机名）、解析后的工作目录、模型给出的用途说明、**逐字显示的完整命令**、当前用户；密码卡片带遮罩输入框、显示 / 隐藏切换、剩余等待时间、尝试次数和上一次 sudo 的错误摘要；确认卡片没有密码框。卡片通过 `useDocumentPortal` 挂到 body，层级高于 DSH Modal 和移动端抽屉；打开期间阻止与下层页面交互，`Enter` 提交当前表单、`Escape` 取消，`Tab` 在卡片内循环（document 捕获阶段监听，焦点暂时落到 body 或下层 modal 打开时仍有效）；关闭后把焦点还给之前的元素（通常是会话输入框）。
+- **统一等待队列（审批 + sudo）**：sudo 的确认 / 密码提示与所有会话的 `PendingApproval`（`kind: 'approval'`）合并；按页面首次发现的顺序只显示队首，底部显示「还有 N 个等待中的请求」。审批卡显示工具、本地化原因（`displayReason` 优先，其次 `reason`）、关联 `tool/call` 的完整命令，以及请求来源；按钮「允许一次 / 拒绝」，卡内 Enter 允许、Esc 拒绝（焦点在输入框或按钮上时交给控件原生行为）。审批没有超时；`allowed-once` 只放行该次调用；拒绝仍触发本仓库的 `dsh-approval-reject-stops-turn`。被 auto-approve 或 `never` 提前决定的审批不会入队；`ask_user_question`、计划确认与 CUA 应用授权不在队列中。
+- **请求来源**：卡片显式显示「会话标题（短 id）· 主智能体 / 子代理名 · 主会话 <父会话>」——`sudo_bash` 的 requester 由宿主从 `exec.agent`（session title 投影、`subagents.namesOf`、origin/parentSession）取得，审批的 requester 由客户端从 `sessions.list` 与父会话 `subagentCatalog` 推导；取不到就退回短 id / 「子代理」。会话标题或服务缺席不影响提示本身。
+- **composer 占位**：`dsh-client-ui-approval` 的审批卡仍然存在，但被本插件在 `conversation.composer`（priority 0）用无按钮占位压住；审批回答后占位消失，原输入区恢复。若本插件停用，原审批卡自动恢复。
 - **免密 / root 分支**：当前 uid 为 0，或 `sudo -n true` 成功时，弹无密码确认卡片（`confirmWithoutPassword: false` 可关掉）。确认卡片会注明是「已是 root」还是「sudo 无需密码」。
 - **错误密码重试**：密码错误时 sudo 不会启动命令；卡片自动换成下一次尝试（默认最多 3 次），并显示 sudo 返回的错误。次数耗尽、取消、等待超时、工具调用被取消都不会执行命令。
 - **`bash` 拦截**：`tools/pre-execute` 守卫扫描 `bash` / `bash_persistent` 的命令文本，发现直接调用 `sudo`（含 `env` / `command` / `exec` / `timeout` / `nice` / `xargs` 等包装、`bash -c` / `sh -c` / `eval` / `su -c` 嵌套、`$(…)` / 反引号、`echo … | sh` 与 `find -exec`）就拒绝，并提示模型改用 `sudo_bash`。`echo sudo`、`grep sudo file`、注释、here-doc 正文不会误拦。可用 `redirectBashSudo: false` 关闭。
@@ -46,8 +51,9 @@
 - 不支持交互式命令、后台任务、root 交互 shell / TTY；用户命令的 stdin 固定为空设备。
 - `bash` 拦截是**静态尽力而为**：变量拼出的命令、脚本文件内部调用的 sudo、无法解码的载荷、`sudoedit` 等不会命中。系统提示会引导模型把这类脚本整段交给 `sudo_bash`。
 - 没有 `webServer` 时插件不激活（`inject = ['tools', 'webServer']`），避免出现注册了工具却没有密码输入通道的死路。没有本地 `shell` 服务时远程模式仍可用，本地调用会报错。
-- 提示只存在内存；Host 重启或插件卸载时等待中的提示会失败，命令不执行。提示超时（默认 3 分钟）后卡片从页面消失，工具返回超时错误。
-- 多个会话同时请求时会依次显示最早的提示，卡片底部提示还有几个等待；多个浏览器 / 标签页都能看到同一提示，先回答者生效，其余标签页收到 404 后安静撤下卡片。
+- `sudo_bash` 提示只存在内存；Host 重启或插件卸载时等待中的提示会失败，命令不执行。提示超时（默认 3 分钟）后卡片从页面消失，工具返回超时错误。审批没有超时：只有用户作答，或请求方自己取消 / 被中止，才会离开队列。
+- 所有会话的 sudo 提示与工具审批共用一条全局队列：每个页面按本页首次发现的顺序一次显示一项，底部提示还有几个等待；多个浏览器 / 标签页都能看到同一批待处理项，先回答者生效，其余标签页随 pending 消失而撤下卡片。队首一直没人处理时，后面的 sudo / 审批也会跟着等待。没有 owner 页面时没有人看到提示（sudo 等超时，审批等有 owner 作答）。
+- `uiSession.pendingInteractions` 每个会话只暴露最高优先级的一项：审批被同会话的提问 / 计划确认挡住，或同会话同时有多条审批时，未暴露的那条要等前一项处理完才进入本队列。
 
 ## 配置
 
@@ -74,7 +80,7 @@ pnpm install
 pnpm --dir dsh-root-password build   # 产出 lib/client.js
 ```
 
-然后在 **设置 → 插件** 里添加本目录（或用 `plugin_manager { action: "install_bundle", target: "/Users/lz/dsh-plugins/dsh-root-password" }`）。安装后在 **设置 → 插件** 可见「Root 密码输入框」卡片；已打开的页面由客户端 HMR 接收新的 `lib/client.js`（`dsh web` 的 dev watcher 需在运行，否则刷新一次页面）。
+然后在 **设置 → 插件** 里添加本目录（或用 `plugin_manager { action: "install_bundle", target: "/Users/lz/dsh-plugins/dsh-root-password" }`）。安装后在 **设置 → 插件** 可见「全局审批与 Root 密码」卡片；已打开的页面由客户端 HMR 接收新的 `lib/client.js`（`dsh web` 的 dev watcher 需在运行，否则刷新一次页面）。
 
 卸载 / 关闭插件后，`sudo_bash` 工具、`/root-password-api` 路由与 bash 守卫一并撤回；会话日志不受影响。
 
@@ -89,9 +95,12 @@ pnpm --dir dsh-root-password build   # 产出 lib/client.js
 | `src/host/http.ts` | `/root-password-api/pending` 与 `/answer`（owner-only、同源、no-store） |
 | `src/host/executor.ts` | 本地 `ctx.shell` 与远程 `ctx.execHosts` 适配、wrapper、防密码泄漏 |
 | `src/host/tool.ts` | `sudo_bash` 工具与确认 / 密码重试流程 |
+| `src/host/requester.ts` | 从 `exec.agent` 取请求会话 / 代理（title 投影、`subagents.namesOf`）并带兜底 |
 | `src/host/guard.ts`、`src/host/shell-scan.ts` | bash sudo 拦截与轻量 shell 词法扫描 |
-| `src/client/index.ts` | 注册字典、样式与 `shell.overlay` 卡片 |
-| `src/client/PromptCard.tsx` | 轮询与模态卡片、焦点 / 键盘 / 倒计时行为 |
+| `src/client/index.ts` | 注册字典、样式、`shell.overlay` 卡片与 `conversation.composer` 审批占位 |
+| `src/client/PromptCard.tsx` | 合并队列队首、审批 / sudo 模态卡、焦点 / 键盘 / 倒计时与请求来源 |
+| `src/client/queue.ts` | 审批 + sudo 的合并、排序、作答去重、请求者与命令提取（纯逻辑） |
+| `src/client/ApprovalQueuePlaceholder.tsx` | 替换会话输入区原审批卡的无按钮占位 |
 | `src/client/model.ts` | 浏览器纯逻辑（排序、剩余时间、回答体、明文判定） |
 | `src/client/style.ts`、`src/client/locale.ts` | 主题令牌样式与 zh / en 文案 |
 | `test/` | 单元测试：提示表、HTTP、扫描器、执行适配、工具流程、客户端纯逻辑、装配与产物 |

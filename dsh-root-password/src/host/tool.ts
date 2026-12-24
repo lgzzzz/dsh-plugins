@@ -11,6 +11,7 @@ import type { ToolDefinitionLike, ToolExecutionLike, WorkingDirectoryLike } from
 import type { PromptAnswer, PromptRequest, PromptStore } from './prompts.ts'
 import { PromptError } from './prompts.ts'
 import type { RunResult, SudoExecutor, SudoMode, ProbeResult } from './executor.ts'
+import type { PromptRequester } from '../protocol.ts'
 
 /** 工具依赖。 */
 export interface SudoToolDependencies {
@@ -18,6 +19,8 @@ export interface SudoToolDependencies {
   readonly prompts: PromptStore
   readonly executor: SudoExecutor
   readonly getWorkingDirectory: () => WorkingDirectoryLike | undefined
+  /** 从 `exec.agent` 读请求会话/代理；不传或读不到时为 null。 */
+  readonly describeRequester?: (agent: unknown) => PromptRequester | null
 }
 
 /** 解析后的参数。 */
@@ -201,6 +204,17 @@ async function resolveLocalCwd(
   return workdir === undefined ? baseDir : resolvePath(baseDir, workdir)
 }
 
+/** 计算本次调用的请求者；缺 agent、缺读取器或读取抛错都退回 null。 */
+function requesterOf(deps: SudoToolDependencies, exec: ToolExecutionLike): PromptRequester | null {
+  if (deps.describeRequester === undefined) return null
+  try {
+    if (exec.agent === undefined) return null
+    return deps.describeRequester(exec.agent) ?? null
+  } catch {
+    return null
+  }
+}
+
 /** 等待一张提示；把内部错误翻译成模型可读的失败。 */
 async function askPrompt(
   deps: SudoToolDependencies,
@@ -285,6 +299,7 @@ export function createSudoTool(deps: SudoToolDependencies): ToolDefinitionLike {
       const args = parseArgs(rawArgs)
       const signal = exec.signal
       throwIfAborted(signal)
+      const requester = requesterOf(deps, exec)
 
       const target = exec.host
       const hostLabel = target === undefined ? null : deps.executor.hostLabel(target.id)
@@ -321,6 +336,7 @@ export function createSudoTool(deps: SudoToolDependencies): ToolDefinitionLike {
             attempt: 1,
             maxAttempts: 1,
             reason: 'root',
+            requester,
           }, signal)
           if (answer.action !== 'confirm') throw new Error(CANCELLED)
         }
@@ -367,6 +383,7 @@ export function createSudoTool(deps: SudoToolDependencies): ToolDefinitionLike {
             attempt: 1,
             maxAttempts: 1,
             reason: 'passwordless',
+            requester,
           }, signal)
           if (answer.action !== 'confirm') throw new Error(CANCELLED)
         }
@@ -394,6 +411,7 @@ export function createSudoTool(deps: SudoToolDependencies): ToolDefinitionLike {
           attempt,
           maxAttempts: deps.config.maxPasswordAttempts,
           reason: null,
+          requester,
           ...(lastError === undefined ? {} : { lastError }),
         }, signal)
         if (answer.action !== 'submit') throw new Error(CANCELLED)
