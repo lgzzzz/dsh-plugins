@@ -2,8 +2,9 @@
  * 标题提示词、输入 JSON framing、严格字节预算与模型输出解析。
  *
  * prompt 结构、framing 结构、整行星号剥离与 finish 拒绝规则都对齐官方
- * all-prompts；输入由共享 collector 收集（主/子会话的 user + agent-message），
- * 超预算时按旧 sync 的严格 fitInput 从最旧丢起并在只剩最新一条时 UTF-8 安全截断。
+ * all-prompts；输入由 collector 收集 user + agent-message 的拷贝并统一为人类消息
+ * 形态 `{ seq, text }`，超预算时按严格 fitInput 从最旧丢起并在只剩最新一条时
+ * UTF-8 安全截断。
  */
 import type { ContentBlock, FinishReason } from '@deepseek-ai/dsh-llm'
 import { extractTextContent } from '@deepseek-ai/dsh-llm/message'
@@ -23,7 +24,8 @@ export interface TitleLengthTargets {
  * 预算被省略（没有 currentTitle 可引用时，省略说明不提 current title）。
  *
  * @param config - 目标词数 / CJK 字数。
- * @param hasCurrentTitle - 是否存在可锚定的 provider 标题（只有 provider 来源才锚定）。
+ * @param hasCurrentTitle - 是否存在可锚定的当前标题（本插件自动标题 / provider 都算；
+ *   fallback 不锚定）。
  * @param omitted - 是否因输入预算漏掉了较早的消息。
  */
 export function systemPrompt(
@@ -52,11 +54,12 @@ export function systemPrompt(
 }
 
 /**
- * 把消息数组用 JSON 包起来，避免用户文本破坏结构分隔符。有 currentTitle 锚点时
- * 使用 `{currentTitle, messages}` 对象 framing，否则用 messages 数组。
+ * 把统一为人类消息形态的消息数组（每项 `{ seq, text }`）用 JSON 包起来，避免用户
+ * 文本破坏结构分隔符。有 currentTitle 锚点时使用 `{currentTitle, messages}` 对象
+ * framing，否则用 messages 数组。
  *
- * @param messages - 实际纳入的消息（seq + 清洗后文本 + 来源种类）。
- * @param currentTitle - 可锚定的现有 provider 标题；fallback/user 标题不传。
+ * @param messages - 实际纳入的人类消息拷贝（seq + 清洗后文本）。
+ * @param currentTitle - 可锚定的现有非 fallback 标题；fallback 不传。
  */
 export function buildInput(
   messages: readonly TitleInputMessage[],
@@ -70,7 +73,7 @@ export function buildInput(
 
 /** `fitInput` 的选项。 */
 export interface FitInputOptions {
-  /** 可锚定的现有 provider 标题；fallback/user 标题不传。 */
+  /** 可锚定的现有非 fallback 标题；fallback 不传。 */
   readonly currentTitle?: string
   /** UTF-8 字节预算（对应 maxInputBytes）。 */
   readonly maxInputBytes: number

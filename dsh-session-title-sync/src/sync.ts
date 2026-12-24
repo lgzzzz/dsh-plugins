@@ -1,26 +1,33 @@
 /**
- * 子智能体会话标题同步状态机。
+ * 会话标题同步状态机（所有会话统一使用，不再区分 origin）。
  *
- * 触发（只对 header.origin === 'subagent' 的在线会话生效）：
- * 1. user/message 且 source.kind ∈ {user, agent-message} → pending=false，generation++，
- *    abort 在途请求；检查通过后直接短 debounce（75ms）排期，**不等 request/header**
- *    （DSH 不会为每条消息都写 header）。路由用 routeOf(session)；暂无 header 时
- *    request.route 省略，executeTitleLlm 的 slot.resolve(undefined) 仍合法。
- * 2. request/header 只是可选二次触发（直接排期后 pending 恒为 false，通常无操作）。
+ * 1. user/message 且 source.kind ∈ {user, agent-message} → generation++、abort 在途
+ *    请求、直接 75ms debounce 排期（不等 request/header：DSH 不会为每条消息都写 header）。
+ *    路由用 routeOf(session)；暂无 header 时 request.route 省略，executeTitleLlm 的
+ *    slot.resolve(undefined) 仍合法。
+ * 2. 生成前 readEvents() 收集 user + agent-message，复制成统一的人类消息形态
+ *    `{ seq, text }` 交给 fitInput / 模型；原始日志事件不动。
  * 3. session/title 的 source.kind === 'user' 且不是本插件写入（selfWriting=false）
- *    → 用户显式改名：pin 住这一条标题（写 pin marker）并中止在途生成。其它 source
+ *    → 用户显式改名：pin 住这一条标题（写 PIN_RECORD）并中止在途生成。其它 source
  *    （provider / fallback）不 pin，回触发一次重生成；本插件写的自动标题不回触发自己。
- * 4. session/disposed：无在途请求 → 清 pending/timer/state；有在途 → 不 abort，
- *    标 disposed 让请求跑完并走 SessionPersistence 写回已关闭日志。
+ * 4. 本插件写出的标题一律是 source.kind === 'user' + messageSeqs: []（v4 合法），
+ *    并在 session/title **之前**写一条 AUTO_RECORD（{ titleSeq: 即将写入的标题 seq }）
+ *    标记它是自动标题；marker 写入失败就跳过标题 append，不留下无 marker 的自动标题。
+ *    pin 判定顺序：PIN_RECORD → pin；AUTO_RECORD → 非 pin（可继续更新，即使继承）；
+ *    继承前缀 → pin（继承的无 marker 旧 user 标题）；其余无 marker 的旧 user 标题：
+ *    subagent 视为旧自动标题，非 subagent 视为旧主会话/side/rewind 的用户改名 pin。
+ * 5. session/disposed：无在途请求 → 清 timer/state；有在途 → 不 abort，标 disposed
+ *    让请求跑完并走 SessionPersistence 写回已关闭日志（含 AUTO_RECORD）。
  *    插件卸载 → abort 全部在途 + 清定时器与状态（不持久化）。
  *
- * v4 校验下本插件写的 session/title 一律是 source.kind === 'user' + messageSeqs: []，
- * 所以 pin 不能再看 source；要用继承前缀（eventSeq < inheritedEventCount）或 pin marker。
  * 每次生成前 readEvents() 重新算 pin，生成返回后校验 generation / 在线身份；
  * 过期结果直接丢弃。失败（非 abort）只 warn，不向会话抛。
  */
+import { createRequire } from 'node:module'
+import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import type { Context } from '@deepseek-ai/cordis'
-import type { Session, SessionEvent, SessionSeq } from '@deepseek-ai/dsh-session'
+import { SessionSeq, type Session, type SessionEvent } from '@deepseek-ai/dsh-session'
 import {
   fallbackSessionTitle,
   type SessionTitleModelIdentity,
@@ -29,8 +36,8 @@ import {
 } from '@deepseek-ai/dsh-session-title'
 import { appendPluginRecord, pluginRecordOf } from '@deepseek-ai/dsh-session-store'
 import type { ResolvedTitleSyncConfig } from './config.ts'
-import { LEGACY_SYNC_PROVIDER_ID, PIN_RECORD, PROVIDER_ID } from './ids.ts'
-import { collectTitleMessages, isSubagent, isTitleInputSource } from './input.ts'
+import { AUTO_RECORD, PIN_RECORD } from './ids.ts'
+import { collectTitleMessages, isTitleInputSource } from './input.ts'
 import { createStoredTitleWriter, type StoredTitleWriter } from './persist.ts'
 import { fitInput, parseTitle, systemPrompt } from './prompt.ts'
 import type { TitleLlmPreparedInput, TitleLlmResponse } from './title-llm.ts'
@@ -38,15 +45,14 @@ import type { TitleLlmPreparedInput, TitleLlmResponse } from './title-llm.ts'
 export type { TitleLlmPreparedInput, TitleLlmResponse } from './title-llm.ts'
 export type { StoredTitleWriter } from './persist.ts'
 
-/** 本插件 provider id（主会话 provider 与直写控制器共享；直写控制器据此忽略自己 provider 的标题）。 */
-export const OUR_PROVIDER_ID = PROVIDER_ID
-
-export { PIN_RECORD } from './ids.ts'
+export { AUTO_RECORD, PIN_RECORD } from './ids.ts'
 
 declare module '@deepseek-ai/dsh-session/types' {
   interface PluginRecordMap {
     /** 用户显式改名 pin 住的标题 seq；最新标题仍是该 seq 时自动生成不再覆盖。 */
     'plugin:dsh-subagent-title-sync/title-pin': { readonly titleSeq: number }
+    /** 本插件直写自动标题的 seq；有该 marker 的 user 来源标题仍可继续更新。 */
+    'plugin:dsh-session-title-sync/auto-title': { readonly titleSeq: number }
   }
 }
 
@@ -87,6 +93,8 @@ export interface CreateTitleSyncOptions {
   readonly clearTimeout?: ClearTitleSyncTimer
   /** 写 pin marker 的可注入入口；默认 appendPluginRecord(session, PIN_RECORD, { titleSeq })。 */
   readonly writePinRecord?: (session: Session, titleSeq: SessionSeq) => void
+  /** 写 auto-title marker 的可注入入口；默认 appendPluginRecord(session, AUTO_RECORD, { titleSeq })。 */
+  readonly writeAutoRecord?: (session: Session, titleSeq: SessionSeq) => void
   /** 会话已 dispose 时写标题的持久化入口；installTitleSync 默认走 SessionPersistence。 */
   readonly writeStoredTitle?: StoredTitleWriter
 }
@@ -102,10 +110,12 @@ export interface TitleSyncDeps {
   readonly isLive?: (session: Session) => boolean
   readonly listSessions?: () => readonly Session[]
   readonly warn?: (message: string) => void
-  /** 是否做 apply 时对在线子会话的补查；默认 true。 */
+  /** 是否做 apply 时对在线会话的补查；默认 true。 */
   readonly startupScan?: boolean
   /** 写 pin marker 的可注入入口；默认 appendPluginRecord(session, PIN_RECORD, { titleSeq })。 */
   readonly writePinRecord?: (session: Session, titleSeq: SessionSeq) => void
+  /** 写 auto-title marker 的可注入入口；默认 appendPluginRecord(session, AUTO_RECORD, { titleSeq })。 */
+  readonly writeAutoRecord?: (session: Session, titleSeq: SessionSeq) => void
   /** 会话已 dispose 时写标题的持久化入口；默认 createStoredTitleWriter(ctx)。 */
   readonly writeStoredTitle?: StoredTitleWriter
 }
@@ -113,7 +123,6 @@ export interface TitleSyncDeps {
 /** 测试/诊断用的单会话状态视图。 */
 export interface TitleSyncStateView {
   readonly generation: number
-  readonly pending: boolean
   readonly pinned: boolean
   readonly disposed: boolean
   readonly inFlight: boolean
@@ -123,13 +132,12 @@ export interface TitleSyncStateView {
 /** 一个同步控制器：事件入口、补查、卸载清理。 */
 export interface TitleSyncController {
   /**
-   * 喂一条 session/event（只处理 user/message、request/header、session/title）。
-   * 非 subagent 会话直接忽略。
+   * 喂一条 session/event（只处理 user/message、session/title）；所有会话都处理。
    */
   onSessionEvent(session: Session, event: SessionEvent): void
   /** 会话失活：无在途时清状态；有在途时让它跑完并持久化写入。 */
   onSessionDisposed(session: Session): void
-  /** apply 时的在线子会话补查（只排期，不直接生成）。 */
+  /** apply 时的在线会话补查（只排期，不直接生成）。 */
   scanLiveSessions(sessions: readonly Session[]): Promise<void>
   /** 卸载：abort 全部在途请求、清全部定时器与状态。 */
   dispose(): void
@@ -139,7 +147,6 @@ export interface TitleSyncController {
 
 interface SessionSyncState {
   generation: number
-  pending: boolean
   /** 最新标题是否被 pin（继承的 user 标题，或带 pin marker 的 user 标题）。 */
   pinned: boolean
   /** 会话已 dispose，但已发出的标题请求还要跑完并走持久化写入。 */
@@ -168,19 +175,57 @@ export function collectPinnedTitleSeqs(events: readonly SessionEvent[]): Set<num
 }
 
 /**
- * 最新标题是否被 pin：source.kind 为 user 且（eventSeq 在 fork 继承前缀里，或
- * 存在引用该 title seq 的 pin marker）。user 来源的自动标题（非 pinned）不算。
+ * 从事件日志收集 auto-title marker 引用的标题 seq（AUTO_RECORD）。只接受 data 为
+ * 对象且 titleSeq 为安全整数的记录；其它（旧版本/损坏）记录忽略。
+ * @param events - 会话日志。
+ */
+export function collectAutoTitleSeqs(events: readonly SessionEvent[]): Set<number> {
+  const auto = new Set<number>()
+  for (const event of events) {
+    const record = pluginRecordOf(event)
+    if (record === undefined || record.type !== AUTO_RECORD) continue
+    const data: unknown = record.data
+    if (data === null || typeof data !== 'object' || Array.isArray(data)) continue
+    const titleSeq = (data as { readonly titleSeq?: unknown }).titleSeq
+    if (typeof titleSeq === 'number' && Number.isSafeInteger(titleSeq)) auto.add(titleSeq)
+  }
+  return auto
+}
+
+const EMPTY_SEQ_SET: ReadonlySet<number> = new Set()
+
+/**
+ * 最新标题是否被 pin。
+ *
+ * 仅看 source.kind === 'user' 的标题：
+ * 判定顺序：
+ * 1. 存在引用该 seq 的 PIN_RECORD → pin（用户显式改名优先）；
+ * 2. 存在引用该 seq 的 AUTO_RECORD → 不是 pin（本插件直写的自动标题，即使它在
+ *    fork 继承前缀里也可继续更新；继承的自动标题不因继承而变成 pin）；
+ * 3. eventSeq 在 fork 继承前缀里 → pin（继承的无 marker 旧 user 标题）；
+ * 4. 旧日志里没有 marker 的 user 标题：subagent 视为旧子智能体自动标题（兼容，
+ *    不 pin）；非 subagent（主会话 / side / rewind）的 user 标题只能是用户改名或
+ *    fork 改名，视为 pin。
+ *
+ * @param session - 需要 inheritedEventCount 与 header.origin 的会话对象。
+ * @param title - 当前最新标题快照。
+ * @param pinSeqs - PIN_RECORD 引用的标题 seq 集合。
+ * @param autoSeqs - AUTO_RECORD 引用的标题 seq 集合。
  */
 export function isPinnedTitle(
-  session: Pick<Session, 'inheritedEventCount'>,
+  session: Pick<Session, 'inheritedEventCount' | 'header'>,
   title: SessionTitleSnapshot | undefined,
   pinSeqs: ReadonlySet<number>,
+  autoSeqs: ReadonlySet<number> = EMPTY_SEQ_SET,
 ): boolean {
   if (title === undefined || title.source.kind !== 'user') return false
   const inheritedEventCount = typeof session.inheritedEventCount === 'number'
     ? session.inheritedEventCount
     : 0
-  return title.eventSeq < inheritedEventCount || pinSeqs.has(title.eventSeq)
+  if (pinSeqs.has(title.eventSeq)) return true
+  if (autoSeqs.has(title.eventSeq)) return false
+  if (title.eventSeq < inheritedEventCount) return true
+  return session.header?.origin !== 'subagent'
 }
 
 /**
@@ -227,6 +272,10 @@ export function createTitleSync(options: CreateTitleSyncOptions): TitleSyncContr
     ?? ((session: Session, titleSeq: SessionSeq): void => {
       appendPluginRecord(session, PIN_RECORD, { titleSeq })
     })
+  const writeAutoRecord = options.writeAutoRecord
+    ?? ((session: Session, titleSeq: SessionSeq): void => {
+      appendPluginRecord(session, AUTO_RECORD, { titleSeq })
+    })
   const writeStoredTitle = options.writeStoredTitle
 
   const states = new Map<Session, SessionSyncState>()
@@ -237,7 +286,6 @@ export function createTitleSync(options: CreateTitleSyncOptions): TitleSyncContr
     if (state === undefined) {
       state = {
         generation: 0,
-        pending: false,
         pinned: false,
         disposed: false,
         controller: undefined,
@@ -299,10 +347,28 @@ export function createTitleSync(options: CreateTitleSyncOptions): TitleSyncContr
     })
   }
 
+  /**
+   * 在 session/title append **之前**写 auto-title marker。marker 的 titleSeq 必须是
+   * 即将写入的标题 seq（`SessionSeq(session.seq + 1)`）。
+   *
+   * 返回 false 表示 marker 写入失败（已 warn）：调用方必须跳过这次 session/title
+   * append，避免留下没有 marker 的 user 来源自动标题（会被永久当成改名 pin）。
+   * marker 先成功而随后标题 append 抛错时，只会留下一个指向不存在标题 seq 的 orphan
+   * marker；它不影响任何现有标题的 pin 判定，可接受。
+   */
+  function tryAutoRecord(session: Session, titleSeq: SessionSeq): boolean {
+    try {
+      writeAutoRecord(session, titleSeq)
+      return true
+    } catch (error) {
+      warn(`session "${String(session.id)}": title auto record write failed: ${describeError(error)}`)
+      return false
+    }
+  }
+
   function onSessionEvent(session: Session, event: SessionEvent): void {
     if (disposed) return
     try {
-      if (!isSubagent(session)) return
       switch (event.type) {
         case 'user/message': {
           if (!isTitleInputSource(event.data.source)) return
@@ -310,19 +376,9 @@ export function createTitleSync(options: CreateTitleSyncOptions): TitleSyncContr
           const existing = states.get(session)
           if (existing?.pinned === true) return
           const state = existing ?? stateFor(session)
-          state.pending = false
           supersede(state)
           // DSH 不会为每条消息写 request/header；检查通过后直接 75ms debounce。
           // 路由继续用 routeOf(session)，没有 header 时 request.route 省略，由辅助槽兜底。
-          schedule(session, state, state.generation)
-          return
-        }
-        case 'request/header': {
-          // 可选二次触发：直接排期后 pending 恒为 false，通常无操作。
-          const state = states.get(session)
-          if (state === undefined || !state.pending) return
-          state.pending = false
-          if (state.pinned) return
           schedule(session, state, state.generation)
           return
         }
@@ -330,16 +386,11 @@ export function createTitleSync(options: CreateTitleSyncOptions): TitleSyncContr
           const state = states.get(session)
           if (state?.selfWriting === true) return
           const source = event.data.source
-          // 主会话 provider（即本插件）或旧 sync 包写出的 provider 标题与子会话
-          // 直写无关，必须完全忽略：不排期、不改 pending/timer/pinned。
-          if (source.kind === 'provider'
-            && (source.provider === PROVIDER_ID || source.provider === LEGACY_SYNC_PROVIDER_ID)) return
           if (source.kind === 'user') {
             // 本插件自己的自动标题写入时 selfWriting=true，已被跳过；走到这里的
             // user title 是外部显式改名（rename）：pin 住它并终止旧生成。
             const target = state ?? stateFor(session)
             target.pinned = true
-            target.pending = false
             supersede(target)
             queuePinRecord(session, event.seq)
             return
@@ -362,7 +413,6 @@ export function createTitleSync(options: CreateTitleSyncOptions): TitleSyncContr
   function onSessionDisposed(session: Session): void {
     const state = states.get(session)
     if (state === undefined) return
-    state.pending = false
     clearScheduled(state)
     if (state.controller !== undefined) {
       // 已发出的标题请求不 abort：让它跑完，再经 SessionPersistence 写回已关闭日志。
@@ -377,20 +427,27 @@ export function createTitleSync(options: CreateTitleSyncOptions): TitleSyncContr
     for (const session of sessions) {
       if (disposed) return
       try {
-        if (!isSubagent(session) || !isLive(session)) continue
+        if (!isLive(session)) continue
+        const before = states.get(session)
+        // 已排期 timer 或有在途标题请求的会话不重排 / 不 supersede。
+        if (before?.timer !== undefined || before?.controller !== undefined) continue
         const events = await readEvents(session)
         if (disposed || !isLive(session)) continue
-        const title = getTitle(session) ?? latestTitleSnapshot(events)
-        const pinSeqs = collectPinnedTitleSeqs(events)
-        const pinned = isPinnedTitle(session, title, pinSeqs)
         const existing = states.get(session)
+        if (existing?.timer !== undefined || existing?.controller !== undefined) continue
+        // 标题与 marker 必须来自同一份 events 快照：getTitle/get(session) 可能已包含
+        // 较新的事件，与旧 events 的 marker 集合混用会把 auto 标题误判成改名 pin。
+        const title = latestTitleSnapshot(events)
+        const pinSeqs = collectPinnedTitleSeqs(events)
+        const autoSeqs = collectAutoTitleSeqs(events)
+        const pinned = isPinnedTitle(session, title, pinSeqs, autoSeqs)
         if (existing !== undefined) existing.pinned = pinned
         if (pinned) {
           stateFor(session).pinned = true
           continue
         }
-        // 最新 title 是 user 来源且非 pinned：这是本插件此前写的自动标题（或
-        // 修复后的旧标题）。重载/apply 时不整批重生成；等下一条 user/message 再更新。
+        // 最新 title 是 user 来源且非 pinned：这是本插件此前写的自动标题（auto marker
+        // 或旧子智能体自动标题）。重载/apply 时不整批重生成；等下一条 user/message 再更新。
         if (title?.source.kind === 'user') continue
         if (collectTitleMessages(events).length === 0) continue
         const state = stateFor(session)
@@ -415,7 +472,7 @@ export function createTitleSync(options: CreateTitleSyncOptions): TitleSyncContr
     try {
       if (disposed) return
       if (states.get(session) !== state || state.generation !== generation) return
-      if (!isLive(session) || !isSubagent(session)) return
+      if (!isLive(session)) return
       if (state.pinned) return
 
       const events = await readEvents(session)
@@ -423,9 +480,15 @@ export function createTitleSync(options: CreateTitleSyncOptions): TitleSyncContr
       if (states.get(session) !== state || state.generation !== generation) return
       if (!isLive(session)) return
 
-      // 最新标题与 pin marker：user 来源 + 继承前缀 / 有 marker 才算 pin。
+      // 最新标题与 pin/auto marker：继承前缀 / PIN_RECORD 为 pin；AUTO_RECORD 非 pin；
+      // 其余无 marker 的旧 source user 标题按 origin 兼容。
       const afterRead = getTitle(session) ?? latestTitleSnapshot(events)
-      const pinned = isPinnedTitle(session, afterRead, collectPinnedTitleSeqs(events))
+      const pinned = isPinnedTitle(
+        session,
+        afterRead,
+        collectPinnedTitleSeqs(events),
+        collectAutoTitleSeqs(events),
+      )
       state.pinned = pinned
       if (pinned) return
 
@@ -433,25 +496,30 @@ export function createTitleSync(options: CreateTitleSyncOptions): TitleSyncContr
       if (messages.length === 0) return
 
       // 锚点只用本轮写 fallback 之前的 snapshot；fallback 本身不当锚。
-      // user 来源的自动标题（非 pin）也算锚点（不再要求 provider）。
+      // 本插件写的自动标题（user 来源，非 pin）或 provider 标题都算锚点。
       const anchor = afterRead !== undefined && afterRead.source.kind !== 'fallback'
         ? afterRead.title
         : undefined
 
       if (afterRead === undefined) {
         // 首标题 fallback：v4 校验下只能用 user 来源 + 空 messageSeqs 的标题。
+        // marker 先行：写失败就跳过 fallback，不留下无 marker 的自动标题；模型标题
+        // 仍会继续尝试（它会有自己的 marker-first 写入）。
         const first = messages[0]!
         const fallback = fallbackSessionTitle(first.text, config.fallbackMaxWords, config.fallbackMaxBytes)
         if (fallback.length > 0) {
-          state.selfWriting = true
-          try {
-            session.append('session/title', {
-              title: fallback,
-              messageSeqs: [],
-              source: { kind: 'user' },
-            })
-          } finally {
-            state.selfWriting = false
+          const expectedFallbackSeq = SessionSeq(session.seq + 1)
+          if (tryAutoRecord(session, expectedFallbackSeq)) {
+            state.selfWriting = true
+            try {
+              session.append('session/title', {
+                title: fallback,
+                messageSeqs: [],
+                source: { kind: 'user' },
+              })
+            } finally {
+              state.selfWriting = false
+            }
           }
         }
       }
@@ -508,6 +576,9 @@ export function createTitleSync(options: CreateTitleSyncOptions): TitleSyncContr
       }
 
       const title = parseTitle(response, config.maxTitleBytes)
+      // marker 先行：写失败则保留上一次有 marker 的 fallback/旧标题，不写无 marker 标题。
+      const expectedTitleSeq = SessionSeq(session.seq + 1)
+      if (!tryAutoRecord(session, expectedTitleSeq)) return
       state.selfWriting = true
       try {
         session.append('session/title', {
@@ -533,7 +604,6 @@ export function createTitleSync(options: CreateTitleSyncOptions): TitleSyncContr
     disposed = true
     for (const state of states.values()) {
       state.generation += 1
-      state.pending = false
       const controller = state.controller
       state.controller = undefined
       controller?.abort(new Error('dsh-session-title-sync: plugin disposed'))
@@ -552,7 +622,6 @@ export function createTitleSync(options: CreateTitleSyncOptions): TitleSyncContr
       if (state === undefined) return undefined
       return {
         generation: state.generation,
-        pending: state.pending,
         pinned: state.pinned,
         disposed: state.disposed,
         inFlight: state.controller !== undefined,
@@ -568,8 +637,49 @@ function describeError(error: unknown): string {
 }
 
 /**
+ * 解析 DSH 宿主自己的 `appendPluginRecord`。
+ *
+ * 插件从工作区 `node_modules` 导入的 `@deepseek-ai/dsh-session-store` 与宿主进程加载的
+ * 可能是两份模块副本；`appendPluginRecord` 内部调用 `Session` 的私有方法，传宿主创建的
+ * Session 实例会抛 `Receiver must be an instance of class Session`。这里按
+ * `profileContext.installAnchor`（或 `DSH_INSTALL_DIR`）解析宿主安装目录的
+ * `dsh-session-store` 并动态 import，复用宿主的模块实例。解析失败返回 undefined，
+ * 调用方回退静态导入（主要供测试的假 Session / 注入路径使用）。
+ *
+ * @param ctx - 宿主 Context（可选带 profileContext）。
+ * @returns 宿主的 appendPluginRecord，或 undefined。
+ */
+async function resolveHostAppendPluginRecord(
+  ctx: Context,
+): Promise<typeof appendPluginRecord | undefined> {
+  try {
+    const context = ctx as unknown as {
+      get?: (name: string) => unknown
+      profileContext?: { readonly installAnchor?: unknown }
+    }
+    const profile = (typeof context.get === 'function' ? context.get('profileContext') : undefined)
+      ?? context.profileContext
+    const installAnchor = typeof (profile as { installAnchor?: unknown } | undefined)?.installAnchor === 'string'
+      ? (profile as { readonly installAnchor: string }).installAnchor
+      : typeof process.env.DSH_INSTALL_DIR === 'string' && process.env.DSH_INSTALL_DIR.length > 0
+        ? join(process.env.DSH_INSTALL_DIR, 'package.json')
+        : undefined
+    if (installAnchor === undefined) return undefined
+    const hostRequire = createRequire(installAnchor)
+    const resolved = hostRequire.resolve('@deepseek-ai/dsh-session-store')
+    const hostModule = await import(pathToFileURL(resolved).href) as { appendPluginRecord?: unknown }
+    if (typeof hostModule.appendPluginRecord === 'function') {
+      return hostModule.appendPluginRecord as typeof appendPluginRecord
+    }
+  } catch {
+    // 回退到静态导入；测试环境没有 profileContext 或无宿主包时走这里。
+  }
+  return undefined
+}
+
+/**
  * 在 Cordis 上下文里安装标题同步：注册 session/event 与 session/disposed 监听，
- * 用 ctx.effect 做卸载清理，并在 apply 时对在线子会话做一次补查。
+ * 用 ctx.effect 做卸载清理，并在 apply 时对在线会话（所有 origin）做一次补查。
  *
  * @param ctx - 宿主 Context（需 sessions、sessionTitle）。
  * @param config - 校验后的配置。
@@ -589,6 +699,18 @@ export async function installTitleSync(
     }
   })
   const writeStoredTitle = deps.writeStoredTitle ?? createStoredTitleWriter(ctx)
+  const needsDefaultPin = deps.writePinRecord === undefined
+  const needsDefaultAuto = deps.writeAutoRecord === undefined
+  const hostAppendRecord = needsDefaultPin || needsDefaultAuto
+    ? await resolveHostAppendPluginRecord(ctx)
+    : undefined
+  const appendRecord = hostAppendRecord ?? appendPluginRecord
+  const writePinRecord = deps.writePinRecord ?? ((session: Session, titleSeq: SessionSeq): void => {
+    appendRecord(session, PIN_RECORD, { titleSeq })
+  })
+  const writeAutoRecord = deps.writeAutoRecord ?? ((session: Session, titleSeq: SessionSeq): void => {
+    appendRecord(session, AUTO_RECORD, { titleSeq })
+  })
 
   const controller = createTitleSync({
     config,
@@ -601,7 +723,8 @@ export async function installTitleSync(
     ...(deps.delayMs === undefined ? {} : { delayMs: deps.delayMs }),
     ...(deps.setTimeout === undefined ? {} : { setTimeout: deps.setTimeout }),
     ...(deps.clearTimeout === undefined ? {} : { clearTimeout: deps.clearTimeout }),
-    ...(deps.writePinRecord === undefined ? {} : { writePinRecord: deps.writePinRecord }),
+    writePinRecord,
+    writeAutoRecord,
   })
 
   ctx.on('session/event', (session, event) => {

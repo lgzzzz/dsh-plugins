@@ -3,8 +3,9 @@
  *
  * 照官方 `executeSessionTitleLlm` 的执行策略（route 准备、输入字节上限、
  * 输出 token 上限、端到端超时、取消、流组装），但**不写**
- * `session/title-llm-request` 事件：v4 格式校验要求该事件的 messageSeqs
- * 非空且引用更早的 human user/message，而子智能体会话没有这种输入。
+ * `session/title-llm-request` 事件：v4 格式校验要求该事件的 messageSeqs 引用更早的
+ * 原始 human user/message 且内容与之对应；本插件把 user + agent-message 的拷贝统一按
+ * 人类消息形态直接交给辅助模型，无法也不应伪造该事件。
  *
  * 返回完整 `FinishReason`（含 error / aborted），由 parseTitle 拒绝。
  */

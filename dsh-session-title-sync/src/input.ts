@@ -1,10 +1,10 @@
 /**
- * 标题输入判定与收集（主会话 provider 与子智能体直写控制器共用）。
+ * 标题输入判定与收集（所有会话的统一标题输入）。
  *
- * 官方 session-title 服务只把 `source.kind === 'user'` 的 user/message 当标题输入，
- * 子智能体收到的 relay（`agent-message`）因此永远没标题。这里放宽为
- * `user` / `agent-message` 两种来源，供两种会话共用；其它来源
- * （agent-instructions、runtime-context、skill-catalog、time-context…）忽略。
+ * 只收 `user/message` 且 source.kind 为 `user` / `agent-message` 的消息；其它来源
+ * （agent-instructions、runtime-context、skill-catalog、time-context…）忽略。收集到的
+ * 消息被复制成统一的人类消息形态 `{ seq, text }` 用于标题生成，原始日志事件不动，
+ * 也不再暴露来源种类。
  */
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import { extractTextContent } from '@deepseek-ai/dsh-llm/message'
@@ -22,12 +22,10 @@ export type TitleInputSourceKind = typeof TITLE_INPUT_SOURCE_KINDS[number]
  */
 export type TitleInputSourceLike = { readonly kind?: unknown } | string | undefined
 
-/** 一条纳入标题输入的 user/message：清洗后的文本 + 原事件 seq + 来源种类。 */
+/** 一条纳入标题输入的 user/message 拷贝：清洗后的文本 + 原事件 seq（人类消息形态）。 */
 export interface TitleInputMessage {
   readonly seq: SessionSeq
   readonly text: string
-  /** 该消息的 source.kind；主会话 provider 只把其中的 user 写进 messageSeqs。 */
-  readonly sourceKind: TitleInputSourceKind
 }
 
 /** `Agent <name> sent a message: ` 前缀（官方 createAgentMessage 的第一个 text 块）。 */
@@ -41,17 +39,6 @@ const RESULT_DELIVERY_GUIDANCE_PREFIX
 function sourceKindOf(source: TitleInputSourceLike): string | undefined {
   if (typeof source === 'string') return source
   return typeof source?.kind === 'string' ? source.kind : undefined
-}
-
-/**
- * 是否只处理子智能体会话。
- * @param session - 任意带 header 的会话对象。
- * @returns `header.origin === 'subagent'` 时为 true；根、side、rewind 都是 false。
- */
-export function isSubagent(
-  session: { readonly header?: { readonly origin?: unknown } } | undefined,
-): boolean {
-  return session?.header?.origin === 'subagent'
 }
 
 /**
@@ -136,7 +123,7 @@ function cleanMessageText(text: string, kind: string | undefined): string {
  *
  * @param events - `session.readEvents()` 返回的日志（不要求调用方已排序）。
  * @param throughSeq - 可选的包含式 seq 上界（调试/测试用）。
- * @returns 合格消息，seq 升序；无合格输入时为空数组。
+ * @returns 合格消息拷贝（`{ seq, text }`，统一人类消息形态），seq 升序；无合格输入时为空数组。
  */
 export function collectTitleMessages(
   events: readonly SessionEvent[],
@@ -152,7 +139,7 @@ export function collectTitleMessages(
     if (sourceKind === undefined) continue
     const text = cleanMessageContent(event.data.content, source)
     if (normalizeSessionTitle(text, Number.MAX_SAFE_INTEGER).length === 0) continue
-    messages.push({ seq: event.seq, text, sourceKind })
+    messages.push({ seq: event.seq, text })
   }
   return messages
 }

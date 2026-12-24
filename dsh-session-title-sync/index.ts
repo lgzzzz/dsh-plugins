@@ -1,28 +1,21 @@
 /**
- * dsh-session-title-sync：合并后的会话标题插件，同时维护主会话与子智能体会话。
+ * dsh-session-title-sync：所有会话（主会话/Lead、子智能体/团队成员以及所有 origin）
+ * 统一走同一个直写标题状态机。
  *
- * - 主会话（非 subagent，含 Lead 与团队成员）：注册 all-prompts 标题 provider，
- *   从完整日志收集 user + agent-message 两类输入（all-prompts provider 的
- *   `request.messages` 只有人类消息），按 maxInputBytes 严格裁剪后直接调用共享
- *   辅助模型；写回的 `session/title` 是官方 provider 来源。主会话里没有人类输入时
- *   的 agent-message 由 main-refresh 桥在 request/header 后调用公开的
- *   `sessionTitle.refresh()` 触发。
- * - 子智能体会话（header.origin === 'subagent'，含普通、fork 与团队成员）：保留旧
- *   subagent-title-sync 的直写状态机，user + agent-message 都会触发，75ms debounce
- *   后生成并直接 append `session/title`（source.kind === 'user' + messageSeqs: []，
- *   兼容 v4 校验），支持 pin marker、继承 pin、fallback、dispose 持久化写回、启动
- *   补查。对本插件 provider 写出的 provider 来源标题完全忽略。
+ * 触发：`user/message` 的 source.kind 为 `user` 或 `agent-message` → 75ms debounce 后
+ * 生成。生成时把这两类消息各复制一份、统一为人类消息形态 `{ seq, text }`（官方
+ * `SessionTitleUserMessage` 同形）交给共享严格字节预算与辅助模型；原始日志事件不动。
+ * 标题一律直接 append 为 `{ title, messageSeqs: [], source: { kind: 'user' } }`（v4 合法），
+ * 并写 auto-title marker 供重启后区分自动标题与用户改名 pin。
  *
- * 两种会话共享同一份字节预算与模型调用实现（src/title-llm.ts，直接走辅助模型，
- * 不写 session/title-llm-request）。相关行为与限制见 README.md。
+ * 本包不注册 SessionTitleService provider（官方两个 provider 由 cordis.patch.yml 禁用），
+ * 不写 `session/title-llm-request`；直接调用辅助模型（src/title-llm.ts）。pin、继承 pin、
+ * fallback、dispose 持久化写回、启动补查所有在线会话、失败只 warn 等行为见 README.md。
  */
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { bindSessionTitleModel } from '@deepseek-ai/dsh-session-title-llm'
 import { DEFAULT_TITLE_SYNC_CONFIG, MAX_INPUT_BYTES, resolveTitleSyncConfig, type TitleSyncConfig } from './src/config.ts'
-import { PROVIDER_ID, PROVIDER_ID_STRING } from './src/ids.ts'
-import { installMainTitleRefresh } from './src/main-refresh.ts'
-import { registerMainTitleProvider } from './src/provider.ts'
 import { installTitleSync, type TitleSyncExecute } from './src/sync.ts'
 import { executeTitleLlm } from './src/title-llm.ts'
 
@@ -31,12 +24,6 @@ export const name = 'dsh-session-title-sync'
 
 /** 依赖 sessions（在线会话/事件）、llm（辅助模型执行）与 sessionTitle（当前标题）。 */
 export const inject = ['sessions', 'llm', 'sessionTitle']
-
-/** 本插件注册的 SessionTitleService provider id。 */
-export const OUR_PROVIDER_ID = PROVIDER_ID
-
-/** provider id 的字符串形态。 */
-export const OUR_PROVIDER_ID_STRING = PROVIDER_ID_STRING
 
 /** 插件配置：执行限制 + 标题长度目标 + 首标题 fallback 上限。 */
 export type Config = TitleSyncConfig
@@ -59,8 +46,8 @@ export const Config = z.object({
 })
 
 /**
- * 装配插件：校验配置 → 绑定共享 session-title 辅助模型槽 → 注册主会话 provider →
- * 安装子智能体直写控制器 → 安装主会话 agent-message 刷新桥。
+ * 装配插件：校验配置 → 绑定共享 session-title 辅助模型槽 → 安装统一标题控制器
+ * （`installTitleSync` 自己用 ctx.effect 清理并做启动补查）。
  *
  * @param ctx - 宿主 Context（已声明 inject）。
  * @param config - cordis.patch.yml 里这一行的 config（缺省字段由 schema 补默认值）。
@@ -71,28 +58,14 @@ export async function apply(ctx: Context, config: unknown = {}): Promise<void> {
   // 'builtin' 页：跟随 UI 里「会话标题」的辅助模型/推理等级设置（auxiliary-model-session-title）。
   const slot = bindSessionTitleModel(ctx, 'builtin')
 
-  // 不调官方 executeSessionTitleLlm：它会写 session/title-llm-request，而 v4 校验
-  // 要求该事件的 messageSeqs 引用 human user/message，子智能体会话没有这种输入。
-  // 主会话 provider 与子会话直写共用这一个直接执行器。
+  // 不调官方 executeSessionTitleLlm：它会写 session/title-llm-request，而 v4 校验要求
+  // 该事件的 messageSeqs 引用 human user/message；本插件把 user + agent-message 的拷贝
+  // 统一按人类消息形态直接交给辅助模型，直接写 session/title（不写该请求事件）。
   const execute: TitleSyncExecute = (request, prepared) =>
     executeTitleLlm(ctx, resolved, request, prepared, slot)
 
-  // 主会话 all-prompts provider（替代被禁用官方 provider）；register 自带 ctx.effect，
-  // 返回的 disposer 在下面装配失败时兜底清理。
-  const disposeProvider = registerMainTitleProvider(ctx, resolved, execute)
-  let refreshController: ReturnType<typeof installMainTitleRefresh> | undefined
-  try {
-    // 先装主会话 agent-message 刷新桥：之后 await 启动补查期间也不能漏掉
-    // 主会话的 agent-message/request/header 事件。
-    refreshController = installMainTitleRefresh(ctx)
-    // 子智能体直写状态机：ctx.on + ctx.effect 清理 + 启动补查。
-    await installTitleSync(ctx, resolved, { execute })
-  } catch (error) {
-    refreshController?.dispose()
-    await disposeProvider()
-    throw error
-  }
+  // 统一直写控制器：所有 origin 会话共用；ctx.on + ctx.effect 清理 + 启动补查所有在线会话。
+  await installTitleSync(ctx, resolved, { execute })
 }
 
-export { PIN_RECORD } from './src/sync.ts'
-export { LEGACY_SYNC_PROVIDER_ID, PROVIDER_ID } from './src/ids.ts'
+export { AUTO_RECORD, PIN_RECORD } from './src/ids.ts'

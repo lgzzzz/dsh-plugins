@@ -1,14 +1,15 @@
 # dsh-session-title-sync 的挂载行：随 dsh.profile.bundles 自动挂载。
 #
-# sessionTitle 只允许一个正在注册的 provider：这里禁用 base 的 first-prompt provider
-# （session-title-llm）与官方 all-prompts 行，再插入本插件的统一 provider。
-# session-title-llm 的禁用是兜底：即使官方
-# dsh-experimental-session-titles-bundle 被整体禁用（其 patch 不生效），也不让
-# first-prompt provider 与我们的 provider 同时抢占唯一的 sessionTitle 槽。
+# 本包不再注册 SessionTitleService provider：所有会话统一走插件内直写标题状态机
+# （user + agent-message 拷贝为人类消息后直接调辅助模型、直接写 session/title）。
+# 这里禁用官方的 first-prompt provider（session-title-llm）与 all-prompts 行
+# （optional-session-title-all-prompts），防止官方 provider 与本包直写管线并行改标题。
+# session-title-llm 的禁用同时兜底：即使官方 dsh-experimental-session-titles-bundle
+# 被整体禁用（其 patch 不生效），first-prompt provider 也不会在后台自动改标题。
 #
 # 本 patch 的 disabled 要在官方 bundle 的 insert 之后才生效：install_bundle 会把
-# 本 bundle 追加到 dsh.profile.bundles 末尾，顺序正好。本插件的 provider 同时负责
-# 主会话标题，子智能体标题仍由插件内直写控制器维护。
+# 本 bundle 追加到 dsh.profile.bundles 末尾，顺序正好。后层 profile patch 对该 entry
+# 的 config 覆盖不会清掉 disabled（patch 只写入自己出现的键）。
 - id: session-title-llm
   disabled: true
 

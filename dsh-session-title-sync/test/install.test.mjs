@@ -6,6 +6,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
 import { DEFAULT_TITLE_SYNC_CONFIG, resolveTitleSyncConfig } from '../src/config.ts'
+import { AUTO_RECORD } from '../src/ids.ts'
 import { installTitleSync } from '../src/sync.ts'
 import {
   createFakePersistence,
@@ -14,13 +15,19 @@ import {
   flush,
   makeSession,
   okResponse,
+  pluginRecordEvent,
   requestHeaderEvent,
+  titleEvent,
   titleSnapshot,
   userMessageEvent,
 } from './helpers.mjs'
 
 const configWith = (overrides = {}) =>
   resolveTitleSyncConfig({ ...DEFAULT_TITLE_SYNC_CONFIG, ...overrides })
+
+/** 模拟 writeAutoRecord：把 AUTO_RECORD 记进（假）会话日志。 */
+const recordAuto = (session, titleSeq) =>
+  session.record(pluginRecordEvent(AUTO_RECORD, session.nextSeq, { titleSeq }))
 
 /** 假 Cordis Context：on / effect / sessions / sessionTitle / logger / get。 */
 function createFakeCtx(initialSessions = [], services = {}) {
@@ -71,12 +78,13 @@ function addEvent(session, event) {
   return event
 }
 
-test('installTitleSync 注册监听与 effect，apply 时按默认 startupScan 补查在线子会话', async () => {
+test('installTitleSync 注册监听与 effect，apply 时按默认 startupScan 补查在线会话', async () => {
   const timers = createFakeTimers()
   const s = makeSession('s', { events: [userMessageEvent(1, { text: 'Bootstrap the parser' })] })
   const harness = createFakeCtx([s])
   const calls = []
   const controller = await installTitleSync(harness.ctx, configWith(), {
+    writeAutoRecord: recordAuto,
     execute: async (request, prepared) => {
       calls.push({ request, prepared })
       return okResponse('Bootstrapped title')
@@ -124,6 +132,7 @@ test('installTitleSync：startupScan:false 不补查；session/event 与 session
   const calls = []
   const storedWrites = []
   const controller = await installTitleSync(harness.ctx, configWith(), {
+    writeAutoRecord: recordAuto,
     execute: (request, prepared) => {
       calls.push({ request, prepared })
       return pending.promise
@@ -158,7 +167,6 @@ test('installTitleSync：startupScan:false 不补查；session/event 与 session
   assert.equal(signal.aborted, false)
   assert.equal(controller.stateOf(s)?.disposed, true)
   assert.equal(controller.stateOf(s)?.inFlight, true)
-  assert.equal(controller.stateOf(s)?.pending, false)
   assert.equal(timers.size, 0)
 
   pending.resolve(okResponse('Late title'))
@@ -170,16 +178,52 @@ test('installTitleSync：startupScan:false 不补查；session/event 与 session
   assert.equal(harness.warnings.length, 0)
 })
 
+test('installTitleSync：startupScan 默认补查所有在线会话（主会话 root、side 与 subagent 都排期）', async () => {
+  const timers = createFakeTimers()
+  const root = makeSession('root', { origin: 'root', events: [userMessageEvent(1, { text: 'Root topic' })] })
+  const side = makeSession('side', { origin: 'side', events: [userMessageEvent(1, { text: 'Side topic' })] })
+  const sub = makeSession('sub', { origin: 'subagent', events: [userMessageEvent(1, { text: 'Sub topic' })] })
+  const offline = makeSession('offline', { origin: 'root', live: false, events: [userMessageEvent(1, { text: 'Offline' })] })
+  // offline 不在 ctx.sessions 列表里：默认 isLive 为 false。
+  const harness = createFakeCtx([root, side, sub])
+  const calls = []
+  await installTitleSync(harness.ctx, configWith(), {
+    execute: async (request, prepared) => {
+      calls.push({ request, prepared })
+      return okResponse('Scanned title')
+    },
+    writeAutoRecord: recordAuto,
+    setTimeout: timers.setTimeout,
+    clearTimeout: timers.clearTimeout,
+  })
+
+  assert.equal(timers.size, 3)
+  assert.equal(harness.warnings.length, 0)
+  await timers.runAll()
+  assert.equal(calls.length, 3)
+  assert.deepEqual(calls.map(call => call.request.session.id).sort(), ['root', 'side', 'sub'])
+  for (const s of [root, side, sub]) {
+    assert.equal(s.title.title, 'Scanned title', s.id)
+    assert.deepEqual(s.title.source, { kind: 'user' }, s.id)
+    assert.deepEqual(s.title.messageSeqs, [], s.id)
+  }
+  assert.equal(offline.appended.length, 0)
+})
+
 test('installTitleSync 默认 getTitle 读取 ctx.sessionTitle.get：user pin 不排期', async () => {
   const timers = createFakeTimers()
   const s = makeSession('s', {
-    events: [userMessageEvent(1, { text: 'Fix tests' })],
+    events: [
+      userMessageEvent(1, { text: 'Fix tests' }),
+      titleEvent(2, { title: 'Pinned', source: { kind: 'user' } }),
+    ],
     inheritedEventCount: 10,
     title: titleSnapshot('Pinned', { kind: 'user' }, [], 2),
   })
   const harness = createFakeCtx([s])
   let calls = 0
   const controller = await installTitleSync(harness.ctx, configWith(), {
+    writeAutoRecord: recordAuto,
     execute: async () => {
       calls += 1
       return okResponse()
@@ -201,6 +245,7 @@ test('installTitleSync 默认 isLive 要求 ctx.sessions.get(session.id) === ses
   const harness = createFakeCtx([]) // s 不在 ctx.sessions 里：默认 isLive 为 false
   let calls = 0
   await installTitleSync(harness.ctx, configWith(), {
+    writeAutoRecord: recordAuto,
     execute: async () => {
       calls += 1
       return okResponse()
@@ -233,6 +278,7 @@ test('installTitleSync 默认 warn 走 ctx.logger.warn 并带插件前缀', asyn
   const s = makeSession('s')
   const harness = createFakeCtx([s])
   await installTitleSync(harness.ctx, configWith(), {
+    writeAutoRecord: recordAuto,
     execute: async () => {
       throw new Error('model offline')
     },
@@ -252,6 +298,33 @@ test('installTitleSync 默认 warn 走 ctx.logger.warn 并带插件前缀', asyn
   assert.match(harness.warnings[0], /model offline/)
 })
 
+test('installTitleSync 转发 writeAutoRecord：写标题前先写 auto marker（titleSeq 指向该标题）', async () => {
+  const timers = createFakeTimers()
+  const s = makeSession('s', { origin: 'root' })
+  const harness = createFakeCtx([s])
+  const autoWrites = []
+  await installTitleSync(harness.ctx, configWith(), {
+    execute: async () => okResponse('Generated title'),
+    startupScan: false,
+    setTimeout: timers.setTimeout,
+    clearTimeout: timers.clearTimeout,
+    writeAutoRecord: (session, titleSeq) => {
+      autoWrites.push({ session, titleSeq })
+      recordAuto(session, titleSeq)
+    },
+  })
+
+  const userEvent = addEvent(s, userMessageEvent(1, { text: 'Fix tests' }))
+  await fire(harness, 'session/event', s, userEvent)
+  await timers.runAll()
+  assert.equal(s.title.title, 'Generated title')
+  assert.equal(autoWrites.length, 2)
+  assert.deepEqual(autoWrites.at(-1), {
+    session: s,
+    titleSeq: s.appended.find(event => event.type === 'session/title' && event.data.title === 'Generated title').seq,
+  })
+})
+
 test('installTitleSync 转发 writePinRecord：外部 user rename 后 queued 写 pin marker', async () => {
   const timers = createFakeTimers()
   const s = makeSession('s')
@@ -259,6 +332,7 @@ test('installTitleSync 转发 writePinRecord：外部 user rename 后 queued 写
   const pinWrites = []
   let calls = 0
   const controller = await installTitleSync(harness.ctx, configWith(), {
+    writeAutoRecord: recordAuto,
     execute: async () => {
       calls += 1
       return okResponse()
@@ -292,6 +366,7 @@ test('installTitleSync 默认 writeStoredTitle 用 ctx.get("sessionPersistence")
   const harness = createFakeCtx([s], { sessionPersistence: persistence })
   let calls = 0
   const controller = await installTitleSync(harness.ctx, configWith(), {
+    writeAutoRecord: recordAuto,
     execute: () => {
       calls += 1
       return pending.promise
@@ -318,13 +393,19 @@ test('installTitleSync 默认 writeStoredTitle 用 ctx.get("sessionPersistence")
   assert.deepEqual(persistence.calls.map(call => call.type), ['open', 'read', 'append', 'flush', 'close'])
   assert.deepEqual(persistence.calls[0], { type: 'open', id: 's', access: 'write' })
   const appended = persistence.calls[2].events
-  assert.equal(appended.length, 1)
-  assert.equal(appended[0].type, 'session/title')
+  assert.equal(appended.length, 2)
+  // marker 先行，与 live 写回一致。
+  assert.equal(appended[0].type, AUTO_RECORD)
   assert.equal(appended[0].seq, 0)
+  assert.equal(appended[0].ignorable, true)
+  assert.deepEqual(appended[0].data, { titleSeq: 1 })
+  assert.equal(appended[1].type, 'session/title')
+  assert.equal(appended[1].seq, 1)
   assert.equal(typeof appended[0].time, 'number')
-  assert.equal(appended[0].data.title, 'Stored title')
-  assert.deepEqual(appended[0].data.messageSeqs, [])
-  assert.deepEqual(appended[0].data.source, { kind: 'user' })
+  assert.equal(appended[1].data.title, 'Stored title')
+  assert.deepEqual(appended[1].data.messageSeqs, [])
+  assert.deepEqual(appended[1].data.source, { kind: 'user' })
+  assert.equal(appended[0].data.titleSeq, appended[1].seq)
   assert.equal(controller.stateOf(s), undefined)
   assert.ok(!s.appended.some(event => event.data?.title === 'Stored title'))
   assert.equal(harness.warnings.length, 0)

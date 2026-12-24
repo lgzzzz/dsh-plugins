@@ -1,6 +1,7 @@
 /**
- * 标题输入的判定、清洗与收集：只收 subagent 会话里的 user / agent-message，
- * 去掉 relay 前缀与结果投递引导块，按 seq 排序并跳过空文本。
+ * 标题输入的判定、清洗与收集：所有会话都收 user / agent-message 的拷贝，统一成
+ * 人类消息形态 `{ seq, text }`（无 sourceKind）；去掉 relay 前缀与结果投递引导块，
+ * 按 seq 排序并跳过空文本。
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
@@ -10,25 +11,9 @@ import {
   cleanMessageContent,
   collectTitleMessages,
   hasTitleInput,
-  isSubagent,
   isTitleInputSource,
 } from '../src/input.ts'
 import { textBlock, userMessageEvent } from './helpers.mjs'
-
-test('isSubagent 只认 header.origin === "subagent"', () => {
-  assert.equal(isSubagent({ header: { origin: 'subagent' } }), true)
-  for (const session of [
-    { header: {} },
-    { header: { origin: 'root' } },
-    { header: { origin: 'side' } },
-    { header: { origin: 'rewind' } },
-    { header: { origin: 'SUBAGENT' } },
-    {},
-    undefined,
-  ]) {
-    assert.equal(isSubagent(session), false, JSON.stringify(session))
-  }
-})
 
 test('isTitleInputSource 只认 user 与 agent-message', () => {
   assert.deepEqual([...TITLE_INPUT_SOURCE_KINDS], ['user', 'agent-message'])
@@ -144,10 +129,33 @@ test('collectTitleMessages 按 seq 排序并只保留 user/agent-message 来源'
     userMessageEvent(3, { source: 'agent-message', text: 'Agent lead sent a message: Second relay' }),
   ]
   assert.deepEqual(collectTitleMessages(events), [
-    { seq: 1, text: 'Old relay', sourceKind: 'agent-message' },
-    { seq: 3, text: 'Second relay', sourceKind: 'agent-message' },
-    { seq: 9, text: 'Latest user message', sourceKind: 'user' },
+    { seq: 1, text: 'Old relay' },
+    { seq: 3, text: 'Second relay' },
+    { seq: 9, text: 'Latest user message' },
   ])
+  for (const message of collectTitleMessages(events)) {
+    assert.deepEqual(Object.keys(message).sort(), ['seq', 'text'])
+    assert.equal('sourceKind' in message, false)
+  }
+})
+
+test('collectTitleMessages：user 与 agent-message 都产出统一人类消息拷贝，清洗正确且不含 sourceKind', () => {
+  const events = [
+    userMessageEvent(1, { source: 'user', text: 'Human question about parser' }),
+    userMessageEvent(2, { source: 'agent-message', text: 'Agent lead sent a message: Relay about parser' }),
+    userMessageEvent(3, { source: 'agent-message', content: [textBlock('Agent teammate sent a message: '), textBlock('Second relay')] }),
+  ]
+  const messages = collectTitleMessages(events)
+  assert.deepEqual(messages, [
+    { seq: 1, text: 'Human question about parser' },
+    { seq: 2, text: 'Relay about parser' },
+    { seq: 3, text: 'Second relay' },
+  ])
+  assert.equal(JSON.stringify(messages).includes('sourceKind'), false)
+  assert.equal(JSON.stringify(messages).includes('agent-message'), false)
+  // 原始事件不被修改，source 仍在日志里。
+  assert.equal(events[1].data.source.kind, 'agent-message')
+  assert.equal(events[0].data.source.kind, 'user')
 })
 
 test('collectTitleMessages 计入 fork/seeded 历史，并支持包含式 throughSeq 上界', () => {
@@ -157,16 +165,16 @@ test('collectTitleMessages 计入 fork/seeded 历史，并支持包含式 throug
     userMessageEvent(5, { source: 'user', text: 'Later prompt' }),
   ]
   assert.deepEqual(collectTitleMessages(events), [
-    { seq: 0, text: 'Inherited from the fork parent', sourceKind: 'agent-message' },
-    { seq: 1, text: 'Own prompt', sourceKind: 'user' },
-    { seq: 5, text: 'Later prompt', sourceKind: 'user' },
+    { seq: 0, text: 'Inherited from the fork parent' },
+    { seq: 1, text: 'Own prompt' },
+    { seq: 5, text: 'Later prompt' },
   ])
   assert.deepEqual(collectTitleMessages(events, 1), [
-    { seq: 0, text: 'Inherited from the fork parent', sourceKind: 'agent-message' },
-    { seq: 1, text: 'Own prompt', sourceKind: 'user' },
+    { seq: 0, text: 'Inherited from the fork parent' },
+    { seq: 1, text: 'Own prompt' },
   ])
   assert.deepEqual(collectTitleMessages(events, 0), [
-    { seq: 0, text: 'Inherited from the fork parent', sourceKind: 'agent-message' },
+    { seq: 0, text: 'Inherited from the fork parent' },
   ])
 })
 
@@ -179,7 +187,7 @@ test('collectTitleMessages 跳过清洗后为空的消息，且 hasTitleInput �
     userMessageEvent(5, { source: 'agent-message', content: [textBlock('Agent lead sent a message: Real title input')] }),
   ]
   assert.deepEqual(collectTitleMessages(events), [
-    { seq: 5, text: 'Real title input', sourceKind: 'agent-message' },
+    { seq: 5, text: 'Real title input' },
   ])
   assert.equal(hasTitleInput(events), true)
   assert.equal(hasTitleInput(events.slice(0, 4)), false)

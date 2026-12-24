@@ -3,7 +3,7 @@
  * bundle/files/dependencies 形状。
  */
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { test } from 'node:test'
@@ -27,6 +27,10 @@ test('package.json：name/bundle patch/files/scripts 与合并依赖形状', () 
   assert.equal(pkg.name, 'dsh-session-title-sync')
   assert.equal(pkg.type, 'module')
   assert.equal(pkg.main, 'index.ts')
+  assert.match(pkg.description, /所有会话/)
+  assert.match(pkg.description, /agent-message/)
+  assert.match(pkg.description, /直写/)
+  assert.equal(pkg.description.includes('all-prompts provider'), false)
   assert.equal(pkg.dsh?.bundle?.patch, './cordis.patch.yml')
   for (const entry of ['index.ts', 'src', 'cordis.patch.yml', 'locale', 'icon.svg', 'README.md']) {
     assert.ok(pkg.files.includes(entry), entry)
@@ -56,7 +60,7 @@ test('package.json：name/bundle patch/files/scripts 与合并依赖形状', () 
   assert.ok(!Object.keys(deps).some(name => name.includes('dsh-subagent-title-sync')))
 })
 
-test('locale 与 README 存在，中英文描述体现主/子会话、双来源与字节预算', () => {
+test('locale 与 README 存在，中英文描述体现主/子会话、双来源、字节预算，不再说 provider', () => {
   const zh = JSON.parse(read('locale/zh.json'))
   const en = JSON.parse(read('locale/en.json'))
   assert.match(zh.meta.title + zh.meta.description, /主会话/)
@@ -64,8 +68,27 @@ test('locale 与 README 存在，中英文描述体现主/子会话、双来源�
   assert.match(zh.meta.description, /user/)
   assert.match(zh.meta.description, /agent-message/)
   assert.match(zh.meta.description, /4096/)
+  assert.ok(!/provider/i.test(zh.meta.description))
   assert.match(en.meta.description, /subagent/)
   assert.match(en.meta.description, /agent-message/)
   assert.match(en.meta.description, /4096/)
+  assert.ok(!/provider/i.test(en.meta.description))
   assert.ok(read('README.md').length > 1000)
+})
+
+test('不再注册 SessionTitleService provider：无 provider/main-refresh 模块与测试，index 不调用 register', () => {
+  for (const removed of [
+    'src/provider.ts',
+    'src/main-refresh.ts',
+    'test/provider.test.mjs',
+    'test/main-refresh.test.mjs',
+  ]) {
+    assert.equal(existsSync(join(root, removed)), false, removed)
+  }
+  const index = read('index.ts')
+  assert.equal(index.includes('sessionTitle.register'), false)
+  assert.equal(index.includes('registerMainTitleProvider'), false)
+  assert.equal(index.includes('installMainTitleRefresh'), false)
+  assert.equal(index.includes('OUR_PROVIDER_ID'), false)
+  assert.equal(index.includes('PROVIDER_ID'), false)
 })

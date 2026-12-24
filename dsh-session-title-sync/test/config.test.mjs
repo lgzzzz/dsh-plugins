@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { Config, inject, name, OUR_PROVIDER_ID, PIN_RECORD } from '../index.ts'
+import { AUTO_RECORD, Config, inject, name, PIN_RECORD } from '../index.ts'
 import {
   DEFAULT_TITLE_SYNC_CONFIG,
   MAX_INPUT_BYTES,
@@ -142,7 +142,7 @@ test('Config schema：八字段都有默认值，显式值可覆盖，整数步�
 test('index.ts 导出固定 name/inject 与兼容常量', () => {
   assert.equal(name, 'dsh-session-title-sync')
   assert.deepEqual([...inject], ['sessions', 'llm', 'sessionTitle'])
-  assert.equal(OUR_PROVIDER_ID, 'dsh-session-title-sync')
   // pin marker 字符串必须保持旧包记法，兼容旧日志里的 pin 记录。
   assert.equal(PIN_RECORD, 'plugin:dsh-subagent-title-sync/title-pin')
+  assert.equal(AUTO_RECORD, 'plugin:dsh-session-title-sync/auto-title')
 })

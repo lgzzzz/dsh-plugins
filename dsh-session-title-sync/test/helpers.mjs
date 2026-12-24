@@ -149,12 +149,13 @@ export function makeSession(id, options = {}) {
       : options.headerConfig,
     title: options.title,
     nextSeq: events.reduce((max, event) => Math.max(max, event.seq), -1) + 1,
+    /** 与真实 Session.seq 一致：下一个可 append 的 seq。 */
+    get seq() {
+      return session.nextSeq
+    },
     dispatch: undefined,
     async readEvents() {
       session.reads += 1
-      return [...session.events]
-    },
-    snapshotEvents() {
       return [...session.events]
     },
     append(type, data) {

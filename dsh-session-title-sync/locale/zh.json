@@ -1,6 +1,6 @@
 {
   "meta": {
-    "title": "主会话与子智能体会话标题",
-    "description": "统一维护主会话与子智能体会话的标题：主会话走 all-prompts provider，子会话直写；两者都把 user 与 agent-message 作为标题输入，共用同一份 UTF-8 字节预算（maxInputBytes，默认且硬上限 4096）。保留用户改名/继承标题的 pin、确定性首标题 fallback 与未完成子会话的持久化写回。"
+    "title": "统一会话标题（主会话与子智能体）",
+    "description": "所有会话（主会话/Lead 与子智能体/团队成员，所有 origin）统一走直写标题管线：把 user 与 agent-message 各复制一份、统一为人类消息形态 {seq,text} 用于标题生成，共用 UTF-8 字节预算（maxInputBytes，默认且硬上限 4096）。标题一律写 source user + messageSeqs []；保留用户改名 pin/继承 pin、auto marker、确定性 fallback 与未完成会话的持久化写回。"
   }
 }

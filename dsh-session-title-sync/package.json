@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "统一维护主会话与子智能体会话标题：主会话 all-prompts provider，子会话直写，两者共用 user + agent-message 输入与字节预算。",
+  "description": "所有会话（主会话与子智能体）统一直写标题：把 user + agent-message 复制为人类消息（{seq,text}）在 UTF-8 字节预算内生成标题，写 source user + messageSeqs [] 并保留 pin/auto marker/fallback/持久化写回。",
   "engines": {
     "dsh": ">=0.4.0-alpha.1 <0.4.1-0"
   },

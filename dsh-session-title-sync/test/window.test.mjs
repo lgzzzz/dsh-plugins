@@ -1,7 +1,7 @@
 /**
  * 旧 dsh-session-title-window 的窗口单测迁移：统一成严格 fitInput 语义。
- * framing 前缀改成 "messages"（含来源种类），超预算丢最旧并重算；最新单条仍
- * 放不下时 UTF-8 安全截断（绝不超预算、也不放宽 maxInputBytes）。
+ * framing 前缀是 "messages"，消息统一为人类消息形态 `{ seq, text }`（无 sourceKind）；
+ * 超预算丢最旧并重算，最新单条仍放不下时 UTF-8 安全截断（绝不超预算、也不放宽 maxInputBytes）。
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
@@ -11,19 +11,20 @@ import { buildInput, fitInput } from '../src/prompt.ts'
 const GENERATE_PREFIX = 'Generate the session title from this JSON array of messages:\n'
 const UPDATE_PREFIX = 'Update the session title from this JSON object:\n'
 
-const msg = (seq, text, sourceKind = 'user') => ({ seq, text, sourceKind })
+const msg = (seq, text) => ({ seq, text })
 const bytes = (messages, currentTitle) => Buffer.byteLength(buildInput(messages, currentTitle), 'utf8')
 const seqs = messages => messages.map(message => message.seq)
 
-test('buildInput：无锚点使用数组前缀与紧凑 JSON 数组（带 sourceKind）', () => {
-  const messages = [msg(3, 'Fix failing tests'), msg(8, 'Add docs', 'agent-message')]
+test('buildInput：无锚点使用数组前缀与紧凑 JSON 数组（人类消息形态，无 sourceKind）', () => {
+  const messages = [msg(3, 'Fix failing tests'), msg(8, 'Add docs')]
 
   const input = buildInput(messages)
   assert.equal(
     input,
     GENERATE_PREFIX
-      + '[{"seq":3,"text":"Fix failing tests","sourceKind":"user"},{"seq":8,"text":"Add docs","sourceKind":"agent-message"}]',
+      + '[{"seq":3,"text":"Fix failing tests"},{"seq":8,"text":"Add docs"}]',
   )
+  assert.equal(input.includes('sourceKind'), false)
   assert.equal(input, GENERATE_PREFIX + JSON.stringify(messages))
   assert.deepEqual(JSON.parse(input.slice(GENERATE_PREFIX.length)), messages)
 })

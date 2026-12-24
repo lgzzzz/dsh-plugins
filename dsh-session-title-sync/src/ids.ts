@@ -1,25 +1,10 @@
 /**
- * 共享标识：provider id 与 pin marker。
+ * 共享标识：pin / auto-title 两种 plugin record 名称。
  *
- * provider id 单独放在这里，避免 `sync.ts` 与 `provider.ts` 互相 import；
- * pin marker 的前缀仍是旧包名，用于兼容已经写入日志的旧 pin 记录。
- */
-import { SessionTitleProviderId } from '@deepseek-ai/dsh-session-title'
-
-/** 本插件注册的 SessionTitleService provider id（也是 session/title source.provider）。 */
-export const PROVIDER_ID: SessionTitleProviderId = SessionTitleProviderId('dsh-session-title-sync')
-
-/** provider id 的字符串形态（日志、测试与对照用）。 */
-export const PROVIDER_ID_STRING = 'dsh-session-title-sync' as const
-
-/** 旧 subagent 标题包的 provider id；旧日志里的 provider 来源标题也要被直写控制器忽略。 */
-export const LEGACY_SYNC_PROVIDER_ID: SessionTitleProviderId = SessionTitleProviderId('dsh-subagent-title-sync')
-
-/** 旧 sync provider id 的字符串形态。 */
-export const LEGACY_SYNC_PROVIDER_ID_STRING = 'dsh-subagent-title-sync' as const
-
-/**
- * pin marker：用户显式改名（session/title source.kind === 'user' 且非本插件写入）时，
- * 记录被 pin 的标题 seq。字符串保持旧包记法，兼容旧日志里的 pin 记录。
+ * - PIN_RECORD：用户显式改名 pin 住的标题 seq；前缀保持旧包名，兼容旧日志。
+ * - AUTO_RECORD：本插件直写自动标题的 seq；新日志用它区分“自动标题”与旧主会话改名 pin。
  */
 export const PIN_RECORD = 'plugin:dsh-subagent-title-sync/title-pin' as const
+
+/** 本插件自动标题 marker；记录被 auto marker 引用的 session/title event seq。 */
+export const AUTO_RECORD = 'plugin:dsh-session-title-sync/auto-title' as const
