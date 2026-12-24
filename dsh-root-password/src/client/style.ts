@@ -105,6 +105,13 @@ export const CARD_CSS = `
 .dsh-root-password-meta-label {
   color: var(--dsw-alias-label-secondary);
 }
+.dsh-root-password-requester-heading {
+  grid-column: 1 / -1;
+  margin-top: 4px;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  line-height: 18px;
+}
 .dsh-root-password-meta-value {
   min-width: 0;
   color: var(--dsw-alias-label-primary);

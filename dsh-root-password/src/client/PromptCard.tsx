@@ -58,7 +58,6 @@ import {
   EMPTY_QUEUE_ORDER,
   orderQueue,
   requesterDisplay,
-  shortSessionId,
   type ApprovalAnswerGate,
   type ApprovalDecision,
   type ApprovalDisplayReason,
@@ -124,28 +123,23 @@ function isButtonLikeTarget(target: EventTarget | null): boolean {
   return target instanceof Element && target.closest('button, a[href], [role="button"]') !== null
 }
 
-/** 请求来源的代理标签（「主智能体」或「子代理 <name>」）。 */
-function agentLabelFor(info: RequesterDisplay, t: Translate): string {
-  if (info.agentKind !== 'subagent') return t('requesterMain')
-  return info.agentName === undefined
-    ? t('requesterSubagentUnnamed')
-    : t('requesterSubagent', { name: info.agentName })
+/**
+ * 「主智能体」那一行的值：主智能体对应对话的标题（子代理请求时是其父会话的标题）。
+ * @param info - requesterDisplay 的结果。
+ * @returns 该行的值；子代理的父会话信息完全缺失时为 null。
+ */
+function mainAgentText(info: RequesterDisplay): string | null {
+  if (info.agentKind !== 'subagent') return info.sessionLabel
+  return info.parentSessionLabel ?? null
 }
 
 /**
- * 请求来源的一行文字：会话标题（带短 id）· 代理 · 子代理的主会话。
+ * 「子智能体」那一行的值：子智能体对应对话的标题（不显示代理名）。
  * @param info - requesterDisplay 的结果。
- * @param t - 词条函数。
- * @returns 可显示的单行文字。
+ * @returns 该行的值；主智能体请求时为 null。
  */
-function requesterLineFor(info: RequesterDisplay, t: Translate): string {
-  const short = shortSessionId(info.sessionId)
-  const session = info.sessionLabel === short ? info.sessionLabel : `${info.sessionLabel}（${short}）`
-  const parts = [session, agentLabelFor(info, t)]
-  if (info.parentSessionLabel !== undefined) {
-    parts.push(t('requesterParent', { session: info.parentSessionLabel }))
-  }
-  return parts.join(' · ')
+function subAgentText(info: RequesterDisplay): string | null {
+  return info.agentKind === 'subagent' ? info.sessionLabel : null
 }
 
 /**
@@ -554,6 +548,8 @@ export function PromptCard({
     : prompt === null
       ? null
       : requesterDisplay(prompt.requester, sessionSnapshot)
+  const requesterMainText = requesterInfo === null ? null : mainAgentText(requesterInfo)
+  const requesterSubagentText = requesterInfo === null ? null : subAgentText(requesterInfo)
   const queued = Math.max(0, queue.items.length - 1)
   const insecure = prompt !== null && prompt.kind === 'password' && pageUsesInsecureTransport()
   const hasLastError = prompt !== null && prompt.lastError !== null && prompt.lastError !== ''
@@ -632,10 +628,23 @@ export function PromptCard({
                 <span className="dsh-root-password-meta-value">{approval.toolName}</span>
                 {requesterInfo !== null ? (
                   <>
-                    <span className="dsh-root-password-meta-label">{t('approvalRequesterLabel')}</span>
-                    <span className="dsh-root-password-meta-value dsh-root-password-description">
-                      {requesterLineFor(requesterInfo, t)}
-                    </span>
+                    <span className="dsh-root-password-requester-heading">{t('approvalRequesterLabel')}</span>
+                    {requesterMainText !== null ? (
+                      <>
+                        <span className="dsh-root-password-meta-label">{t('requesterMain')}</span>
+                        <span className="dsh-root-password-meta-value dsh-root-password-description">
+                          {requesterMainText}
+                        </span>
+                      </>
+                    ) : null}
+                    {requesterSubagentText !== null ? (
+                      <>
+                        <span className="dsh-root-password-meta-label">{t('requesterSubagentLabel')}</span>
+                        <span className="dsh-root-password-meta-value dsh-root-password-description">
+                          {requesterSubagentText}
+                        </span>
+                      </>
+                    ) : null}
                   </>
                 ) : null}
               </div>
@@ -661,10 +670,23 @@ export function PromptCard({
                 <span className="dsh-root-password-meta-value dsh-root-password-description">{prompt.description}</span>
                 {requesterInfo !== null ? (
                   <>
-                    <span className="dsh-root-password-meta-label">{t('approvalRequesterLabel')}</span>
-                    <span className="dsh-root-password-meta-value dsh-root-password-description">
-                      {requesterLineFor(requesterInfo, t)}
-                    </span>
+                    <span className="dsh-root-password-requester-heading">{t('approvalRequesterLabel')}</span>
+                    {requesterMainText !== null ? (
+                      <>
+                        <span className="dsh-root-password-meta-label">{t('requesterMain')}</span>
+                        <span className="dsh-root-password-meta-value dsh-root-password-description">
+                          {requesterMainText}
+                        </span>
+                      </>
+                    ) : null}
+                    {requesterSubagentText !== null ? (
+                      <>
+                        <span className="dsh-root-password-meta-label">{t('requesterSubagentLabel')}</span>
+                        <span className="dsh-root-password-meta-value dsh-root-password-description">
+                          {requesterSubagentText}
+                        </span>
+                      </>
+                    ) : null}
                   </>
                 ) : null}
               </div>

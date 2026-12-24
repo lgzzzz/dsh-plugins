@@ -266,6 +266,8 @@ export interface RequesterDisplay {
   readonly agentName?: string
   /** 子代理的父会话标题（或短 id）；主会话与取不到时省略。 */
   readonly parentSessionLabel?: string
+  /** 子代理的父会话 id；主会话与取不到时省略。 */
+  readonly parentSessionId?: string
 }
 
 /**
@@ -298,6 +300,7 @@ export function requesterDisplay(
     agentKind: requester.agentKind,
     ...(agentName === undefined ? {} : { agentName }),
     ...(parentSessionLabel === undefined ? {} : { parentSessionLabel }),
+    ...(requester.parentSessionId === undefined ? {} : { parentSessionId: requester.parentSessionId }),
   }
 }
 
