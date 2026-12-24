@@ -36,8 +36,72 @@ export interface ApprovalLike {
   answer(outcome: ApprovalDecision): Promise<void>
 }
 
-/** 统一队列中的一项：一条 sudo 提示，或一条工具审批。 */
-export type QueueItem<TApproval extends ApprovalLike = ApprovalLike> =
+/** 本地化展示文本：`en` 必填，其余语言可缺省。 */
+export type ApprovalLocalizedText = ApprovalDisplayReason
+
+/** 可挂在 approval-intent question 上的风险文案（上游 CUA 应用授权用固定文案补上）。 */
+export interface ApprovalQuestionWarning {
+  readonly label?: string
+  readonly title: string
+  readonly detail: string
+}
+
+/** 审批意图 question 的 intent 字段（`kind === 'approval'`）。 */
+export interface ApprovalQuestionIntent {
+  readonly kind: 'approval'
+  readonly approve: string
+  readonly reject: string
+  readonly remember?: { readonly approve: string; readonly reject: string }
+  readonly subject?: { readonly name: string; readonly icon?: string }
+  readonly display?: {
+    readonly question: ApprovalLocalizedText
+    readonly detail?: ApprovalLocalizedText
+    readonly approve?: ApprovalLocalizedText
+  }
+  /** 前向兼容：未来第三方 intent 可附带与 CUA 相同的风险说明结构。 */
+  readonly warning?: ApprovalQuestionWarning
+}
+
+/** `PendingQuestion.questions` 中一个问题的结构子集。 */
+export interface ApprovalQuestionItem {
+  readonly id: string
+  readonly question: string
+  readonly detail?: string
+  readonly header?: string
+  readonly options?: readonly { readonly label: string; readonly description?: string }[]
+  readonly multiSelect?: boolean
+  readonly intent?: ApprovalQuestionIntent
+}
+
+/** 问题卡片的响应式快照子集（用于倒计时与可作答状态）。 */
+export interface ApprovalQuestionSnapshot {
+  readonly state?: string
+  readonly waitState?: string
+  readonly countdown?: { readonly remainingMs: number; readonly running: boolean }
+  readonly autoReject?: { readonly remainingMs: number; readonly hold: () => void }
+  readonly channel: 'waterfall' | 'rpc' | 'none'
+  readonly closed: boolean
+}
+
+/**
+ * 一个 `kind: 'question'` 且 `intent.kind === 'approval'` 的待处理问题。
+ * 与上游 ApplicationApproval 一样只接管单问题批次，以保留精确的回答语义。
+ */
+export interface ApprovalIntentQuestionLike {
+  readonly kind: 'question'
+  readonly key: string
+  readonly sessionId: string
+  readonly questions: readonly ApprovalQuestionItem[]
+  getSnapshot(): ApprovalQuestionSnapshot
+  subscribe(listener: () => void): () => void
+  answer(answer: { readonly answers: readonly { readonly id: string; readonly selected: readonly string[] }[] }): Promise<void>
+}
+
+/** 统一队列可处理的审批类交互：工具审批，或 approval-intent question。 */
+export type ApprovalInteraction = ApprovalLike | ApprovalIntentQuestionLike
+
+/** 统一队列中的一项：一条 sudo 提示，或一条审批类交互。 */
+export type QueueItem<TApproval extends ApprovalInteraction = ApprovalInteraction> =
   | QueueItemBase & { readonly source: 'sudo'; readonly prompt: PromptView }
   | QueueItemBase & { readonly source: 'approval'; readonly approval: TApproval }
 
@@ -66,18 +130,113 @@ export function approvalQueueKey(sessionId: string, key: string): string {
 }
 
 /**
- * 只从待处理交互里挑出审批（kind === 'approval'）；question / plan-review 等不参与 root 队列。
- * @param pending - pendingInteractions 快照的 values（或任意迭代器）。
- * @returns 审批数组；顺序保持输入顺序。
+ * 取一个 question 的 approval-intent 项：仅接受与上游 ApplicationApproval 相同的单问题批次。
+ * @param question - 待处理的 question 交互（结构未知时也安全）。
+ * @returns approval-intent 项，否则 null。
  */
-export function collectApprovals<T extends { readonly kind: string }>(
-  pending: Iterable<T>,
-): Extract<T, { readonly kind: 'approval' }>[] {
-  const approvals: T[] = []
+export function approvalIntentQuestionItem(question: unknown): ApprovalQuestionItem | null {
+  if (typeof question !== 'object' || question === null) return null
+  const questions = (question as { readonly questions?: unknown }).questions
+  if (!Array.isArray(questions) || questions.length !== 1) return null
+  const item = questions[0] as { readonly intent?: unknown } | undefined
+  if (typeof item !== 'object' || item === null) return null
+  const intent = item.intent
+  if (typeof intent !== 'object' || intent === null) return null
+  return (intent as { readonly kind?: unknown }).kind === 'approval'
+    ? item as ApprovalQuestionItem
+    : null
+}
+
+/** 判断一个待处理交互是否是 approval-intent question。 */
+export function isApprovalIntentQuestion(interaction: unknown): interaction is ApprovalIntentQuestionLike {
+  if (typeof interaction !== 'object' || interaction === null) return false
+  if ((interaction as { readonly kind?: unknown }).kind !== 'question') return false
+  return approvalIntentQuestionItem(interaction) !== null
+}
+
+/**
+ * 构造一个 approval-intent question 的回答批次：写回调用方给出的原始选项标签
+ * （不是本地化的按钮文案）。记住选择时用 `remember` 的持久标签。
+ * @param item - approval-intent 问题项。
+ * @param outcome - 允许或拒绝。
+ * @param remembered - 是否勾选了记住选择。
+ * @returns 可交给 `PendingQuestion.answer` 的批次；无有效选项标签时返回 null。
+ */
+export function approvalIntentAnswer(
+  item: ApprovalQuestionItem,
+  outcome: 'allow' | 'reject',
+  remembered: boolean,
+): { readonly answers: readonly { readonly id: string; readonly selected: readonly string[] }[] } | null {
+  const intent = item.intent
+  if (intent === undefined || intent.kind !== 'approval') return null
+  const remember = intent.remember
+  const selected = outcome === 'allow'
+    ? remembered && remember !== undefined ? remember.approve : intent.approve
+    : remembered && remember !== undefined ? remember.reject : intent.reject
+  if (typeof selected !== 'string' || selected.length === 0) return null
+  return { answers: [{ id: item.id, selected: [selected] }] }
+}
+
+/** 把未知的待处理交互收窄为两种可进入全局队列的审批类交互之一。 */
+function approvalInteractionOf(interaction: unknown): ApprovalInteraction | null {
+  if (typeof interaction !== 'object' || interaction === null) return null
+  const kind = (interaction as { readonly kind?: unknown }).kind
+  if (kind === 'approval') return interaction as ApprovalLike
+  if (isApprovalIntentQuestion(interaction)) return interaction
+  return null
+}
+
+/**
+ * 从待处理交互中挑出工具审批（kind === 'approval'）和 approval-intent question
+ * （kind === 'question' 且 intent.kind === 'approval'）；plan-review、普通 question 等不参与。
+ * @param pending - 待处理交互集合（或任意迭代器）。
+ * @returns 审批类交互数组；顺序保持输入顺序。
+ */
+export function collectApprovals(pending: Iterable<unknown>): ApprovalInteraction[] {
+  const interactions: ApprovalInteraction[] = []
   for (const interaction of pending) {
-    if (interaction.kind === 'approval') approvals.push(interaction)
+    const approval = approvalInteractionOf(interaction)
+    if (approval !== null) interactions.push(approval)
   }
-  return approvals as Extract<T, { readonly kind: 'approval' }>[]
+  return interactions
+}
+
+/** `uiSession` 内部待处理交互域的只读形状（用于找回被同会话更高优先级遮住的审批）。 */
+export interface PendingDomainLike {
+  valuesSnapshot?: () => readonly unknown[]
+}
+
+/**
+ * 收集全部审批类交互。`uiSession.pendingInteractions` 每个会话只暴露优先级最高的一个
+ * （question 高于 approval），所以同时存在 approval 与 approval-intent question 时会漏项。
+ * 这里以公开快照为主，并在运行时能从 `uiSession.pendingDomains` 读到全部域时补齐被遮住的项；
+ * 结构不符时安全退回公开快照。调用方需要在每次渲染时重新读取（现有 1 秒轮询会触发重渲染）。
+ * @param selected - `pendingInteractions` 快照的 values。
+ * @param domains - `uiSession` 的待处理交互域（可选）。
+ * @returns 去重后的审批类交互数组。
+ */
+export function collectAllApprovals(
+  selected: Iterable<unknown>,
+  domains?: readonly PendingDomainLike[],
+): ApprovalInteraction[] {
+  const seen = new Map<string, unknown>()
+  const add = (interaction: unknown): void => {
+    if (typeof interaction !== 'object' || interaction === null) return
+    const key = (interaction as { readonly key?: unknown }).key
+    if (typeof key === 'string' && key.length > 0) seen.set(key, interaction)
+  }
+  for (const interaction of selected) add(interaction)
+  if (Array.isArray(domains)) {
+    for (const domain of domains) {
+      try {
+        const values = domain?.valuesSnapshot?.()
+        if (Array.isArray(values)) for (const interaction of values) add(interaction)
+      } catch {
+        // 私有结构的形状变了：继续使用公开快照，不影响队列其它部分。
+      }
+    }
+  }
+  return collectApprovals(seen.values())
 }
 
 /**
@@ -87,7 +246,7 @@ export function collectApprovals<T extends { readonly kind: string }>(
  * @param approvals - 从 pendingInteractions 收集的审批。
  * @returns 带稳定键的候选。
  */
-export function collectQueue<TApproval extends ApprovalLike>(
+export function collectQueue<TApproval extends ApprovalInteraction>(
   prompts: readonly PromptView[],
   approvals: readonly TApproval[],
 ): QueueItem<TApproval>[] {
@@ -113,14 +272,14 @@ export interface QueueOrderState {
 export const EMPTY_QUEUE_ORDER: QueueOrderState = { ranks: {}, nextRank: 0 }
 
 /** 一次排序的结果：新状态、排好序的候选与队首。 */
-export interface OrderedQueue<TApproval extends ApprovalLike> {
+export interface OrderedQueue<TApproval extends ApprovalInteraction> {
   readonly state: QueueOrderState
   readonly items: readonly QueueItem<TApproval>[]
   readonly head: QueueItem<TApproval> | null
 }
 
 /** 同一批新候选里的排序时间：sudo 用宿主给的 createdAt，审批用发现时刻 `now`。 */
-function batchTime(item: QueueItem<ApprovalLike>, now: number): number {
+function batchTime(item: QueueItem<ApprovalInteraction>, now: number): number {
   return item.source === 'sudo' ? item.prompt.createdAt : now
 }
 
@@ -140,7 +299,7 @@ function compareText(left: string, right: string): number {
  * @param now - 本次观察的本地时刻（毫秒时间戳）。
  * @returns 新状态（没有新键时就是原对象）、排序后的候选与队首。
  */
-export function orderQueue<TApproval extends ApprovalLike>(
+export function orderQueue<TApproval extends ApprovalInteraction>(
   state: QueueOrderState,
   items: readonly QueueItem<TApproval>[],
   now: number,
@@ -471,6 +630,56 @@ export function approvalArguments(argsRaw: string): ApprovalArgumentView {
   }
 }
 
+/** 各工具默认展示的关键字段（按优先级）；命令字段由命令块单独展示。 */
+const TOOL_KEY_ARGUMENT_FIELDS: Readonly<Record<string, readonly string[]>> = {
+  read: ['file_path', 'path'],
+  write: ['file_path', 'path'],
+  edit: ['file_path', 'path'],
+  read_image: ['file_path', 'path'],
+  apply_patch: ['input'],
+  grep: ['pattern', 'path'],
+  glob: ['pattern', 'path'],
+  web_search: ['queries', 'query'],
+  web_fetch: ['url'],
+  bash: ['workdir'],
+  bash_persistent: ['workdir'],
+  terminal_send: ['sessionId'],
+  plugin_manager: ['action', 'target'],
+  team_task_get: ['task_id'],
+  team_task_update: ['task_id', 'action'],
+  send_message: ['agent'],
+}
+
+/** 未登记工具的关键字段优先级。 */
+const DEFAULT_KEY_ARGUMENT_FIELDS = [
+  'file_path', 'path', 'url', 'uri', 'queries', 'query', 'pattern',
+  'target', 'action', 'sessionId', 'workdir',
+] as const
+
+/**
+ * 选默认展示的关键字段行。按工具或字段优先级取最多 3 个；未登记工具用通用关键字段顺序。
+ * @param rows - 已排除命令字段的参数行。
+ * @param toolName - tool/call 事件里的工具名。
+ * @returns 默认展示的关键参数行。
+ */
+export function selectKeyArgumentRows(
+  rows: readonly ApprovalArgumentRow[],
+  toolName: string | null | undefined,
+): readonly ApprovalArgumentRow[] {
+  const preferred = toolName !== null && toolName !== undefined
+    && Object.hasOwn(TOOL_KEY_ARGUMENT_FIELDS, toolName)
+    ? TOOL_KEY_ARGUMENT_FIELDS[toolName]
+    : DEFAULT_KEY_ARGUMENT_FIELDS
+  const selected: ApprovalArgumentRow[] = []
+  for (const key of preferred) {
+    const row = rows.find(candidate => candidate.key === key)
+    if (row === undefined) continue
+    selected.push(row)
+    if (selected.length === 3) break
+  }
+  return selected
+}
+
 /** 与审批 callId 对应的 tool/call 事件原始内容。 */
 export interface ApprovalToolCall {
   /** tool/call 事件里的工具名。 */
@@ -501,6 +710,96 @@ export function approvalToolCallFromEntries(entries: readonly unknown[], callId:
     return { name: data.name, arguments: data.arguments }
   }
   return null
+}
+
+/**
+ * 审批没有 callId 时的保守回退：在同一会话窗口里找同工具名、尚无 tool/result 的最近一次
+ * tool/call。只在调用方明确没有 callId 时使用，避免正常审批被错误的 call 抢占。
+ * @param entries - 会话事件窗口。
+ * @param toolName - 审批工具名。
+ * @returns 最近一个未结算的同名工具调用，或 null。
+ */
+export function approvalFallbackToolCallFromEntries(
+  entries: readonly unknown[],
+  toolName: string,
+): ApprovalToolCall | null {
+  const calls = new Map<string, ApprovalToolCall>()
+  const settled = new Set<string>()
+  for (const entry of entries) {
+    if (typeof entry !== 'object' || entry === null) continue
+    const record = entry as { readonly type?: unknown; readonly event?: unknown }
+    if (record.type !== 'event' || typeof record.event !== 'object' || record.event === null) continue
+    const event = record.event as { readonly type?: unknown; readonly data?: unknown }
+    if (typeof event.data !== 'object' || event.data === null) continue
+    const data = event.data as {
+      readonly callId?: unknown
+      readonly name?: unknown
+      readonly arguments?: unknown
+      readonly message?: unknown
+    }
+    if (event.type === 'tool/call') {
+      if (data.name === toolName
+        && typeof data.callId === 'string'
+        && typeof data.arguments === 'string') {
+        calls.set(data.callId, { name: data.name, arguments: data.arguments })
+      }
+      continue
+    }
+    if (event.type === 'tool/result') {
+      const message = typeof data.message === 'object' && data.message !== null
+        ? data.message as { readonly toolCallId?: unknown }
+        : undefined
+      const callId = message?.toolCallId ?? data.callId
+      if (typeof callId === 'string') settled.add(callId)
+    }
+  }
+  const live = [...calls.entries()].filter(([callId]) => !settled.has(callId))
+  return live.length === 0 ? null : live[live.length - 1][1]
+}
+
+/** `SessionEventSource` 的最小观察面。 */
+export interface ApprovalEventSourceLike {
+  getSnapshot(): { readonly entries: readonly unknown[] }
+  subscribe(listener: () => void): () => void
+}
+
+/**
+ * 持续观察会话事件窗口，直到解析出目标 tool/call 或调用方清理。审批请求与事件日志是两条
+ * 独立链路，审批可能先到、tool/call 之后才 append；只在 ready 时读一次快照会永久丢命令。
+ * @param eventSource - `sessions.retain` 返回的 eventSource。
+ * @param resolve - 从当前事件窗口解析 tool/call。
+ * @param onFound - 找到后的回调（只会调用一次）。
+ * @returns 停止订阅并释放监听的清理函数。
+ */
+export function watchApprovalToolCall(
+  eventSource: ApprovalEventSourceLike,
+  resolve: (entries: readonly unknown[]) => ApprovalToolCall | null,
+  onFound: (call: ApprovalToolCall) => void,
+): () => void {
+  let stopped = false
+  let unsubscribe: (() => void) | undefined
+  const stop = (): void => {
+    if (stopped) return
+    stopped = true
+    unsubscribe?.()
+    unsubscribe = undefined
+  }
+  const scan = (): void => {
+    if (stopped) return
+    const found = resolve(eventSource.getSnapshot().entries)
+    if (found === null) return
+    stop()
+    onFound(found)
+  }
+  const unsub = eventSource.subscribe(scan)
+  unsubscribe = unsub
+  if (stopped) {
+    unsub()
+    unsubscribe = undefined
+  } else {
+    scan()
+  }
+  return stop
 }
 
 /**

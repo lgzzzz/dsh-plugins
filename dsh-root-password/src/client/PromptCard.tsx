@@ -1,13 +1,16 @@
 /**
- * `shell.overlay` 里的全局等待卡片：把 DSH 的工具审批（`uiSession.pendingInteractions` 中
- * `kind === 'approval'` 的项，跨所有会话）与 sudo 提示（1 秒轮询 `/root-password-api/pending`）
- * 合并成一条队列，一次只显示队首。
+ * `shell.overlay` 里的全局等待卡片：把 DSH 的工具审批（`kind === 'approval'`）与
+ * approval-intent question（`kind === 'question'` 且 `intent.kind === 'approval'`，例如 CUA
+ * 应用 / 系统输入授权）跨所有会话合并，并加上 sudo 提示（1 秒轮询 `/root-password-api/pending`），
+ * 一次只显示队首。
  *
  * — sudo 提示：显示目标、目录、模型用途与**完整命令**；用户确认或输入 sudo 密码。密码只存在于
  *   本地 React 状态和一次 POST 请求体里，不写 storage、不写草稿、不打印日志。
- * — 工具审批：显示工具名、本地化原因、主智能体 / 子智能体（不显示「请求来源」标题）与从
- *   关联 `tool/call` 读到的命令 / 参数；调用 `PendingApproval.answer('allowed-once' | 'rejected')`
- *   作答，不复制也不改写宿主审批。
+ * — 工具审批：固定标题「确认工具调用」，显示工具名、本地化原因、主智能体 / 子智能体
+ *   （不显示「请求来源」标题）与从关联 `tool/call` 读到的完整命令 / 参数；调用
+ *   `PendingApproval.answer('allowed-once' | 'rejected')` 作答，不复制也不改写宿主审批。
+ * — approval-intent question：按上游共享审批卡字段渲染标题 / 描述 / subject / warning / remember /
+ *   倒计时，并额外显示来源；通过 `PendingQuestion.answer({ answers: [{ id, selected }] })` 作答。
  *
  * 没有候选时返回 `null`。卡片通过 `useDocumentPortal` 挂到 document.body，键盘归属由 document
  * 捕获阶段监听器持有（Escape 拒绝/取消、Enter 允许一次、Tab 在卡片内循环）。
@@ -51,21 +54,30 @@ import {
   sortPrompts,
 } from './model.ts'
 import {
+  approvalFallbackToolCallFromEntries,
+  approvalIntentAnswer,
+  approvalIntentQuestionItem,
   approvalArguments,
   approvalReasonText,
   approvalRequester,
   approvalToolCallFromEntries,
+  collectAllApprovals,
   commandOfToolCall,
-  collectApprovals,
   collectQueue,
   createApprovalAnswerGate,
   EMPTY_QUEUE_ORDER,
   orderQueue,
   requesterDisplay,
+  watchApprovalToolCall,
   type ApprovalAnswerGate,
   type ApprovalDecision,
   type ApprovalDisplayReason,
+  type ApprovalIntentQuestionLike,
+  type ApprovalQuestionItem,
+  type ApprovalQuestionSnapshot,
+  type ApprovalQuestionWarning,
   type ApprovalToolCall,
+  type PendingDomainLike,
   type QueueOrderState,
   type RequesterDisplay,
 } from './queue.ts'
@@ -85,6 +97,8 @@ export interface PromptCardProps {
   readonly useDocumentPortal?: () => PortalComponent | null
   /** 所有会话的最高优先级待处理交互（跨会话审批就在这里）。 */
   readonly pendingInteractions: SnapshotSource<ReadonlyMap<SessionListState['ids'][number], SessionPendingInteraction>>
+  /** `uiSession` 的内部待处理域；用于找回被同会话更高优先级交互遮住的审批。 */
+  readonly pendingDomains?: readonly PendingDomainLike[]
   /** 会话列表快照，用于解析审批的来源会话与代理。 */
   readonly sessionList: SnapshotSource<SessionListState>
   /** 会话控制服务；只在审批卡显示期间按需 retain 会话读取对应 tool/call 的命令。 */
@@ -93,8 +107,8 @@ export interface PromptCardProps {
   readonly resolveText: (text: ApprovalDisplayReason) => string
 }
 
-/** 卡片上当前的提示类型（`approval` 是合并队列新增的分支）。 */
-type CardKind = 'password' | 'confirm' | 'approval'
+/** 卡片上当前的提示类型。 */
+type CardKind = 'password' | 'confirm' | 'approval' | 'question'
 
 /** 轮询间隔（毫秒）。 */
 const POLL_MS = 1000
@@ -102,6 +116,11 @@ const POLL_MS = 1000
 const ANSWER_TIMEOUT_MS = 30_000
 /** 卡片内可聚焦元素。 */
 const FOCUSABLE_SELECTOR = 'button:not([disabled]), input:not([disabled]), [tabindex="0"]'
+
+/** 没有 approval-intent question 时 `useSyncExternalStore` 的稳定空观察源。 */
+const NOOP_SUBSCRIBE = (_listener: () => void): (() => void) => () => {}
+const EMPTY_QUESTION_SNAPSHOT: ApprovalQuestionSnapshot = { channel: 'none', closed: true }
+const readEmptyQuestionSnapshot = (): ApprovalQuestionSnapshot => EMPTY_QUESTION_SNAPSHOT
 
 /** 取当前页面是否经由非本机明文 HTTP 打开。 */
 function pageUsesInsecureTransport(): boolean {
@@ -148,6 +167,32 @@ function subAgentText(info: RequesterDisplay): string | null {
 }
 
 /**
+ * 取 approval-intent question 的风险说明：CUA 应用授权用上游固定文案，其它 intent 若有前向
+ * 兼容的 `warning` 字段则按原样显示；结构不完整时不显示，避免渲染坏内容。
+ * @param item - 当前 approval-intent question 项。
+ * @param t - 翻译函数。
+ * @returns 可展示的风险说明，或 null。
+ */
+function questionWarningOf(item: ApprovalQuestionItem, t: Translate): ApprovalQuestionWarning | null {
+  if (item.id === 'cua-app-access') {
+    return { label: t('approvalRisks'), title: t('cuaRiskTitle'), detail: t('cuaRiskNotice') }
+  }
+  const warning = item.intent?.warning
+  if (warning === undefined
+    || typeof warning.title !== 'string'
+    || typeof warning.detail !== 'string'
+    || warning.title.trim() === ''
+    || warning.detail.trim() === '') return null
+  return {
+    ...(typeof warning.label === 'string' && warning.label.trim() !== ''
+      ? { label: warning.label }
+      : { label: t('approvalRisks') }),
+    title: warning.title,
+    detail: warning.detail,
+  }
+}
+
+/**
  * 全局等待卡片（sudo 提示 + 工具审批的统一队列）。
  * @param props - 翻译函数、标准 portal 座位与注入的队列观察源。
  * @returns 卡片元素；队列为空时为 `null`。
@@ -156,6 +201,7 @@ export function PromptCard({
   t,
   useDocumentPortal,
   pendingInteractions,
+  pendingDomains,
   sessionList,
   sessions,
   resolveText,
@@ -171,6 +217,8 @@ export function PromptCard({
   const [offline, setOffline] = useState(false)
   /** 当前队首审批对应的 tool/call 原始参数（带审批键，避免切换队首时短暂显示旧参数）。 */
   const [toolCall, setToolCall] = useState<{ readonly approvalKey: string; readonly call: ApprovalToolCall } | null>(null)
+  /** approval-intent question 的持久授权勾选状态（切换队首时清零）。 */
+  const [remembered, setRemembered] = useState(false)
 
   const cardRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
@@ -182,10 +230,12 @@ export function PromptCard({
   const answeredRef = useRef<Set<string>>(new Set())
   /** 供 document 级键盘监听器读取的最新状态 / 动作，避免每次重挂监听。 */
   const busyRef = useRef(false)
-  const sourceRef = useRef<'sudo' | 'approval' | null>(null)
+  const sourceRef = useRef<'sudo' | 'approval' | 'question' | null>(null)
   const activeKeyRef = useRef<string | null>(null)
   const answerRef = useRef<(action: PromptAction) => void>(() => {})
   const approvalAnswerRef = useRef<(outcome: ApprovalDecision) => void>(() => {})
+  const questionAnswerRef = useRef<(outcome: 'allow' | 'reject') => void>(() => {})
+  const questionBusyRef = useRef<string | null>(null)
   /** 审批作答去重闸门（同一条审批只转发一次 `answer()`）。 */
   const gateRef = useRef<ApprovalAnswerGate | null>(null)
   /** 跨渲染保留的到队顺序（按本页首次发现）。 */
@@ -213,8 +263,9 @@ export function PromptCard({
   const readSessions = useCallback(() => sessionList.getSnapshot(), [sessionList])
   const sessionSnapshot = useSyncExternalStore(subscribeSessions, readSessions, readSessions)
 
-  // 合并队列：sudo 提示 + 所有会话的审批，按本页首次发现 / 到队顺序只取队首。
-  const approvals = collectApprovals(pendingMap.values())
+  // 合并队列：sudo 提示 + 所有会话的审批类交互，按本页首次发现 / 到队顺序只取队首。
+  // pendingInteractions 只暴露每会话最高优先级项，因此再读 pendingDomains 补齐被遮住的审批。
+  const approvals = collectAllApprovals(pendingMap.values(), pendingDomains)
   const items = collectQueue(prompts, approvals)
   const queue = orderQueue(orderRef.current, items, Date.now())
   // 队列彻底空了就丢掉旧到队状态，避免长时间挂载后保留无用的键（也可能复用）。
@@ -222,15 +273,36 @@ export function PromptCard({
   const current = queue.head
   const currentKey = current?.key ?? null
   const prompt = current?.source === 'sudo' ? current.prompt : null
-  const approval = current?.source === 'approval' ? current.approval : null
-  const kind: CardKind | null = prompt === null ? (approval === null ? null : 'approval') : prompt.kind
+  const interaction = current?.source === 'approval' ? current.approval : null
+  const approval = interaction !== null && interaction.kind === 'approval' ? interaction : null
+  const questionCandidate = interaction !== null && interaction.kind === 'question' ? interaction : null
+  const questionItem = questionCandidate === null ? null : approvalIntentQuestionItem(questionCandidate)
+  const questionApproval = questionCandidate !== null && questionItem !== null ? questionCandidate : null
+  const kind: CardKind | null = prompt !== null
+    ? prompt.kind
+    : approval !== null
+      ? 'approval'
+      : questionApproval !== null ? 'question' : null
+  const questionSnapshot = useSyncExternalStore(
+    questionApproval?.subscribe ?? NOOP_SUBSCRIBE,
+    questionApproval?.getSnapshot ?? readEmptyQuestionSnapshot,
+    questionApproval?.getSnapshot ?? readEmptyQuestionSnapshot,
+  )
+  const questionAnswerable = questionApproval !== null
+    && questionItem !== null
+    && questionSnapshot.channel !== 'none'
+    && !questionSnapshot.closed
   const open = current !== null
   const remaining = prompt === null ? 0 : remainingMs(prompt, receivedAt, now)
   const expired = prompt !== null && remaining <= 0
   expiredRef.current = expired
   const busy = currentKey !== null && busyKey === currentKey
   busyRef.current = busy
-  sourceRef.current = current?.source ?? null
+  sourceRef.current = prompt !== null
+    ? 'sudo'
+    : approval !== null
+      ? 'approval'
+      : questionApproval !== null ? 'question' : null
   activeKeyRef.current = currentKey
 
   // 轮询：串行执行，回答前发出的回包不会把已结束的提示又带回来。
@@ -309,13 +381,15 @@ export function PromptCard({
     setRevealed(false)
     setError(null)
     setBusyKey(null)
+    setRemembered(false)
+    questionBusyRef.current = null
     if (currentKey === null) return
     const focusTimer = setTimeout(() => {
       if (expiredRef.current) {
         cancelRef.current?.focus()
       } else if (kind === 'password' && inputRef.current !== null && !inputRef.current.disabled) {
         inputRef.current.focus()
-      } else if ((kind === 'confirm' || kind === 'approval') && confirmRef.current !== null && !confirmRef.current.disabled) {
+      } else if ((kind === 'confirm' || kind === 'approval' || kind === 'question') && confirmRef.current !== null && !confirmRef.current.disabled) {
         confirmRef.current.focus()
       } else {
         cardRef.current?.focus()
@@ -356,7 +430,7 @@ export function PromptCard({
     if (root === null || root.contains(document.activeElement)) return
     if (kind === 'password' && inputRef.current !== null && !inputRef.current.disabled) {
       inputRef.current.focus()
-    } else if ((kind === 'confirm' || kind === 'approval') && confirmRef.current !== null && !confirmRef.current.disabled) {
+    } else if ((kind === 'confirm' || kind === 'approval' || kind === 'question') && confirmRef.current !== null && !confirmRef.current.disabled) {
       confirmRef.current.focus()
     } else {
       root.focus()
@@ -364,16 +438,20 @@ export function PromptCard({
   }, [busy, currentKey, kind, expired])
 
   // 审批卡显示期间短暂 retain 对应会话，从事件窗口里找该 callId 的 tool/call 取完整参数；
-  // 答完 / 换队首 / 卸载时释放。取不到就只是不显示参数区，不影响作答。
+  // 审批请求与事件日志是两条链路：订阅 eventSource 直到解析出调用（可能稍后才 append），
+  // 答完 / 换队首 / 卸载时停止观察并释放。取不到就只是不显示参数区，不影响作答。
   const approvalCallId = approval?.callId === undefined ? null : String(approval.callId)
+  const approvalToolName = approval?.toolName ?? null
   const approvalSessionId = approval?.sessionId ?? null
   useEffect(() => {
     setToolCall(null)
-    if (approvalSessionId === null || approvalCallId === null || currentKey === null) return
+    if (approvalSessionId === null || currentKey === null) return
+    if (approvalCallId === null && approvalToolName === null) return
     let cancelled = false
     let reference: SessionReference | undefined
+    let stopWatch: (() => void) | undefined
     try {
-      reference = sessions.retain(approvalSessionId, {
+      reference = sessions.retain(approvalSessionId as SessionListState['ids'][number], {
         source: 'dsh-root-password',
         facets: { conversation: true },
       })
@@ -382,16 +460,23 @@ export function PromptCard({
     }
     void reference.ready.then((binding) => {
       if (cancelled) return
-      const found = approvalToolCallFromEntries(binding.eventSource.getSnapshot().entries, approvalCallId)
-      if (!cancelled && found !== null) setToolCall({ approvalKey: currentKey, call: found })
+      const resolveCall = (entries: readonly unknown[]): ApprovalToolCall | null => approvalCallId !== null
+        ? approvalToolCallFromEntries(entries, approvalCallId)
+        : approvalToolName === null
+          ? null
+          : approvalFallbackToolCallFromEntries(entries, approvalToolName)
+      stopWatch = watchApprovalToolCall(binding.eventSource, resolveCall, (found) => {
+        if (!cancelled) setToolCall({ approvalKey: currentKey, call: found })
+      })
     }).catch(() => {
       // 会话打不开 / 历史没加载到：不显示参数。
     })
     return () => {
       cancelled = true
+      stopWatch?.()
       reference?.release()
     }
-  }, [currentKey, approvalSessionId, approvalCallId, sessions])
+  }, [currentKey, approvalSessionId, approvalCallId, approvalToolName, sessions])
 
   const submitAnswer = async (action: PromptAction): Promise<void> => {
     if (prompt === null || busy || currentKey === null) return
@@ -466,6 +551,35 @@ export function PromptCard({
   }
   approvalAnswerRef.current = submitApproval
 
+  const submitQuestionApproval = (outcome: 'allow' | 'reject'): void => {
+    if (questionApproval === null || questionItem === null || currentKey === null || busy) return
+    const snapshot = questionApproval.getSnapshot()
+    if (snapshot.closed || snapshot.channel === 'none') return
+    if (questionBusyRef.current === currentKey) return
+    const answerBody = approvalIntentAnswer(questionItem, outcome, remembered)
+    if (answerBody === null) return
+    const key = currentKey
+    questionBusyRef.current = key
+    setBusyKey(key)
+    setError(null)
+    const fail = (): void => {
+      if (questionBusyRef.current === key) questionBusyRef.current = null
+      if (activeKeyRef.current === key) setError(t('approvalFailed'))
+      setBusyKey(previous => (previous === key ? null : previous))
+    }
+    let answer: Promise<void>
+    try {
+      answer = questionApproval.answer(answerBody)
+    } catch {
+      fail()
+      return
+    }
+    void answer.then(() => {
+      // 成功：保持 busy 直到队列移除该卡片；队首切换时清空。
+    }, fail)
+  }
+  questionAnswerRef.current = submitQuestionApproval
+
   // 键盘归属放在 document 捕获阶段：焦点在不相关的元素上（点了遮罩、控件临时禁用导致
   // 焦点落到 body、下方还有 DSH Modal 的焦点陷阱）时，Escape / Enter / Tab 仍由本卡片处理。
   useEffect(() => {
@@ -478,17 +592,19 @@ export function PromptCard({
         event.preventDefault()
         event.stopPropagation()
         if (event.repeat || busyRef.current) return
-        if (sourceRef.current === 'approval') approvalAnswerRef.current('rejected')
+        if (sourceRef.current === 'question') questionAnswerRef.current('reject')
+        else if (sourceRef.current === 'approval') approvalAnswerRef.current('rejected')
         else answerRef.current('cancel')
         return
       }
-      if (event.key === 'Enter' && sourceRef.current === 'approval') {
+      if (event.key === 'Enter' && (sourceRef.current === 'approval' || sourceRef.current === 'question')) {
         if (event.shiftKey) return
         if (isTextEntryTarget(event.target) || isButtonLikeTarget(event.target)) return
         event.preventDefault()
         event.stopPropagation()
         if (event.repeat || busyRef.current) return
-        approvalAnswerRef.current('allowed-once')
+        if (sourceRef.current === 'question') questionAnswerRef.current('allow')
+        else approvalAnswerRef.current('allowed-once')
         return
       }
       if (event.key !== 'Tab') return
@@ -515,6 +631,10 @@ export function PromptCard({
   const onSubmit = (event: FormEvent<HTMLFormElement>): void => {
     event.preventDefault()
     if (current === null || busy) return
+    if (questionApproval !== null) {
+      submitQuestionApproval('allow')
+      return
+    }
     if (approval !== null) {
       submitApproval('allowed-once')
       return
@@ -557,19 +677,59 @@ export function PromptCard({
   const commandParameterKey = activeToolCall === null
     ? null
     : activeToolCall.name === 'terminal_send' ? 'text' : 'command'
-  const requesterInfo = approval !== null
-    ? requesterDisplay(approvalRequester(approval.sessionId, sessionSnapshot), sessionSnapshot)
+  const requesterSessionId = approval?.sessionId ?? questionApproval?.sessionId ?? null
+  const requesterInfo = requesterSessionId !== null
+    ? requesterDisplay(approvalRequester(requesterSessionId, sessionSnapshot), sessionSnapshot)
     : prompt === null
       ? null
       : requesterDisplay(prompt.requester, sessionSnapshot)
   const requesterMainText = requesterInfo === null ? null : mainAgentText(requesterInfo)
   const requesterSubagentText = requesterInfo === null ? null : subAgentText(requesterInfo)
+  const questionText = (text: ApprovalDisplayReason | undefined): string | null => {
+    if (text === undefined) return null
+    try {
+      const value = resolveText(text)
+      return value.trim().length > 0 ? value : null
+    } catch {
+      return null
+    }
+  }
+  const questionIntent = questionItem?.intent
+  const questionTitle = questionItem === null
+    ? ''
+    : questionText(questionIntent?.display?.question) ?? questionItem.question
+  const questionDescription = questionItem === null
+    ? null
+    : questionText(questionIntent?.display?.detail)
+      ?? (questionItem.detail !== undefined && questionItem.detail.trim().length > 0 ? questionItem.detail : null)
+  const questionAllowLabel = questionIntent === undefined
+    ? t('approvalAllowOnce')
+    : questionText(questionIntent.display?.approve)
+      ?? (questionIntent.approve !== undefined && questionIntent.approve.length > 0
+        ? questionIntent.approve
+        : t('approvalAllowOnce'))
+  const questionSubject = questionIntent?.subject !== undefined
+    && typeof questionIntent.subject.name === 'string'
+    && questionIntent.subject.name.trim() !== ''
+    ? questionIntent.subject
+    : null
+  const questionRemember = questionIntent?.remember
+  const questionRememberLabel = questionSubject !== null
+    ? t('approvalRememberForApp')
+    : t('approvalRememberChoice')
+  const questionRejectLabel = questionSnapshot.autoReject !== undefined
+    ? t('approvalRejectCountdown', {
+      seconds: Math.max(0, Math.ceil(questionSnapshot.autoReject.remainingMs / 1000)),
+    })
+    : t('approvalReject')
+  const questionWarning = questionItem === null ? null : questionWarningOf(questionItem, t)
   const queued = Math.max(0, queue.items.length - 1)
   const insecure = prompt !== null && prompt.kind === 'password' && pageUsesInsecureTransport()
   const hasLastError = prompt !== null && prompt.lastError !== null && prompt.lastError !== ''
   const primaryDisabled = busy
     || expired
     || (approval !== null && !approval.answerable)
+    || (questionApproval !== null && !questionAnswerable)
     || (prompt !== null && prompt.kind === 'password' && password.length === 0)
   const hasParamsSection = argumentView !== null
     && (argumentView.empty || argumentView.rows.some(row => command === null || row.key !== commandParameterKey))
@@ -583,6 +743,9 @@ export function PromptCard({
   ]
     .filter((id): id is string => id !== null)
     .join(' ')
+  const cardDescribedBy = questionApproval !== null
+    ? (questionDescription !== null ? introId : undefined)
+    : describedBy
 
   /** 点击遮罩时把焦点留在卡片里（默认会落到 body）。 */
   const focusPrimary = (): void => {
@@ -590,11 +753,17 @@ export function PromptCard({
       inputRef.current.focus()
       return
     }
-    if ((prompt?.kind === 'confirm' || approval !== null) && confirmRef.current !== null && !confirmRef.current.disabled) {
+    if ((prompt?.kind === 'confirm' || approval !== null || questionApproval !== null)
+      && confirmRef.current !== null && !confirmRef.current.disabled) {
       confirmRef.current.focus()
       return
     }
     cardRef.current?.focus()
+  }
+
+  /** 用户在 CUA / approval-intent 卡上移动 / 聚焦 / 按键时暂停仍由 Host 掌控的自动拒绝倒计时。 */
+  const holdQuestionCountdown = (): void => {
+    questionApproval?.getSnapshot().autoReject?.hold()
   }
 
   const overlay = (
@@ -613,17 +782,37 @@ export function PromptCard({
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
-        aria-describedby={describedBy}
+        aria-describedby={cardDescribedBy}
         aria-busy={busy}
         tabIndex={-1}
         data-root-password-card=""
         data-root-password-source={current.source}
+        data-root-password-kind={questionApproval !== null ? 'question-approval' : approval !== null ? 'tool-approval' : undefined}
+        onMouseMove={questionApproval === null ? undefined : holdQuestionCountdown}
+        onFocusCapture={questionApproval === null ? undefined : holdQuestionCountdown}
+        onKeyDownCapture={questionApproval === null ? undefined : holdQuestionCountdown}
         onClick={(event) => { event.stopPropagation() }}
       >
         <form className="dsh-root-password-form" onSubmit={onSubmit}>
+          {questionApproval !== null ? (
+            <div className="dsh-root-password-approval-strip" data-root-password-waiting="">
+              <span className="dsh-root-password-approval-strip-dot" aria-hidden="true" />
+              {t('approvalWaiting')}
+            </div>
+          ) : null}
+          {questionApproval !== null && questionSubject !== null ? (
+            <div className="dsh-root-password-subject">
+              {questionSubject.icon !== undefined ? (
+                <img src={questionSubject.icon} alt="" width={40} height={40} draggable={false} />
+              ) : null}
+              <strong>{questionSubject.name}</strong>
+            </div>
+          ) : null}
           <div className="dsh-root-password-head">
             <h2 id={titleId} className="dsh-root-password-title">
-              {kind === 'approval'
+              {questionApproval !== null
+                ? questionTitle
+                : kind === 'approval'
                 ? t('cardTitleApproval')
                 : kind === 'password'
                   ? t('cardTitlePassword')
@@ -636,7 +825,53 @@ export function PromptCard({
             ) : null}
           </div>
 
-          {approval !== null ? (
+          {questionApproval !== null ? (
+            <>
+              {questionWarning !== null ? (
+                <details className="dsh-root-password-intent-warning" data-root-password-intent-warning="">
+                  <summary>{questionWarning.label ?? t('approvalRisks')}</summary>
+                  <div className="dsh-root-password-intent-warning-title">{questionWarning.title}</div>
+                  {questionWarning.detail.split('\n\n').map((paragraph, index) => (
+                    <p key={String(index)}>{paragraph}</p>
+                  ))}
+                </details>
+              ) : null}
+              {questionDescription !== null ? (
+                <p id={introId} className="dsh-root-password-intro">{questionDescription}</p>
+              ) : null}
+              {requesterInfo !== null ? (
+                <div className="dsh-root-password-meta">
+                  {requesterMainText !== null ? (
+                    <>
+                      <span className="dsh-root-password-meta-label">{t('requesterMain')}</span>
+                      <span className="dsh-root-password-meta-value dsh-root-password-description">
+                        {requesterMainText}
+                      </span>
+                    </>
+                  ) : null}
+                  {requesterSubagentText !== null ? (
+                    <>
+                      <span className="dsh-root-password-meta-label">{t('requesterSubagentLabel')}</span>
+                      <span className="dsh-root-password-meta-value dsh-root-password-description">
+                        {requesterSubagentText}
+                      </span>
+                    </>
+                  ) : null}
+                </div>
+              ) : null}
+              {questionRemember !== undefined ? (
+                <label className="dsh-root-password-remember">
+                  <input
+                    type="checkbox"
+                    checked={remembered}
+                    disabled={busy || !questionAnswerable}
+                    onChange={(event) => { setRemembered(event.target.checked) }}
+                  />
+                  <span>{questionRememberLabel}</span>
+                </label>
+              ) : null}
+            </>
+          ) : approval !== null ? (
             <>
               <p id={introId} className="dsh-root-password-intro">{reasonText}</p>
               <div className="dsh-root-password-meta">
@@ -672,6 +907,7 @@ export function PromptCard({
               <ApprovalArguments
                 id={paramsId}
                 view={argumentView}
+                toolName={activeToolCall?.name}
                 omitKey={command === null ? null : commandParameterKey}
                 t={t}
               />
@@ -767,9 +1003,9 @@ export function PromptCard({
           {error !== null ? <p className="dsh-root-password-error" role="alert">{error}</p> : null}
           {offline ? <p className="dsh-root-password-offline" role="status">{t('offline')}</p> : null}
 
-          {approval === null || queued > 0 ? (
+          {prompt !== null || queued > 0 ? (
             <div className="dsh-root-password-foot">
-              {approval === null ? (
+              {prompt !== null ? (
                 <span
                   className={expired ? 'dsh-root-password-expired' : undefined}
                   role={expired ? 'status' : undefined}
@@ -786,13 +1022,18 @@ export function PromptCard({
               ref={cancelRef}
               type="button"
               className="dsh-root-password-button"
-              disabled={busy || (approval !== null && !approval.answerable)}
+              disabled={busy
+                || (approval !== null && !approval.answerable)
+                || (questionApproval !== null && !questionAnswerable)}
               onClick={() => {
-                if (approval !== null) submitApproval('rejected')
+                if (questionApproval !== null) submitQuestionApproval('reject')
+                else if (approval !== null) submitApproval('rejected')
                 else void submitAnswer('cancel')
               }}
             >
-              {approval !== null ? t('approvalReject') : t('cancel')}
+              {questionApproval !== null
+                ? questionRejectLabel
+                : approval !== null ? t('approvalReject') : t('cancel')}
             </button>
             <button
               ref={confirmRef}
@@ -802,11 +1043,13 @@ export function PromptCard({
             >
               {busy
                 ? t('submitting')
-                : approval !== null
-                  ? t('approvalAllowOnce')
-                  : prompt?.kind === 'password'
-                    ? t('submit')
-                    : t('confirm')}
+                : questionApproval !== null
+                  ? questionAllowLabel
+                  : approval !== null
+                    ? t('approvalAllowOnce')
+                    : prompt?.kind === 'password'
+                      ? t('submit')
+                      : t('confirm')}
             </button>
           </div>
         </form>

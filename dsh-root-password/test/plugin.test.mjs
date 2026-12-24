@@ -212,6 +212,7 @@ test('客户端 apply：注册全局等待卡片注入与 composer 审批占位�
   const localeRegistrations = []
   const slotInjects = []
   const pendingInteractions = { getSnapshot: () => new Map(), subscribe: () => () => {} }
+  const pendingDomains = []
   const sessionList = {
     getSnapshot: () => ({ ids: [], byId: {}, phase: 'ready', projectionsBySession: {} }),
     subscribe: () => () => {},
@@ -239,7 +240,7 @@ test('客户端 apply：注册全局等待卡片注入与 composer 审批占位�
         return () => {}
       },
     },
-    uiSession: { pendingInteractions },
+    uiSession: { pendingInteractions, pendingDomains },
     sessions,
   }
   clientExports.apply(ctx)
@@ -257,18 +258,26 @@ test('客户端 apply：注册全局等待卡片注入与 composer 审批占位�
   assert.equal(overlay.options.locale, 'root-password')
   const injected = overlay.options.inject()
   assert.equal(injected.pendingInteractions, pendingInteractions)
+  assert.equal(injected.pendingDomains, pendingDomains)
   assert.equal(injected.sessionList, sessionList)
   assert.equal(injected.sessions, sessions)
   assert.equal(injected.resolveText({ en: 'Allow?' }), 'Allow?')
 
   const composer = registered.find(entry => entry.options.name === 'conversation.composer')
   assert.ok(composer, '应注册 conversation.composer')
-  assert.equal(composer.options.priority, 0)
+  assert.equal(composer.options.priority, -2)
   assert.equal(composer.options.locale, 'root-password')
   const approval = { kind: 'approval' }
   assert.equal(composer.options.select({ pendingInteraction: approval, sessionId: 's1' }), approval)
   assert.equal(composer.options.select({ pendingInteraction: { kind: 'question' }, sessionId: 's1' }), null)
   assert.equal(composer.options.select({ pendingInteraction: { kind: 'plan-review' }, sessionId: 's1' }), null)
+  const intentQuestion = {
+    kind: 'question',
+    key: 'question:1',
+    sessionId: 's1',
+    questions: [{ id: 'cua-app-access', question: '?', intent: { kind: 'approval', approve: 'Allow', reject: 'Deny' } }],
+  }
+  assert.equal(composer.options.select({ pendingInteraction: intentQuestion, sessionId: 's1' }), intentQuestion)
   assert.equal(composer.options.select({ pendingInteraction: undefined, sessionId: undefined }), null)
 
   // 用捕获到的 shell.overlay 组件做一次服务端渲染冒烟：审批队首显示工具、本地化原因、
@@ -351,6 +360,125 @@ test('客户端 apply：注册全局等待卡片注入与 composer 审批占位�
   assert.ok(placeholder.includes('该审批已在全局等待队列中处理'))
   assert.ok(!placeholder.includes('<button'))
 
+  // CUA app access（kind=question + intent.kind=approval）：保留上游全部字段与交互，额外显示来源，
+  // 不加「确认工具调用」总标题。
+  const appQuestion = {
+    kind: 'question',
+    key: 'question:approval:1',
+    sessionId: 'sub-1',
+    questions: [{
+      id: 'cua-app-access',
+      question: 'Allow computer use to launch if needed, read, capture, and control Google Chrome?',
+      detail: 'raw detail',
+      intent: {
+        kind: 'approval',
+        approve: 'Allow for this session',
+        reject: 'Deny',
+        remember: { approve: 'Always allow', reject: 'Always deny' },
+        subject: { name: 'Google Chrome', icon: 'https://example.test/icon.png' },
+        display: {
+          question: { en: 'Allow computer use...', zh: '允许智能体自动操作此应用吗？' },
+          detail: { en: 'Once allowed...', zh: '允许后，智能体将能够查看并操作此应用。你可随时在插件设置中管理应用权限。' },
+          approve: { en: 'Allow for this session', zh: '本会话允许' },
+        },
+      },
+    }],
+    getSnapshot: () => ({
+      channel: 'waterfall',
+      closed: false,
+      autoReject: { remainingMs: 25_000, hold() {} },
+    }),
+    subscribe: () => () => {},
+    answer: async () => {},
+  }
+  const appMap = new Map([['sub-1', appQuestion]])
+  const appMarkup = renderToStaticMarkup(react.createElement(overlay.component, {
+    t: translate,
+    pendingInteractions: { getSnapshot: () => appMap, subscribe: () => () => {} },
+    sessionList: listedSource,
+    sessions,
+    resolveText: text => text.zh ?? text.en,
+  }))
+  assert.ok(appMarkup.includes('data-root-password-kind="question-approval"'))
+  assert.ok(appMarkup.includes('允许智能体自动操作此应用吗？'))
+  assert.ok(appMarkup.includes('允许后，智能体将能够查看并操作此应用。你可随时在插件设置中管理应用权限。'))
+  assert.ok(appMarkup.includes('Google Chrome') && appMarkup.includes('https://example.test/icon.png'))
+  assert.ok(appMarkup.includes('风险提示'))
+  assert.ok(appMarkup.includes('自动电脑操作风险提示'))
+  assert.ok(appMarkup.includes('记住对此应用的选择'))
+  assert.ok(appMarkup.includes('本会话允许'))
+  assert.ok(appMarkup.includes('拒绝 (25s)'))
+  assert.ok(appMarkup.includes('主智能体') && appMarkup.includes('子智能体'))
+  assert.ok(appMarkup.includes('主会话') && appMarkup.includes('查日志'))
+  assert.ok(!appMarkup.includes('请求来源'))
+  assert.ok(!appMarkup.includes('确认工具调用'))
+  assert.ok(!appMarkup.includes('将执行的命令'))
+  assert.ok(!appMarkup.includes('工具参数'))
+
+  // CUA system input：只有上游实际给出的标题 / 描述 / 允许文案与倒计时，不凭空加 subject / warning / remember。
+  const systemQuestion = {
+    ...appQuestion,
+    key: 'question:approval:2',
+    questions: [{
+      id: 'cua-system-input',
+      question: 'Allow the agent to directly control your keyboard and mouse?',
+      detail: 'raw detail',
+      intent: {
+        kind: 'approval',
+        approve: 'Allow for this session',
+        reject: 'Deny',
+        display: {
+          question: { en: 'Allow the agent to directly control your keyboard and mouse?', zh: '允许智能体直接控制你的键盘和鼠标吗？' },
+          detail: {
+            en: 'Once allowed...',
+            zh: '允许后，智能体可直接输入按键、移动和点击鼠标，可能会打断你当前的操作。授权仅在当前会话内有效，关闭会话或重启 DeepSeek Harness 后自动失效。',
+          },
+          approve: { en: 'Allow for this session', zh: '本会话允许' },
+        },
+      },
+    }],
+  }
+  const systemMap = new Map([['sub-1', systemQuestion]])
+  const systemMarkup = renderToStaticMarkup(react.createElement(overlay.component, {
+    t: translate,
+    pendingInteractions: { getSnapshot: () => systemMap, subscribe: () => () => {} },
+    sessionList: listedSource,
+    sessions,
+    resolveText: text => text.zh ?? text.en,
+  }))
+  assert.ok(systemMarkup.includes('允许智能体直接控制你的键盘和鼠标吗？'))
+  assert.ok(systemMarkup.includes('授权仅在当前会话内有效，关闭会话或重启 DeepSeek Harness 后自动失效。'))
+  assert.ok(systemMarkup.includes('本会话允许'))
+  assert.ok(systemMarkup.includes('拒绝 (25s)'))
+  assert.ok(!systemMarkup.includes('风险提示'))
+  assert.ok(!systemMarkup.includes('记住对此应用的选择'))
+  assert.ok(!systemMarkup.includes('确认工具调用'))
+
+  // 其他 intent.kind=approval 的问题：display 缺省时退回 raw question/detail 与 intent 原始按钮值。
+  const genericQuestion = {
+    ...systemQuestion,
+    key: 'question:approval:3',
+    questions: [{
+      id: 'vendor-approval',
+      question: 'Allow vendor action?',
+      detail: 'Vendor detail',
+      intent: { kind: 'approval', approve: 'Approve vendor', reject: 'Decline vendor' },
+    }],
+  }
+  const genericMap = new Map([['sub-1', genericQuestion]])
+  const genericMarkup = renderToStaticMarkup(react.createElement(overlay.component, {
+    t: translate,
+    pendingInteractions: { getSnapshot: () => genericMap, subscribe: () => () => {} },
+    sessionList: listedSource,
+    sessions,
+    resolveText: text => text.zh ?? text.en,
+  }))
+  assert.ok(genericMarkup.includes('Allow vendor action?'))
+  assert.ok(genericMarkup.includes('Vendor detail'))
+  assert.ok(genericMarkup.includes('Approve vendor'))
+  assert.ok(genericMarkup.includes('拒绝'))
+  assert.ok(!genericMarkup.includes('确认工具调用'))
+
   // 卸载：effect 的清理函数全部应可安全调用。
   for (const dispose of effects) dispose()
 })
@@ -362,25 +490,31 @@ test('审批卡参数区：实际工具参数夹具 SSR 显示、命令去重、
   const require = createRequire(import.meta.url)
   const react = require('react')
   const { renderToStaticMarkup } = require('react-dom/server')
-  const render = (view, omitKey = null) => renderToStaticMarkup(react.createElement(ApprovalArguments, {
+  const render = (view, omitKey = null, toolName = null) => renderToStaticMarkup(react.createElement(ApprovalArguments, {
     id: 'params',
     view,
+    toolName,
     omitKey,
     t: translateZh,
   }))
 
-  // read：file_path / offset / limit 等关键参数必须显示出来。
+  // read：默认只露出关键字段 file_path，offset / limit 收在「展开全部参数」内。
   const readHtml = render(approvalArguments(JSON.stringify({
     file_path: '/Users/lz/demo/src/index.ts',
     offset: 10,
     limit: 50,
-  })))
+  })), null, 'read')
   assert.ok(readHtml.includes('data-root-password-params=""'))
   assert.ok(readHtml.includes('工具参数'))
+  assert.ok(readHtml.includes('展开全部参数') && readHtml.includes('收起全部参数'))
   assert.ok(readHtml.includes('file_path'))
   assert.ok(readHtml.includes('/Users/lz/demo/src/index.ts'))
   assert.ok(readHtml.includes('offset') && readHtml.includes('>10<'))
   assert.ok(readHtml.includes('limit') && readHtml.includes('>50<'))
+  const beforeDetails = readHtml.slice(0, readHtml.indexOf('<details'))
+  assert.ok(beforeDetails.includes('file_path'))
+  assert.ok(!beforeDetails.includes('offset'), '非关键字段默认应收在 details 中')
+  assert.ok(readHtml.includes('data-root-password-params-all=""'))
 
   // edit：路径与替换前后文本都要显示。
   const editHtml = render(approvalArguments(JSON.stringify({

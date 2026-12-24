@@ -8,18 +8,25 @@ import {
   MAX_APPROVAL_ARGUMENT_CHARS,
   approvalArguments,
   approvalCommandFromEntries,
+  approvalFallbackToolCallFromEntries,
+  approvalIntentAnswer,
+  approvalIntentQuestionItem,
   approvalQueueKey,
   approvalReasonText,
   approvalRequester,
   approvalToolCallFromEntries,
+  collectAllApprovals,
   collectApprovals,
   collectQueue,
   commandOfToolCall,
   createApprovalAnswerGate,
+  isApprovalIntentQuestion,
   orderQueue,
   requesterDisplay,
+  selectKeyArgumentRows,
   shortSessionId,
   sudoQueueKey,
+  watchApprovalToolCall,
 } from '../src/client/queue.ts'
 
 /** 一张最简 sudo 提示。 */
@@ -74,17 +81,67 @@ const sessionList = (byId = {}, projectionsBySession = {}) => ({
   projectionsBySession,
 })
 
-test('collectApprovals 只保留 kind === approval，忽略 question / plan-review', () => {
+test('collectApprovals 保留工具审批与 approval-intent question，忽略普通 question / plan-review', () => {
   const a = approval({ sessionId: 's1', key: 'approval:1' })
+  const questionApproval = {
+    kind: 'question',
+    key: 'question:approval:1',
+    sessionId: 's2',
+    questions: [{
+      id: 'cua-app-access',
+      question: '允许智能体自动操作此应用吗？',
+      intent: { kind: 'approval', approve: 'Allow for this session', reject: 'Deny' },
+    }],
+  }
   const values = [
     { kind: 'question', key: 'q1', sessionId: 's1' },
     a,
+    questionApproval,
     { kind: 'plan-review', key: 'pr1', sessionId: 's2' },
+    { kind: 'question', key: 'q2', sessionId: 's2', questions: [{ id: 'q', question: '?', intent: { kind: 'plan-review' } }] },
+    { kind: 'question', key: 'q3', sessionId: 's2', questions: [] },
   ]
-  assert.deepEqual(collectApprovals(values), [a])
+  assert.deepEqual(collectApprovals(values), [a, questionApproval])
   const map = new Map([['s1', a], ['s2', { kind: 'question' }]])
   assert.deepEqual(collectApprovals(map.values()), [a])
   assert.deepEqual(collectApprovals([]), [])
+  assert.equal(isApprovalIntentQuestion(questionApproval), true)
+  assert.equal(isApprovalIntentQuestion({ kind: 'question', questions: [] }), false)
+  assert.equal(approvalIntentQuestionItem(questionApproval).id, 'cua-app-access')
+})
+
+test('collectAllApprovals 补齐被同会话更高优先级 question 遮住的 approval 并去重', () => {
+  const hidden = approval({ sessionId: 's1', key: 'approval:1' })
+  const question = {
+    kind: 'question',
+    key: 'question:approval:1',
+    sessionId: 's1',
+    questions: [{ id: 'cua-app-access', question: '?', intent: { kind: 'approval', approve: 'Allow', reject: 'Deny' } }],
+  }
+  const plan = { kind: 'question', key: 'plan:1', sessionId: 's1', questions: [{ intent: { kind: 'plan-review' } }] }
+  const selected = new Map([['s1', question]])
+  const domains = [{ valuesSnapshot: () => [question, hidden, plan] }]
+  assert.deepEqual(collectAllApprovals(selected.values(), domains), [question, hidden])
+  assert.deepEqual(collectAllApprovals(selected.values(), undefined), [question])
+  assert.deepEqual(collectAllApprovals([], [{ valuesSnapshot() { throw new Error('bad shape') } }]), [])
+})
+
+test('approvalIntentAnswer 写回原始标签，并支持 remember 持久标签', () => {
+  const item = {
+    id: 'cua-app-access',
+    question: '?',
+    intent: {
+      kind: 'approval', approve: 'Allow for this session', reject: 'Deny',
+      remember: { approve: 'Always allow', reject: 'Always deny' },
+    },
+  }
+  assert.deepEqual(approvalIntentAnswer(item, 'allow', false), { answers: [{ id: 'cua-app-access', selected: ['Allow for this session'] }] })
+  assert.deepEqual(approvalIntentAnswer(item, 'reject', false), { answers: [{ id: 'cua-app-access', selected: ['Deny'] }] })
+  assert.deepEqual(approvalIntentAnswer(item, 'allow', true), { answers: [{ id: 'cua-app-access', selected: ['Always allow'] }] })
+  assert.deepEqual(approvalIntentAnswer(item, 'reject', true), { answers: [{ id: 'cua-app-access', selected: ['Always deny'] }] })
+  const noRemember = { ...item, intent: { kind: 'approval', approve: 'Go', reject: 'Stop' } }
+  assert.deepEqual(approvalIntentAnswer(noRemember, 'allow', true), { answers: [{ id: 'cua-app-access', selected: ['Go'] }] })
+  assert.equal(approvalIntentAnswer({ id: 'x', question: '?', intent: { kind: 'plan-review' } }, 'allow', false), null)
 })
 
 test('collectQueue 合并 sudo 与跨会话审批，键稳定且去重', () => {
@@ -515,4 +572,94 @@ test('approvalArguments：空参数、坏 JSON、非对象 JSON 与超长值边�
   assert.equal(row.block, false)
   const command = `echo ${'y'.repeat(MAX_APPROVAL_ARGUMENT_CHARS + 100)}`
   assert.equal(commandOfToolCall('bash', JSON.stringify({ command })), command, '命令提取保持完整，不受参数展示上限影响')
+})
+
+test('watchApprovalToolCall：审批先到、tool/call 后 append 的时序也能拿到命令并解除订阅', () => {
+  let entries = []
+  const listeners = new Set()
+  const source = {
+    getSnapshot: () => ({ entries }),
+    subscribe(listener) {
+      listeners.add(listener)
+      return () => listeners.delete(listener)
+    },
+  }
+  const found = []
+  const stop = watchApprovalToolCall(
+    source,
+    list => approvalToolCallFromEntries(list, 'call-1'),
+    call => found.push(call),
+  )
+  assert.equal(listeners.size, 1)
+  assert.deepEqual(found, [])
+  entries = [{
+    type: 'event',
+    event: { type: 'tool/call', data: { callId: 'call-1', name: 'bash', arguments: '{"command":"git push"}' } },
+  }]
+  for (const listener of [...listeners]) listener()
+  assert.deepEqual(found, [{ name: 'bash', arguments: '{"command":"git push"}' }])
+  assert.equal(listeners.size, 0, '找到后应自动解除订阅')
+  stop()
+  assert.equal(listeners.size, 0)
+
+  let entries2 = []
+  const listeners2 = new Set()
+  const source2 = {
+    getSnapshot: () => ({ entries: entries2 }),
+    subscribe(listener) { listeners2.add(listener); return () => listeners2.delete(listener) },
+  }
+  const found2 = []
+  const stop2 = watchApprovalToolCall(source2, list => approvalToolCallFromEntries(list, 'call-2'), call => found2.push(call))
+  stop2()
+  assert.equal(listeners2.size, 0, '清理函数必须解除未找到前的订阅')
+  entries2 = [{ type: 'event', event: { type: 'tool/call', data: { callId: 'call-2', name: 'bash', arguments: '{"command":"late"}' } } }]
+  for (const listener of [...listeners2]) listener()
+  assert.deepEqual(found2, [], '清理后晚到的事件不应再触发回调')
+})
+
+test('approvalFallbackToolCallFromEntries：仅在缺少 callId 时取最近未结算的同名工具调用', () => {
+  const call = (callId, name, args) => ({
+    type: 'event', event: { type: 'tool/call', data: { callId, name, arguments: args } },
+  })
+  const result = toolCallId => ({
+    type: 'event', event: { type: 'tool/result', data: { message: { toolCallId } } },
+  })
+  assert.deepEqual(
+    approvalFallbackToolCallFromEntries([
+      call('old', 'bash', '{"command":"echo old"}'),
+      call('other', 'read', '{"file_path":"/a"}'),
+      call('new', 'bash', '{"command":"git push"}'),
+      result('other'),
+    ], 'bash'),
+    { name: 'bash', arguments: '{"command":"git push"}' },
+  )
+  assert.deepEqual(
+    approvalFallbackToolCallFromEntries([
+      call('old', 'bash', '{"command":"echo old"}'),
+      call('new', 'bash', '{"command":"git push"}'),
+      result('new'),
+    ], 'bash'),
+    { name: 'bash', arguments: '{"command":"echo old"}' },
+  )
+  assert.equal(approvalFallbackToolCallFromEntries([
+    call('old', 'bash', '{"command":"echo old"}'),
+    result('old'),
+  ], 'bash'), null)
+  assert.equal(approvalFallbackToolCallFromEntries([null, {}, { type: 'event' }], 'bash'), null)
+})
+
+test('selectKeyArgumentRows：按工具 / 字段优先级挑关键字段，其余留给展开全部', () => {
+  const read = approvalArguments(JSON.stringify({ file_path: '/a.ts', offset: 1, limit: 20 }))
+  assert.deepEqual(selectKeyArgumentRows(read.rows, 'read').map(row => row.key), ['file_path'])
+  const write = approvalArguments(JSON.stringify({ content: 'x', file_path: '/a.ts' }))
+  assert.deepEqual(selectKeyArgumentRows(write.rows, 'write').map(row => row.key), ['file_path'])
+  const grep = approvalArguments(JSON.stringify({ path: 'src', pattern: 'TODO', include: '*.ts', extra: 1 }))
+  assert.deepEqual(selectKeyArgumentRows(grep.rows, 'grep').map(row => row.key), ['pattern', 'path'])
+  const web = approvalArguments(JSON.stringify({ url: 'https://example.test' }))
+  assert.deepEqual(selectKeyArgumentRows(web.rows, 'web_fetch').map(row => row.key), ['url'])
+  const patch = approvalArguments(JSON.stringify({ input: '*** Begin Patch\n*** End Patch' }))
+  assert.deepEqual(selectKeyArgumentRows(patch.rows, 'apply_patch').map(row => row.key), ['input'])
+  const unknown = approvalArguments(JSON.stringify({ foo: 'bar', file_path: '/a', path: '/b', url: 'u', workdir: '/w' }))
+  assert.deepEqual(selectKeyArgumentRows(unknown.rows, 'unknown_tool').map(row => row.key), ['file_path', 'path', 'url'])
+  assert.deepEqual(selectKeyArgumentRows(unknown.rows, null).map(row => row.key), ['file_path', 'path', 'url'])
 })

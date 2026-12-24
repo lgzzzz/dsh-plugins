@@ -160,6 +160,103 @@ export const CARD_CSS = `
   line-height: 22px;
   color: var(--dsw-alias-label-secondary);
 }
+.dsh-root-password-params-more {
+  min-width: 0;
+}
+.dsh-root-password-params-more > summary {
+  cursor: pointer;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 14px;
+  line-height: 22px;
+}
+.dsh-root-password-params-more .dsh-root-password-params-hide {
+  display: none;
+}
+.dsh-root-password-params-more[open] .dsh-root-password-params-show {
+  display: none;
+}
+.dsh-root-password-params-more[open] .dsh-root-password-params-hide {
+  display: inline;
+}
+.dsh-root-password-params-more-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 10px;
+  min-width: 0;
+}
+.dsh-root-password-approval-strip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  color: var(--dsw-alias-state-warn-primary);
+  font-size: 14px;
+  line-height: 22px;
+}
+.dsh-root-password-approval-strip-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.dsh-root-password-subject {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  color: var(--dsw-alias-label-primary);
+  font-size: 14px;
+  line-height: 22px;
+}
+.dsh-root-password-subject img {
+  flex: none;
+  width: 40px;
+  height: 40px;
+  object-fit: contain;
+  border-radius: 8px;
+}
+.dsh-root-password-subject strong {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.dsh-root-password-intent-warning {
+  margin: 0;
+  padding: 8px 10px;
+  border: 0.5px solid var(--dsw-alias-border-l1);
+  border-radius: 8px;
+  background: var(--dsw-alias-bg-layer-1);
+  color: var(--dsw-alias-state-warn-label, var(--dsw-alias-state-warn-primary));
+  font-size: 14px;
+  line-height: 22px;
+}
+.dsh-root-password-intent-warning > summary {
+  cursor: pointer;
+}
+.dsh-root-password-intent-warning-title {
+  margin-top: 8px;
+  color: var(--dsw-alias-label-primary);
+  font-weight: 600;
+}
+.dsh-root-password-intent-warning p {
+  margin: 8px 0 0;
+  color: var(--dsw-alias-label-secondary);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.dsh-root-password-remember {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 14px;
+  line-height: 22px;
+}
+.dsh-root-password-remember input {
+  flex: none;
+  margin: 4px 0 0;
+}
 .dsh-root-password-command {
   margin: 0;
   padding: 10px 12px;
