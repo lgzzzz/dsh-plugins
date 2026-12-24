@@ -920,7 +920,7 @@ importers:
         specifier: ^5.9.3
         version: 5.9.3
 
-  dsh-session-title-window:
+  dsh-session-title-sync:
     devDependencies:
       '@deepseek-ai/cordis':
         specifier: ~4.2.2-alpha.3
@@ -937,12 +937,21 @@ importers:
       '@deepseek-ai/dsh-session':
         specifier: ^0.4.0-alpha.1
         version: 0.4.0-alpha.1(@deepseek-ai/cordis@4.2.2-alpha.3)(@deepseek-ai/dsh-llm@0.4.0-alpha.1(@deepseek-ai/cordis@4.2.2-alpha.3)(@deepseek-ai/dsh-error@0.4.0-alpha.1(@deepseek-ai/cordis@4.2.2-alpha.3)))
+      '@deepseek-ai/dsh-session-persistence':
+        specifier: ^0.4.0-alpha.1
+        version: 0.4.0-alpha.1(@deepseek-ai/cordis@4.2.2-alpha.3)(@deepseek-ai/dsh-session@0.4.0-alpha.1(@deepseek-ai/cordis@4.2.2-alpha.3)(@deepseek-ai/dsh-llm@0.4.0-alpha.1(@deepseek-ai/cordis@4.2.2-alpha.3)(@deepseek-ai/dsh-error@0.4.0-alpha.1(@deepseek-ai/cordis@4.2.2-alpha.3))))(@deepseek-ai/dsh-timeout@0.4.0-alpha.1(@deepseek-ai/cordis@4.2.2-alpha.3))
+      '@deepseek-ai/dsh-session-store':
+        specifier: ^0.4.0-alpha.1
+        version: 0.4.0-alpha.1(@deepseek-ai/cordis@4.2.2-alpha.3)(@deepseek-ai/dsh-error@0.4.0-alpha.1(@deepseek-ai/cordis@4.2.2-alpha.3))(@deepseek-ai/dsh-scope@0.4.0-alpha.1(@deepseek-ai/cordis@4.2.2-alpha.3))(@deepseek-ai/dsh-session-data@0.4.0-alpha.1(@deepseek-ai/cordis@4.2.2-alpha.3)(@deepseek-ai/dsh-session@0.4.0-alpha.1(@deepseek-ai/cordis@4.2.2-alpha.3)(@deepseek-ai/dsh-llm@0.4.0-alpha.1(@deepseek-ai/cordis@4.2.2-alpha.3)(@deepseek-ai/dsh-error@0.4.0-alpha.1(@deepseek-ai/cordis@4.2.2-alpha.3)))))(@deepseek-ai/dsh-session@0.4.0-alpha.1(@deepseek-ai/cordis@4.2.2-alpha.3)(@deepseek-ai/dsh-llm@0.4.0-alpha.1(@deepseek-ai/cordis@4.2.2-alpha.3)(@deepseek-ai/dsh-error@0.4.0-alpha.1(@deepseek-ai/cordis@4.2.2-alpha.3))))
       '@deepseek-ai/dsh-session-title':
         specifier: ^0.4.0-alpha.1
         version: 0.4.0-alpha.1(f65edcdd9557672752bed033151dac40)
       '@deepseek-ai/dsh-session-title-llm':
         specifier: ^0.4.0-alpha.1
         version: 0.4.0-alpha.1(@deepseek-ai/cordis@4.2.2-alpha.3)(@deepseek-ai/dsh-auxiliary-model@0.4.0-alpha.1(@deepseek-ai/cordis@4.2.2-alpha.3)(@deepseek-ai/dsh-llm@0.4.0-alpha.1(@deepseek-ai/cordis@4.2.2-alpha.3)(@deepseek-ai/dsh-error@0.4.0-alpha.1(@deepseek-ai/cordis@4.2.2-alpha.3))))(@deepseek-ai/dsh-llm@0.4.0-alpha.1(@deepseek-ai/cordis@4.2.2-alpha.3)(@deepseek-ai/dsh-error@0.4.0-alpha.1(@deepseek-ai/cordis@4.2.2-alpha.3)))(@deepseek-ai/dsh-session-title@0.4.0-alpha.1(23c4dac38c819002a6fc797dd55d3e1f))(@deepseek-ai/dsh-session@0.4.0-alpha.1(@deepseek-ai/cordis@4.2.2-alpha.3)(@deepseek-ai/dsh-llm@0.4.0-alpha.1(@deepseek-ai/cordis@4.2.2-alpha.3)(@deepseek-ai/dsh-error@0.4.0-alpha.1(@deepseek-ai/cordis@4.2.2-alpha.3))))(@deepseek-ai/dsh-timeout@0.4.0-alpha.1(@deepseek-ai/cordis@4.2.2-alpha.3))
+      '@deepseek-ai/dsh-timeout':
+        specifier: ^0.4.0-alpha.1
+        version: 0.4.0-alpha.1(@deepseek-ai/cordis@4.2.2-alpha.3)
       '@deepseek-ai/schemastery':
         specifier: ~3.20.2-alpha.3
         version: 3.20.2-alpha.3
@@ -1183,45 +1192,6 @@ importers:
       tsdown:
         specifier: ^0.23.5
         version: 0.23.5(typescript@5.9.3)
-      typescript:
-        specifier: ^5.9.3
-        version: 5.9.3
-
-  dsh-subagent-title-sync:
-    devDependencies:
-      '@deepseek-ai/cordis':
-        specifier: ~4.2.2-alpha.3
-        version: 4.2.2-alpha.3(@deepseek-ai/cordis-plugin-include@1.2.2-alpha.3)(@deepseek-ai/cordis-plugin-loader@1.2.2-alpha.3)
-      '@deepseek-ai/dsh-auxiliary-model':
-        specifier: ^0.4.0-alpha.1
-        version: 0.4.0-alpha.1(@deepseek-ai/cordis@4.2.2-alpha.3)(@deepseek-ai/dsh-llm@0.4.0-alpha.1(@deepseek-ai/cordis@4.2.2-alpha.3)(@deepseek-ai/dsh-error@0.4.0-alpha.1(@deepseek-ai/cordis@4.2.2-alpha.3)))
-      '@deepseek-ai/dsh-llm':
-        specifier: ^0.4.0-alpha.1
-        version: 0.4.0-alpha.1(@deepseek-ai/cordis@4.2.2-alpha.3)(@deepseek-ai/dsh-error@0.4.0-alpha.1(@deepseek-ai/cordis@4.2.2-alpha.3))
-      '@deepseek-ai/dsh-session':
-        specifier: ^0.4.0-alpha.1
-        version: 0.4.0-alpha.1(@deepseek-ai/cordis@4.2.2-alpha.3)(@deepseek-ai/dsh-llm@0.4.0-alpha.1(@deepseek-ai/cordis@4.2.2-alpha.3)(@deepseek-ai/dsh-error@0.4.0-alpha.1(@deepseek-ai/cordis@4.2.2-alpha.3)))
-      '@deepseek-ai/dsh-session-persistence':
-        specifier: ^0.4.0-alpha.1
-        version: 0.4.0-alpha.1(@deepseek-ai/cordis@4.2.2-alpha.3)(@deepseek-ai/dsh-session@0.4.0-alpha.1(@deepseek-ai/cordis@4.2.2-alpha.3)(@deepseek-ai/dsh-llm@0.4.0-alpha.1(@deepseek-ai/cordis@4.2.2-alpha.3)(@deepseek-ai/dsh-error@0.4.0-alpha.1(@deepseek-ai/cordis@4.2.2-alpha.3))))(@deepseek-ai/dsh-timeout@0.4.0-alpha.1(@deepseek-ai/cordis@4.2.2-alpha.3))
-      '@deepseek-ai/dsh-session-store':
-        specifier: ^0.4.0-alpha.1
-        version: 0.4.0-alpha.1(@deepseek-ai/cordis@4.2.2-alpha.3)(@deepseek-ai/dsh-error@0.4.0-alpha.1(@deepseek-ai/cordis@4.2.2-alpha.3))(@deepseek-ai/dsh-scope@0.4.0-alpha.1(@deepseek-ai/cordis@4.2.2-alpha.3))(@deepseek-ai/dsh-session-data@0.4.0-alpha.1(@deepseek-ai/cordis@4.2.2-alpha.3)(@deepseek-ai/dsh-session@0.4.0-alpha.1(@deepseek-ai/cordis@4.2.2-alpha.3)(@deepseek-ai/dsh-llm@0.4.0-alpha.1(@deepseek-ai/cordis@4.2.2-alpha.3)(@deepseek-ai/dsh-error@0.4.0-alpha.1(@deepseek-ai/cordis@4.2.2-alpha.3)))))(@deepseek-ai/dsh-session@0.4.0-alpha.1(@deepseek-ai/cordis@4.2.2-alpha.3)(@deepseek-ai/dsh-llm@0.4.0-alpha.1(@deepseek-ai/cordis@4.2.2-alpha.3)(@deepseek-ai/dsh-error@0.4.0-alpha.1(@deepseek-ai/cordis@4.2.2-alpha.3))))
-      '@deepseek-ai/dsh-session-title':
-        specifier: ^0.4.0-alpha.1
-        version: 0.4.0-alpha.1(f65edcdd9557672752bed033151dac40)
-      '@deepseek-ai/dsh-session-title-llm':
-        specifier: ^0.4.0-alpha.1
-        version: 0.4.0-alpha.1(@deepseek-ai/cordis@4.2.2-alpha.3)(@deepseek-ai/dsh-auxiliary-model@0.4.0-alpha.1(@deepseek-ai/cordis@4.2.2-alpha.3)(@deepseek-ai/dsh-llm@0.4.0-alpha.1(@deepseek-ai/cordis@4.2.2-alpha.3)(@deepseek-ai/dsh-error@0.4.0-alpha.1(@deepseek-ai/cordis@4.2.2-alpha.3))))(@deepseek-ai/dsh-llm@0.4.0-alpha.1(@deepseek-ai/cordis@4.2.2-alpha.3)(@deepseek-ai/dsh-error@0.4.0-alpha.1(@deepseek-ai/cordis@4.2.2-alpha.3)))(@deepseek-ai/dsh-session-title@0.4.0-alpha.1(23c4dac38c819002a6fc797dd55d3e1f))(@deepseek-ai/dsh-session@0.4.0-alpha.1(@deepseek-ai/cordis@4.2.2-alpha.3)(@deepseek-ai/dsh-llm@0.4.0-alpha.1(@deepseek-ai/cordis@4.2.2-alpha.3)(@deepseek-ai/dsh-error@0.4.0-alpha.1(@deepseek-ai/cordis@4.2.2-alpha.3))))(@deepseek-ai/dsh-timeout@0.4.0-alpha.1(@deepseek-ai/cordis@4.2.2-alpha.3))
-      '@deepseek-ai/dsh-timeout':
-        specifier: ^0.4.0-alpha.1
-        version: 0.4.0-alpha.1(@deepseek-ai/cordis@4.2.2-alpha.3)
-      '@deepseek-ai/schemastery':
-        specifier: ~3.20.2-alpha.3
-        version: 3.20.2-alpha.3
-      '@types/node':
-        specifier: ^24.19.2
-        version: 24.19.2
       typescript:
         specifier: ^5.9.3
         version: 5.9.3

@@ -1,6 +1,0 @@
-# dsh-subagent-title-sync 的挂载行：随 dsh.profile.bundles 自动挂载。
-# 纯宿主半部：只对 origin === 'subagent' 的会话生效，监听 user/message 与
-# request/header，用 session-title 的辅助模型槽写入随对话更新的 session/title。
-- insert:
-    - id: dsh-subagent-title-sync
-      name: dsh-subagent-title-sync

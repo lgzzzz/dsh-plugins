@@ -1,6 +1,0 @@
-{
-  "meta": {
-    "title": "Subagent session titles",
-    "description": "Gives normal, forked, and team subagent sessions conversation-driven titles, using both relayed agent messages and user input while pinning an explicit user rename or an inherited title. Only the session title changes; upstream subagent lists and header switchers still prefer the creation label."
-  }
-}

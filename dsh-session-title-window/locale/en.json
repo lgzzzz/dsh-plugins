@@ -1,6 +1,0 @@
-{
-  "meta": {
-    "title": "Session title input window",
-    "description": "Windowed all-prompts title provider: fills from the newest user message within a hard 4096-byte maxInputBytes limit; if the newest message alone does not fit, returns only that message (over budget, untruncated). Replaces the official all-prompts provider after installation."
-  }
-}

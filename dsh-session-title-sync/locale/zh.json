@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "主会话与子智能体会话标题",
+    "description": "统一维护主会话与子智能体会话的标题：主会话走 all-prompts provider，子会话直写；两者都把 user 与 agent-message 作为标题输入，共用同一份 UTF-8 字节预算（maxInputBytes，默认且硬上限 4096）。保留用户改名/继承标题的 pin、确定性首标题 fallback 与未完成子会话的持久化写回。"
+  }
+}

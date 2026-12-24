@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Main and subagent session titles",
+    "description": "Maintains titles for both main sessions and subagent sessions: the main session uses an all-prompts provider, subagents write directly, and both read user and agent-message inputs through one shared UTF-8 byte budget (maxInputBytes, default and hard cap 4096). Explicit renames and inherited pins, deterministic first-title fallback, and pending-subagent persistence write-back are preserved."
+  }
+}

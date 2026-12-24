@@ -1,6 +1,0 @@
-{
-  "meta": {
-    "title": "会话标题输入窗口",
-    "description": "窗口版 all-prompts 标题提供方：按 maxInputBytes（硬上限 4096）从最新用户消息往前装填；最新一条单独放不下时只保留该条（可超预算、不截断）；安装后替代官方 all-prompts provider。"
-  }
-}
