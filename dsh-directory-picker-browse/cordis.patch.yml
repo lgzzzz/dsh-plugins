@@ -3,7 +3,7 @@
 # DSH 0.2.3-alpha.4 起 `directory-picker` 行只做自适应：它按宿主事实选后端，没有配置项，
 # 也不接受由组合行钉住交互方式；两个浏览器 surface 改为 web-app 自带的常驻 Component
 # Factory。因此这里停用自适应行、直接挂 browse 后端，再由本包的客户端半部（`./client`）
-# 把三个目录流位置占用到 `directory.browser.web` 工厂上。
+# 把四个目录流位置（含 Edit workspace 对话框的 **Add folder**）占用到 `directory.browser.web` 工厂上。
 #
 # 不要再插 `@deepseek-ai/dsh-client-ui-directory-picker-browse` 的 client 行：web-app 已经
 # 自带 `ui-directory-picker-browse` / `ui-directory-picker-native` 两条常驻行，重复注册同一条

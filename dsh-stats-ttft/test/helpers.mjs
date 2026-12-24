@@ -60,6 +60,13 @@ export function checkIncludes(label, actual, expected) {
   console.log(`${ok ? 'ok  ' : 'FAIL'} ${label}${ok ? '' : ` — 期望包含 ${JSON.stringify(expected)},实得 ${JSON.stringify(actual)}`}`)
 }
 
+/** 字符串不包含断言。 */
+export function checkNotIncludes(label, actual, rejected) {
+  const ok = typeof actual === 'string' && !actual.includes(rejected)
+  if (!ok) failures += 1
+  console.log(`${ok ? 'ok  ' : 'FAIL'} ${label}${ok ? '' : ` — 期望不含 ${JSON.stringify(rejected)}`}`)
+}
+
 /** 打印本文件的结论并设置退出码。每个测试文件末尾调用一次。 */
 export function finish() {
   console.log(failures === 0 ? '\n全部通过' : `\n${failures} 项失败`)

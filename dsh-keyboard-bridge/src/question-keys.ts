@@ -90,7 +90,7 @@ export function presentedQuestion(
  * 未挂载它的 Client 不会发布问题交互，此桥接保持为空操作。
  */
 export function installQuestionBridge(ctx: Context): void {
-  ctx.inject(['shortcuts', 'sessions', 'uiSession', 'uiSession.sessionStatus'], (scope) => {
+  ctx.inject(['shortcuts', 'sessions', 'uiSession', 'uiSession:sessionStatus'], (scope) => {
     const shortcuts: Shortcuts = scope.shortcuts
     const sessions: ISessions = scope.sessions
     const uiSession: UiSessionService = scope.uiSession

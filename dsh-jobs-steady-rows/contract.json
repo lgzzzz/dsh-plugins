@@ -1,5 +1,5 @@
 {
-  "description": "dsh-jobs-steady-rows 依赖的 DSH 前端与事件契约。数据层：客户端 jobs 服务把 roster 模型挂在 `ctx.jobs.state` 上（`{ getSnapshot, subscribe }`，按 useSyncExternalStore 的契约读），上游「后台任务」活动读的就是这一份；roster 是每帧全量替换的快照；行状态用 `running` / `stopping` 区分是否还在跑。分类层：会话日志里的 `job/registered` / `job/settled` 带 `jobId` 与 `toolCall`，`tool/call` 带工具名与参数，两者 join 才能判出「前台还是后台」；`dsh-tool-bash` 的前台调用在 settle 后会 `registry.remove`，所以结束行只能靠 `job/settled` 合成。活动层：0.3 起会话面板把运行中的工作统一渲染成 `sessionPanelActivities` 活动行（`[data-activity-row]` + 展开的 `[data-activity-content]`），上游「后台任务」是 id `background-jobs` 的活动、直接读 `ctx.jobs.state` 的 roster，所以本插件对它包一层过滤仍然有效；本插件自己的「前台任务」活动按同一套活动行渲染。DOM 层：面板 `[data-session-panel]` 是 `overflow-y: auto` 的滚动口，行身带 `data-expanded`、展开内容块是行身所在 `li` 下的兄弟节点；面板按 `groupActivityItems` 把进行中的行排在已结束的行之前，这就是行会搬家的原因。check-css.mjs 逐条验证这些事实仍存在于上游构建产物中：事件改名时分类失效（前台任务会被当成后台）；roster 不再被活动读取时过滤失效；锚点改名时找不到要钉住的输出块。",
+  "description": "dsh-jobs-steady-rows 依赖的 DSH 前端与事件契约。数据层：客户端 jobs 服务把 roster 模型挂在 `ctx.jobs.state` 上（`{ getSnapshot, subscribe }`，按 useSyncExternalStore 的契约读），上游「后台任务」活动读的就是这一份；roster 是每帧全量替换的快照；行状态用 `running` / `stopping` 区分是否还在跑。分类层：会话日志里的 `job/registered` / `job/settled` 带 `jobId` 与 `toolCall`，`tool/call` 带工具名与参数，两者 join 才能判出「前台还是后台」；`dsh-tool-bash` 的前台调用在 settle 后会 `registry.remove`，所以结束时刻只能靠 `job/settled` 判断。活动层：0.3 起会话面板把运行中的工作统一渲染成 `sessionPanelActivities` 活动行（`[data-activity-row]` + 展开的 `[data-activity-content]`），上游「后台任务」是 id `background-jobs` 的活动、直接读 `ctx.jobs.state` 的 roster，所以本插件对它包一层过滤仍然有效；本插件自己的「前台任务」活动按同一套活动行渲染。DOM 层：面板 `[data-session-panel]` 是 `overflow-y: auto` 的滚动口，行身带 `data-expanded`、展开内容块是行身所在 `li` 下的兄弟节点；面板按 `groupActivityItems` 把进行中的行排在已结束的行之前，这就是行会搬家的原因。check-css.mjs 逐条验证这些事实仍存在于上游构建产物中：事件改名时分类失效（前台任务会被当成后台）；roster 不再被活动读取时过滤失效；锚点改名时找不到要钉住的输出块。 0.4 起前台 shell 调用以 `attached: true` 登记：`job.list` 的 roster 按 `!job.attached` 过滤它，所以前台栏的候选行要由会话事件 `job/registered` / `job/settled` 合成；`job.follow` 仍按 `registry.get` 读任务、不按 attached 过滤，展开 attached 任务的输出仍可用。",
   "checks": [
     {
       "id": "jobs-state-model",
@@ -36,6 +36,24 @@
         "dsh-api-job-controller/lib"
       ],
       "hint": "roster 不再是「整组替换」的帧：按会话过滤的前提不成立"
+    },
+    {
+      "id": "jobs-list-hides-attached",
+      "plugin": "dsh-jobs-steady-rows",
+      "token": "filter((job) => !job.attached)",
+      "paths": [
+        "dsh-api-job-controller/lib"
+      ],
+      "hint": "job.list 不再按 attached 过滤前台任务：roster 里会重新出现前台行，前台栏从会话事件合成候选行的假定及后台过滤都要重新核对"
+    },
+    {
+      "id": "jobs-follow-reads-attached",
+      "plugin": "dsh-jobs-steady-rows",
+      "token": "registry.get(id, request.sessionId)",
+      "paths": [
+        "dsh-api-job-controller/src"
+      ],
+      "hint": "job.follow 不再用 registry.get 按 owner 读任务（或开始排除 attached）：展开 attached 前台任务时的公开观测流会拿不到输出"
     },
     {
       "id": "jobs-ui-reads-state",
@@ -135,6 +153,15 @@
         "dsh-tool-bash/src"
       ],
       "hint": "bash 工具不再有 run_in_background 参数：前台 / 后台的判定规则不再成立"
+    },
+    {
+      "id": "bash-foreground-attached",
+      "plugin": "dsh-jobs-steady-rows",
+      "token": "...attached ? { attached: true } : {}",
+      "paths": [
+        "dsh-tool-bash/lib"
+      ],
+      "hint": "bash 前台调用不再以 attached: true 登记：前台任务的 roster / 事件分工变了，需要重新核对前台栏的数据来源"
     },
     {
       "id": "bash-foreground-removal",

@@ -1,5 +1,5 @@
 /**
- * 快捷操作行的纯投影：forge 面板的 `worktree` / `agentTeam` 投影收窄、两行的副标题与角标、
+ * 快捷操作行的纯投影：worktree UI 的 `worktree` / `agentTeam` 投影收窄、两行的副标题与角标、
  * 以及「哪一行是操作」的判定。
  *
  * 运行：`node test/actions.test.mjs`（或 pnpm test 跑全部）。
@@ -78,7 +78,7 @@ console.log('--- A② 工作树行：副标题只报开启 / 关闭，非 Git �
   check('没有会话时两行都不显示', noSession, [])
 
   const unavailable = quickActionRows(base({ worktreeAvailable: false }))
-  check('forge 链路缺席时只剩团队行', unavailable.map((row) => row.key), [ACTION_TEAM_KEY])
+  check('worktree UI 链路缺席时只剩团队行', unavailable.map((row) => row.key), [ACTION_TEAM_KEY])
 
   const noRepo = quickActionRows(base({ checkout: 'none' }))
   check('工作区不是 Git 仓库时只剩团队行', noRepo.map((row) => row.key), [ACTION_TEAM_KEY])
@@ -113,11 +113,17 @@ console.log('--- A④ 事实收窄与同值比较 ---')
   check('null 工作树投影', worktreeFacts(null), null)
   check('数组工作树投影', worktreeFacts([]), null)
   check('字符串工作树投影', worktreeFacts('x'), null)
-  check('完整面板工作树事实', worktreeFacts({
+  check('完整 worktree UI 工作树事实', worktreeFacts({
     editable: true,
+    namePrefix: 'dsh-',
     request: { from: 'main' },
     created: { path: '/tmp/wt', branch: 'forge/s1', from: 'main' },
     creation: null,
+    failure: null,
+    missing: null,
+    restoration: null,
+    waiting: null,
+    blocker: null,
   }), {
     request: { from: 'main' },
     created: { branch: 'forge/s1', path: '/tmp/wt' },
@@ -126,7 +132,7 @@ console.log('--- A④ 事实收窄与同值比较 ---')
     request: { from: null },
     created: { branch: null, path: null },
   })
-  check('没有 request / created 的面板对象是关闭', worktreeFacts({ editable: true }), EMPTY_WORKTREE_FACTS)
+  check('没有 request / created 的工作树对象是关闭', worktreeFacts({ editable: true }), EMPTY_WORKTREE_FACTS)
 
   check('undefined 团队投影', teamFacts(undefined), null)
   check('null 团队投影', teamFacts(null), null)
@@ -157,9 +163,12 @@ console.log('--- A⑥ 写入后的目标与迟到投影比较 ---')
   check('null 与关闭不同', sameTeamFacts(null, EMPTY_TEAM_FACTS), false)
 }
 
-console.log('--- A⑤ 面板流里的 Git 检查结果 ---')
+console.log('--- A⑤ worktree UI 流里的 Git 检查结果 ---')
 {
-  check('ready', checkoutStateOf({ checkout: { state: 'ready', checkout: { root: '/repo' } } }), 'ready')
+  check('ready', checkoutStateOf({
+    directory: '/repo',
+    checkout: { state: 'ready', checkout: { branch: 'main', commit: 'abc' } },
+  }), 'ready')
   check('none', checkoutStateOf({ checkout: { state: 'none' } }), 'none')
   check('pending', checkoutStateOf({ checkout: { state: 'pending' } }), 'pending')
   check('failed', checkoutStateOf({ checkout: { state: 'failed', message: 'boom' } }), 'failed')

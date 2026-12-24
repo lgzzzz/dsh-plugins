@@ -501,13 +501,13 @@ function switchSession(navigation: SessionNavigation, target: SessionId): void {
  * 没有可切目标时这一按在终端里同样不会以转义序列的形式落到 shell。
  *
  * `uiWorkspace` 声明在注入列表里而不是回调里直接 `get`：`ctx.get` 默认只认**已激活**的服务，
- * 而 Workspace browser 的客户端包依赖一长串服务(`layout` / `remote.directoryPicker` 等)，
+ * 而 Workspace browser 的客户端包依赖一长串服务(`layout` / `remote:directoryPicker` 等)，
  * 激活可能晚于本插件 —— 采样一次会把「还没激活」错当成「缺席」，整条桥就再也不安装。声明成
  * 依赖后本 scope 会等该服务真正可用再跑，服务缺席(没有 Workspace browser 的客户端)时同样
  * 退化为不安装。
  */
 export function installSessionCycleBridge(ctx: Context): void {
-  ctx.inject(['shortcuts', 'sessions', 'uiSession', 'uiSession.sessionStatus', 'uiWorkspace'], (scope) => {
+  ctx.inject(['shortcuts', 'sessions', 'uiSession', 'uiSession:sessionStatus', 'uiWorkspace'], (scope) => {
     const shortcuts: Shortcuts = scope.shortcuts
     const sessions: ISessions = scope.sessions
     const uiSession: UiSessionService = scope.uiSession

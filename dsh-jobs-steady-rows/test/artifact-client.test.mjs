@@ -25,8 +25,13 @@ function loadBundle() {
   }
   if (registration === null) throw new Error('bundle 没有注册到 __ModuleLoader__')
   // 产物只允许请求宿主的共享模块：React 运行时与 primitives 的终端卡片。其余一律视为打包越界。
+  const effects = []
   const externals = {
-    'react': { useEffect: () => {}, useMemo: value => value(), useSyncExternalStore: () => undefined },
+    'react': {
+      useEffect: (effect) => { effects.push(effect) },
+      useMemo: value => value(),
+      useSyncExternalStore: () => undefined,
+    },
     'react/jsx-runtime': { jsx: () => null, jsxs: () => null, Fragment: Symbol('Fragment') },
     '@deepseek-ai/dsh-client-ui-primitives/client': { TerminalBlock: () => null },
   }
@@ -34,7 +39,7 @@ function loadBundle() {
     if (Object.hasOwn(externals, id)) return externals[id]
     throw new Error(`产物要求了未声明的外部模块：${id}`)
   }
-  return { registration, api: registration.factory(stub) }
+  return { registration, api: registration.factory(stub), effects }
 }
 
 const row = (id, extra = {}) => ({
@@ -62,11 +67,13 @@ function fakeJobs(rows) {
       for (const listener of [...listeners]) listener()
     },
   }
+  const observedCalls = []
   return {
     state,
     watchRows: () => () => {},
-    observe: () => () => {},
+    observe(sessionId, id) { observedCalls.push([String(sessionId), id]); return () => {} },
     kill: async () => ({ ok: true }),
+    observedCalls,
   }
 }
 
@@ -176,7 +183,7 @@ function fakeContext(services) {
   }
 }
 
-const { registration, api } = loadBundle()
+const { registration, api, effects } = loadBundle()
 check('模块 id 就是包名', registration.id, 'dsh-jobs-steady-rows')
 check('导出的插件名与包名一致', api.name, 'dsh-jobs-steady-rows')
 check('注册的服务依赖', api.inject, ['jobs', 'sessions', 'sessionPanelActivities', 'slots', 'locale'])
@@ -253,4 +260,77 @@ check('卸载：内容槽撤销', slots.all().length, 0)
 checkTrue('卸载：观察器断开', browser.observers[0]?.disconnected === true)
 stopPanel()
 browser.uninstall()
+
+// ===== 0.4 attached：job.list 的 roster 看不见前台任务，前台栏与展开输出仍应工作 =====
+
+const attachedJobs = fakeJobs({})
+const attachedSessions = fakeSessions()
+const attachedActivities = fakeActivities()
+const attachedSlots = fakeSlots()
+const attachedBrowser = installBrowser()
+const { ctx: attachedCtx, cleanups: attachedCleanups } = fakeContext({
+  jobs: attachedJobs,
+  sessions: attachedSessions,
+  sessionPanelActivities: attachedActivities,
+  slots: attachedSlots,
+  locale,
+})
+fakeNow = 2_000
+Date.now = () => fakeNow
+api.apply(attachedCtx)
+
+const attachedActivity = attachedActivities.all()[0] ?? {}
+const attachedContent = attachedSlots.all()[0] ?? {}
+const stopAttachedForeground = attachedActivity.observe('s1').subscribe(() => {})
+check('attached：roster 没有任何会话键（job.list 过滤 attached）', attachedJobs.state.getSnapshot().rows, {})
+
+attachedSessions.push({ type: 'tool/call', data: { callId: 'a1', name: 'bash', arguments: '{}' } })
+attachedSessions.push({ type: 'job/registered', data: { jobId: 'attached', kind: 'bash', label: 'sleep 30', startedAt: 1_000, toolCall: { callId: 'a1' } } })
+check('attached：门槛内还没有活动项', attachedActivity.observe('s1').getSnapshot(), [])
+
+// 快进过 1 秒门槛；测试用替身不排默认 setTimeout，所以再推一条事件触发重算。
+fakeNow += 2_000
+attachedSessions.push({ type: 'tool/call', data: { callId: 'a2', name: 'bash', arguments: '{}' } })
+const attachedItems = attachedActivity.observe('s1').getSnapshot()
+check('attached：roster 为空时前台栏仍出现', attachedItems.map(item => item.id), ['attached'])
+check(
+  'attached：活动项来自 job/registered 的字段',
+  attachedItems[0] && { status: attachedItems[0].status, text: attachedItems[0].text, time: attachedItems[0].time },
+  { status: 'running', text: 'sleep 30', time: 1_000 },
+)
+check('attached：roster 仍然是空的', attachedJobs.state.getSnapshot().rows, {})
+
+const attachedInjected = attachedContent.options.inject()
+check('输出面板注入按会话的前台活动快照', typeof attachedInjected.keyedHooks?.foreground, 'function')
+const panelForeground = attachedInjected.keyedHooks.foreground('s1')
+check('keyed foreground 快照含 attached 行', panelForeground?.getSnapshot().map(item => item.id), ['attached'])
+checkTrue('它就是活动订阅的同一份快照源', panelForeground === attachedActivity.observe('s1'))
+
+// 用产物自己的 React 替身跑一次展开组件：hooks 按渲染器口径接到注入面上。
+effects.length = 0
+attachedJobs.observedCalls.length = 0
+const useAttachedJobs = selector => selector(attachedInjected.hooks.jobs.getSnapshot())
+const useAttachedForeground = (key, selector) => selector(attachedInjected.keyedHooks.foreground(key)?.getSnapshot())
+attachedContent.component({
+  sessionId: 's1',
+  itemId: 'attached',
+  useJobs: useAttachedJobs,
+  useForeground: useAttachedForeground,
+  observe: attachedInjected.observe,
+  t: key => key,
+})
+const observeStops = effects.map(effect => effect())
+check('展开 attached 行会打开该任务的公开观测流', attachedJobs.observedCalls, [['s1', 'attached']])
+for (const stopObserve of observeStops) stopObserve?.()
+
+attachedSessions.push({ type: 'job/settled', data: { jobId: 'attached', kind: 'bash', label: 'sleep 30', startedAt: 1_000, toolCall: { callId: 'a1' }, finishedAt: 5_000, status: 'completed', detail: 'exit code: 0' } })
+check('attached：job/settled 后离开前台栏', attachedActivity.observe('s1').getSnapshot(), [])
+
+stopAttachedForeground()
+for (const dispose of attachedCleanups.reverse()) dispose()
+check('attached：卸载活动撤销', attachedActivities.all().length, 0)
+check('attached：卸载内容槽撤销', attachedSlots.all().length, 0)
+checkTrue('attached：观察器断开', attachedBrowser.observers[0]?.disconnected === true)
+attachedBrowser.uninstall()
+Date.now = realNow
 finish()

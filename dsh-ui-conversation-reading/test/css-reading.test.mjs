@@ -43,7 +43,7 @@ for (const [label, needle] of [
   ['胶囊 title 前缀', 'title^="@["'],
 ]) checkTrue(label, CSS.includes(needle))
 
-// 契约里的 question-header-structure 必须容忍 section 上新增的属性（DSH 0.3.0-rc.4 的
+// 契约里的 question-header-structure 必须容忍 section 上新增的属性（DSH 0.4.0-alpha.1 的
 // aria-labelledby 与 autoReject 三个事件处理器），同时仍锚住「根 div > section > header」。
 const contract = JSON.parse(readFileSync(new URL('../css-contract.json', import.meta.url), 'utf8'))
 const headerCheck = contract.checks.find((item) => item.id === 'question-header-structure')

@@ -2,7 +2,7 @@
  * 运行 test/ 下所有 `*.test.mjs`，按主题顺序执行并汇总结果。
  *
  *   node test/run-all.mjs            # 全部
- *   node test/run-all.mjs panel      # 只跑文件名/主题匹配 "panel" 的
+ *   node test/run-all.mjs retired    # 只跑文件名/主题匹配 "retired" 的
  */
 import { spawnSync } from 'node:child_process'
 import { readdirSync } from 'node:fs'
@@ -11,11 +11,7 @@ import { dirname, join } from 'node:path'
 
 const here = dirname(fileURLToPath(import.meta.url))
 
-const ORDER = [
-  'logic.test.mjs',
-  'panel.test.mjs',
-  'artifact-client.test.mjs',
-]
+const ORDER = ['retired.test.mjs']
 
 const filters = process.argv.slice(2)
 const all = readdirSync(here).filter((name) => name.endsWith('.test.mjs'))

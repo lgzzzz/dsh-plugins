@@ -1,11 +1,14 @@
 /**
- * 浏览器半部：把会话平均首 token 时长（TTFT）直接并进输入框下方的「性能」统计按钮。
+ * 浏览器半部：一个插件同时提供输入框下方的三项行为。
  *
- * 上游 `@deepseek-ai/dsh-client-ui-chat` 的 `ActivityPill` 把按钮读数拼成
- * `t("stats.counts") · t("message.tokensPerSecond")`；TTFT 只在点开「会话统计」气泡后
- * 才有一行。本插件在 `conversation.composer.dock` 槽里按 id 遮蔽 `activity` 条目，
- * 包装源组件并只替换它的 `t`：没有标签，只在第一段后面追加纯时长，
- * 得到「12 轮 34 步 · 2.3秒 · 45.0 tok/s」。不新增标签、不改气泡、不拦截点击。
+ * 1. 性能统计按钮追加会话平均首 token 时长（TTFT）：在 `conversation.composer.dock`
+ *    槽的账本里按 id 遮蔽上游 `activity` 条目，用 `withTTFTDuration` 包住上游
+ *    `ActivityPill` 并只替换它收到的 `t`——只在 `stats.counts` 后追加纯时长
+ *    （`12 轮 34 步 · 2.3秒 · 45.0 tok/s`），不新增标签、不改气泡、不拦截点击。
+ * 2. 上下文占用读数改为 Token 数（`300K/500K`）：同槽注册 `dsh-context-meter-tokens`
+ *    条目（order 10）渲染同款圆环控件，并用插件样式隐藏上游 `ContextMeter`。
+ * 3. 锁定「设置 → 通用设置 → 性能与用量」为详细且不可更改：禁用 `performance-usage`
+ *    设置行的选项菜单按钮；宿主半部的持续回写见 `index.ts` / `settings-lock.ts`。
  *
  * 上游锚点、已知边界与验证方式见 docs/dsh-stats-ttft.md。
  */
@@ -14,15 +17,20 @@ import type { Context } from '@deepseek-ai/cordis'
 import { STATS_ID, STATS_SLOT, createShadowState, reconcileShadow, withdrawShadow } from './shadow.ts'
 import { averageTTFT, formatDuration, withDuration } from './ttft.ts'
 import type {
-  ChatNodes,
   SessionStatsProjection,
   ShadowSlots,
   Translate,
-  UseChat,
   UseProjection,
 } from './types.ts'
+import { installStyleTag } from './style-tag.ts'
+import type { StyleDocumentLike } from './style-tag.ts'
+import { ContextMeter } from './context-meter.tsx'
+import { DOCK_ID, DOCK_ORDER, DOCK_SLOT, LOCALE_NS } from './registration.ts'
+import { CSS } from './styles.ts'
+import { installSettingsLockUi } from './settings-lock-ui.ts'
+import { name } from './runtime.ts'
 
-export const name = 'dsh-stats-ttft'
+export { name }
 
 /** 需要的 cordis 服务：槽位注册表。 */
 export const inject = ['slots']
@@ -46,17 +54,12 @@ function useNoProjection(): unknown {
   return undefined
 }
 
-/** 标准 props 缺席时的空 Chat 座位。 */
-function useNoChat(): unknown {
-  return undefined
-}
-
 /**
  * 把源组件包进「按钮读数带 TTFT 时长」的包装层。
  *
- * 包装层不读业务面之外的东西，把 props 原样透传给源组件；只覆盖 `t`。TTFT 优先读
- * `sessionStats` projection，投影缺席时用 `useChat` 的窗口节点折叠兜底；没有样本时
- * `t` 原样透传，按钮读数与上游完全一致。
+ * 包装层不读业务面之外的东西，把 props 原样透传给源组件；只覆盖 `t`。TTFT 只读
+ * `sessionStats` projection（上游按钮本身也只在它存在且 `steps > 0` 时渲染）；投影缺席
+ * 或没有样本时 `t` 原样透传，按钮读数与上游完全一致。
  *
  * @param Inner - 上游那个统计按钮组件（`ActivityPill`）。
  * @returns 包装组件；把它交给 `slots.register()` 即可。
@@ -67,11 +70,9 @@ export function withTTFTDuration(Inner: unknown): unknown {
     const useProjection = (
       typeof props.useProjection === 'function' ? props.useProjection : useNoProjection
     ) as UseProjection
-    const useChat = (typeof props.useChat === 'function' ? props.useChat : useNoChat) as UseChat
 
     const projection: SessionStatsProjection | undefined = useProjection('sessionStats')
-    const nodes: ChatNodes | undefined = useChat((snapshot) => snapshot?.legacy?.nodes)
-    const average = averageTTFT(projection, nodes)
+    const average = averageTTFT(projection)
     const segment = average === null || typeof t !== 'function'
       ? null
       : formatDuration(average, t) || null
@@ -108,10 +109,31 @@ function whenLater(ms: number, run: () => void): void {
   else run()
 }
 
+/** 注册上下文占用条目与隐藏上游 `ContextMeter` 的样式；槽撤下时一起撤销。 */
+function installContextMeter(slots: ShadowSlots): void {
+  slots.inject(DOCK_SLOT, () => {
+    const disposeStyle = typeof document === 'undefined'
+      ? () => {}
+      : installStyleTag(document as unknown as StyleDocumentLike, name, CSS)
+    const disposeEntry = slots.register({
+      name: DOCK_SLOT,
+      id: DOCK_ID,
+      order: DOCK_ORDER,
+      locale: LOCALE_NS,
+    }, ContextMeter)
+    return () => {
+      disposeEntry()
+      disposeStyle()
+    }
+  })
+}
+
 /** 在一个客户端上下文上安装遮蔽。 */
 export function apply(ctx: Context): void {
   const slots = getSlots(ctx)
   if (slots === undefined) return
+
+  ctx.effect(() => installSettingsLockUi(), `${name}: settings lock ui`)
 
   const state = createShadowState()
   let attemptsLeft = MISSING_PROBE_ATTEMPTS
@@ -169,4 +191,6 @@ export function apply(ctx: Context): void {
       withdrawShadow(state)
     }
   })
+
+  installContextMeter(slots)
 }

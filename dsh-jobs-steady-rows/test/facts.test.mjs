@@ -153,4 +153,18 @@ const result = callId => ({ type: 'tool/result', data: { message: { role: 'tool'
   check('版本号增加', facts.revision() > before, true)
 }
 
+// 13. list() 交出全部已登记事实：roster 里没有 attached 行时前台栏靠它合成
+{
+  const facts = new JobFacts()
+  facts.accept(call('c1', 'bash'))
+  facts.accept(registered('j1', 'c1'))
+  facts.accept(call('c2', 'bash', { run_in_background: true }))
+  facts.accept(registered('bg', 'c2'))
+  check('list() 交出全部登记', facts.list().map(job => job.id), ['j1', 'bg'])
+  check('list() 里的终态来自 job/settled', (() => {
+    facts.accept(settled('j1', 'c1'))
+    return facts.list().find(job => job.id === 'j1')?.settled?.status
+  })(), 'completed')
+}
+
 finish()

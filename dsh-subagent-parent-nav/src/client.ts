@@ -10,7 +10,7 @@
  * 可能还没读过它。那一栏会通过注入面回调 `ctx.sessions.refreshProjections` 补一次读取，读完由
  * 会话列表快照带着新投影重新渲染。这个服务按需取（`ctx.get`），缺席时只是补读不了，两栏照常显示。
  *
- * 会话状态表（`uiSession.sessionStatus`）是硬依赖：同级栏的运行中判定必须与父会话面板「子智能体」
+ * 会话状态表（`uiSession:sessionStatus`）是硬依赖：同级栏的运行中判定必须与父会话面板「子智能体」
  * 一栏同源，排序分档才不会分叉。上游 `ui-subagent` 也把它列在 `inject` 里，所以它在任何装了会话
  * 面板的 web profile 里都在。
  */
@@ -34,10 +34,10 @@ export const name = 'dsh-subagent-parent-nav'
 
 /**
  * 需要的客户端服务：分区槽、字典，以及「切到某个会话」的主视图导航。
- * `uiSession.sessionStatus` 提供同级栏与父会话面板共用的运行中状态表。
+ * `uiSession:sessionStatus` 提供同级栏与父会话面板共用的运行中状态表。
  * 会话层（`sessions`）按需取：它只用于补读父会话目录，缺席不该让两栏整项消失。
  */
-export const inject = ['slots', 'locale', 'uiWorkspace', 'uiSession.sessionStatus']
+export const inject = ['slots', 'locale', 'uiWorkspace', 'uiSession:sessionStatus']
 
 /** 跳转与补读失败时的告警前缀。 */
 const WARN_PREFIX = '[dsh-subagent-parent-nav]'

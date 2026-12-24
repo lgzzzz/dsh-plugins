@@ -1,7 +1,7 @@
 /**
  * 本插件用到的上游类型，以及一条无法用上游静态类型表达的读取面。
  *
- * 上游类型直接命名导出（槽注册表、账本条目、`Translate`、聊天窗口快照与节点、`UseProjection`、
+ * 上游类型直接命名导出（槽注册表、账本条目、`Translate`、`UseProjection`、
  * `SessionStatsProjection`），由各自的包提供，这里只做转出。
  *
  * 仍留在本地的只有 `ShadowSlots`：`conversation.composer.dock` 的槽键由 ui-conversation 声明，
@@ -9,7 +9,6 @@
  * / `inject`（运行时任意命名空间与任意参数表），无法通过 `SlotMap` 的静态注册表签名表达，因此只
  * 把 `register` 放宽成动态键视图。
  */
-import type { ChatSnapshot } from '@deepseek-ai/dsh-client-ui-chat/client'
 import type { SlotRegistry } from '@deepseek-ai/dsh-client-ui-renderer/client'
 // 空类型导入(不引入任何名字):加载 ui-conversation 对 `SlotMap` 的槽键声明。
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
@@ -46,9 +45,3 @@ export type { UseProjection } from '@deepseek-ai/dsh-api-session-controller/clie
 
 /** 聊天字典的 translate 座位（本插件只用到 counts 与两个时长单位）。 */
 export type { Translate } from '@deepseek-ai/dsh-client-ui-slots'
-
-/** Chat 窗口快照与 Chat 选择器座位（上游命名导出的转出）。 */
-export type { ChatSnapshot, ConversationNode, UseChat } from '@deepseek-ai/dsh-client-ui-chat/client'
-
-/** 本插件折叠的节点集合形态。 */
-export type ChatNodes = ChatSnapshot['legacy']['nodes']

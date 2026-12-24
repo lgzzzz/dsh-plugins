@@ -210,4 +210,30 @@ const setup = (rows) => {
   stop()
 }
 
+// 8. 0.4 attached：前台任务被 job.list 过滤，roster 里完全没有它，前台栏仍要靠会话事件出现
+{
+  const { sessions, raw, clock, source, stop } = setup({})
+  check('订阅时 roster 还是空的', raw.getSnapshot().rows, {})
+
+  sessions.push(call('c1', 'bash'))
+  sessions.push(registered('j1', 'c1'))
+  // 另一条后台任务也不在 roster 里（模拟 job.list 帧还没到），它不能因此被合成进前台栏。
+  sessions.push(call('c2', 'bash', { run_in_background: true }))
+  sessions.push(registered('bg', 'c2'))
+  check('attached 前台任务在门槛内', ids(source), [])
+
+  clock.advance(SHOW)
+  const items = source.observe('s1').getSnapshot()
+  check('roster 没有键时 attached 前台任务仍然出现', items.map(item => item.id), ['j1'])
+  check('合成行带登记文字与登记时刻', [items[0]?.text, items[0]?.time], ['j1 的命令', 0])
+  check('合成行可点击展开输出', items[0]?.action, { kind: 'expand' })
+  check('roster 全程没有这条前台行', raw.getSnapshot().rows, {})
+
+  sessions.push(settled('j1', 'c1', 3_000))
+  check('job/settled 到达后立刻消失', ids(source), [])
+  clock.advance(60_000)
+  check('结束后再等也不会冒出来', ids(source), [])
+  stop()
+}
+
 finish()

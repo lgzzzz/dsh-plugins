@@ -26,7 +26,7 @@ import {
   sessionPaletteEntries,
   workspaceLabel,
 } from '../src/sessions.ts'
-import { check, checkTrue, checkUndefined, finish } from './helpers.mjs'
+import { check, checkTrue, checkUndefined, finish, workspace } from './helpers.mjs'
 
 /** 造一条会话摘要。 */
 function session(id, updatedAt, extra = {}) {
@@ -106,8 +106,8 @@ console.log('--- S⑤ 端到端投影 = 左侧栏那个筛选组合 ---')
   ]
   const list = catalog(rows, 'blank-current')
   const workspaces = [
-    { workspaceId: 'w1', title: 'Alpha', path: '/p/alpha', sessionIds: ['pinned', 'middle'] },
-    { workspaceId: 'w2', title: 'Beta', path: '/p/beta', sessionIds: ['newest', 'archived-new', 'sub'] },
+    workspace('w1', 'Alpha', { path: '/p/alpha', sessionIds: ['pinned', 'middle'] }),
+    workspace('w2', 'Beta', { path: '/p/beta', sessionIds: ['newest', 'archived-new', 'sub'] }),
   ]
   const entries = sessionPaletteEntries({
     sessions: list,
@@ -144,7 +144,7 @@ console.log('--- S⑥ 显示标题与归属标签 ---')
   check('有标题就用标题', sessionDisplayTitle({ id: 'x', updatedAt: 0, title: '  重构排序  ' }), '重构排序')
 
   const workspaces = [
-    { workspaceId: 'w1', title: 'Alpha', path: '/p/alpha', sessionIds: ['s1'] },
+    workspace('w1', 'Alpha', { path: '/p/alpha', sessionIds: ['s1'] }),
   ]
   check('按账下会话找到工作区', workspaceLabel(workspaces, { id: 's1', updatedAt: 0 }), 'Alpha')
   check('不属于任何工作区时退回 cwd 末段', workspaceLabel(workspaces, { id: 's2', updatedAt: 0, cwd: '/Users/lz/dsh-plugins' }), 'dsh-plugins')
@@ -194,12 +194,12 @@ console.log('--- S⑨ 每个工作区顺序第一的会话(工作区浮层的确
     session('sub', 400, { origin: 'subagent' }),
   ], 'a-blank')
   const workspaces = [
-    { workspaceId: 'w1', title: 'Alpha', path: '/p/alpha', sessionIds: ['a-old', 'a-new', 'a-blank'] },
-    { workspaceId: 'w2', title: 'Beta', path: '/p/beta', sessionIds: ['b-newest', 'b-archived'] },
-    { workspaceId: 'w3', title: 'OnlyArchived', path: '/p/archived', sessionIds: ['b-archived'] },
-    { workspaceId: 'w4', title: 'OnlySubagent', path: '/p/sub', sessionIds: ['sub'] },
+    workspace('w1', 'Alpha', { path: '/p/alpha', sessionIds: ['a-old', 'a-new', 'a-blank'] }),
+    workspace('w2', 'Beta', { path: '/p/beta', sessionIds: ['b-newest', 'b-archived'] }),
+    workspace('w3', 'OnlyArchived', { path: '/p/archived', sessionIds: ['b-archived'] }),
+    workspace('w4', 'OnlySubagent', { path: '/p/sub', sessionIds: ['sub'] }),
     // 同一个会话同时出现在两个工作区账下时,归属先出现的工作区(所以这里是空的)。
-    { workspaceId: 'w6', title: 'Duplicate', path: '/p/dup', sessionIds: ['a-new'] },
+    workspace('w6', 'Duplicate', { path: '/p/dup', sessionIds: ['a-new'] }),
   ]
   const entries = sessionPaletteEntries({
     sessions: list,
@@ -220,7 +220,7 @@ console.log('--- S⑨ 每个工作区顺序第一的会话(工作区浮层的确
     rowState: { pinnedSessionIds: ['x'] },
   })
   const pinnedFirst = firstSessionsByWorkspace(
-    [{ workspaceId: 'w5', title: 'Gamma', path: '/p/gamma', sessionIds: ['x', 'y'] }],
+    [workspace('w5', 'Gamma', { path: '/p/gamma', sessionIds: ['x', 'y'] })],
     pinned,
   )
   check('置顶会话排第一', pinnedFirst.get('w5'), 'x')

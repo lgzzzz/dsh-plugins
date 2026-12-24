@@ -133,7 +133,7 @@ export function presentedPlanReview(
 export function installPlanReviewBridge(ctx: Context): void {
   // 没有 window 就没有捕获阶段可挂：不登记任何效果，也不读待答状态。
   if (typeof window === 'undefined') return
-  ctx.inject(['sessions', 'uiSession', 'uiSession.sessionStatus'], (scope) => {
+  ctx.inject(['sessions', 'uiSession', 'uiSession:sessionStatus'], (scope) => {
     const sessions: ISessions = scope.sessions
     const uiSession: UiSessionService = scope.uiSession
     scope.effect(() => installPlanReviewCapture(sessions, uiSession), `${name}: plan review keys`)

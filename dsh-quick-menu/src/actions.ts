@@ -2,22 +2,22 @@
  * `Ctrl+Alt+U` 浮层顶部的快捷操作：新建工作树与团队协作。
  *
  * 两行都作用于**当前主视图会话**，作为普通的 {@link PaletteRow} 投影进来排在模型行前面，因此
- * 沿用浮层同一套交互（`↑` / `↓` 选行、`Enter` 执行、`Esc` 关闭）：工作树读同一次会话 forge
- * 面板流（`remote.forgePanel.follow`）里的 `worktree.request` / `worktree.created`，把「请求 /
+ * 沿用浮层同一套交互（`↑` / `↓` 选行、`Enter` 执行、`Esc` 关闭）：工作树读同一次会话 worktree
+ * UI 流（`remote.worktreeUi.follow`）里的 `worktree.request` / `worktree.created`，把「请求 /
  * 取消」写成 `requestWorktree` / `cancelWorktree`，与空白会话行上的同名勾选框一样在发送首条消息
  * 时才真正创建工作树，会话工作区不是 Git 仓库（`checkout.state` 是 `none`）时整行隐藏；团队协作
  * 读 `agentTeam` 投影、写 `remote.agentTeams.setEnabled`，与 hero 行上的开关一致，不做停用确认
  * （首轮前的入口）。
  *
- * 工作树不能读 `forgeWorktree` 投影：它的客户端视图只保留已创建的工作树
- * （`ForgeSessionWorktree | null`），看不到仍处于「请求中」的状态；面板流才是与 hero 勾选框
+ * 工作树不能读 `sessionWorktree` 投影：它的客户端视图只保留已创建的工作树
+ * （`SessionWorktree | null`），看不到仍处于「请求中」的状态；worktree UI 流才是与 hero 勾选框
  * 同源的完整读数。
  *
  * 本文件不 import React、不碰 DOM，也不读上游服务：投影形状在这里收窄成两种事实，`client.ts`
  * 只负责把事实喂进来、把动作接出去，测试可以直接驱动这些规则；Git 检查结果与团队投影的公开
- * 类型直接取上游包（`dsh-experimental-client-ui-forge/types`、`dsh-agent-team/types`）。
+ * 类型直接取上游包（`dsh-client-ui-worktree/types`、`dsh-agent-team/types`）。
  */
-import type { ForgeCheckoutState } from '@deepseek-ai/dsh-experimental-client-ui-forge/types'
+import type { WorktreeUiState } from '@deepseek-ai/dsh-client-ui-worktree/types'
 import type { TeamProjection } from '@deepseek-ai/dsh-agent-team/types'
 import { ZH_QUICK_ACTION_TEXTS } from './locales.ts'
 import type { PaletteRow } from './palette.ts'
@@ -46,11 +46,11 @@ export const ACTION_TEAM_KEY = 'action:team'
 /** 浮层里快捷操作的标识。 */
 export type QuickAction = 'worktree' | 'team'
 
-/** forge 面板对当前目录的 Git 检查结果（上游 `ForgeCheckoutState['state']`，只取状态那一项）。 */
-export type CheckoutState = ForgeCheckoutState['state']
+/** worktree UI 对当前目录的 Git 检查结果（上游 `WorktreeUiState['checkout']['state']`，只取状态那一项）。 */
+export type CheckoutState = WorktreeUiState['checkout']['state']
 
 /**
- * 工作树开关的两项事实，由 forge 面板流的一帧里 `worktree` 对象收窄而来。
+ * 工作树开关的两项事实，由 worktree UI 流的一帧里 `worktree` 对象收窄而来。
  *
  * 请求可能在首条消息发送前一直开着，此时还不会有创建结果；已创建时请求通常已经清掉。
  * 两项都为空表示当前会话没有工作树（既没请求也没创建）。
@@ -75,15 +75,15 @@ export const EMPTY_TEAM_FACTS: TeamFacts = { enabled: false }
 export interface QuickActionRowsInput {
   /** 当前有没有打开的主视图会话。 */
   readonly sessionOpen: boolean
-  /** `remote.forgePanel` 链路是否就绪。 */
+  /** `remote.worktreeUi` 链路是否就绪。 */
   readonly worktreeAvailable: boolean
   /** `remote.agentTeams` 链路是否就绪。 */
   readonly teamAvailable: boolean
-  /** 当前会话 forge 面板流里的工作树事实；还没读到时为 null。 */
+  /** 当前会话 worktree UI 流里的工作树事实；还没读到时为 null。 */
   readonly worktree: WorktreeFacts | null
   /** 当前会话的 `agentTeam` 投影；没有投影时为 null。 */
   readonly team: TeamFacts | null
-  /** 当前目录的 Git 检查结果；还没读到（或没有 forge 面板流）时为 null。 */
+  /** 当前目录的 Git 检查结果；还没读到（或没有 worktree UI 流）时为 null。 */
   readonly checkout: CheckoutState | null
 }
 
@@ -98,10 +98,10 @@ function nullableString(value: unknown): string | null {
 }
 
 /**
- * 把 forge 面板一帧里的 `worktree` 收窄成 {@link WorktreeFacts}。
+ * 把 worktree UI 一帧里的 `worktree` 收窄成 {@link WorktreeFacts}。
  *
  * 投影还没到达、形状不认识时返回 null —— 调用方据此保留上一次读数，而不是假设「没有请求」。
- * @param value - `ForgePanelState.worktree`（或同样带 request / created 的对象）。
+ * @param value - `WorktreeUiState.worktree`（或同样带 request / created 的对象）。
  * @returns 收窄后的事实，或 null。
  */
 export function worktreeFacts(value: unknown): WorktreeFacts | null {
@@ -160,11 +160,11 @@ export function sameTeamFacts(left: TeamFacts | null, right: TeamFacts | null): 
 }
 
 /**
- * 从 forge 面板流的一帧里读 `checkout.state`。
+ * 从 worktree UI 流的一帧里读 `checkout.state`。
  *
- * `remote.forgePanel.follow` 每帧是完整的 `ForgePanelState`；这里只关心
+ * `remote.worktreeUi.follow` 每帧是完整的 `WorktreeUiState`；这里只关心
  * `checkout.state`。帧形状不认识时返回 null，调用方保留上一次读数。
- * @param frame - 面板流的一帧。
+ * @param frame - worktree UI 流的一帧。
  * @returns Git 检查结果，或 null。
  */
 export function checkoutStateOf(frame: unknown): CheckoutState | null {
@@ -216,7 +216,7 @@ export function firstModelRowIndex(rows: readonly PaletteRow[]): number {
   return rows.findIndex((row) => actionOfKey(row.key) === null && !isPanelRow(row))
 }
 
-/** 工作树这一行是否显示：有会话、forge 面板在，且当前目录确实是 Git 仓库。 */
+/** 工作树这一行是否显示：有会话、worktree UI 在，且当前目录确实是 Git 仓库。 */
 function showWorktreeRow(input: QuickActionRowsInput): boolean {
   return input.sessionOpen
     && input.worktreeAvailable

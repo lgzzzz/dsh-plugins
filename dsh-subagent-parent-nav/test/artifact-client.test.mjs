@@ -91,7 +91,7 @@ console.log('--- B① bundle 注册 / 插件声明 ---')
 const plugin = loadPlugin()
 check('模块 id', plugin.name, 'dsh-subagent-parent-nav')
 check('插件名', plugin.name, 'dsh-subagent-parent-nav')
-check('inject 声明', plugin.inject, ['slots', 'locale', 'uiWorkspace', 'uiSession.sessionStatus'])
+check('inject 声明', plugin.inject, ['slots', 'locale', 'uiWorkspace', 'uiSession:sessionStatus'])
 
 console.log('--- B② apply：字典、样式、两栏分区注册与跳转动作 ---')
 const registrations = []

@@ -12,9 +12,18 @@
  * 推进的假时钟：测试自己决定「排了一帧」「帧跑到」「拖拽结束后过了多久」三个时刻。
  */
 
-/** 一份工作区视图：插件读 `workspaceId` 与账下的会话 id（活动归属）。 */
+/** 一份工作区视图：插件读 `workspaceId` 与账下的会话 id（活动归属）；字段按 0.4 的 `WorkspaceView` 补齐。 */
 export function workspaceView(id, sessionIds = []) {
-  return { workspaceId: id, path: `/work/${id}`, title: id, sessionIds, createdAt: '', updatedAt: '' }
+  const at = '2026-01-01T00:00:00.000Z'
+  return {
+    workspaceId: id,
+    defaultEnvironmentId: `env-${id}`,
+    path: `/work/${id}`,
+    title: id,
+    sessionIds,
+    createdAt: at,
+    updatedAt: at,
+  }
 }
 
 /**

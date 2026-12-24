@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "engines": {
-    "dsh": ">=0.3.0-rc.4 <0.3.1-0"
+    "dsh": ">=0.4.0-alpha.1 <0.4.1-0"
   },
   "description": "给 / 技能列表按 frontmatter 的 order 序号排位：显式序号优先，没写的按调用面分段（模型可见在前）。",
   "type": "module",
@@ -28,8 +28,8 @@
     "check": "node --check index.ts && node --check test/run-all.mjs"
   },
   "devDependencies": {
-    "@deepseek-ai/cordis": "~4.2.1",
-    "@deepseek-ai/dsh-api-session-controller": "^0.3.0-rc.4",
+    "@deepseek-ai/cordis": "~4.2.2-alpha.3",
+    "@deepseek-ai/dsh-api-session-controller": "^0.4.0-alpha.1",
     "@types/node": "^24.19.2",
     "typescript": "^5.9.3"
   }

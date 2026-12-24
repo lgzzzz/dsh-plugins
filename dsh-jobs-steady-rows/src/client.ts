@@ -58,8 +58,8 @@ export function apply(ctx: Context): void {
 
   ctx.effect(() => ctx.locale.register(NS, { zh, en }), `${name}: dictionaries`)
 
-  // 原方法先**绑定**抓下来：共享源马上会被包成「只放行后台」，前台那一栏只能读这两个原方法；
-  // 若这里晚绑定成 `() => jobs.state.getSnapshot()`，前台源读到的会是过滤后的快照（自己把自己挡掉）。
+  // 原方法先**绑定**抓下来：共享源马上会被包成「只放行后台」，前台源里凡是用 roster 的地方都得读
+  // 包装之前的这份；0.4 起 attached 前台行不在 roster 里，由会话事件事实合成（foreground-source.ts）。
   const raw: JobsSourceFace<RosterSnapshot> = {
     getSnapshot: jobs.state.getSnapshot.bind(jobs.state),
     subscribe: jobs.state.subscribe.bind(jobs.state),
@@ -91,8 +91,9 @@ export function apply(ctx: Context): void {
   })
   installForegroundOutput(ctx, {
     activityId: FOREGROUND_ACTIVITY_ID,
-    // 前台行只存在未过滤的 roster 里：共享源已经被包成「只放行后台」。
+    // 输出视图读未过滤 roster 的 `observed`；attached 前台行由前台活动快照补上。
     state: raw,
+    foreground,
     observe: (sessionId, id) => jobs.observe(sessionId, id),
   })
 

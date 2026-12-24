@@ -1,6 +1,6 @@
 {
   "meta": {
-    "title": "Context meter tokens",
-    "description": "Shows context occupancy under the composer as used/total tokens such as 300K/500K instead of a percentage. The ring stays, and the click-open breakdown panel keeps its percentage headline and exact token figures. Pure client plugin: it renders its own meter in the composer dock slot and hides the upstream reading with CSS, without modifying the DSH installation. Disabling or uninstalling restores the upstream reading immediately. No configuration."
+    "title": "Context meter tokens (merged)",
+    "description": "Retired compatibility shell: context-token readings and the other features now live in dsh-stats-ttft. This package registers no slots, styles or UI and can be disabled or uninstalled."
   }
 }

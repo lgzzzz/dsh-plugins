@@ -1,6 +1,7 @@
 /**
- * 产物装配：把 `lib/client.js` 当成浏览器里的独立 bundle 加载，在替身 ctx 上跑一遍 `apply`，
- * 验证它确实用比上游更低的 priority 占住了同一个 `shell.overlay` 单元格，且组件渲染空。
+ * 遮蔽兜底的产物装配：把 `lib/client.js` 当成浏览器里的独立 bundle 加载，在替身 ctx 上跑一遍 `apply`，
+ * 验证它仍用比上游更低的 priority 占住同一个 `shell.overlay` 单元格，且组件渲染空。
+ * 主路径（Host 主动处理恢复通知）在独立插件 dsh-auto-resume-handle，见它的 handler / plugin-shape 测试。
  *
  * 运行：`node test/artifact-client.test.mjs`（或 `npm test` 跑全部）。
  */

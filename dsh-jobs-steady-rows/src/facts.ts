@@ -185,6 +185,17 @@ export class JobFacts {
     return this.jobs.get(jobId)
   }
 
+  /**
+   * 本会话里已经登记过的全部任务事实。
+   *
+   * 0.4 起 attached 的前台任务不进 `job.list` roster，前台栏只能靠这些事实合成候选行，
+   * 所以这里按登记先后把全部记录交出去（含已有终态、留给上层按状态过滤的行）。
+   * @returns 任务事实（只读视图）。
+   */
+  list(): readonly JobFact[] {
+    return [...this.jobs.values()]
+  }
+
   /** 索引版本：任何一次变化都会 +1，供快照缓存判新旧。 */
   revision(): number {
     return this.version

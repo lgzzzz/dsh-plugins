@@ -25,7 +25,7 @@ export type ForegroundClassLookup = (jobId: string) => JobClass
 
 /** 一次投影的输入。 */
 export interface ForegroundInput {
-  /** 上游 roster 里这一栏的候选行（未过滤）。 */
+  /** 这一栏的候选行：roster 行，或从会话事件合成的 attached 行。 */
   readonly rows: readonly JobRowView[]
   /** 上一次投影留下的时间账。 */
   readonly clocks: ReadonlyMap<string, ForegroundClock>

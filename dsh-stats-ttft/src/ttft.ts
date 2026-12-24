@@ -1,67 +1,26 @@
 /**
- * 首 token 时长（TTFT）的读取、折叠与显示格式化：纯函数，不碰 React 与 DOM。
+ * 首 token 时长（TTFT）的读取与显示格式化：纯函数，不碰 React 与 DOM。
  *
- * 取值规则与上游一致：
- *   - 有 `sessionStats` projection 时**只**读投影（与上游 `useSessionStats` 相同，
- *     不把窗口折叠混进来）；`ttftSteps === 0` 表示没有样本，返回 null；
- *   - 投影缺席时，按窗口内 assistant 节点的 `stepStartTime` / `firstTokenTime`
- *     折叠兜底（上游 `deriveStats` 的同款规则）。
+ * 取值只读 `sessionStats` projection，与上游 `ActivityPill` 同源：上游只在 projection 存在
+ * 且 `steps > 0` 时渲染该按钮；`ttftSteps === 0` 表示没有样本，返回 null。窗口节点不带
+ * `stepStartTime` / `firstTokenTime`，没有可折叠的兜底来源。
  *
  * 显示只输出时长本身（`2.3秒` / `2分5秒`），不带「首 token 平均（TTFT）」字样；
  * 时长格式与上游 `formatDuration` 逐字一致。
  */
-import type { ConversationNode } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type { SessionStatsProjection, Translate } from './types.ts'
-
-/** 窗口折叠的 TTFT 合计与样本数。 */
-export interface FoldedTTFT {
-  /** 已记录首 token 的步骤的延迟总和，毫秒。 */
-  ms: number
-  /** 参与求和的步骤数。 */
-  steps: number
-}
-
-/**
- * 按上游 `deriveStats` 的规则折叠窗口内的 TTFT。
- *
- * 只有 `kind === "assistant"` 且 `timing` 同时记录 `stepStartTime` 与
- * `firstTokenTime` 的节点计入；单步延迟取 `max(0, firstTokenTime - stepStartTime)`。
- *
- * @param nodes - 已落定的窗口节点。
- * @returns 求和与样本数；没有节点时两者都是 0。
- */
-export function foldTTFT(nodes: readonly ConversationNode[] | undefined): FoldedTTFT {
-  let ms = 0
-  let steps = 0
-  if (nodes === undefined) return { ms, steps }
-  for (const node of nodes) {
-    if (node.kind !== 'assistant') continue
-    const timing = node.timing
-    if (timing === undefined || timing.stepStartTime === null || timing.firstTokenTime === null) continue
-    ms += Math.max(0, timing.firstTokenTime - timing.stepStartTime)
-    steps += 1
-  }
-  return { ms, steps }
-}
 
 /**
  * 平均首 token 时长。
  *
- * @param projection - `useProjection("sessionStats")` 的值；存在时以它为准。
- * @param nodes - 投影缺席时用于折叠兜底的窗口节点。
- * @returns 平均毫秒数；没有样本或数值不合法时返回 null。
+ * @param projection - `useProjection("sessionStats")` 的值；缺席时为 undefined。
+ * @returns 平均毫秒数；投影缺席、没有样本或数值不合法时返回 null。
  */
-export function averageTTFT(
-  projection: SessionStatsProjection | undefined,
-  nodes: readonly ConversationNode[] | undefined,
-): number | null {
-  if (projection !== undefined) {
-    if (!Number.isFinite(projection.ttftMs) || !Number.isFinite(projection.ttftSteps)) return null
-    if (projection.ttftSteps <= 0) return null
-    return Math.max(0, projection.ttftMs) / projection.ttftSteps
-  }
-  const folded = foldTTFT(nodes)
-  return folded.steps > 0 ? folded.ms / folded.steps : null
+export function averageTTFT(projection: SessionStatsProjection | undefined): number | null {
+  if (projection === undefined) return null
+  if (!Number.isFinite(projection.ttftMs) || !Number.isFinite(projection.ttftSteps)) return null
+  if (projection.ttftSteps <= 0) return null
+  return Math.max(0, projection.ttftMs) / projection.ttftSteps
 }
 
 /**

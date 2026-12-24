@@ -374,9 +374,9 @@
       "id": "forge-worktree-attr",
       "pattern": "data-forge-worktree=\"\"",
       "paths": [
-        "dsh-experimental-client-ui-forge/src"
+        "dsh-client-ui-worktree/src"
       ],
-      "hint": "forge 开始页的「新建工作树」芯片不再输出 data-forge-worktree：手机宽度（<=767）的隐藏规则整条落空，芯片重新出现在手机开始页并把工作区名挤掉",
+      "hint": "worktree UI 开始页的「新建工作树」芯片不再输出 data-forge-worktree：手机宽度（<=767）的隐藏规则整条落空，芯片重新出现在手机开始页并把工作区名挤掉",
       "plugin": "dsh-ui-layout-pins"
     },
     {

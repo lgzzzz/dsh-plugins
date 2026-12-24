@@ -47,11 +47,11 @@ export interface ModelDataState {
   readonly current: ModelSelectionLike | null
   /** 主视图会话 id；没有打开的会话时为 null。 */
   readonly sessionId: SessionId | null
-  /** 主视图会话的 forge 面板流里的工作树事实；没有会话或还没读到时为 null。 */
+  /** 主视图会话的 worktree UI 流里的工作树事实；没有会话或还没读到时为 null。 */
   readonly worktree: WorktreeFacts | null
   /** 主视图会话的 `agentTeam` 投影；没有会话或投影缺席时为 null。 */
   readonly team: TeamFacts | null
-  /** 当前目录的 Git 检查结果（来自 forge 面板流）；还没读到时为 null。 */
+  /** 当前目录的 Git 检查结果（来自 worktree UI 流）；还没读到时为 null。 */
   readonly checkout: CheckoutState | null
   /** 正在执行的快捷操作（工作树 / 团队协作）。 */
   readonly actionPending: QuickAction | null

@@ -470,7 +470,7 @@ console.log('--- E⑨ 会话浮层:同一个组件、另一份文案与候选 --
       },
     },
     workspaces: [
-      { workspaceId: 'w1', title: 'dsh-plugins', path: '/p', sessionIds: ['s1', 's2'] },
+      workspace('w1', 'dsh-plugins', { path: '/p', sessionIds: ['s1', 's2'] }),
     ],
     rowState: { pinnedSessionIds: ['s2'] },
   }, 200))

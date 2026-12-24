@@ -32,11 +32,11 @@
 
 两行在「有会话 + 对应服务可用」时出现在菜单顶部（工作树额外要求当前目录是 Git 仓库），只用键盘就能完成：
 
-- **新建工作树**：读当前会话 forge 面板流（`remote.forgePanel.follow`，与 hero 行勾选框同源）里的 `worktree.request` / `worktree.created`。没有请求时 `Enter` 调 forge 面板的 `requestWorktree(sessionId, null)`（基于当前 HEAD），再按一次 `Enter` 取消请求。和空白新会话行上的同名勾选框完全等价：**请求不会立刻创建工作树**，首条消息发送时才真正创建。已创建时再按 `Enter` 只给出提示、不重复请求。副标题**只报「已开启 / 已关闭」**，不再写创建时机或分支名。当前目录不是 Git 仓库（forge 面板 `checkout.state === 'none'`）时这一行**整行隐藏**。不读 `forgeWorktree` 投影：它的客户端视图只保留已创建的工作树，看不到仍处于「请求中」的状态。
-- **团队协作**：读当前会话的 `agentTeam` 投影，`Enter` 调 `remote.agentTeams.setEnabled(sessionId, !enabled)`；成功与失败都**不关闭浮层**。与 hero 行上的开关行为一致，不做停用确认。工作树请求与团队开关写入成功后都会保留一个「写前旧值 / 写入目标」覆盖：投影或面板流随后推来同一目标时才撤掉，所以关闭浮层再打开不会被还没追上的旧投影显示回旧状态。装了 `dsh-agent-team-hero-toggle` 时，这里写出的模式也会被它的宿主半部记成新会话默认值（与 hero 开关同一条规则），见[团队协作开关](dsh-agent-team-hero-toggle.md)。
+- **新建工作树**：读当前会话 worktree UI 流（`remote.worktreeUi.follow`，与 hero 行勾选框同源）里的 `worktree.request` / `worktree.created`。没有请求时 `Enter` 调 worktree UI 的 `requestWorktree(sessionId, null, null)`（基分支 `from` = 当前 HEAD，分支名 `name` = 自动生成），再按一次 `Enter` 取消请求。和空白新会话行上的同名勾选框完全等价：**请求不会立刻创建工作树**，首条消息发送时才真正创建。已创建时再按 `Enter` 只给出提示、不重复请求。副标题**只报「已开启 / 已关闭」**，不再写创建时机或分支名。当前目录不是 Git 仓库（worktree UI `checkout.state === 'none'`）时这一行**整行隐藏**。不读 `sessionWorktree` 投影：它的客户端视图只保留已创建的工作树，看不到仍处于「请求中」的状态。
+- **团队协作**：读当前会话的 `agentTeam` 投影，`Enter` 调 `remote.agentTeams.setEnabled(sessionId, !enabled)`；成功与失败都**不关闭浮层**。与 hero 行上的开关行为一致，不做停用确认。工作树请求与团队开关写入成功后都会保留一个「写前旧值 / 写入目标」覆盖：投影或 worktree UI 流随后推来同一目标时才撤掉，所以关闭浮层再打开不会被还没追上的旧投影显示回旧状态。装了 `dsh-agent-team-hero-toggle` 时，这里写出的模式也会被它的宿主半部记成新会话默认值（与 hero 开关同一条规则），见[团队协作开关](dsh-agent-team-hero-toggle.md)。
 - **两行显示规则一致**：都在「有会话 + 对应服务可用」时出现，角标都只有蓝色的「操作」，副标题都只报「已开启 / 已关闭」；工作树行额外要求当前目录是 Git 仓库。没有会话、服务未挂载时对应行直接隐藏，不再用副标题写「服务不可用」之类的提示。
 - **两行共用菜单交互**：`↑` / `↓` 选行、`Enter` 执行、`Esc` 关闭；打开菜单时选中行仍落在「当前」模型上，从当前模型往上按 `↑` 会先经过左侧栏入口、最后到达这两行（一屏装得下时它们始终在最上面）。底栏在选中操作行时显示「Enter 执行」。执行过程中**不显示**「正在设置…」这类中间态，成功与否只体现在行上的角标与副标题。
-- **失败留在菜单里**：Host 拒绝时（例如会话已经开始后的 `forgePanel/session-started`、团队设置的写入失败）把原因显示在菜单底部，按 `Esc` 回到输入框。
+- **失败留在菜单里**：Host 拒绝时（例如会话已经开始后的 `worktreeUi/session-started`、团队设置的写入失败）把原因显示在菜单底部，按 `Esc` 回到输入框。
 
 ### 左侧栏入口（菜单中段）
 
@@ -88,7 +88,7 @@ dsh plugin --profile web add /Users/lz/dsh-plugins/dsh-quick-menu
 
 挂载后不需要重启 `dsh web`，也不用刷新浏览器：web profile 默认启用 HMR，装载会立即重组合，已打开的页面随客户端图更新加载本插件（`dsh.client.platform=web` + `immediately` 只决定页面启动时的预取，不决定能否热挂）。生效链路与例外见[插件挂载、卸载与生效](plugin-mounting.md)。
 
-第一次打开时列表为空。进入「设置 → 快捷菜单 → 添加模型」，从当前模型目录里挑几个；之后 `⌘⌥U`（Windows / Linux 上是 `Ctrl+Alt+U`）就能切换。菜单顶部的快捷操作要求 profile 里同时装有 forge bundle（`remote.forgePanel`）与带 `agentTeams` 的远程链路；缺哪一条，对应行就直接不显示。
+第一次打开时列表为空。进入「设置 → 快捷菜单 → 添加模型」，从当前模型目录里挑几个；之后 `⌘⌥U`（Windows / Linux 上是 `Ctrl+Alt+U`）就能切换。菜单顶部的快捷操作要求 profile 里同时装有 worktree UI（`remote.worktreeUi`，forge bundle 会挂载它）与带 `agentTeams` 的远程链路；缺哪一条，对应行就直接不显示。
 
 -----
 
@@ -103,13 +103,13 @@ dsh plugin --profile web add /Users/lz/dsh-plugins/dsh-quick-menu
 | 设置页 | 注册进 `settings.section`（id `dsh-quick-menu`，`order: 70`，label「快捷菜单」）；Host 半部用 `settings.configure({ auto: false })` 关掉按 schema 自动生成的通用表单页，避免出现两张编辑同一字段的页面 |
 | 写入 | `form.mutate([{ op: 'set', path: ['models'], value }])` 整份替换（不是字段级 `set`，因为值是一个数组）；写入状态与 `writeError` 放在数据快照里，页面据此禁用按钮并显示原因 |
 | 当前选择 | 读 `sessions.list` 快照里主视图会话（`retainedBy.mainView > 0`）的 `projectionValues.modelSelection.next ?? lastUsed`；没有显式选择时回退到模型目录的 `default` |
-| 快捷操作行 | `src/actions.ts` 把 forge 面板流的 `worktree` 与 `projectionValues.agentTeam` 收窄成两种事实，投影成 `PaletteRow`（`key` 是 `action:worktree` / `action:team`），排在模型行前面。两行都在「有会话 + 对应服务可用」时出现（工作树额外要求 `checkout` 不是 `none`），副标题只报开启 / 关闭，角标只有「操作」。`syncRows` 重投影时按 key 找回选中行，避免前插操作行后选中行跳到「新建工作树」上 |
+| 快捷操作行 | `src/actions.ts` 把 worktree UI 流的 `worktree` 与 `projectionValues.agentTeam` 收窄成两种事实，投影成 `PaletteRow`（`key` 是 `action:worktree` / `action:team`），排在模型行前面。两行都在「有会话 + 对应服务可用」时出现（工作树额外要求 `checkout` 不是 `none`），副标题只报开启 / 关闭，角标只有「操作」。`syncRows` 重投影时按 key 找回选中行，避免前插操作行后选中行跳到「新建工作树」上 |
 | 左侧栏入口行 | `src/panels.ts` 把 `sidebar.panellist` 的注册项投影成 `PaletteRow`（`key` 是 `panel:<id>`，标题取注册的 `label`，副标题是面板 id，角标「入口」，当前面板多一枚「当前面板」），排在快捷操作之后、模型之前。注册项变化与语言切换重读注册项（`label` 可能是 thunk），`layout.panelInfo` 变化只重投影角标。注册项的读取面只按公开槽位形状取 `entriesOfSlot('sidebar.panellist')`（`id` / `order` / `label`），不把 ui-sidebar 变成依赖；`label` 抛错退回 id，重复 id 只取第一个 |
 | 入口导航 | 确认走 `ctx.layout.selectPanel(id)`（ui-layout 提供），与点左侧栏按钮同一条路径；`selectPanel` 对未注册的 main key 会抛错，抛错把原因留在浮层底部、浮层不关。导航成功关浮层时用一次性标记跳过 composer 焦点交还；`layout` / `panelInfo` 缺一就不显示入口行 |
-| 工作树开关 | 展示读 `remote.forgePanel.follow` 每帧的 `worktree.request` / `worktree.created`（与 hero 勾选框同源）；写入走 `requestWorktree(sessionId, null)`（`null` = 当前 HEAD）/ `cancelWorktree(sessionId)`。成功不关浮层，先按写入结果更新快照并记下写前旧值，面板流推来目标后才撤掉覆盖。已创建时不再发请求；副标题只显示「已开启 / 已关闭」 |
-| forge 面板流 | `remote.forgePanel.follow(sessionId)` 每帧是完整的 `ForgePanelState`：取 `checkout.state` 到快照的 `checkout`（`none` 时工作树行整行隐藏），取 `worktree` 到工作树事实。流断开保留最后一次读数，会话切换时换一条流 |
+| 工作树开关 | 展示读 `remote.worktreeUi.follow` 每帧的 `worktree.request` / `worktree.created`（与 hero 勾选框同源）；写入走 `requestWorktree(sessionId, null, null)`（`from` = 当前 HEAD，`name` = 自动生成）/ `cancelWorktree(sessionId)`。成功不关浮层，先按写入结果更新快照并记下写前旧值，worktree UI 流推来目标后才撤掉覆盖。已创建时不再发请求；副标题只显示「已开启 / 已关闭」 |
+| worktree UI 流 | `remote.worktreeUi.follow(sessionId)` 每帧是完整的 `WorktreeUiState`：取 `checkout.state` 到快照的 `checkout`（`none` 时工作树行整行隐藏），取 `worktree` 到工作树事实。流断开保留最后一次读数，会话切换时换一条流 |
 | 团队协作开关 | `remote.agentTeams.setEnabled(sessionId, !enabled)`；成功不关浮层，按写入结果更新快照里的 `team.enabled` 并记下写前旧值。会话目录推来同一目标时撤掉覆盖，推来第三种值说明别处改过设置，直接采用新值 |
-| 快捷操作的服务链路 | `remote.forgePanel` / `remote.agentTeams` 各用一条等待子 fiber（`scope.inject`）接上；缺席时对应行直接隐藏。`remote.*` 是生成出来的命名空间，不能直接 `scope.get` |
+| 快捷操作的服务链路 | `remote:worktreeUi` / `remote:agentTeams` 各用一条等待子 fiber（`scope.inject`）接上（0.4.0 起关联服务键用冒号，属性读取仍是 `ctx.remote.worktreeUi` / `ctx.remote.agentTeams`）；缺席时对应行直接隐藏。`remote.*` 是生成出来的命名空间，不能直接 `scope.get` |
 | 切换模型 | `remote.session.selectModel({ sessionId, provider, model, reasoningEffort? })`：请求只带一个会话与完整选择，Host 负责规范化并保存默认值；成功后把返回的 `selected` 写回快照，投影随后也会推同一个值 |
 | 模型目录 | `remote.models.catalog()`（DSH 0.2.3-alpha.4 起目录由设置控制器提供，不再挂在 `remote.session`）：打开浮层、进入设置页时拉取，并发调用共用一次请求。**已经有目录时只做后台刷新**：`catalogStatus` 保持 `ready`，`catalogRefreshing` 标记在途，自动刷新有 60 秒新鲜窗口（`CATALOG_FRESH_MS`），刷新失败保留上一次目录、只写 `catalogError`；**一份目录都没有时**才进入 `loading` 并让确认等待（状态区显示「正在读取模型目录…」）。设置页的「刷新模型目录」用 `force` 跳过去抖窗口。`groups` 展开成设置页的分组与浮层的显示名，`failures` 原样显示 |
 | 思考等级 | `remote.models.catalog()` 里每个模型的 `reasoning.efforts` 展开成各档强度，不再生成「默认」档；行身份是 `[provider, model, effort]`。`initialEffortIndex` 取目录里最后一个候选（最大一档）；模型没有公布强度时候选为空，第一步确认直接切换。投影规则在 `src/model.ts` 的 `effortChoices` / `effortRows` / `initialEffortIndex` |
@@ -149,7 +149,7 @@ node test/run-all.mjs          # 九个测试文件
 | `test/palette.test.mjs` | 纯状态：固定行的逻辑组合（`primary` 按平台展开成 ⌘⌥U / Ctrl+Alt+U，各平台只认自己那一组）、下标收敛、窗口（最大起点 / 收敛 / 按行滑动 / 整屏 / 贴边）、store 的连续滑动与循环绕回、滚轮一格一行、浮层六键 |
 | `test/search.test.mjs` | 搜索：查询词归一化与切词（大小写、连续空白、全角空格）、字段打分优先级（整词 > 前缀 > 子串 > 子序列）、参与匹配的字段（标题 / 副标题 / key / 角标）、中英文、面板 id / 模型 id 与角标分类（操作 / 入口 / 模型）的过滤、多词 AND、过滤保持原顺序、空查询原样返回、`Esc` 的去向（清筛选 / 退回 / 关闭）、查询词存储 |
 | `test/model.test.mjs` | 配置读写（坏形状、去重、保序）、选择身份（强度算身份、分隔符不撞车）、当前匹配、目录排序 / 展开 / 显示名回退、候选行的 `model` 行类型、「模型」与「目录外」角标及「当前」标记（目录没就绪时不标「目录外」，角标文案可替换）、思考等级候选 / `effort` 行类型 / 当前标记 / 初始选中最大一档 / 写回形状 |
-| `test/actions.test.mjs` | 快捷操作行的纯投影：forge 面板 `worktree` / `agentTeam` 事实收窄（坏形状 → null）、写前旧值与写入目标的同值比较、面板流里的 Git 检查结果、工作树 / 团队行在各种状态下的副标题与角标（工作树只报开启 / 关闭，非 Git 仓库不出行）、`action` 行类型、操作行计数与「第一行模型」下标（跳过操作行与入口行） |
+| `test/actions.test.mjs` | 快捷操作行的纯投影：worktree UI `worktree` / `agentTeam` 事实收窄（坏形状 → null）、写前旧值与写入目标的同值比较、worktree UI 流里的 Git 检查结果、工作树 / 团队行在各种状态下的副标题与角标（工作树只报开启 / 关闭，非 Git 仓库不出行）、`action` 行类型、操作行计数与「第一行模型」下标（跳过操作行与入口行） |
 | `test/panels.test.mjs` | 左侧栏入口的纯投影：`panel:` key 的解码 / 判定、入口行的顺序、`panel` 行类型与副标题、`入口` 与 `当前面板` 角标、空列表与可替换文案、入口计数 |
 | `test/host.test.mjs` | 宿主 Config：默认空列表、必填字段校验、`models` 带 `volatile`（设置文档才会投影它）、`apply` 只声明 `auto: false` |
 | `test/overlay.test.mjs` | 真 React 渲染：候选 / 模型与目录外角标 / 当前角标 / 选中行、`data-kind` 行类型标记与「当前」排在类型角标之后、入口行的角标与「Enter 打开」提示、计数把入口与模型分开报、菜单顶部的空筛选输入框（无标题 / 无占位符 / combobox 标记）、输入后只剩命中行且计数与空态跟着变、空态、错误与进行中提示、一屏 10 行与 2–11 窗口、六键接管（含第二步 `Esc` 返回）、滚轮、设置页的列表 / 只读 / 目录错误 / 不可用状态 |
@@ -168,8 +168,8 @@ node test/palette.test.mjs && node test/search.test.mjs && node test/model.test.
 ## 边界
 
 - **快捷操作只作用于当前主视图会话**：菜单没有会话选择器。工作树请求与团队协作设置都写在 `retainedBy.mainView` 那个会话上；要改别的会话，先在左侧栏打开它。
-- **工作树行只在 Git 仓库里出现**：目录不是 Git 仓库（`checkout.state === 'none'`）时整行隐藏；没有打开会话或 forge 面板未启用时也不显示。团队行同样在没有会话或团队服务未挂载时隐藏。两行副标题都只有「已开启 / 已关闭」。
-- **工作树请求不等于立刻创建**：`Enter` 只是打开 forge 的工作树请求（与 hero 行的勾选框相同），首条消息发送时才创建；已经创建过的会话不会重复请求。工作树的基础分支固定用当前 HEAD，菜单不提供选分支入口。
+- **工作树行只在 Git 仓库里出现**：目录不是 Git 仓库（`checkout.state === 'none'`）时整行隐藏；没有打开会话或 worktree UI 未启用时也不显示。团队行同样在没有会话或团队服务未挂载时隐藏。两行副标题都只有「已开启 / 已关闭」。
+- **工作树请求不等于立刻创建**：`Enter` 只是打开 worktree UI 的工作树请求（与 hero 行的勾选框相同），首条消息发送时才创建；已经创建过的会话不会重复请求。工作树的基础分支固定用当前 HEAD，菜单不提供选分支入口。
 - **团队协作不做停用确认**：与 hero 开关一致直接写入；上游模型菜单里的停用确认流程不受影响，仍可在那里使用。
 - **入口只列已挂载的面板**：列表来自 `sidebar.panellist` 的注册项；面板被卸载或 `layout` 缺席时不出现。被左侧栏「更多」菜单收起的入口仍然在列表里（`sidebar.panellist` 注册项还在），选它只切中央栏，**不改**面板的固定 / 收起状态。
 - **只切当前主视图会话**：浮层没有会话选择器。要切别的会话，先在左侧栏打开它。subagent 子会话不提供这个入口（Host 的 `selectModel` 也不接受）。

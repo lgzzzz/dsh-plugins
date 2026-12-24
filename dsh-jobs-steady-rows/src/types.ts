@@ -5,7 +5,7 @@
  * contract.json 兜住（与 `dsh-changes-card-presentation` 的 `ClientModulesFace` 同一做法）。
  */
 
-/** roster 里的一行（`JobView` 的子集）。 */
+/** roster 里的一行（`JobView` 的子集；attached 前台行按同样形状从会话事件合成）。 */
 export interface JobRowView {
   /** registry 分配的行 id；同一份 roster 里唯一。 */
   readonly id: unknown

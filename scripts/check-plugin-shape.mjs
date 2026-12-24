@@ -25,10 +25,10 @@ import { fileURLToPath } from 'node:url'
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const MAX_DESCRIPTION = 80
 /**
- * 可安装包声明的 DSH 兼容区间：只接受 0.3.0 这条预发布线，不接受下一补丁的预发布。
- * DSH 的兼容门禁带 includePrerelease，写成 `^0.3.0-rc.4` 会连 0.3.1-alpha.1 一起放行。
+ * 可安装包声明的 DSH 兼容区间：只接受 0.4.0 这条预发布线，不接受下一补丁的预发布。
+ * DSH 的兼容门禁带 includePrerelease，写成 `^0.4.0-alpha.1` 会连 0.4.1-alpha.1 一起放行。
  */
-const DSH_RANGE = '>=0.3.0-rc.4 <0.3.1-0'
+const DSH_RANGE = '>=0.4.0-alpha.1 <0.4.1-0'
 /** 插件允许 import 的共享包（见 docs/plugin-scope.md「共享包白名单」）。 */
 const SHARED_PACKAGES = new Set(['dsh-shortcut-utils', 'dsh-dom-anchor-utils'])
 /** 不参与校验的目录（避免把依赖目录当成插件）。 */

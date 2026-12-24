@@ -633,7 +633,7 @@ console.log('--- C⑥ 远程服务缺席:打开不崩,确认给出可读错误 -
   await tick()
   off()
   check('浮层还开着', fixture.store.getSnapshot().open, true)
-  check('错误提示远程不可用', fixture.data.getSnapshot().error, '模型选择服务不可用（remote.session 尚未就绪）。')
+  check('错误提示远程不可用', fixture.data.getSnapshot().error, '模型选择服务不可用（remote:session 尚未就绪）。')
 }
 
 console.log('--- C⑦ 设置服务晚到:先空列表,到位后补上 ---')
@@ -828,7 +828,7 @@ console.log('--- C⑩b 快捷操作:工作树与团队协作都能只用键盘�
 
 console.log('--- C⑩b2 关闭浮层再打开:刚写入的开关状态不被旧投影盖回去 ---')
 {
-  // 工作树：面板流只在打开时推过一帧，写入后没有新帧；从 `forgeWorktree` 投影重建
+  // 工作树：worktree UI 流只在打开时推过一帧，写入后没有新帧；从 `sessionWorktree` 投影重建
   // （客户端视图里没有 request）会让重开变回关闭。
   const worktreeFixture = setup()
   await worktreeFixture.open()
@@ -973,7 +973,7 @@ console.log('--- C⑩c 快捷操作失败与不可用:留在浮层里给可读�
 {
   const remote = fakeRemote({
     catalog: DEFAULT_CATALOG,
-    worktreeResult: { ok: false, error: { code: 'forgePanel/session-started', message: '会话已开始' } },
+    worktreeResult: { ok: false, error: { code: 'worktreeUi/session-started', message: '会话已开始' } },
   })
   const fixture = setup({ remote })
   await fixture.open()
@@ -981,14 +981,14 @@ console.log('--- C⑩c 快捷操作失败与不可用:留在浮层里给可读�
   fixture.store.select(0)
   fixture.dom.pressKey('Enter')
   await tick()
-  check('失败原因带 Host 错误码', fixture.data.getSnapshot().error, '新建工作树失败：forgePanel/session-started: 会话已开始')
+  check('失败原因带 Host 错误码', fixture.data.getSnapshot().error, '新建工作树失败：worktreeUi/session-started: 会话已开始')
   check('失败也留在浮层', fixture.store.getSnapshot().open, true)
-  check('浮层上能看到错误', fixture.html().includes('forgePanel/session-started'), true)
+  check('浮层上能看到错误', fixture.html().includes('worktreeUi/session-started'), true)
   off()
 }
 {
-  // 工作树状态来自 forge 面板流：客户端 `forgeWorktree` 投影只保留已创建的工作树，
-  // 光看它读不出「请求中」，已创建时面板流里的 `worktree.created` 才是开启依据。
+  // 工作树状态来自 worktree UI 流：客户端 `sessionWorktree` 投影只保留已创建的工作树，
+  // 光看它读不出「请求中」，已创建时流里的 `worktree.created` 才是开启依据。
   const remote = fakeRemote({
     catalog: DEFAULT_CATALOG,
     followFrames: [{
@@ -1015,7 +1015,7 @@ console.log('--- C⑩c 快捷操作失败与不可用:留在浮层里给可读�
   const base = fakeRemote({ catalog: DEFAULT_CATALOG })
   const fixture = setup({ remote: { models: base.models, session: base.session } })
   await fixture.open()
-  check('缺 forge / 团队链路时两个开关都不显示', fixture.store.getSnapshot().entries.map((row) => row.title), ['DeepSeek Chat', 'DeepSeek V4.1 Flash'])
+  check('缺 worktree UI / 团队链路时两个开关都不显示', fixture.store.getSnapshot().entries.map((row) => row.title), ['DeepSeek Chat', 'DeepSeek V4.1 Flash'])
   check('没有开关行时计数只报模型', fixture.html().includes('2 个模型'), true)
 }
 {
@@ -1033,7 +1033,7 @@ console.log('--- C⑩c 快捷操作失败与不可用:留在浮层里给可读�
   off()
 }
 {
-  // 工作区不是 Git 仓库：forge 面板的 checkout.state 是 none，工作树行整行隐藏；团队行照常显示。
+  // 工作区不是 Git 仓库：worktree UI 的 checkout.state 是 none，工作树行整行隐藏；团队行照常显示。
   const remote = fakeRemote({ catalog: DEFAULT_CATALOG, followFrames: [{ checkout: { state: 'none' } }] })
   const fixture = setup({ remote })
   await fixture.open()
@@ -1292,13 +1292,13 @@ console.log('--- C⑬ 设置页首屏:列表、当前与说明 ---')
   check('浮层文案单位', MODEL_VIEW.unit, '个模型')
 }
 
-console.log('--- C⑭ remote.session 晚到:不崩、设置页有按钮、链路一到就补拉目录 ---')
+console.log('--- C⑭ remote:session 晚到:不崩、设置页有按钮、链路一到就补拉目录 ---')
 {
   const fixture = setup({ withRemote: false })
   const data = fixture.sectionProps.data
   await fixture.sectionProps.actions.loadCatalog()
   check('链路未就绪时落到错误态', data.getSnapshot().catalogStatus, 'error')
-  checkTrue('错误提示点名 remote.session', data.getSnapshot().catalogError.includes('remote.session'))
+  checkTrue('错误提示点名 remote:session', data.getSnapshot().catalogError.includes('remote:session'))
   checkTrue('设置页仍渲染「添加模型」按钮', fixture.settingsHtml().includes('添加模型'))
 
   fixture.ctx.provide('remote', fakeRemote({ catalog: DEFAULT_CATALOG }))

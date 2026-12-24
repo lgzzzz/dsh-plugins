@@ -1,10 +1,10 @@
 /**
- * TTFT 读取与显示：投影优先、窗口折叠兜底、无样本与非法值、时长格式化（与上游
- * 同款规则），以及 `withDuration` 只改写 `stats.counts` 且只追加纯时长。
+ * TTFT 读取与显示：只从 `sessionStats` projection 取值、无样本与非法值、时长格式化
+ * （与上游同款规则），以及 `withDuration` 只改写 `stats.counts` 且只追加纯时长。
  *
  * 运行：`node test/ttft.test.mjs`（或 pnpm test 跑全部）。
  */
-import { averageTTFT, foldTTFT, formatDuration, withDuration } from '../src/ttft.ts'
+import { averageTTFT, formatDuration, withDuration } from '../src/ttft.ts'
 import { check, checkFalse, checkSame, checkTrue, finish } from './helpers.mjs'
 
 const DICT = {
@@ -21,35 +21,16 @@ function fakeT(key, params = {}) {
   return render(params)
 }
 
-const timingNode = (stepStartTime, firstTokenTime) => ({
-  kind: 'assistant',
-  timing: { stepStartTime, firstTokenTime },
-})
-
 console.log('--- A 平均 TTFT 取值 ---')
 {
-  check(
-    '投影优先，不混用窗口折叠',
-    averageTTFT({ ttftMs: 6900, ttftSteps: 3 }, [timingNode(0, 999999)]),
-    2300,
-  )
-  check(
-    '投影在但样本为 0 → null（不回退到窗口）',
-    averageTTFT({ ttftMs: 0, ttftSteps: 0 }, [timingNode(0, 3000)]),
-    null,
-  )
-  check(
-    '投影缺席 → 窗口折叠',
-    averageTTFT(undefined, [timingNode(1000, 3300), timingNode(2000, 4300)]),
-    2300,
-  )
-  check('非 assistant 忽略', foldTTFT([{ kind: 'tool-result' }, timingNode(1000, 3300)]).steps, 1)
-  check('无 timing 忽略', averageTTFT(undefined, [{ kind: 'assistant' }]), null)
-  check('单边 timing 忽略', averageTTFT(undefined, [{ kind: 'assistant', timing: { stepStartTime: 1, firstTokenTime: null } }]), null)
-  check('倒挂夹到 0', averageTTFT(undefined, [timingNode(5000, 4000)]), 0)
-  check('非法 projection → null', averageTTFT({ ttftMs: Number.NaN, ttftSteps: 2 }, undefined), null)
-  check('空节点 → null', averageTTFT(undefined, []), null)
-  check('undefined 节点 → null', averageTTFT(undefined, undefined), null)
+  check('平均 = ttftMs / ttftSteps', averageTTFT({ ttftMs: 6900, ttftSteps: 3 }), 2300)
+  check('投影缺席 → null（不显示 0秒）', averageTTFT(undefined), null)
+  check('样本为 0 → null（不显示 0秒）', averageTTFT({ ttftMs: 0, ttftSteps: 0 }), null)
+  check('样本数为负 → null', averageTTFT({ ttftMs: 100, ttftSteps: -1 }), null)
+  check('非法 ttftMs → null', averageTTFT({ ttftMs: Number.NaN, ttftSteps: 2 }), null)
+  check('非法 ttftSteps → null', averageTTFT({ ttftMs: 100, ttftSteps: Number.NaN }), null)
+  check('负 ttftMs 夹到 0', averageTTFT({ ttftMs: -100, ttftSteps: 2 }), 0)
+  check('有样本且 ttftMs 为 0 → 0', averageTTFT({ ttftMs: 0, ttftSteps: 2 }), 0)
 }
 
 console.log('--- B 时长格式化（与上游逐字一致） ---')

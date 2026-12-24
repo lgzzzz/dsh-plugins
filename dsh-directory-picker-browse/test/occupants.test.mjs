@@ -1,7 +1,7 @@
 /**
  * 产物装配：`lib/client.js` 只向模块表要它真正需要的外部模块，装配后把浏览占位注册进
- * ui-workspace 的三个目录流位置；占位把 owner 会话原样转给 `directory.browser.web` 工厂，
- * 工厂缺席时渲染 null。
+ * ui-workspace 的四个目录流位置（含 Edit workspace 对话框的 **Add folder**）；占位把 owner
+ * 会话原样转给 `directory.browser.web` 工厂，工厂缺席时渲染 null。
  *
  * 运行：`node test/occupants.test.mjs`（或 pnpm test 跑全部），需要先构建 `lib/client.js`。
  */
@@ -16,6 +16,7 @@ const HOLES = [
   'conversation.hero.workspace.directoryFlow',
   'sidebar.workspaces.directoryFlow',
   'workspace.picker.directoryFlow',
+  'workspace.dialogs.directoryFlow',
 ]
 
 const failures = []
@@ -73,8 +74,8 @@ check('不向模块表要任何外部模块', requested, [])
 {
   const { slots, injected, registered } = fakeSlots()
   plugin.apply({ slots, get: (name) => (name === 'slots' ? slots : undefined), effect: () => {} })
-  check('三个目录流位置都注入了', injected, HOLES)
-  check('三处各注册一个占位', registered.map((item) => item.options.name), HOLES)
+  check('四个目录流位置都注入了', injected, HOLES)
+  check('四处各注册一个占位', registered.map((item) => item.options.name), HOLES)
 
   for (const { options, component } of registered) {
     const calls = []

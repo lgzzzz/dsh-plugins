@@ -2,7 +2,7 @@
  * 浏览器半部：一条固定键 + 一张快捷菜单 + 注册进设置页的列表编辑器。
  *
  * `primary+alt+U`（macOS `⌘⌥U`，Windows / Linux `Ctrl+Alt+U`）弹出浮层，行序固定为快捷操作
- * （`remote.forgePanel` / `remote.agentTeams`，成功也不关浮层）→ 左侧栏全部入口
+ * （`remote.worktreeUi` / `remote.agentTeams`，成功也不关浮层）→ 左侧栏全部入口
  * （`sidebar.panellist`，`Enter` / 点击走 `layout.selectPanel` 切面板）→ 设置里保存的模型
  * （`session.selectModel` 切换当前会话，成功关浮层、失败把 Host 的错误留在浮层底部）；顶部输入框
  * 直接打字筛选、候选顺序不变，`Esc` 先清筛选再退回 / 关闭。设置页注册进 `settings.section`，
@@ -99,20 +99,20 @@ import type { RemoteResult, RemoteStreamHandle } from '@deepseek-ai/dsh-typert-p
 import type { ModelCatalog } from '@deepseek-ai/dsh-api-settings-controller/types'
 import type { ModelSelectionProjection } from '@deepseek-ai/dsh-agent/types'
 import type { SessionListState, SessionSummary } from '@deepseek-ai/dsh-api-session-controller/client'
-import type { ForgePanelState } from '@deepseek-ai/dsh-experimental-client-ui-forge/types'
+import type { WorktreeUiState } from '@deepseek-ai/dsh-client-ui-worktree/types'
 import type { ShortcutFixedCommand, Shortcuts } from '@deepseek-ai/dsh-client-shortcuts/client'
 import type { IConversation } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type { SlotRegistry } from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type { ConfigForm, ConfigForms, ConfigFormSnapshot } from '@deepseek-ai/dsh-client-ui-settings/client'
 import type { SettingsPathOpView } from '@deepseek-ai/dsh-settings/types'
 // 空类型导入：只为加载上游包的模块增强，不产生任何运行时导入 —— `Context.remote` 与
-// `remote.models` / `remote.session` / `remote.forgePanel` / `remote.agentTeams`、ui-layout
+// `remote.models` / `remote.session` / `remote.worktreeUi` / `remote.agentTeams`、ui-layout
 // 声明的 `shell.overlay` 槽位键、`retainedBy.mainView` 计数、`agentTeam` 投影键都靠它；
 // `settings.section` 键与 `modelSelection` 投影键随上面同包的命名导入生效。
 import type {} from '@deepseek-ai/dsh-api-gateway/client'
 import type {} from '@deepseek-ai/dsh-api-session-controller/remote'
 import type {} from '@deepseek-ai/dsh-api-settings-controller/remote'
-import type {} from '@deepseek-ai/dsh-experimental-client-ui-forge/remote'
+import type {} from '@deepseek-ai/dsh-client-ui-worktree/remote'
 import type {} from '@deepseek-ai/dsh-agent-team/remote'
 import type {} from '@deepseek-ai/dsh-agent-team/types'
 import type {} from '@deepseek-ai/dsh-client-ui-session/client'
@@ -426,8 +426,8 @@ export function apply(ctx: Context): void {
     // 模型目录由设置控制器的 `remote.models` 提供，模型选择仍在 `remote.session`。
     let modelsRemote: Context['remote']['models'] | undefined
     let sessionRemote: Context['remote']['session'] | undefined
-    // 快捷操作的两条链路各自晚到：forge 面板负责工作树请求与 Git 检查，团队服务负责 agentTeam 开关。
-    let forgePanelRemote: Context['remote']['forgePanel'] | undefined
+    // 快捷操作的两条链路各自晚到：worktree UI 负责工作树请求与 Git 检查，团队服务负责 agentTeam 开关。
+    let worktreeUiRemote: Context['remote']['worktreeUi'] | undefined
     let agentTeamsRemote: Context['remote']['agentTeams'] | undefined
     // 左侧栏入口：整份从 `sidebar.panellist` 读，跟随注册 / 语言 / 当前面板变化；`layout`
     // 缺席时这一族整块不出现（没有可导航的目标）。
@@ -435,9 +435,9 @@ export function apply(ctx: Context): void {
     let panelEntries: readonly PanelEntry[] = []
     /** 导航到左侧栏入口后关浮层时不要再把焦点抢回 composer（画面已经不在会话上）。 */
     let skipComposerFocus = false
-    // 只为「当前目录是不是 Git 仓库」与工作树请求维持一条 forge 面板状态流；会话切换时换一条。
-    let forgePanelStream: RemoteStreamHandle<ForgePanelState, never> | undefined
-    let forgePanelStreamSession: SessionId | null = null
+    // 只为「当前目录是不是 Git 仓库」与工作树请求维持一条 worktree UI 状态流；会话切换时换一条。
+    let worktreeUiStream: RemoteStreamHandle<WorktreeUiState, never> | undefined
+    let worktreeUiStreamSession: SessionId | null = null
     /**
      * 写入成功后的乐观读数。旧投影可能在响应之后才追上：在它变成我们写入的目标之前，
      * 用它挡住旧值，否则关闭浮层再打开会把开关显示回旧状态。推来第三种值说明别处又改过
@@ -503,7 +503,7 @@ export function apply(ctx: Context): void {
     }
 
     /**
-     * 把面板流 / 会话目录推来的工作树状态与刚写入的目标对齐。
+     * 把 worktree UI 流 / 会话目录推来的工作树状态与刚写入的目标对齐。
      *
      * 写前旧值（baseline）或「未知」都保留目标；写成目标后撤掉覆盖；第三种值代表别处改过，
      * 直接采用新读数。
@@ -553,36 +553,36 @@ export function apply(ctx: Context): void {
     }
 
     /**
-     * 为「当前目录是不是 Git 仓库」维持一条 forge 面板状态流。
+     * 为「当前目录是不是 Git 仓库」维持一条 worktree UI 状态流。
      *
      * 同时读 `checkout.state` 与 `worktree`：`none` 时工作树那一行整行隐藏，工作树行与
      * hero 勾选框读同一份 `worktree.request` / `worktree.created`。会话切换就换一条流；
      * 流断开时保留最后一次读数（不把 Git 仓库误判成非仓库）。
      * @param sessionId - 当前主视图会话；没有会话时为 null。
      */
-    const startForgeFollow = (sessionId: SessionId | null): void => {
-      forgePanelStream?.dispose()
-      forgePanelStream = undefined
-      forgePanelStreamSession = sessionId
+    const startWorktreeFollow = (sessionId: SessionId | null): void => {
+      worktreeUiStream?.dispose()
+      worktreeUiStream = undefined
+      worktreeUiStreamSession = sessionId
       data.set({
         checkout: null,
         worktree: worktreeOverride?.sessionId === sessionId ? worktreeOverride.target : null,
       })
       if (sessionId === null) return
-      const remote = forgePanelRemote
+      const remote = worktreeUiRemote
       const follow = remote?.follow
       if (remote === undefined || typeof follow !== 'function') return
-      let stream: RemoteStreamHandle<ForgePanelState, never>
+      let stream: RemoteStreamHandle<WorktreeUiState, never>
       try {
         stream = follow.call(remote, sessionId)
       } catch {
         return
       }
-      forgePanelStream = stream
+      worktreeUiStream = stream
       void (async () => {
         try {
           for await (const frame of stream) {
-            if (forgePanelStream !== stream) return
+            if (worktreeUiStream !== stream) return
             const checkout = checkoutStateOf(frame)
             const worktree = worktreeFacts(frame.worktree)
             const patch: { checkout?: CheckoutState; worktree?: WorktreeFacts | null } = {}
@@ -596,18 +596,18 @@ export function apply(ctx: Context): void {
         } catch {
           // 链路断开：保留最后一次读数，工作树行不因一次断线而消失。
         } finally {
-          if (forgePanelStream === stream) forgePanelStream = undefined
+          if (worktreeUiStream === stream) worktreeUiStream = undefined
         }
       })()
     }
 
     /**
-     * 会话变化时换一条面板流；没变就不重复订阅。
+     * 会话变化时换一条 worktree UI 流；没变就不重复订阅。
      * @param sessionId - 当前主视图会话；没有会话时为 null。
      */
-    const syncForgeFollow = (sessionId: SessionId | null): void => {
-      if (forgePanelStreamSession === sessionId) return
-      startForgeFollow(sessionId)
+    const syncWorktreeFollow = (sessionId: SessionId | null): void => {
+      if (worktreeUiStreamSession === sessionId) return
+      startWorktreeFollow(sessionId)
     }
 
     /**
@@ -621,14 +621,14 @@ export function apply(ctx: Context): void {
       if (snapshot === undefined) {
         clearActionOverrides()
         data.set({ sessionId: null, current: null, worktree: null, team: null, actionPending: null, pending: false })
-        syncForgeFollow(null)
+        syncWorktreeFollow(null)
         return null
       }
       const id = snapshot.ids.find((candidate) => (snapshot.byId[candidate]?.retainedBy?.mainView ?? 0) > 0)
       if (id === undefined) {
         clearActionOverrides()
         data.set({ sessionId: null, current: null, worktree: null, team: null, actionPending: null, pending: false })
-        syncForgeFollow(null)
+        syncWorktreeFollow(null)
         return null
       }
       // 换会话时旧会话的乐观覆盖与进行中的快捷操作都必须丢掉；同一会话重读时保留，直到
@@ -638,14 +638,14 @@ export function apply(ctx: Context): void {
       const summary: SessionSummary | undefined = snapshot.byId[id]
       const values = summary?.projectionValues
       const projection: ModelSelectionProjection | undefined = values?.modelSelection
-      // 工作树改由 forge 面板流提供（见 startForgeFollow）；会话目录只负责团队投影。
+      // 工作树改由 worktree UI 流提供（见 startWorktreeFollow）；会话目录只负责团队投影。
       data.set({
         sessionId: id,
         current: projection?.next ?? projection?.lastUsed ?? null,
         team: reconcileTeam(teamFacts(values?.agentTeam)),
         ...(changed ? { actionPending: null, pending: false } : {}),
       })
-      syncForgeFollow(id)
+      syncWorktreeFollow(id)
       return id
     }
 
@@ -719,7 +719,7 @@ export function apply(ctx: Context): void {
       const current = state.current ?? state.defaultSelection
       const actions = quickActionRows({
         sessionOpen: state.sessionId !== null,
-        worktreeAvailable: forgePanelRemote !== undefined,
+        worktreeAvailable: worktreeUiRemote !== undefined,
         teamAvailable: agentTeamsRemote !== undefined,
         worktree: state.worktree,
         team: state.team,
@@ -923,7 +923,7 @@ export function apply(ctx: Context): void {
           data.set({ error: t('errWorktreeExists', { detail: facts.created.branch ?? facts.created.path ?? t('errWorktreeCreated') }) })
           return
         }
-        const remote = forgePanelRemote
+        const remote = worktreeUiRemote
         const request = remote?.requestWorktree
         const cancel = remote?.cancelWorktree
         if (remote === undefined || typeof request !== 'function' || typeof cancel !== 'function') {
@@ -934,8 +934,8 @@ export function apply(ctx: Context): void {
         data.set({ actionPending: action, error: null })
         syncRows()
         try {
-          // 远程签名的第三个实参是工作树分支名(`name`):这里的快捷操作按 HEAD 创建、
-          // 不指定名字,与上游 forge 面板的调用一致传 null。
+          // 远程签名的第二、第三个实参是基分支 `from` 与工作树分支名 `name`：这里的快捷操作
+          // 按 HEAD 创建、不指定名字，与上游 worktree UI 的调用一致传 null。
           const result = pending
             ? await cancel.call(remote, sessionId)
             : await request.call(remote, sessionId, null, null)
@@ -951,7 +951,7 @@ export function apply(ctx: Context): void {
               error: t('errActionFailed', { action: pending ? t('worktreeCancel') : t('worktreeTitle'), message: describeRemoteFailure(result.error) }),
             })
           } else {
-            // 面板流会随后推同一份状态；先按写入结果更新，避免等待一拍才看到角标变化。
+            // worktree UI 流会随后推同一份状态；先按写入结果更新，避免等待一拍才看到角标变化。
             const target: WorktreeFacts = {
               request: pending ? null : { from: null },
               created: facts?.created ?? null,
@@ -1421,7 +1421,7 @@ export function apply(ctx: Context): void {
 
     // 远程命名空间晚到也能补上：模型目录走 `remote.models`，模型选择走 `remote.session`。
     // 只 `scope.get('remote')` 不够 —— 命名空间是带 inject 守卫的生成访问器。
-    scope.inject(['remote', 'remote.models'], (inner) => {
+    scope.inject(['remote', 'remote:models'], (inner) => {
       const remote = readRemote(inner)
       const models = remote?.models
       if (models === undefined) return
@@ -1441,7 +1441,7 @@ export function apply(ctx: Context): void {
       if (data.getSnapshot().catalogStatus !== 'ready') void loadCatalog({ force: true })
     })
 
-    scope.inject(['remote', 'remote.session'], (inner) => {
+    scope.inject(['remote', 'remote:session'], (inner) => {
       const remote = readRemote(inner)
       const session = remote?.session
       if (session === undefined) return
@@ -1452,28 +1452,28 @@ export function apply(ctx: Context): void {
       }, `${name}: remote session release`)
     })
 
-    // 工作树快捷操作走 forge 面板；链路晚到或没装 forge 时整行隐藏（没有 Git 检查就无从判断）。
-    scope.inject(['remote', 'remote.forgePanel'], (inner) => {
+    // 工作树快捷操作走 worktree UI；链路晚到或没装 worktree UI 时整行隐藏（没有 Git 检查就无从判断）。
+    scope.inject(['remote', 'remote:worktreeUi'], (inner) => {
       const remote = readRemote(inner)
-      const panel = remote?.forgePanel
-      if (panel === undefined) return
-      forgePanelRemote = panel
-      startForgeFollow(data.getSnapshot().sessionId)
+      const worktreeUi = remote?.worktreeUi
+      if (worktreeUi === undefined) return
+      worktreeUiRemote = worktreeUi
+      startWorktreeFollow(data.getSnapshot().sessionId)
       inner.effect(() => () => {
-        if (forgePanelRemote !== panel) return
-        forgePanelRemote = undefined
-        forgePanelStream?.dispose()
-        forgePanelStream = undefined
-        forgePanelStreamSession = null
+        if (worktreeUiRemote !== worktreeUi) return
+        worktreeUiRemote = undefined
+        worktreeUiStream?.dispose()
+        worktreeUiStream = undefined
+        worktreeUiStreamSession = null
         worktreeOverride = null
         data.set({ actionPending: null, checkout: null, worktree: null })
         syncRows()
-      }, `${name}: forge panel release`)
+      }, `${name}: worktree ui release`)
       syncRows()
     })
 
     // 团队协作快捷操作走 agentTeams；同样允许晚到，缺席时只是行上写明不可用。
-    scope.inject(['remote', 'remote.agentTeams'], (inner) => {
+    scope.inject(['remote', 'remote:agentTeams'], (inner) => {
       const remote = readRemote(inner)
       const agentTeams = remote?.agentTeams
       if (agentTeams === undefined) return

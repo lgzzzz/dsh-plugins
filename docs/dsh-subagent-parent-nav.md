@@ -97,7 +97,7 @@ refreshProjections(parentId)` 补读一次，读完由会话列表快照带新�
 | [`check-css.mjs`](../scripts/check-css.mjs) + [`css-contract.json`](../dsh-subagent-parent-nav/css-contract.json) | 上游分区槽 / 标准 props / 目录投影 / 补读方法 / 导航方法 / 原生行 DOM 契约 / 令牌的静态契约 |
 
 `dsh.client.platform = web`、`immediately: true`：页面加载即挂，不等某个页面打开。
-`inject = ['slots', 'locale', 'uiWorkspace', 'uiSession.sessionStatus']`：任一服务缺席时整项
+`inject = ['slots', 'locale', 'uiWorkspace', 'uiSession:sessionStatus']`：任一服务缺席时整项
 不注册，不会抛出。状态表是硬依赖——同级栏的运行中判定与父会话面板同源；上游 `ui-subagent`
 也把它列在 `inject` 里，所以装了会话面板的 web profile 里它一定在。`sessions` 不在这份名单里，
 用 `ctx.get('sessions')` 按需取：它只用于补读父会话目录，缺席时只是补读不了，两栏照常显示。

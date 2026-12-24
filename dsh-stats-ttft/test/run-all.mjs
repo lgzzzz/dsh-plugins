@@ -15,6 +15,10 @@ const here = dirname(fileURLToPath(import.meta.url))
 const ORDER = [
   'ttft.test.mjs',
   'shadow.test.mjs',
+  'logic.test.mjs',
+  'panel.test.mjs',
+  'settings-lock.test.mjs',
+  'settings-lock-ui.test.mjs',
   'artifact-client.test.mjs',
 ]
 

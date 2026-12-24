@@ -125,7 +125,7 @@ const APPROVAL_COMMAND_IDS: ApprovalCommandIds = {
  * 这些动作在所有运行时都是固定行，Web 与 Desktop 都安装。
  */
 export function installApprovalBridge(ctx: Context): void {
-  ctx.inject(['shortcuts', 'sessions', 'uiSession', 'uiSession.sessionStatus'], (scope) => {
+  ctx.inject(['shortcuts', 'sessions', 'uiSession', 'uiSession:sessionStatus'], (scope) => {
     const shortcuts: Shortcuts = scope.shortcuts
     const sessions: ISessions = scope.sessions
     const uiSession: UiSessionService = scope.uiSession

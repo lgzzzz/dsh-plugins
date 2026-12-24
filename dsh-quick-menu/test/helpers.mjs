@@ -150,7 +150,7 @@ export function fakeConfigForms(form) {
 
 /**
  * 造一个假的会话目录：`ids` / `byId` 快照、主视图会话与它的投影（`modelSelection` 以及
- * `forgeWorktree` / `agentTeam` 这两份快捷操作读数），以及退回浮层焦点用的会话作用域
+ * `sessionWorktree` / `agentTeam` 这两份快捷操作读数），以及退回浮层焦点用的会话作用域
  * （`scope(id)` → `conversation.input.for(actx).focus()`）。
  *
  * @param options - `{ current, byId, modelSelection, projections, withComposer }`；
@@ -218,7 +218,7 @@ export function fakeSessions({ current, byId = {}, modelSelection = null, projec
       selection = next
       notify()
     },
-    /** 换当前会话的其余投影（`forgeWorktree` / `agentTeam`）。 */
+    /** 换当前会话的其余投影（`sessionWorktree` / `agentTeam`）。 */
     setProjections(next) {
       extra = { ...extra, ...next }
       notify()
@@ -233,7 +233,7 @@ export function fakeSessions({ current, byId = {}, modelSelection = null, projec
   return { list, focusCalls, scope }
 }
 
-/** 造一条假的 forge 面板状态流（`RemoteStreamHandle` 结构上需要的部分）。 */
+/** 造一条假的 worktree UI 状态流（`RemoteStreamHandle` 结构上需要的部分）。 */
 function makeFollowStream(frames) {
   let disposed = false
   return {
@@ -253,7 +253,7 @@ function makeFollowStream(frames) {
   }
 }
 
-/** 造一个假的远程服务：模型目录 + 模型选择 + forge 工作树 + 团队协作。 */
+/** 造一个假的远程服务：模型目录 + 模型选择 + worktree UI 工作树 + 团队协作。 */
 export function fakeRemote({
   catalog,
   catalogResults,
@@ -309,7 +309,7 @@ export function fakeRemote({
         return { ok: true, value: { selected } }
       },
     },
-    forgePanel: {
+    worktreeUi: {
       async requestWorktree(sessionId, from, name) {
         worktreeCalls.push({ sessionId, from, name })
         if (worktreeGate !== undefined) await worktreeGate
@@ -605,14 +605,15 @@ export function fakeCtx(services) {
   const cleanups = []
   const children = []
 
-  // 真实上下文里 `ctx.remote.session` 这类生成出来的命名空间服务可以单独按名字等到；只
-  // provide 了 `remote` 时，也要把本插件 inject 的命名空间同步登记进去，否则等待子 fiber
-  // 永远不会启动。新增的 remote 命名空间在这里登记。
-  const remoteNamespaces = () => ['models', 'session', 'forgePanel', 'agentTeams']
+  // 真实上下文里 `ctx.remote.session` 这类生成出来的命名空间服务可以单独按名字等到；0.4.0
+  // 起关联服务键用冒号（`remote:session`），属性读取仍是 `ctx.remote.session`。只 provide 了
+  // `remote` 时，也要把本插件 inject 的命名空间同步登记进去，否则等待子 fiber 永远不会启动。
+  // 新增的 remote 命名空间在这里登记。
+  const remoteNamespaces = () => ['models', 'session', 'worktreeUi', 'agentTeams']
   const syncRemoteSession = () => {
     const remote = registry.remote
     for (const namespace of remoteNamespaces()) {
-      const key = `remote.${namespace}`
+      const key = `remote:${namespace}`
       if (remote !== undefined && remote[namespace] !== undefined) registry[key] = remote[namespace]
       else delete registry[key]
     }

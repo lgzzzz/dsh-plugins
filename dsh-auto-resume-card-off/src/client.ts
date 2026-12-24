@@ -1,12 +1,17 @@
 /**
- * 浏览器半部：占住「会话续跑」恢复卡片的 slot 单元格，渲染空。
+ * 浏览器半部：兜底遮蔽「会话续跑」恢复卡片的 slot 单元格，渲染空。
+ *
+ * 恢复通知的主动处理在独立插件 `dsh-auto-resume-handle`（Host 半部）：它跟随官方
+ * `sessionAutoResume` 服务，把待决定 → resume、当前 run 已落定 → dismiss、earlierRuns →
+ * acknowledge，官方 view 清空后卡片本来就不会渲染。本包这一层是遮蔽兜底：处理器不可用或
+ * 失败时仍不让卡片露出；停用本插件也不影响那个独立的处理插件。
  *
  * `shell.overlay` 是 list slot，同 id 的条目按 `priority` 升序排列、只有最低的一条渲染。
  * 上游 `@deepseek-ai/dsh-session-auto-resume` 以默认 priority 0 注册
  * `session-auto-resume.card`；这里用 -1 抢在它前面，卡片组件就永远不渲染。
  *
- * 只动浏览器里的这一个单元格：Host 半部的标记、恢复队列与继续消息都不受影响，
- * 被中断的会话照常自动续跑。上游若改了卡片 id 或把 priority 压到 -1 以下，这条遮蔽即失效。
+ * 只动浏览器里的这一个单元格：Host 的标记、恢复队列与继续消息都不受影响。
+ * 上游若改了卡片 id 或把 priority 压到 -1 以下，这条遮蔽即失效（css-contract.json 钉住这些事实）。
  */
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-client-ui-layout/client'

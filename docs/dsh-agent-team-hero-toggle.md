@@ -23,14 +23,14 @@
 
 | | 行为 |
 |---|---|
-| 位置 | 槽位 `conversation.hero.options`，`id: agent-team.hero`，`order: 10`；forge 的「新建工作树」在同一槽默认 `order: 0`，所以排到它右边 |
+| 位置 | 槽位 `conversation.hero.options`，`id: agent-team.hero`，`order: 10`；worktree UI 的「新建工作树」在同一槽默认 `order: 0`，所以排到它右边 |
 | 出现时机 | 只在 **hero（空白新会话）行**：`conversationPhase` 为 `blank` 且会话已打开。首轮开始（`turn/start`）后整行消失 |
 | 外观 | 28px 高芯片：`role="switch"` 的按钮，左侧 28×16 轨道 + 圆点，右侧短标签「团队协作」；`aria-label` / `title` 用全称与说明 |
 | 状态 | `useProjection('agentTeam').enabled`，不做乐观更新；点击后只加 pending 锁，等投影追上 |
 | 写入 | 注册项 `inject(sessionId)` 交出的 `setEnabled`，最终调 `remote.agentTeams.setEnabled` |
 | 默认值 | 每次写入同时成为**新会话的默认值**（宿主半部，见下一节）；开关本身的即时行为不变 |
 | 团队模式提示词 | 是否注入只看当前会话的团队协作状态（`agentTeams.isEnabled(agent)`，即 hero 开关、`⌘⌥U` 菜单与模型菜单共用的同一份 `team/mode`）：开启时注入 `agent-team-hero-toggle:team-role` 区段（排在 `TEAM_POLICY` 后一位，顺序 601），要求组建团队执行任务、Team Lead 只负责调度、实际任务由其他团队成员完成；关闭时区段文本为空、不进入系统提示词（此前已注入的由上游追加失效说明），仅「新会话默认值」为开启不会让当前会话注入；根与所有成员看到同一段，子代理按根会话的模式判定，读不到模式（没有 `agentTeams`、独立恢复的子代理）时同样不注入 |
-| 隐藏条件 | 子代理会话（血缘或会话目录 `origin === 'subagent'` 任一成立）、`agentTeam` 投影缺席、`remote.agentTeams` 链路缺席（整项不注册） |
+| 隐藏条件 | 子代理会话（血缘或会话目录 `origin === 'subagent'` 任一成立）、`agentTeam` 投影缺席、`remote:agentTeams` 链路缺席（整项不注册） |
 | 手机端 | 宽度 ≤767px（与上游窄标题栏、左栏抽屉同一档）时整颗芯片 `display: none`：这一行在手机上本来就窄，28px 芯片会把工作区名挤掉；桌面与平板（≥768）保持原样。只隐藏显示，组件照常挂载，写默认值的宿主半部不受影响。同一断点下「新建工作树」芯片由 `dsh-ui-layout-pins` 隐藏，开始页这一行只剩工作区名 |
 | 失败反馈 | 开关旁出现红色 `!`，`title` 变成 `mode.failed` 同款文案，Console 打一次 `[dsh-agent-team-hero-toggle]` 告警；勾选态保持在投影值上，不假装成功 |
 
@@ -87,7 +87,7 @@
 
 | 文件 | 职责 |
 |---|---|
-| [`src/client.ts`](../dsh-agent-team-hero-toggle/src/client.ts) | 浏览器入口：注册字典、挂样式、等 `remote.agentTeams`、注册 hero 槽 |
+| [`src/client.ts`](../dsh-agent-team-hero-toggle/src/client.ts) | 浏览器入口：注册字典、挂样式、等 `remote:agentTeams`、注册 hero 槽 |
 | [`src/component.tsx`](../dsh-agent-team-hero-toggle/src/component.tsx) | `role="switch"` 芯片组件；读投影、pending 锁、失败标记 |
 | [`src/registration.ts`](../dsh-agent-team-hero-toggle/src/registration.ts) | 槽键 / 注册 id / `order` 与注册选项（纯模块，测试可直接 import） |
 | [`src/logic.ts`](../dsh-agent-team-hero-toggle/src/logic.ts) | 可见性、失败文案、异常收敛 |
@@ -115,7 +115,7 @@
 | 已有会话 | 不改写：它们各自记着的模式选择照旧；下次刷新只是按投影显示 |
 | 首轮开始后的会话 | hero 行消失，开关不可见；模型菜单里的旧行仍可改（A2），改动同样成为新默认 |
 | 子代理会话 | 不渲染、不补写（Host 端也会以 `TEAM_LEAD_REQUIRED` 拒绝子代理写入） |
-| 未挂团队服务的部署 | `remote.agentTeams` 等不到，开关整项不注册；宿主半部读不到 `agentTeams` 时静默跳过，不报错 |
+| 未挂团队服务的部署 | `remote:agentTeams` 等不到，开关整项不注册；宿主半部读不到 `agentTeams` 时静默跳过，不报错 |
 | 团队模式提示词 | 只在当前会话团队模式开启时注入；关闭时区段文本为空不注入，即使 `defaultEnabled` 为真也一样 |
 | 投影尚未加载 | 不渲染，投影到达后自动出现 |
 | 停用团队协作 | 直接写入，不弹确认：hero 阶段正常没有 `modelSelection.lastUsed`，上游确认条件不成立；极端情况下（已有 lastUsed 但仍处于 blank）会跳过确认，这是已知边界 |
@@ -201,7 +201,7 @@ dsh plugin --profile web add /Users/lz/dsh-plugins/dsh-agent-team-hero-toggle
 对 DSH 安装产物逐条 grep，`pnpm check:css` 触发（不挂在 `pnpm build` 上）。校验 15 条：
 
 - `conversation.hero.options` 仍被新会话行渲染（`dsh-client-ui-conversation/lib`）；
-- forge 仍以 `id: forge-panel.worktree` 注册在同一槽（`dsh-experimental-client-ui-forge/lib`）；
+- worktree UI 仍以 `id: worktree-ui.option` 注册在同一槽（`dsh-client-ui-worktree/lib`）；
 - `agentTeam` 投影键与 `agentTeams/setEnabled` 端点仍在（`dsh-agent-team/lib`）；
 - 芯片样式消费的 11 个 `--dsw-*` 令牌仍在（`dsh-client-ui-theme/lib`）。
 

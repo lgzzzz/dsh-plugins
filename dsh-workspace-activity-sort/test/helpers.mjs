@@ -11,9 +11,17 @@
  * attach / 改名等实体变更写工作区表（`table` 为 `workspaces`）。
  */
 
-/** 一份注册表实体：插件只读 `id` 与 `sessionIds`。 */
-export function ws(id, sessionIds = [], title = id, path = `C:\\work\\${id}`) {
-  return { id, title, path, sessionIds: [...sessionIds] }
+/** 一份注册表实体：0.4 的 `Workspace`（目录挂在默认环境下，实体本身没有 `path`）；插件只读 `id` 与 `sessionIds`。 */
+export function ws(id, sessionIds = [], title = id) {
+  const at = '2026-01-01T00:00:00.000Z'
+  return {
+    id,
+    defaultEnvironmentId: `env-${id}`,
+    title,
+    createdAt: at,
+    updatedAt: at,
+    sessionIds: [...sessionIds],
+  }
 }
 
 /** `session/created` 的载荷：插件读 `id` 与 `header.origin`。 */

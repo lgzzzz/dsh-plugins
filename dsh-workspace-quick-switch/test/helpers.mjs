@@ -509,9 +509,19 @@ export function fixedSessionMacKeydown(overrides = {}) {
   return fixedSessionKeydown({ control: false, meta: true, ...overrides })
 }
 
-/** 造一个宿主工作区。 */
+/** 造一个宿主工作区（0.4 的 `WorkspaceView`，必填 `defaultEnvironmentId`）。 */
 export function workspace(id, title, extra = {}) {
-  return { workspaceId: id, title, path: `/projects/${id}`, sessionIds: [], ...extra }
+  const at = '2026-01-01T00:00:00.000Z'
+  return {
+    workspaceId: id,
+    defaultEnvironmentId: `env-${id}`,
+    title,
+    path: `/projects/${id}`,
+    sessionIds: [],
+    createdAt: at,
+    updatedAt: at,
+    ...extra,
+  }
 }
 
 //#endregion

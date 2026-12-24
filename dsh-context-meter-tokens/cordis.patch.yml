@@ -1,8 +1,6 @@
-# dsh-context-meter-tokens 的 web bundle 挂载行：随 dsh.profile.bundles 自动挂载。
-# 宿主半部按 <name>/package.json 解析（空 apply）；客户端半部由 dsh.client.platform=web + immediately
-# 注册进浏览器 roster。补丁是纯客户端插件：在 conversation.composer.dock 槽里渲染自己的
-# 上下文占用读数，并用样式隐藏上游 ContextMeter；不修改 DSH 安装产物。
-# 包名 / patch id / patch name / 导出 name 五者的分工见 docs/plugin-naming.md。
+# dsh-context-meter-tokens 的退役兼容空壳挂载行：保留它只为让已挂载的 profile 链接不断开。
+# 本包不再注册任何槽位、样式或界面元素；上下文 Token 数等功能已合并到 dsh-stats-ttft。
+# 可在插件页停用或卸载本包；卸载步骤见 docs/dsh-context-meter-tokens.md。
 - insert:
     - id: dsh-context-meter-tokens
       name: dsh-context-meter-tokens

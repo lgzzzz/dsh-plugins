@@ -1,0 +1,86 @@
+{
+  "description": "dsh-auto-resume-handle 的构建后契约：官方 sessionAutoResume Host 服务的公开接口（Context 服务名、watch(signal) 流、decide(decision) 入口）与本插件依赖的处理语义（resume 仅 awaiting-decision、dismiss 移出当前 run 的 resumed/failed 报告、acknowledge 删除 earlierRuns 报告）、view 字段与状态字面量，以及官方 RecoveryCard 在空 view 时返回 null 的条件。任一事实变化，自动处理会静默失效或分类落空，待处理通知重新堆积。",
+  "checks": [
+    {
+      "id": "host-service-name",
+      "plugin": "dsh-auto-resume-handle",
+      "token": "super(ctx, \"sessionAutoResume\")",
+      "paths": [
+        "dsh-session-auto-resume/lib"
+      ],
+      "hint": "官方 Host 服务的 Context 键不再是 sessionAutoResume：本插件的 ctx.inject(['sessionAutoResume']) 永远等不到，自动处理静默不运行（遮蔽照旧藏卡片，待处理通知照旧堆积）"
+    },
+    {
+      "id": "host-watch-stream",
+      "plugin": "dsh-auto-resume-handle",
+      "pattern": "async \\*watch\\(signal\\)",
+      "paths": [
+        "dsh-session-auto-resume/lib"
+      ],
+      "hint": "官方 Host 公开的 watch(signal) 流改名或消失：本插件无法跟随 SessionAutoResumeView，待决定/落定/历史报告不再被自动处理"
+    },
+    {
+      "id": "host-decide-method",
+      "plugin": "dsh-auto-resume-handle",
+      "pattern": "decide\\(decision\\)\\s*\\{",
+      "paths": [
+        "dsh-session-auto-resume/lib"
+      ],
+      "hint": "官方 decide(decision) 入口改名或消失：本插件无法提交决定，待处理通知留在官方 view 里"
+    },
+    {
+      "id": "decide-resume-only-awaiting",
+      "plugin": "dsh-auto-resume-handle",
+      "pattern": "if \\(item\\?\\.status !== \"awaiting-decision\"\\) continue;",
+      "paths": [
+        "dsh-session-auto-resume/lib"
+      ],
+      "hint": "resume 只对 awaiting-decision 生效的语义变了：本插件 resume 的待决定会话可能被忽略，awaiting-decision 卡在卡片上"
+    },
+    {
+      "id": "decide-dismiss-settled-item",
+      "plugin": "dsh-auto-resume-handle",
+      "pattern": "else if \\(status === \"resumed\" \\|\\| status === \"failed\"\\) this\\.items\\.delete\\(sessionId\\);",
+      "paths": [
+        "dsh-session-auto-resume/lib"
+      ],
+      "hint": "dismiss 不再把当前 run 的 resumed/failed 项移出报告：本插件 dismiss 后报告仍在，官方卡片继续显示已落定条目"
+    },
+    {
+      "id": "decide-acknowledge-earlier-runs",
+      "plugin": "dsh-auto-resume-handle",
+      "pattern": "for \\(const runId of decision\\.acknowledge \\?\\? \\[\\]\\) \\{\\s*if \\(!this\\.earlier\\.delete\\(runId\\)\\) continue;",
+      "paths": [
+        "dsh-session-auto-resume/lib"
+      ],
+      "hint": "acknowledge 不再删除 earlierRuns 的历史报告：本插件 acknowledge 后「重启于…」的历史报告仍在卡片里"
+    },
+    {
+      "id": "view-shape",
+      "plugin": "dsh-auto-resume-handle",
+      "pattern": "items: SessionAutoResumeItem\\[\\];[\\s\\S]*?earlierRuns: SessionAutoResumeEarlierRun\\[\\];",
+      "paths": [
+        "dsh-session-auto-resume/lib/types"
+      ],
+      "hint": "SessionAutoResumeView 的 items/earlierRuns 字段改名或类型变了：本插件按这两个字段分类，读不到时会落空（处理每帧报错、通知不再被清）"
+    },
+    {
+      "id": "status-literals",
+      "plugin": "dsh-auto-resume-handle",
+      "token": "'awaiting-decision' | 'queued' | 'resuming' | 'resumed' | 'failed'",
+      "paths": [
+        "dsh-session-auto-resume/lib/types"
+      ],
+      "hint": "SessionAutoResumeStatus 的字面量变了：awaiting-decision→resume、resumed/failed→dismiss 的分类不再匹配，处理失效"
+    },
+    {
+      "id": "empty-view-renders-null",
+      "plugin": "dsh-auto-resume-handle",
+      "pattern": "if\\s*\\(\\s*view===null\\s*\\|\\|\\s*view\\.items\\.length===0&&view\\.earlierRuns\\.length===0\\s*\\)\\s*return null;",
+      "paths": [
+        "dsh-session-auto-resume/lib"
+      ],
+      "hint": "官方卡片不再在 view===null 或 items 与 earlierRuns 都为空时返回 null：处理干净后卡片也不会自然消失（或空视图判定被改，遮蔽兜底成为唯一保障）"
+    }
+  ]
+}

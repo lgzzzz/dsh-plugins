@@ -1,9 +1,14 @@
 /**
- * 「前台任务」活动的数据源：把**未过滤**的 roster、任务事实索引与定时器合成每个会话一份、
+ * 「前台任务」活动的数据源：把未过滤的 roster、会话事件任务事实与定时器合成每个会话一份、
  * 身份稳定的活动项快照。
  *
- * 为什么读未过滤的 roster：本插件在共享源（`ctx.jobs.state`）外面包了一层「只放行后台行」的过滤，
- * 前台行只能在包装之前的那两个原方法上读。插件安装时先把原方法绑定抓下来，这里一直用它们。
+ * 0.4 起前台 shell 调用登记为 `attached: true`，`job.list` 会把它们从 roster 里过滤掉（见
+ * `job-registry-detach`）；所以前台候选行不能只看 roster：
+ * - roster 里已有的行照旧使用（状态更鲜、还可能带 `stopping`）；
+ * - 事实索引里判为前台、roster 里又没有的行，按 `job/registered` 的字段合成一条 `JobRowView`。
+ *
+ * 同理，会话本身也不能只从 `Object.keys(raw.rows)` 来：attached 任务不产生 roster 键，正在看
+ * 的会话（`observe`）必须一直是事实索引的同步对象，否则连事件窗口都接不上。
  *
  * 三件事：
  * 1. 每个被观察会话按需接上事件窗口（`facts.sync`），事实到位后通知重算；
@@ -19,10 +24,11 @@ import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { ForegroundItemOptions } from './activity-items.ts'
 import { foregroundItemOf } from './activity-items.ts'
 import { FOREGROUND_SHOW_AFTER_MS } from './constants.ts'
+import type { JobFact } from './facts.ts'
 import type { FactsHub } from './facts-index.ts'
 import type { ForegroundClock } from './foreground.ts'
 import { projectForeground } from './foreground.ts'
-import type { JobsSourceFace, RosterSnapshot } from './types.ts'
+import type { JobRowView, JobsSourceFace, RosterSnapshot } from './types.ts'
 
 /** 未过滤的 roster 读取面（包装共享源之前抓下来的原方法）。 */
 export type RawRoster = JobsSourceFace<RosterSnapshot>
@@ -62,6 +68,31 @@ export interface ForegroundSource {
 const NO_ITEMS: readonly SessionPanelActivityItem[] = []
 
 /**
+ * 把一条任务事实合成一条前台候选行（attached 任务在 roster 里没有行）。
+ *
+ * `startedAt` / `kind` / `label` 来自 `job/registered`；`status` 与终态字段来自 `job/settled`，
+ * 还没 settle 就是 `running`。合成行没有 `output` 坐标——那只有观测流知道，而点击展开本来
+ * 就由活动项的状态决定、输出走 `jobs.observe` 的公开 follow 流（该流不按 attached 过滤）。
+ * @param fact - 一条会话事件事实。
+ * @returns roster 形状的一行。
+ */
+function rowOfFact(fact: JobFact): JobRowView {
+  const settled = fact.settled
+  return {
+    id: fact.id,
+    status: settled?.status ?? 'running',
+    ...fact.kind === undefined ? {} : { kind: fact.kind },
+    ...fact.label === undefined ? {} : { label: fact.label },
+    ...fact.startedAt === undefined ? {} : { startedAt: fact.startedAt },
+    ...settled === undefined ? {} : {
+      finishedAt: settled.finishedAt,
+      ...settled.detail === undefined ? {} : { detail: settled.detail },
+      ...settled.exitCode === undefined ? {} : { exitCode: settled.exitCode },
+    },
+  }
+}
+
+/**
  * 排一个一次性定时器。
  * @param callback - 到点执行的回调。
  * @param delayMs - 延迟毫秒（负数按 0）。
@@ -84,6 +115,8 @@ export function createForegroundSource(options: ForegroundSourceOptions): Foregr
   const clocks = new Map<string, Map<string, ForegroundClock>>()
   /** 会话 → 对外交付的快照源（同一会话身份稳定）。 */
   const sources = new Map<string, ObservableSnapshot<readonly SessionPanelActivityItem[]>>()
+  /** 被观察的会话：roster 里没有键（attached 前台任务被过滤）时也要接上事件窗口。 */
+  const watched = new Set<string>()
   const listeners = new Set<() => void>()
   let revision = 0
   let cache: {
@@ -129,14 +162,28 @@ export function createForegroundSource(options: ForegroundSourceOptions): Foregr
   function read(): Map<string, readonly SessionPanelActivityItem[]> {
     const raw = options.raw.getSnapshot()
     if (cache !== undefined && cache.raw === raw && cache.revision === revision) return cache.bySession
-    const sessions = Object.keys(raw.rows)
-    options.facts.sync(sessions)
+    // attached 前台任务不产生 roster 键，被观察的会话本身是另一份候选来源。
+    const sessions = new Set(Object.keys(raw.rows))
+    for (const sessionId of watched) sessions.add(sessionId)
+    const sessionIds = [...sessions]
+    options.facts.sync(sessionIds)
     const bySession = new Map<string, readonly SessionPanelActivityItem[]>()
     let nextDeadline: number | undefined
-    for (const sessionId of sessions) {
+    for (const sessionId of sessionIds) {
       const sessionFacts = options.facts.factsOf(sessionId)
+      const rosterRows = raw.rows[sessionId] ?? []
+      // roster 行优先（状态更鲜）；没有 roster 行的前台事实按登记字段补成候选行。
+      const rows: JobRowView[] = [...rosterRows]
+      if (sessionFacts !== undefined) {
+        const inRoster = new Set(rosterRows.map(row => String(row.id)))
+        for (const fact of sessionFacts.list()) {
+          if (inRoster.has(fact.id)) continue
+          if (sessionFacts.classify(fact.id) !== 'foreground') continue
+          rows.push(rowOfFact(fact))
+        }
+      }
       const projection = projectForeground({
-        rows: raw.rows[sessionId] ?? [],
+        rows,
         clocks: clocksOf(sessionId),
         classOf: id => sessionFacts?.classify(id) ?? 'pending',
         now: now(),
@@ -197,6 +244,11 @@ export function createForegroundSource(options: ForegroundSourceOptions): Foregr
   return {
     observe(sessionId) {
       const key = String(sessionId)
+      if (!watched.has(key)) {
+        watched.add(key)
+        revision += 1
+        cache = undefined
+      }
       let source = sources.get(key)
       if (source === undefined) {
         source = {
@@ -218,6 +270,7 @@ export function createForegroundSource(options: ForegroundSourceOptions): Foregr
       stopFacts = undefined
       listeners.clear()
       sources.clear()
+      watched.clear()
       clocks.clear()
       cache = undefined
     },
