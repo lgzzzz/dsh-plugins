@@ -15,8 +15,7 @@
   性能与用量   [详细 ▾]   ← 禁用，不能改成「简洁」
 ```
 
-原来的 `dsh-context-meter-tokens` 已合并到这里并退役为兼容空壳，见
-[dsh-context-meter-tokens.md](dsh-context-meter-tokens.md)。
+原来的 `dsh-context-meter-tokens` 已合并到这里，旧包已从仓库移除。
 
 -----
 
@@ -334,27 +333,11 @@ node scripts/check-css.mjs --manifest dsh-performance-context-usage/contract.jso
 `dsh plugin --profile web remove dsh-performance-context-usage`）；HMR 会移除插件的行并清理，页面不需要刷新。
 此时「性能与用量」设置行恢复可编辑。
 
-### 退役的旧壳 `dsh-context-meter-tokens`
-
-上下文 Token 数功能已合并到本插件；旧包已退役为兼容空壳（保留目录 / `package.json` /
-`cordis.patch.yml` 是为了不断开已有 profile 链接，不再注册任何槽位、样式或界面元素）。如果
-profile 里仍挂着旧壳，它不影响本插件，但建议在「设置 → 插件」卸载，或：
-
-```bash
-dsh plugin --profile web remove dsh-context-meter-tokens
-```
-
-卸载旧壳不需要重装或改动 `dsh-performance-context-usage`，也不影响 TTFT、上下文 Token 数与设置锁；页面若
-仍显示旧壳的插件条目，刷新一次即可。旧壳说明见
-[dsh-context-meter-tokens.md](dsh-context-meter-tokens.md)。本仓库不改 `~/.dsh` 里的 profile；
-上述移除由用户在 profile 侧手动完成。
-
 -----
 
 ## 进一步探索
 
 - [仓库文档索引](README.md) —— 构建、挂载与全部插件的入口。
-- [`dsh-context-meter-tokens.md`](dsh-context-meter-tokens.md) —— 退役空壳说明与手动卸载步骤。
 - [`dsh-turn-process-display-control.md`](dsh-turn-process-display-control.md) —— 同一 `ui-chat` 命名空间里的
   三字段设置锁与 `transcript-view` 行；两把锁的并存在本页「性能与用量锁定」里说明。
 - [`dsh.client.inject` 完整说明](dsh-client-inject.md) —— 客户端半部的加载顺序与服务注入边界。

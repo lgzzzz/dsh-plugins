@@ -1,6 +1,0 @@
-{
-  "meta": {
-    "title": "上下文占用显示 Token 数（已合并）",
-    "description": "本包已退役为兼容空壳：上下文占用 Token 数等功能已合并到 dsh-performance-context-usage，并由它提供。本包不再注册槽位、样式或界面元素，可安全停用或在插件页卸载。"
-  }
-}

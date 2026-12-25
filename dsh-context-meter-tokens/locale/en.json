@@ -1,6 +1,0 @@
-{
-  "meta": {
-    "title": "Context meter tokens (merged)",
-    "description": "Retired compatibility shell: context-token readings and the other features now live in dsh-stats-ttft. This package registers no slots, styles or UI and can be disabled or uninstalled."
-  }
-}
