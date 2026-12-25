@@ -195,27 +195,11 @@ rules. Set and clear it with `proxy_routing_temp`; permanent rules and
 
 ## Skills
 
-The plugin ships two skills.
+The plugin ships one skill.
 
 - `proxy-routing` is model-invocable and user-invocable (`/proxy-routing`). It
   carries the rule semantics, templates, and traps, and is the condition that
   unlocks the six rule-changing, temporary-rule, and subscription tools.
-- `ttft-node-selection` is user-only (`/ttft-node-selection`). It measures the
-  time to first byte each exit actually delivers to the OpenCode Go and Command
-  Code streaming endpoints, ranks exits by median, then writes the winners into
-  the routing rules. Its candidates are every node in the current inventory,
-  whichever subscription it came from, plus a direct (`direct`) baseline to
-  show whether the service needs a proxy at all: neither the skill body nor its
-  script names a node or a subscription, so adding or removing subscriptions
-  needs no skill change. It never enters the model catalog and the `skill` tool
-  cannot load it: the measurement starts a separate Xray process, spends real
-  API calls, and edits routing rules, so it must start from a user message.
-
-`ttft-node-selection` reads `assets/ttft-node-selection.md` on every load; its
-script lives in `assets/ttft-node-selection/scripts/ttft.mjs`, the skill's base
-directory. It is a bundled-tier skill: a skill with the same name in
-`.agents/skills/` or `$DSH_HOME/skills` wins over this one, so remove that copy
-to use the packaged skill.
 
 ## Panel
 

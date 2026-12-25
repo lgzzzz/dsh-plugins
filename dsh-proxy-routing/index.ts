@@ -20,7 +20,6 @@ import { RingLog } from './src/log.ts'
 import { ProxyService } from './src/service.ts'
 import { routingSkill } from './src/skill.ts'
 import { ProxyStore } from './src/store.ts'
-import { provider as ttftSkillProvider } from './src/ttft-skill.ts'
 import { registerTools, SKILL_GATED_TOOLS } from './src/tools.ts'
 
 /** 插件 id：patch 行、客户端 bundle 名、诊断前缀都用它。 */
@@ -47,8 +46,6 @@ export async function apply(ctx: Context, config: unknown): Promise<void> {
 
   // 技能先注册：`proxy-routing` 是改写类工具的解锁条件。
   ctx.effect(() => ctx.skills.register(routingSkill), 'dsh-proxy-routing: routing skill')
-  // `ttft-node-selection` 只给用户调用；provider 注册随 fiber 卸载自动注销。
-  ctx.skills.registerProvider(() => ttftSkillProvider)
   const gate = createSkillGatedTools(ctx, {
     exposure: resolved.toolExposure,
     skill: routingSkill.name,

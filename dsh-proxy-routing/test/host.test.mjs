@@ -41,16 +41,7 @@ checkEqual(skills[0].name, 'proxy-routing', '技能名')
 check(skills[0].content.includes('geosite:'), '技能正文讲了值约定')
 checkEqual(skills[0].invocation, { modelInvocable: true, userInvocable: true }, '技能对模型与用户都可见')
 
-checkEqual(providers.length, 1, '注册了第二个技能的 provider')
-const ttftSkill = providers[0]({})
-checkEqual(ttftSkill.name, 'dsh-proxy-routing', '第二个技能的 provider 名与插件一致')
-const [ttftCandidate] = await ttftSkill.list({})
-checkEqual(ttftCandidate.name, 'ttft-node-selection', '第二个技能名')
-checkEqual(
-  ttftCandidate.invocation,
-  { modelInvocable: false, userInvocable: true },
-  '第二个技能只给用户：不进模型目录，入口是 /ttft-node-selection',
-)
+checkEqual(providers.length, 0, '没有注册额外的技能 provider')
 
 console.log('host: 读接口')
 
