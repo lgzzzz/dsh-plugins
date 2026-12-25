@@ -75,6 +75,12 @@ export const CARD_CSS = `
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+.dsh-root-password-cooldown {
+  margin: 0;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-secondary);
+}
 .dsh-root-password-warning,
 .dsh-root-password-insecure,
 .dsh-root-password-last-error,
@@ -345,6 +351,7 @@ export const CARD_CSS = `
 }
 .dsh-root-password-card[data-root-password-source="approval"] .dsh-root-password-title,
 .dsh-root-password-card[data-root-password-source="approval"] .dsh-root-password-intro,
+.dsh-root-password-card[data-root-password-source="approval"] .dsh-root-password-cooldown,
 .dsh-root-password-card[data-root-password-source="approval"] .dsh-root-password-meta,
 .dsh-root-password-card[data-root-password-source="approval"] .dsh-root-password-label,
 .dsh-root-password-card[data-root-password-source="approval"] .dsh-root-password-param-value,

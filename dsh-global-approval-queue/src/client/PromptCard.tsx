@@ -15,8 +15,10 @@
  * 所有卡片都不显示「请求来源」标题，来源只以主智能体 / 子智能体两行呈现：主智能体行是
  * 主智能体会话的标题，子智能体行是创建子智能体时生成的标签（缺失时退回会话标题）。
  *
- * 没有候选时返回 `null`。卡片通过 `useDocumentPortal` 挂到 document.body，键盘归属由 document
- * 捕获阶段监听器持有（Escape 拒绝/取消、Enter 允许一次、Tab 在卡片内循环）。
+ * 没有候选时返回 `null`。卡片通过 `useDocumentPortal` 挂到 document.body。每张卡成为队首时先进入
+ * 2 秒只读冷却（首帧无截止点即锁定，截止点在提交后的 effect 里起算；鼠标和键盘都不作答）；
+ * 冷却结束后 document 捕获阶段只接管 Enter（同意 / 提交）与 Esc（拒绝 / 取消），并在前台卡片上
+ * 拦下 Tab（不移动 / 不循环焦点）；Space 只在会激活按钮 / 复选框 / summary 时被拦下。
  */
 import {
   useCallback,
@@ -49,6 +51,20 @@ import type {
 import type { SessionPendingInteraction } from '@deepseek-ai/dsh-client-ui-session/client'
 import type { Translate } from './locale.ts'
 import { ApprovalArguments } from './ApprovalArguments.tsx'
+import {
+  blocksImeTailNative,
+  cooldownRemaining,
+  createCompositionGuard,
+  enterActivationAllowed,
+  isCooldownLocked,
+  isTopmostModal,
+  keyDirective,
+  monotonicNow,
+  MODAL_SELECTOR,
+  spaceTargetKind,
+  syncCardCooldown,
+  type CardCooldown,
+} from './approval-guard.ts'
 import {
   buildAnswer,
   formatRemaining,
@@ -117,8 +133,6 @@ type CardKind = 'password' | 'confirm' | 'approval' | 'question'
 const POLL_MS = 1000
 /** 回答请求的超时（毫秒）；超时后恢复输入并提示网络错误。 */
 const ANSWER_TIMEOUT_MS = 30_000
-/** 卡片内可聚焦元素。 */
-const FOCUSABLE_SELECTOR = 'button:not([disabled]), input:not([disabled]), [tabindex="0"]'
 
 /** 没有 approval-intent question 时 `useSyncExternalStore` 的稳定空观察源。 */
 const NOOP_SUBSCRIBE = (_listener: () => void): (() => void) => () => {}
@@ -128,26 +142,6 @@ const readEmptyQuestionSnapshot = (): ApprovalQuestionSnapshot => EMPTY_QUESTION
 /** 取当前页面是否经由非本机明文 HTTP 打开。 */
 function pageUsesInsecureTransport(): boolean {
   return isInsecureTransport(window.location.protocol, window.location.hostname)
-}
-
-/** 卡片内当前可见、可聚焦的控件（含用于阅读 / 滚动的命令块）。 */
-function focusablesWithin(root: HTMLElement): HTMLElement[] {
-  return Array.from(root.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR))
-    .filter(element => element.getClientRects().length > 0)
-}
-
-/** 事件目标是否落在可输入文本的控件里（此时 Enter 不归审批快捷键）。 */
-function isTextEntryTarget(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) return false
-  if (target.isContentEditable) return true
-  const tag = target.tagName
-  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true
-  return target.closest('input, textarea, select, [contenteditable=""], [contenteditable="true"]') !== null
-}
-
-/** 事件目标是否是按钮 / 链接（Enter 交给它自己的激活语义，避免抢走「拒绝」按钮上的 Enter）。 */
-function isButtonLikeTarget(target: EventTarget | null): boolean {
-  return target instanceof Element && target.closest('button, a[href], [role="button"]') !== null
 }
 
 /**
@@ -219,6 +213,10 @@ export function PromptCard({
   const [busyKey, setBusyKey] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [offline, setOffline] = useState(false)
+  /** 当前卡片的冷却截止点；只在提交后的 effect 里写入（见下方 effect）。 */
+  const [cooldown, setCooldown] = useState<CardCooldown | null>(null)
+  /** 仅用于在冷却到点时触发一次重渲染，让禁用状态及时解除。 */
+  const [cooldownTick, setCooldownTick] = useState(0)
   /** 当前队首审批对应的 tool/call 原始参数（带审批键，避免切换队首时短暂显示旧参数）。 */
   const [toolCall, setToolCall] = useState<{ readonly approvalKey: string; readonly call: ApprovalToolCall } | null>(null)
   /** approval-intent question 的持久授权勾选状态（切换队首时清零）。 */
@@ -236,6 +234,10 @@ export function PromptCard({
   const busyRef = useRef(false)
   const sourceRef = useRef<'sudo' | 'approval' | 'question' | null>(null)
   const activeKeyRef = useRef<string | null>(null)
+  /** 当前队首卡的冷却（key + 单调时间截止点）：渲染期按队首键同步，切卡 / 重新出现就重计。 */
+  const cooldownRef = useRef<CardCooldown | null>(null)
+  /** Enter 的统一入口（同意 / 提交 / 确认），由每轮渲染更新，键盘监听器读取最新状态。 */
+  const enterRef = useRef<() => void>(() => {})
   const answerRef = useRef<(action: PromptAction) => void>(() => {})
   const approvalAnswerRef = useRef<(outcome: ApprovalDecision) => void>(() => {})
   const questionAnswerRef = useRef<(outcome: 'allow' | 'reject') => void>(() => {})
@@ -308,6 +310,17 @@ export function PromptCard({
       ? 'approval'
       : questionApproval !== null ? 'question' : null
   activeKeyRef.current = currentKey
+  // 冷却截止点只在提交后的 effect 里创建（见下面那个 effect）：当前卡片还没有匹配的截止点时
+  // 一律视为锁定，所以首帧 / SSR 一定是锁定态，也不会因为并发渲染延迟提交而缩短冷却。
+  // 同一个 key 已有截止点时不重新计时；任何新卡（首次、直接换卡、清空后重现）都计 2 秒。
+  cooldownRef.current = cooldown
+  const coolingDown = isCooldownLocked(cooldown, currentKey, monotonicNow())
+  /** 事件 / 提交入口用实时时钟检查同一份冷却状态（不依赖可能滞后的渲染闭包）。 */
+  const cooldownActive = (): boolean => isCooldownLocked(
+    cooldownRef.current,
+    activeKeyRef.current,
+    monotonicNow(),
+  )
 
   // 轮询：串行执行，回答前发出的回包不会把已结束的提示又带回来。
   useEffect(() => {
@@ -441,6 +454,46 @@ export function PromptCard({
     }
   }, [busy, currentKey, kind, expired])
 
+  // 冷却从提交 / 可见时起算：首帧没有匹配的截止点，isCooldownLocked 已把它当作锁定；
+  // 这里在 effect（提交并绘制后）才写入截止点并触发重渲染。同一个 key 已有截止点时不动，
+  // 因此轮询 / 重渲染不会延长；切到下一条或队列清空后重新出现都会拿到新的 2 秒。
+  useEffect(() => {
+    const stateKey = cooldown?.key ?? null
+    if (stateKey === currentKey) return
+    setCooldown(syncCardCooldown(cooldown, currentKey, monotonicNow()))
+  }, [currentKey, cooldown])
+
+  // 冷却结束的瞬间触发一次重渲染（按钮 / 输入框解除禁用、提示消失）；时钟用单调时间，
+  // 每次到点后若仍未解锁（定时器偶发提前）会凭 cooldownTick 重新排一次。
+  useEffect(() => {
+    if (!coolingDown || cooldown === null || cooldown.key !== currentKey) return
+    const remaining = cooldownRemaining(cooldown, monotonicNow())
+    const timer = setTimeout(() => setCooldownTick(value => value + 1), Math.max(0, remaining) + 1)
+    return () => clearTimeout(timer)
+  }, [coolingDown, currentKey, cooldown, cooldownTick])
+
+  // 冷却结束后把焦点交回主控件（密码卡片是输入框，其余是确认按钮），用户可立即输入或用
+  // Enter / Esc；若焦点已经在卡片内其它控件上，或另一层模态盖在上面，则不抢焦点。
+  const wasCoolingRef = useRef(true)
+  useEffect(() => {
+    const wasCooling = wasCoolingRef.current
+    wasCoolingRef.current = coolingDown
+    if (!wasCooling || coolingDown || currentKey === null) return
+    const root = cardRef.current
+    if (root === null) return
+    if (!isTopmostModal(root, root.ownerDocument.querySelectorAll(MODAL_SELECTOR))) return
+    const active = document.activeElement
+    if (active !== null && active !== root && root.contains(active)) return
+    if (prompt?.kind === 'password' && inputRef.current !== null && !inputRef.current.disabled) {
+      inputRef.current.focus()
+    } else if ((prompt?.kind === 'confirm' || approval !== null || questionApproval !== null)
+      && confirmRef.current !== null && !confirmRef.current.disabled) {
+      confirmRef.current.focus()
+    } else {
+      root.focus()
+    }
+  }, [coolingDown, currentKey])
+
   // 审批卡显示期间短暂 retain 对应会话，从事件窗口里找该 callId 的 tool/call 取完整参数；
   // 审批请求与事件日志是两条链路：订阅 eventSource 直到解析出调用（可能稍后才 append），
   // 答完 / 换队首 / 卸载时停止观察并释放。取不到就只是不显示参数区，不影响作答。
@@ -483,7 +536,8 @@ export function PromptCard({
   }, [currentKey, approvalSessionId, approvalCallId, approvalToolName, sessions])
 
   const submitAnswer = async (action: PromptAction): Promise<void> => {
-    if (prompt === null || busy || currentKey === null) return
+    if (prompt === null || busy || currentKey === null || cooldownActive()) return
+    if (expired && action !== 'cancel') return
     const key = currentKey
     const target = prompt
     const body = buildAnswer(target, action, password)
@@ -538,7 +592,7 @@ export function PromptCard({
   answerRef.current = (action) => { void submitAnswer(action) }
 
   const submitApproval = (outcome: ApprovalDecision): void => {
-    if (approval === null || busy || currentKey === null) return
+    if (approval === null || busy || currentKey === null || cooldownActive()) return
     const key = currentKey
     const gate = gateRef.current ?? (gateRef.current = createApprovalAnswerGate())
     const answer = gate.answer(approval, outcome)
@@ -556,7 +610,7 @@ export function PromptCard({
   approvalAnswerRef.current = submitApproval
 
   const submitQuestionApproval = (outcome: 'allow' | 'reject'): void => {
-    if (questionApproval === null || questionItem === null || currentKey === null || busy) return
+    if (questionApproval === null || questionItem === null || currentKey === null || busy || cooldownActive()) return
     const snapshot = questionApproval.getSnapshot()
     if (snapshot.closed || snapshot.channel === 'none') return
     if (questionBusyRef.current === currentKey) return
@@ -584,57 +638,96 @@ export function PromptCard({
   }
   questionAnswerRef.current = submitQuestionApproval
 
-  // 键盘归属放在 document 捕获阶段：焦点在不相关的元素上（点了遮罩、控件临时禁用导致
-  // 焦点落到 body、下方还有 DSH Modal 的焦点陷阱）时，Escape / Enter / Tab 仍由本卡片处理。
+  // 键盘归属放在 document 捕获阶段：卡片处于前台时接管 Enter（同意 / 提交）、Esc（拒绝 /
+  // 取消）与 Tab（拦下但不移动焦点，不做焦点循环 / 不让焦点离开）。其它键（包括带修饰键的
+  // Enter / Esc）不放行原生激活：
+  // 按钮、summary 与表单在带修饰键回车或空格时的默认动作由 keyDirective 拦下。浮层盖到本卡上方、
+  // 别的处理器已消费（defaultPrevented）或 IME 组合中时，一律让出。
   useEffect(() => {
     if (currentKey === null) return
+    const composition = createCompositionGuard()
+    const onCompositionStart = (): void => { composition.start() }
+    const onCompositionEnd = (): void => { composition.end() }
+    const onWindowBlur = (): void => { composition.blur() }
     const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.defaultPrevented || event.isComposing) return
-      if (event.ctrlKey || event.altKey || event.metaKey) return
-      if (event.key === 'Escape') {
-        if (event.shiftKey) return
-        event.preventDefault()
-        event.stopPropagation()
-        if (event.repeat || busyRef.current) return
+      const compositionGuard = composition.guards(event.isComposing, event.keyCode)
+      if (event.defaultPrevented) return
+      const root = cardRef.current
+      if (root === null) return
+      if (!isTopmostModal(root, root.ownerDocument.querySelectorAll(MODAL_SELECTOR))) return
+      const target = event.target instanceof Element ? event.target : null
+      const facts = {
+        key: event.key,
+        code: event.code,
+        repeat: event.repeat,
+        isComposing: event.isComposing,
+        keyCode: event.keyCode,
+        defaultPrevented: event.defaultPrevented,
+        ctrlKey: event.ctrlKey,
+        altKey: event.altKey,
+        metaKey: event.metaKey,
+        shiftKey: event.shiftKey,
+        compositionGuard,
+      }
+      const directive = keyDirective(facts, {
+        coolingDown: cooldownActive(),
+        busy: busyRef.current,
+        spaceTarget: spaceTargetKind(target),
+      })
+      if (directive === 'pass') {
+        // compositionend 后迟到的 Enter 等键不能走浏览器原生表单提交 / 按钮激活 / Tab 焦点移动；
+        // 组合进行中的键（isComposing / keyCode 229）不拦，交还 IME。
+        if (blocksImeTailNative(facts, compositionGuard)) {
+          event.preventDefault()
+          event.stopPropagation()
+        }
+        return
+      }
+      event.preventDefault()
+      event.stopPropagation()
+      if (directive === 'allow') {
+        enterRef.current()
+        return
+      }
+      if (directive === 'reject') {
         if (sourceRef.current === 'question') questionAnswerRef.current('reject')
         else if (sourceRef.current === 'approval') approvalAnswerRef.current('rejected')
         else answerRef.current('cancel')
-        return
       }
-      if (event.key === 'Enter' && (sourceRef.current === 'approval' || sourceRef.current === 'question')) {
-        if (event.shiftKey) return
-        if (isTextEntryTarget(event.target) || isButtonLikeTarget(event.target)) return
-        event.preventDefault()
-        event.stopPropagation()
-        if (event.repeat || busyRef.current) return
-        if (sourceRef.current === 'question') questionAnswerRef.current('allow')
-        else approvalAnswerRef.current('allowed-once')
-        return
-      }
-      if (event.key !== 'Tab') return
+    }
+    // 有些浏览器的按钮 / 复选框激活发生在 keyup；只针对激活型目标再拦一次（文本输入框里的
+    // 空格 / 回车照常输入），保证 Space 与带修饰键的 Enter 在任何情况下都不会触发决定或折叠。
+    const onKeyUp = (event: KeyboardEvent): void => {
+      composition.release()
+      if (event.defaultPrevented || event.isComposing) return
+      const isSpace = event.key === ' ' || event.key === 'Spacebar' || event.code === 'Space'
+      if (!isSpace && event.key !== 'Enter') return
       const root = cardRef.current
       if (root === null) return
+      if (!isTopmostModal(root, root.ownerDocument.querySelectorAll(MODAL_SELECTOR))) return
+      const target = event.target instanceof Element ? event.target : null
+      if (spaceTargetKind(target) !== 'activation') return
       event.preventDefault()
       event.stopPropagation()
-      const items = focusablesWithin(root)
-      if (items.length === 0) {
-        root.focus()
-        return
-      }
-      const active = document.activeElement
-      const index = active instanceof HTMLElement ? items.indexOf(active) : -1
-      let next: number
-      if (event.shiftKey) next = index <= 0 ? items.length - 1 : index - 1
-      else next = index === -1 || index === items.length - 1 ? 0 : index + 1
-      items[next]?.focus()
     }
+    document.addEventListener('compositionstart', onCompositionStart, true)
+    document.addEventListener('compositionend', onCompositionEnd, true)
+    window.addEventListener('blur', onWindowBlur)
     document.addEventListener('keydown', onKeyDown, true)
-    return () => document.removeEventListener('keydown', onKeyDown, true)
+    document.addEventListener('keyup', onKeyUp, true)
+    return () => {
+      window.removeEventListener('blur', onWindowBlur)
+      document.removeEventListener('compositionend', onCompositionEnd, true)
+      document.removeEventListener('compositionstart', onCompositionStart, true)
+      document.removeEventListener('keydown', onKeyDown, true)
+      document.removeEventListener('keyup', onKeyUp, true)
+    }
   }, [currentKey])
 
-  const onSubmit = (event: FormEvent<HTMLFormElement>): void => {
-    event.preventDefault()
-    if (current === null || busy) return
+  // Enter 的统一入口：队列队首无论是什么卡片都表示同意 / 提交 / 确认。守卫与按钮提交入口共用
+  // 同一份「冷却中 / 提交中」判断；输入法组合中的 Enter 已在 keyDirective 里放行，不会到这里。
+  const activateCurrent = (): void => {
+    if (current === null || !enterActivationAllowed({ coolingDown: cooldownActive(), busy, expired })) return
     if (questionApproval !== null) {
       submitQuestionApproval('allow')
       return
@@ -653,6 +746,12 @@ export function PromptCard({
       return
     }
     void submitAnswer('submit')
+  }
+  enterRef.current = activateCurrent
+
+  const onSubmit = (event: FormEvent<HTMLFormElement>): void => {
+    event.preventDefault()
+    activateCurrent()
   }
 
   const Portal = useDocumentPortal?.() ?? null
@@ -731,6 +830,7 @@ export function PromptCard({
   const insecure = prompt !== null && prompt.kind === 'password' && pageUsesInsecureTransport()
   const hasLastError = prompt !== null && prompt.lastError !== null && prompt.lastError !== ''
   const primaryDisabled = busy
+    || coolingDown
     || expired
     || (approval !== null && !approval.answerable)
     || (questionApproval !== null && !questionAnswerable)
@@ -788,8 +888,10 @@ export function PromptCard({
         aria-labelledby={titleId}
         aria-describedby={cardDescribedBy}
         aria-busy={busy}
+        aria-disabled={coolingDown ? 'true' : undefined}
         tabIndex={-1}
         data-root-password-card=""
+        data-root-password-cooling={coolingDown ? 'true' : undefined}
         data-root-password-source={current.source}
         data-root-password-kind={questionApproval !== null ? 'question-approval' : approval !== null ? 'tool-approval' : undefined}
         onMouseMove={questionApproval === null ? undefined : holdQuestionCountdown}
@@ -828,11 +930,20 @@ export function PromptCard({
               </span>
             ) : null}
           </div>
+          {coolingDown ? (
+            <p className="dsh-root-password-cooldown" data-root-password-cooling-hint="" role="status">
+              {t('cooldownHint')}
+            </p>
+          ) : null}
 
           {questionApproval !== null ? (
             <>
               {questionWarning !== null ? (
-                <details className="dsh-root-password-intent-warning" data-root-password-intent-warning="">
+                <details
+                  className="dsh-root-password-intent-warning"
+                  data-root-password-intent-warning=""
+                  onClick={(event) => { if (cooldownActive()) event.preventDefault() }}
+                >
                   <summary>{questionWarning.label ?? t('approvalRisks')}</summary>
                   <div className="dsh-root-password-intent-warning-title">{questionWarning.title}</div>
                   {questionWarning.detail.split('\n\n').map((paragraph, index) => (
@@ -868,8 +979,11 @@ export function PromptCard({
                   <input
                     type="checkbox"
                     checked={remembered}
-                    disabled={busy || !questionAnswerable}
-                    onChange={(event) => { setRemembered(event.target.checked) }}
+                    disabled={busy || coolingDown || !questionAnswerable}
+                    onChange={(event) => {
+                      if (cooldownActive()) return
+                      setRemembered(event.target.checked)
+                    }}
                   />
                   <span>{questionRememberLabel}</span>
                 </label>
@@ -979,7 +1093,7 @@ export function PromptCard({
                       autoCorrect="off"
                       autoCapitalize="off"
                       spellCheck={false}
-                      disabled={busy || expired}
+                      disabled={busy || coolingDown || expired}
                       aria-invalid={error !== null}
                       onChange={(event) => {
                         setPassword(event.target.value)
@@ -991,7 +1105,7 @@ export function PromptCard({
                       className="dsh-root-password-eye"
                       aria-label={revealed ? t('hidePassword') : t('showPassword')}
                       aria-pressed={revealed}
-                      disabled={busy || expired}
+                      disabled={busy || coolingDown || expired}
                       onClick={() => { setRevealed(value => !value) }}
                     >
                       {revealed ? t('hide') : t('show')}
@@ -1025,6 +1139,7 @@ export function PromptCard({
               type="button"
               className="dsh-root-password-button"
               disabled={busy
+                || coolingDown
                 || (approval !== null && !approval.answerable)
                 || (questionApproval !== null && !questionAnswerable)}
               onClick={() => {

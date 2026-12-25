@@ -369,6 +369,11 @@ test('客户端 apply：注册全局等待卡片注入与 composer 审批占位�
   assert.ok(markup.includes('允许一次'))
   assert.ok(markup.includes('拒绝'))
   assert.ok(!markup.includes('sudo 密码'))
+  // 每张卡首次渲染先进入 2 秒冷却：整卡标出冷却态，两个决定按钮都必须禁用。
+  assert.ok(markup.includes('data-root-password-cooling="true"'))
+  assert.ok(markup.includes('data-root-password-cooling-hint=""'))
+  assert.ok(markup.includes('请稍候，冷却结束后再操作。'))
+  assert.ok((markup.match(/disabled=""/g) ?? []).length >= 2, '冷却中拒绝与允许按钮都应禁用')
   // 审批卡移除按键说明、黄色警告与「请求来源」标题；主智能体会话标题与子智能体创建标签保留。
   assert.ok(!markup.includes('按 Enter 允许一次'))
   assert.ok(!markup.includes('Esc 拒绝'))
@@ -453,6 +458,7 @@ test('客户端 apply：注册全局等待卡片注入与 composer 审批占位�
     resolveText: text => text.zh ?? text.en,
   }))
   assert.ok(appMarkup.includes('data-root-password-kind="question-approval"'))
+  assert.ok(appMarkup.includes('data-root-password-cooling="true"'))
   assert.ok(appMarkup.includes('允许智能体自动操作此应用吗？'))
   assert.ok(appMarkup.includes('允许后，智能体将能够查看并操作此应用。你可随时在插件设置中管理应用权限。'))
   assert.ok(appMarkup.includes('Google Chrome') && appMarkup.includes('https://example.test/icon.png'))
