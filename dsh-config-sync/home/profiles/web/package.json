@@ -20,7 +20,6 @@
         "dsh-token-usage-and-cost",
         "dsh-job-output-reveal",
         "dsh-performance-context-usage",
-        "@deepseek-ai/dsh-experimental-session-search",
         "dsh-lan-proxy",
         "dsh-lock-layout",
         "dsh-unified-font-sizes",
