@@ -74,14 +74,12 @@ export function ApprovalArguments({
     if (!view.empty) return null
     return (
       <div id={id} className="dsh-root-password-params" data-root-password-params="">
-        <div className="dsh-root-password-params-title">{t('approvalParamsLabel')}</div>
         <div className="dsh-root-password-param-empty">{t('approvalParamsEmpty')}</div>
       </div>
     )
   }
   return (
     <div id={id} className="dsh-root-password-params" data-root-password-params="">
-      <div className="dsh-root-password-params-title">{t('approvalParamsLabel')}</div>
       {rows.map((row, index) => (
         <ArgumentRow
           key={`${row.key}-${String(index)}`}

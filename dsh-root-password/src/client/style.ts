@@ -105,13 +105,6 @@ export const CARD_CSS = `
 .dsh-root-password-meta-label {
   color: var(--dsw-alias-label-secondary);
 }
-.dsh-root-password-requester-heading {
-  grid-column: 1 / -1;
-  margin-top: 4px;
-  color: var(--dsw-alias-label-secondary);
-  font-size: 12px;
-  line-height: 18px;
-}
 .dsh-root-password-meta-value {
   min-width: 0;
   color: var(--dsw-alias-label-primary);
@@ -137,12 +130,6 @@ export const CARD_CSS = `
   flex-direction: column;
   gap: 12px;
   min-width: 0;
-}
-.dsh-root-password-params-title {
-  font-size: 14px;
-  line-height: 22px;
-  font-weight: 600;
-  color: var(--dsw-alias-label-primary);
 }
 .dsh-root-password-param-key {
   font-family: var(--ds-font-family-code, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace);
@@ -360,7 +347,6 @@ export const CARD_CSS = `
 .dsh-root-password-card[data-root-password-source="approval"] .dsh-root-password-intro,
 .dsh-root-password-card[data-root-password-source="approval"] .dsh-root-password-meta,
 .dsh-root-password-card[data-root-password-source="approval"] .dsh-root-password-label,
-.dsh-root-password-card[data-root-password-source="approval"] .dsh-root-password-params-title,
 .dsh-root-password-card[data-root-password-source="approval"] .dsh-root-password-param-value,
 .dsh-root-password-card[data-root-password-source="approval"] .dsh-root-password-param-empty,
 .dsh-root-password-card[data-root-password-source="approval"] .dsh-root-password-command,

@@ -4,13 +4,15 @@
  * 应用 / 系统输入授权）跨所有会话合并，并加上 sudo 提示（1 秒轮询 `/root-password-api/pending`），
  * 一次只显示队首。
  *
- * — sudo 提示：显示目标、目录、模型用途与**完整命令**；用户确认或输入 sudo 密码。密码只存在于
- *   本地 React 状态和一次 POST 请求体里，不写 storage、不写草稿、不打印日志。
- * — 工具审批：固定标题「确认工具调用」，显示工具名、本地化原因、主智能体 / 子智能体
- *   （不显示「请求来源」标题）与从关联 `tool/call` 读到的完整命令 / 参数；调用
+ * — sudo 提示：显示目标、目录、模型用途、主智能体 / 子智能体行与**完整命令**；用户确认或输入
+ *   sudo 密码。密码只存在于本地 React 状态和一次 POST 请求体里，不写 storage、不写草稿、不打印日志。
+ * — 工具审批：固定标题「确认工具调用」，显示工具名、本地化原因、主智能体 / 子智能体行与从关联
+ *   `tool/call` 读到的完整命令 / 参数（参数区不显示「工具参数」标题）；调用
  *   `PendingApproval.answer('allowed-once' | 'rejected')` 作答，不复制也不改写宿主审批。
  * — approval-intent question：按上游共享审批卡字段渲染标题 / 描述 / subject / warning / remember /
- *   倒计时，并额外显示来源；通过 `PendingQuestion.answer({ answers: [{ id, selected }] })` 作答。
+ *   倒计时，并显示主智能体 / 子智能体行；通过 `PendingQuestion.answer({ answers: [{ id, selected }] })` 作答。
+ *
+ * 所有卡片都不显示「请求来源」标题，来源只以主智能体 / 子智能体两行（及其会话标题）呈现。
  *
  * 没有候选时返回 `null`。卡片通过 `useDocumentPortal` 挂到 document.body，键盘归属由 document
  * 捕获阶段监听器持有（Escape 拒绝/取消、Enter 允许一次、Tab 在卡片内循环）。
@@ -926,7 +928,6 @@ export function PromptCard({
                 <span className="dsh-root-password-meta-value dsh-root-password-description">{prompt.description}</span>
                 {requesterInfo !== null ? (
                   <>
-                    <span className="dsh-root-password-requester-heading">{t('approvalRequesterLabel')}</span>
                     {requesterMainText !== null ? (
                       <>
                         <span className="dsh-root-password-meta-label">{t('requesterMain')}</span>

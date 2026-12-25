@@ -10,7 +10,7 @@ import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { ANSWER_PATH, PENDING_PATH } from '../src/protocol.ts'
 import { CARD_CSS } from '../src/client/style.ts'
-import { zh } from '../src/client/locale.ts'
+import { en, zh } from '../src/client/locale.ts'
 import { approvalArguments, MAX_APPROVAL_ARGUMENT_CHARS } from '../src/client/queue.ts'
 import { name, inject, apply, Config } from '../index.ts'
 
@@ -140,8 +140,18 @@ test('客户端产物：模块加载格式、必要的 UI 字符串与不使用�
   assert.ok(bundle.includes('"dialog"') || bundle.includes("'dialog'"))
   assert.ok(bundle.includes('conversation.composer'))
   assert.ok(bundle.includes('该审批已在全局等待队列中处理'))
-  assert.ok(bundle.includes('工具参数'))
+  assert.ok(!bundle.includes('"工具参数"'))
+  assert.ok(!bundle.includes('"Tool parameters"'))
+  assert.ok(!bundle.includes('"请求来源"'))
+  assert.ok(!bundle.includes('"Requested by"'))
+  assert.ok(!bundle.includes('approvalParamsLabel'))
+  assert.ok(!bundle.includes('approvalRequesterLabel'))
+  assert.ok(!bundle.includes('dsh-root-password-params-title'))
+  assert.ok(!bundle.includes('dsh-root-password-requester-heading'))
   assert.ok(bundle.includes('原始参数'))
+  assert.ok(bundle.includes('（无参数）'))
+  assert.ok(bundle.includes('主智能体'))
+  assert.ok(bundle.includes('子智能体'))
   assert.ok(bundle.includes('已截断'))
   assert.ok(!bundle.includes('localStorage'))
   assert.ok(!bundle.includes('sessionStorage'))
@@ -153,14 +163,29 @@ test('客户端产物：模块加载格式、必要的 UI 字符串与不使用�
   assert.equal(typeof Config, 'function')
 })
 
+test('locale 已移除两个标题键，保留参数与来源行文案', () => {
+  for (const dictionary of [zh, en]) {
+    assert.ok(!('approvalParamsLabel' in dictionary))
+    assert.ok(!('approvalRequesterLabel' in dictionary))
+  }
+  assert.equal(zh.approvalParamsEmpty, '（无参数）')
+  assert.equal(zh.approvalRawArguments, '原始参数')
+  assert.equal(zh.requesterMain, '主智能体')
+  assert.equal(zh.requesterSubagentLabel, '子智能体')
+  assert.ok(en.approvalParamsEmpty.length > 0 && en.approvalRawArguments.length > 0)
+})
+
 test('审批卡样式：只对 approval 分支统一 14px，sudo 卡片保持原字号', () => {
   const scope = '.dsh-root-password-card[data-root-password-source="approval"]'
   for (const className of [
-    'title', 'intro', 'meta', 'label', 'params-title', 'param-value', 'param-empty',
+    'title', 'intro', 'meta', 'label', 'param-value', 'param-empty',
     'command', 'error', 'offline', 'foot', 'button',
   ]) {
     assert.ok(CARD_CSS.includes(`${scope} .dsh-root-password-${className}`), `${className} 应有审批卡作用域字号规则`)
   }
+  assert.ok(!CARD_CSS.includes('.dsh-root-password-params-title'))
+  assert.ok(!CARD_CSS.includes('.dsh-root-password-requester-heading'))
+  assert.match(CARD_CSS, /\.dsh-root-password-params\s*\{[^}]*gap:\s*12px;/)
   assert.match(CARD_CSS, /data-root-password-source="approval"\]\s*\{\s*font-size:\s*14px;\s*line-height:\s*22px;/)
   assert.match(CARD_CSS, /\.dsh-root-password-title\s*\{\s*margin: 0;\s*font-size: 16px;/)
   assert.match(CARD_CSS, /\.dsh-root-password-meta\s*\{[^}]*font-size: 12px;/)
@@ -169,19 +194,23 @@ test('审批卡样式：只对 approval 分支统一 14px，sudo 卡片保持原
 /**
  * 在无 DOM 环境下加载客户端 bundle，返回 ModuleLoader 工厂装配出的 clientExports。
  * @param {Record<string, unknown>} [sandbox] - 额外注入 vm 上下文的全局（例如最小 document）。
+ * @param {unknown} [reactModule] - 替换给 bundle 的 React 模块（用于给首次 useState 提供初始状态）。
  * @returns {{ id: string, name: string, inject: string[], apply: Function }}
  */
-function loadClientExports(sandbox = {}) {
+function loadClientExports(sandbox = {}, reactModule = null) {
   const bundle = readFileSync(resolve(root, 'lib/client.js'), 'utf8')
   let registration
   runInNewContext(bundle, {
-    window: { __ModuleLoader__: { load(value) { registration = value } } },
     console,
     ...sandbox,
+    window: {
+      ...(sandbox.window ?? {}),
+      __ModuleLoader__: { load(value) { registration = value } },
+    },
   }, { filename: 'lib/client.js' })
   assert.equal(registration.id, 'dsh-root-password')
   const require = createRequire(import.meta.url)
-  const react = require('react')
+  const react = reactModule ?? require('react')
   const jsxRuntime = require('react/jsx-runtime')
   const clientExports = registration.factory(specifier => {
     if (specifier === 'react') return react
@@ -483,6 +512,94 @@ test('客户端 apply：注册全局等待卡片注入与 composer 审批占位�
   for (const dispose of effects) dispose()
 })
 
+test('sudo 卡：不显示「请求来源」标题，保留主 / 子智能体行', () => {
+  // SSR 不执行轮询 effect：替换 React.useState 的首次初始值，把一条 sudo 提示直接交给首屏渲染。
+  const require = createRequire(import.meta.url)
+  const react = require('react')
+  const { renderToStaticMarkup } = require('react-dom/server')
+  const sudoPrompts = [{
+    id: 'sudo-1',
+    kind: 'password',
+    description: '安装 nginx',
+    command: 'apt-get install -y nginx',
+    cwd: '/srv/app',
+    hostLabel: null,
+    user: 'lz',
+    attempt: 1,
+    maxAttempts: 3,
+    lastError: null,
+    reason: null,
+    createdAt: Date.now(),
+    remainingMs: 120_000,
+    requester: {
+      sessionId: 'sub-1',
+      sessionTitle: '查日志',
+      agentKind: 'subagent',
+      agentName: 'log-reader',
+      parentSessionId: 'main-1',
+    },
+  }]
+  let seed = true
+  const seededReact = {
+    ...react,
+    useState(initial) {
+      if (seed) {
+        seed = false
+        return react.useState(sudoPrompts)
+      }
+      return react.useState(initial)
+    },
+  }
+  const fakeDocument = {
+    createElement() {
+      return { dataset: {}, textContent: '', remove() {} }
+    },
+    head: { appendChild() {} },
+  }
+  const clientExports = loadClientExports({
+    document: fakeDocument,
+    window: { location: { protocol: 'https:', hostname: 'localhost' } },
+  }, seededReact)
+  const registered = []
+  const pendingInteractions = { getSnapshot: () => new Map(), subscribe: () => () => {} }
+  const sessionList = {
+    getSnapshot: () => ({ ids: [], byId: {}, phase: 'ready', projectionsBySession: {} }),
+    subscribe: () => () => {},
+  }
+  const sessions = { list: sessionList, retain() { throw new Error('本测试不应 retain 会话') } }
+  clientExports.apply({
+    effect(callback) { callback() },
+    locale: { register() { return () => {} }, resolveText: text => typeof text === 'string' ? text : text.en },
+    slots: {
+      inject(name, callback) { return callback() },
+      register(options, component) {
+        registered.push({ options, component })
+        return () => {}
+      },
+    },
+    uiSession: { pendingInteractions, pendingDomains: [] },
+    sessions,
+  })
+  const overlay = registered.find(entry => entry.options.name === 'shell.overlay')
+  assert.ok(overlay, '应注册 shell.overlay')
+  const markup = renderToStaticMarkup(react.createElement(overlay.component, {
+    t: translateZh,
+    pendingInteractions,
+    sessionList,
+    sessions,
+    resolveText: text => text.zh ?? text.en,
+  }))
+  assert.ok(markup.includes('data-root-password-source="sudo"'))
+  assert.ok(markup.includes('以 root 权限运行命令'))
+  assert.ok(markup.includes('apt-get install -y nginx'))
+  assert.ok(!markup.includes('请求来源'))
+  assert.ok(!markup.includes('dsh-root-password-requester-heading'))
+  assert.ok(markup.includes('主智能体') && markup.includes('main-1'))
+  assert.ok(markup.includes('子智能体') && markup.includes('查日志'))
+  assert.ok(!markup.includes('log-reader'), '请求来源不显示子智能体名')
+  assert.ok(!markup.includes('sub-1'), '请求来源不显示会话 id')
+})
+
 test('审批卡参数区：全部参数直接显示、命令去重、转义与边界', () => {
   const clientExports = loadClientExports()
   const { ApprovalArguments } = clientExports
@@ -505,7 +622,8 @@ test('审批卡参数区：全部参数直接显示、命令去重、转义与�
     options: { recursive: true },
   })))
   assert.ok(readHtml.includes('data-root-password-params=""'))
-  assert.ok(readHtml.includes('工具参数'))
+  assert.ok(!readHtml.includes('工具参数'))
+  assert.ok(!readHtml.includes('params-title'))
   assert.ok(readHtml.includes('file_path'))
   assert.ok(readHtml.includes('/Users/lz/demo/src/index.ts'))
   assert.ok(readHtml.includes('offset') && readHtml.includes('>10<'))
@@ -555,7 +673,9 @@ test('审批卡参数区：全部参数直接显示、命令去重、转义与�
 
   // 空参数仍明确告知；坏 JSON 回退原文；结构化值格式化为缩进 JSON。
   const emptyHtml = render(approvalArguments('{}'))
-  assert.ok(emptyHtml.includes('工具参数') && emptyHtml.includes('（无参数）'))
+  assert.ok(!emptyHtml.includes('工具参数'))
+  assert.ok(!emptyHtml.includes('params-title'))
+  assert.ok(emptyHtml.includes('（无参数）'))
   const badHtml = render(approvalArguments('{"file_path":'))
   assert.ok(badHtml.includes('原始参数') && badHtml.includes('file_path'))
   const structureHtml = render(approvalArguments(JSON.stringify({ queries: ['a', 'b'], options: { deep: true } })))
