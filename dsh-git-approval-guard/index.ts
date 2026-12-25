@@ -4,7 +4,8 @@
  * 两条通路各管一半:
  *   - `systemPrompt` 区段(`git-guard:push-policy`,与 TEAM_POLICY 同序)要求模型在 commit /
  *     push、checkout / switch、clean 等删除操作与破坏性历史改写之前取得用户许可;
- *   - `tools/pre-execute` 钩子解析命令里的 git 子命令,命中即返回 `kind: 'ask'`。
+ *   - `tools/pre-execute` 钩子解析命令里的 git 子命令,命中即返回 `kind: 'ask'`; 审批理由优先取
+ *     本次工具调用参数里的 `description`(字符串,trim 后非空),否则回退到固定文案。
  *
  * 命令判定不依赖「前缀包装词」白名单:每一段里按可执行文件名找 `git`(含路径与 `.exe`),
  * 在它后面解析子命令;任意位置的 shell `-c` 载荷(含 `bash -lc`、`cmd /c`)继续递归解析。
@@ -42,12 +43,14 @@ import { isAbsolute, join } from 'node:path'
 type SessionRef = NonNullable<Parameters<SandboxPolicyService['resolve']>[0]>['session']
 
 /**
- * shell 类工具的参数形状。上游把 `ToolExecution.arguments` 暴露为 `unknown`，没有公开的
- * 参数类型，所以这里只做一次结构收窄：shell 工具读 `command`,`terminal_send` 读 `text`。
+ * shell 类工具的审批相关参数形状。上游把 `ToolExecution.arguments` 暴露为 `unknown`,没有公开的
+ * 参数类型,所以这里只做一次结构收窄:`command` 是命令文本,`text` 仅 `terminal_send` 读,
+ * `description` 用来作为本次审批展示给用户的理由(缺省、非字符串或空白时回退到固定文案)。
  */
 interface ShellArguments {
   readonly command?: unknown
   readonly text?: unknown
+  readonly description?: unknown
 }
 
 /** 把文本送进终端执行的工具:命令文本在 `text`,且无论 `submit` 真假都可能带换行执行。 */
@@ -65,6 +68,17 @@ function commandFrom(exec: {
   if (typeof args?.command === 'string') return args.command
   if (exec.name === SHELL_TEXT_TOOL && typeof args?.text === 'string') return args.text
   return undefined
+}
+
+/**
+ * 本次审批展示给用户的理由:`arguments.description` 为字符串且 trim 后非空时用它(trim 后),
+ * 缺省、非字符串或空白时回退到判定给出的固定文案(兜底)。只挑理由,不参与 allow/ask 判定。
+ */
+function askReasonFrom(exec: { readonly arguments?: unknown }, fallback: string): string {
+  const description = (exec.arguments as ShellArguments | undefined)?.description
+  if (typeof description !== 'string') return fallback
+  const trimmed = description.trim()
+  return trimmed.length > 0 ? trimmed : fallback
 }
 
 const GUARD_POLICY_TEXT =
@@ -733,6 +747,7 @@ function restoresWorktree(args: string[]): boolean {
   return worktree || !staged
 }
 
+/** 固定审批文案的后缀,仅在本次工具调用没有可用 `description` 时兜底展示。 */
 const ASK_SUFFIX = '需要你的许可。请审核后批准或拒绝.'
 
 const ASK_SUBCOMMANDS: Record<string, string> = {
@@ -754,7 +769,7 @@ type AskDecision = Extract<PreToolDecision, { kind: 'ask' }> & {
   readonly destructive: boolean
 }
 
-/** 同时命中多条判定时优先保留 `destructive: true` 的那条:强推送 / 破坏性重置的告警文案更具体。 */
+/** 同时命中多条判定时优先保留 `destructive: true` 的那条:强推送 / 破坏性重置的固定兜底文案更具体。 */
 function preferAsk(current: AskDecision | undefined, candidate: AskDecision | undefined): AskDecision | undefined {
   if (candidate === undefined) return current
   if (current === undefined) return candidate
@@ -979,7 +994,7 @@ function decideSegment(segment: string, depth: number, state: DecisionState): As
  * 取其中后果最强的一条。
  *
  * 返回 undefined 表示不介入(`apply` 会原样 `next()`)。返回的决定里 `destructive` 只用于同时
- * 命中多条时挑更具体的文案,交给工具调度前会被剥掉 —— 外面只看得到 `kind` 与 `reason`。
+ * 命中多条时挑更具体的兜底文案,交给工具调度前会被剥掉 —— 外面只看得到 `kind` 与 `reason`。
  */
 function decide(command: string, depth = 0, state?: DecisionState): AskDecision | undefined {
   if (depth > MAX_DEPTH) return undefined
@@ -1007,7 +1022,8 @@ export const name = 'dsh-git-approval-guard'
  * 装上两条通路:与 TEAM_POLICY 同序的 systemPrompt 区段,以及 tools/pre-execute 钩子。
  *
  * 钩子只把能静态解析出的 git 子命令拦成 `kind: 'ask'`;完全访问模式或解析不出时原样交回
- * `next()`,所以本插件从不 deny、也不改写命令参数。
+ * `next()`,所以本插件从不 deny、也不改写命令参数。审批理由优先取本次工具参数的
+ * `description`(trim 后非空),缺省、非字符串或空白时回退到判定给出的固定文案。
  */
 export function apply(ctx: Context): void {
   // 区段与 TEAM_POLICY 同序;完全访问模式下文本为空 —— 区段仍注册,但不向模型提出授权要求。
@@ -1031,7 +1047,8 @@ export function apply(ctx: Context): void {
     const decision = decide(command, 0, { cwd, expanded: new Set<string>() })
     if (decision === undefined) return await next()
     if (isFullAccess(ctx, exec.agent?.session)) return await next()
-    return { kind: 'ask' as const, reason: decision.reason }
+    // 固定 reason 只是兜底;本次工具参数的 description 非空时以它作为审批理由。
+    return { kind: 'ask' as const, reason: askReasonFrom(exec, decision.reason) }
   })
 }
 
