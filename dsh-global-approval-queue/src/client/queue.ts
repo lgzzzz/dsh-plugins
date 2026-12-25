@@ -479,14 +479,14 @@ export interface WorkspaceItemLike {
   readonly sessionIds?: readonly string[]
 }
 
-/** 推导来源工作区所需的请求者字段（`PromptRequester` 与 `RequesterDisplay` 都满足）。 */
+/** 推导工作区所需的请求者字段（`PromptRequester` 与 `RequesterDisplay` 都满足）。 */
 export interface RequesterWorkspaceSource {
   readonly sessionId: string
   readonly agentKind: 'main' | 'subagent'
   readonly parentSessionId?: string | undefined
 }
 
-/** 请求的主智能体会话所属的工作区（用于「来源工作区」一行）。 */
+/** 请求的主智能体会话所属的工作区（用于「工作区」一行）。 */
 export interface SourceWorkspace {
   readonly workspaceId?: string
   /** 展示标题：工作区 title；为空时是 path 的末段或原 path。 */
@@ -495,7 +495,7 @@ export interface SourceWorkspace {
 
 /**
  * 工作区的可展示标题：title 优先；为空时退 path 的末段，根路径 / 没有末段时退原 path。
- * 两者都取不到时返回 undefined（调用方不渲染来源工作区，绝不编造）。
+ * 两者都取不到时返回 undefined（调用方不渲染工作区，绝不编造）。
  * @param workspace - 工作区列表项。
  * @returns 可展示标题，或 undefined。
  */
@@ -510,10 +510,10 @@ function workspaceDisplayTitle(workspace: WorkspaceItemLike): string | undefined
 }
 
 /**
- * 由会话推导「来源工作区」：主智能体取自己的会话，子智能体先取其父会话（即「主智能体」行），
+ * 由会话推导「工作区」：主智能体取自己的会话，子智能体先取其父会话（即「主智能体」行），
  * 父会话找不到归属时再试请求会话本身。按工作区列表顺序在 `sessionIds` 中找归属；工作区 title
  * 为空时用 path 末段 / 原 path 兜底。没有 requester、列表未到、会话未归组等情况返回 null
- * （卡片不渲染来源工作区行）。
+ * （卡片不渲染工作区行）。
  * @param requester - 请求来源（`PromptRequester`，或 `requesterDisplay` 的结果）。
  * @param workspaces - `ctx.workspaces.list` 快照的 items。
  * @returns 找到的工作区，或 null。

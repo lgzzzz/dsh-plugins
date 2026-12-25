@@ -4,15 +4,15 @@
  * 应用 / 系统输入授权）跨所有会话合并，并加上 sudo 提示（1 秒轮询 `/root-password-api/pending`），
  * 一次只显示队首。
  *
- * — sudo 提示：显示目标、目录、模型用途、来源工作区、主智能体 / 子智能体行与**完整命令**；用户确认或输入
+ * — sudo 提示：显示目标、目录、模型用途、工作区、主智能体 / 子智能体行与**完整命令**；用户确认或输入
  *   sudo 密码。密码只存在于本地 React 状态和一次 POST 请求体里，不写 storage、不写草稿、不打印日志。
- * — 工具审批：固定标题「确认工具调用」，显示工具名、本地化原因、主智能体 / 子智能体行与从关联
- *   `tool/call` 读到的完整命令 / 参数（参数区不显示「工具参数」标题）；调用
+ * — 工具审批：固定标题「确认工具调用」，依次显示工作区、主智能体 / 子智能体行、工具名、本地化原因与
+ *   从关联 `tool/call` 读到的完整命令 / 参数（命令块不设标题，参数区不显示「工具参数」标题）；调用
  *   `PendingApproval.answer('allowed-once' | 'rejected')` 作答，不复制也不改写宿主审批。
  * — approval-intent question：按上游共享审批卡字段渲染标题 / 描述 / subject / warning / remember /
  *   倒计时，并显示主智能体 / 子智能体行；通过 `PendingQuestion.answer({ answers: [{ id, selected }] })` 作答。
  *
- * 所有卡片都不显示「请求来源」标题：主智能体行正上方是「来源工作区」行（主智能体会话所属的
+ * 所有卡片都不显示「请求来源」标题：主智能体行正上方是「工作区」行（主智能体会话所属的
  * DSH Workspace 标题，取不到时不显示）；其下是主智能体 / 子智能体两行，主智能体行是主智能体
  * 会话的标题，子智能体行是创建子智能体时生成的标签（缺失时退回会话标题）。
  *
@@ -128,7 +128,7 @@ export interface PromptCardProps {
   readonly pendingDomains?: readonly PendingDomainLike[]
   /** 会话列表快照，用于解析审批的来源会话与代理。 */
   readonly sessionList: SnapshotSource<SessionListState>
-  /** 工作区列表快照（`ctx.workspaces.list`），用于解析主智能体会话所属的「来源工作区」。 */
+  /** 工作区列表快照（`ctx.workspaces.list`），用于解析主智能体会话所属的「工作区」。 */
   readonly workspaceList: SnapshotSource<WorkspaceListSnapshot>
   /** 会话控制服务；只在审批卡显示期间按需 retain 会话读取对应 tool/call 的命令。 */
   readonly sessions: ISessions
@@ -808,7 +808,7 @@ export function PromptCard({
   const requesterWorkspaceTitle = requesterWorkspace === null ? null : requesterWorkspace.title
   const requesterMainText = requesterInfo === null ? null : mainAgentText(requesterInfo)
   const requesterSubagentText = requesterInfo === null ? null : subAgentText(requesterInfo)
-  /** 「来源工作区」一行：与主智能体行同样的 meta 样式；没有归属时不渲染。 */
+  /** 「工作区」一行：与主智能体行同样的 meta 样式；没有归属时不渲染。 */
   const requesterWorkspaceRow = requesterWorkspaceTitle === null ? null : (
     <>
       <span className="dsh-root-password-meta-label">{t('requesterWorkspace')}</span>
@@ -866,6 +866,8 @@ export function PromptCard({
     || (prompt !== null && prompt.kind === 'password' && password.length === 0)
   const hasParamsSection = argumentView !== null
     && (argumentView.empty || argumentView.rows.some(row => command === null || row.key !== commandParameterKey))
+  // aria-describedby 按卡片内 DOM 阅读顺序列出：approval 的说明在 meta 之后、命令 / 参数之前；
+  // sudo 的说明仍在最前；question 分支只引用描述。
   const describedBy = [
     introId,
     prompt !== null ? warningId : null,
@@ -1015,10 +1017,7 @@ export function PromptCard({
             </>
           ) : approval !== null ? (
             <>
-              <p id={introId} className="dsh-root-password-intro">{reasonText}</p>
               <div className="dsh-root-password-meta">
-                <span className="dsh-root-password-meta-label">{t('approvalToolLabel')}</span>
-                <span className="dsh-root-password-meta-value">{approval.toolName}</span>
                 {requesterInfo !== null ? (
                   <>
                     {requesterWorkspaceRow}
@@ -1040,10 +1039,12 @@ export function PromptCard({
                     ) : null}
                   </>
                 ) : null}
+                <span className="dsh-root-password-meta-label">{t('approvalToolLabel')}</span>
+                <span className="dsh-root-password-meta-value">{approval.toolName}</span>
               </div>
+              <p id={introId} className="dsh-root-password-intro">{reasonText}</p>
               {command !== null ? (
                 <div className="dsh-root-password-field">
-                  <div className="dsh-root-password-label">{t('approvalCommandLabel')}</div>
                   <pre id={commandId} className="dsh-root-password-command" tabIndex={0} data-root-password-command="">{command}</pre>
                 </div>
               ) : null}

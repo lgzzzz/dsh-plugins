@@ -1,6 +1,6 @@
 /**
  * 工具审批卡里的参数区：按 JSON 顺序直接展示全部顶层参数；命令字段由卡片单独的
- * 「将执行的命令」块展示，这里通过 `omitKey` 避免重复。纯展示组件。
+ * 完整命令块展示，这里通过 `omitKey` 避免重复。纯展示组件。
  */
 import type { ReactElement } from 'react'
 import type { Translate } from './locale.ts'

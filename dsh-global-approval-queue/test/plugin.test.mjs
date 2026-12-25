@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url'
 import { ANSWER_PATH, PENDING_PATH } from '../src/protocol.ts'
 import { CARD_CSS } from '../src/client/style.ts'
 import { en, zh } from '../src/client/locale.ts'
-import { approvalArguments, MAX_APPROVAL_ARGUMENT_CHARS } from '../src/client/queue.ts'
+import { approvalArguments, approvalQueueKey, MAX_APPROVAL_ARGUMENT_CHARS } from '../src/client/queue.ts'
 import { name, inject, apply, Config } from '../index.ts'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -152,8 +152,13 @@ test('客户端产物：模块加载格式、必要的 UI 字符串与不使用�
   assert.ok(bundle.includes('（无参数）'))
   assert.ok(bundle.includes('主智能体'))
   assert.ok(bundle.includes('子智能体'))
-  assert.ok(bundle.includes('来源工作区'))
-  assert.ok(bundle.includes('Source workspace'))
+  assert.ok(bundle.includes('requesterWorkspace: "工作区"'))
+  assert.ok(bundle.includes('requesterWorkspace: "Workspace"'))
+  assert.ok(!bundle.includes('来源工作区'))
+  assert.ok(!bundle.includes('Source workspace'))
+  assert.ok(!bundle.includes('将执行的命令'))
+  assert.ok(!bundle.includes('Command to run'))
+  assert.ok(!bundle.includes('approvalCommandLabel'))
   assert.ok(bundle.includes('已截断'))
   assert.ok(!bundle.includes('localStorage'))
   assert.ok(!bundle.includes('sessionStorage'))
@@ -174,18 +179,19 @@ test('PromptCard 的程序化 focus 全部带 preventScroll（长卡解锁不滚
   }
 })
 
-test('locale 已移除两个标题键，保留参数与来源行文案', () => {
+test('locale 已移除旧标题键，保留参数与来源行文案', () => {
   for (const dictionary of [zh, en]) {
     assert.ok(!('approvalParamsLabel' in dictionary))
     assert.ok(!('approvalRequesterLabel' in dictionary))
     assert.ok(!('cooldownHint' in dictionary))
+    assert.ok(!('approvalCommandLabel' in dictionary))
   }
   assert.equal(zh.approvalParamsEmpty, '（无参数）')
   assert.equal(zh.approvalRawArguments, '原始参数')
   assert.equal(zh.requesterMain, '主智能体')
   assert.equal(zh.requesterSubagentLabel, '子智能体')
-  assert.equal(zh.requesterWorkspace, '来源工作区')
-  assert.equal(en.requesterWorkspace, 'Source workspace')
+  assert.equal(zh.requesterWorkspace, '工作区')
+  assert.equal(en.requesterWorkspace, 'Workspace')
   assert.ok(en.approvalParamsEmpty.length > 0 && en.approvalRawArguments.length > 0)
 })
 
@@ -368,7 +374,7 @@ test('客户端 apply：注册全局等待卡片注入与 composer 审批占位�
     },
   }
   // 审批请求来自子会话 sub-1，其父会话 main-1 属于「主会话工作区」；子会话自己被算在另一个工作区，
-  // 用来确认「来源工作区」取的是父会话（主智能体行）而不是请求会话本身。
+  // 用来确认「工作区」取的是父会话（主智能体行）而不是请求会话本身。
   workspaceItems = [
     { workspaceId: 'ws-main', title: '主会话工作区', path: '/Users/lz/main', sessionIds: ['main-1'] },
     { workspaceId: 'ws-sub', title: '子会话工作区', path: '/Users/lz/sub', sessionIds: ['sub-1'] },
@@ -418,11 +424,13 @@ test('客户端 apply：注册全局等待卡片注入与 composer 审批占位�
   assert.ok(!markup.includes('子会话标题'), '子智能体行显示创建标签，不显示会话标题')
   assert.ok(!markup.includes('log-reader'), '请求来源不显示子智能体名')
   assert.ok(!markup.includes('sub-1）'), '请求来源不显示短会话 id')
-  assert.ok(markup.indexOf('主智能体') < markup.indexOf('子智能体'), '主智能体应排在子智能体前面')
-  assert.ok(markup.includes('来源工作区'), '审批卡应显示来源工作区')
-  assert.ok(markup.includes('主会话工作区'), '来源工作区应取主智能体（父）会话所属工作区')
+  assert.ok(markup.includes('>工作区</span>'), '审批卡应显示工作区标签')
+  assert.ok(markup.includes('主会话工作区'), '工作区应取主智能体（父）会话所属工作区')
   assert.ok(!markup.includes('子会话工作区'), '子智能体请求不取子会话自己的工作区')
-  assert.ok(markup.indexOf('来源工作区') < markup.indexOf('主智能体'), '来源工作区应在主智能体上方')
+  assert.ok(markup.indexOf('>工具</span>') >= 0, '审批卡应显示工具标签')
+  assert.ok(markup.indexOf('>工作区</span>') < markup.indexOf('>主智能体</span>'), '工作区应在主智能体上方')
+  assert.ok(markup.indexOf('>主智能体</span>') < markup.indexOf('>子智能体</span>'), '主智能体应排在子智能体前面')
+  assert.ok(markup.indexOf('>子智能体</span>') < markup.indexOf('>工具</span>'), '工具应排在子智能体之后')
 
   // 创建标签缺失时退回旧的子会话标题（不显示 name / 短 id）。
   const listedNoLabel = {
@@ -448,7 +456,7 @@ test('客户端 apply：注册全局等待卡片注入与 composer 审批占位�
   assert.ok(noLabelMarkup.includes('子会话标题'), '标签缺失时回退子会话的会话标题')
   assert.ok(!noLabelMarkup.includes('log-reader'), '回退时不显示子智能体名')
 
-  // 工作区列表尚未到达（或会话未归组）时不渲染「来源工作区」行。
+  // 工作区列表尚未到达（或会话未归组）时不渲染「工作区」行。
   const noWorkspaceMarkup = renderToStaticMarkup(react.createElement(overlay.component, {
     t: translate,
     pendingInteractions: pendingSource,
@@ -457,8 +465,95 @@ test('客户端 apply：注册全局等待卡片注入与 composer 审批占位�
     sessions,
     resolveText: text => text.zh ?? text.en,
   }))
-  assert.ok(!noWorkspaceMarkup.includes('来源工作区'))
+  assert.ok(!noWorkspaceMarkup.includes('>工作区</span>'))
   assert.ok(noWorkspaceMarkup.includes('主智能体'))
+  assert.ok(
+    noWorkspaceMarkup.indexOf('>主智能体</span>') < noWorkspaceMarkup.indexOf('>子智能体</span>'),
+    '无工作区时主智能体仍排在子智能体前面',
+  )
+  assert.ok(
+    noWorkspaceMarkup.indexOf('>子智能体</span>') < noWorkspaceMarkup.indexOf('>工具</span>'),
+    '无工作区时工具行仍排在最后',
+  )
+
+  // 取不到请求会话 / 来源时仍渲染工具行，且它是 meta 唯一一行。
+  const orphanApproval = { ...renderedApproval, key: 'approval:orphan', sessionId: undefined }
+  const orphanMarkup = renderToStaticMarkup(react.createElement(overlay.component, {
+    t: translate,
+    pendingInteractions: {
+      getSnapshot: () => new Map([['orphan', orphanApproval]]),
+      subscribe: () => () => {},
+    },
+    sessionList: {
+      getSnapshot: () => ({ ids: [], byId: {}, phase: 'ready', projectionsBySession: {} }),
+      subscribe: () => () => {},
+    },
+    workspaceList: { getSnapshot: () => ({ items: [] }), subscribe: () => () => {} },
+    sessions,
+    resolveText: text => text.zh ?? text.en,
+  }))
+  assert.ok(orphanMarkup.includes('>工具</span>') && orphanMarkup.includes('bash'), '无来源时仍应显示工具行')
+  assert.ok(!orphanMarkup.includes('>工作区</span>'))
+  assert.ok(!orphanMarkup.includes('>主智能体</span>'))
+  assert.ok(!orphanMarkup.includes('>子智能体</span>'))
+
+  // 审批卡的命令来自订阅 effect；SSR 不跑 effect，因此把第 11 个 useState（toolCall）直接种子化，
+  // 验证整张卡的阅读顺序：工作区 → 主智能体 → 子智能体 → 工具 → 说明 → 命令，且命令块没有标题。
+  let stateCalls = 0
+  const seededApprovalReact = {
+    ...react,
+    useState(initial) {
+      const index = stateCalls++
+      if (index !== 10) return react.useState(initial)
+      return react.useState({
+        approvalKey: approvalQueueKey('sub-1', 'approval:1'),
+        call: {
+          name: 'bash',
+          arguments: JSON.stringify({ description: '隐藏的审批说明', command: 'echo approval-order' }),
+        },
+      })
+    },
+  }
+  const seededClient = loadClientExports({ document: fakeDocument }, seededApprovalReact)
+  seededClient.apply(ctx)
+  const seededOverlay = registered.filter(entry => entry.options.name === 'shell.overlay').at(-1)
+  assert.ok(seededOverlay, '应再次注册 shell.overlay')
+  const seededMarkup = renderToStaticMarkup(react.createElement(seededOverlay.component, {
+    t: translate,
+    pendingInteractions: pendingSource,
+    sessionList: listedSource,
+    workspaceList,
+    sessions,
+    resolveText: text => text.zh ?? text.en,
+  }))
+  const order = [
+    ['工作区', seededMarkup.indexOf('>工作区</span>')],
+    ['主智能体', seededMarkup.indexOf('>主智能体</span>')],
+    ['子智能体', seededMarkup.indexOf('>子智能体</span>')],
+    ['工具', seededMarkup.indexOf('>工具</span>')],
+    ['说明', seededMarkup.indexOf('class="dsh-root-password-intro">列出目录')],
+    ['命令', seededMarkup.indexOf('echo approval-order')],
+  ]
+  for (const [name, at] of order) assert.ok(at >= 0, `审批卡应显示${name}`)
+  for (let index = 1; index < order.length; index++) {
+    assert.ok(
+      order[index - 1][1] < order[index][1],
+      `${order[index - 1][0]}应排在${order[index][0]}之前`,
+    )
+  }
+  assert.ok(!seededMarkup.includes('将执行的命令'), '命令块不应显示「将执行的命令」标题')
+  assert.ok(!seededMarkup.includes('Command to run'))
+  // aria-describedby 按新 DOM 阅读顺序列出：说明 → 命令（参数区在命令之后）；sudo 见下一测试。
+  const seededDescribedBy = seededMarkup.match(/aria-describedby="([^"]*)"/)?.[1]?.split(' ') ?? []
+  const seededIntroId = seededMarkup.match(/<p id="([^"]+)" class="dsh-root-password-intro"/)?.[1]
+  const seededCommandId = seededMarkup.match(/<pre id="([^"]+)" class="dsh-root-password-command"/)?.[1]
+  assert.ok(seededIntroId !== undefined && seededCommandId !== undefined)
+  assert.ok(seededDescribedBy.includes(seededIntroId), 'aria-describedby 应引用说明')
+  assert.ok(seededDescribedBy.includes(seededCommandId), 'aria-describedby 应引用命令')
+  assert.ok(
+    seededDescribedBy.indexOf(seededIntroId) < seededDescribedBy.indexOf(seededCommandId),
+    'aria-describedby 应先说明后命令（与 DOM 阅读顺序一致）',
+  )
 
   // composer 占位：只是一条无按钮的短文案，不重复渲染审批卡。
   const placeholder = renderToStaticMarkup(react.createElement(composer.component, { t: translate }))
@@ -519,8 +614,8 @@ test('客户端 apply：注册全局等待卡片注入与 composer 审批占位�
   assert.ok(appMarkup.includes('拒绝 (25s)'))
   assert.ok(appMarkup.includes('主智能体') && appMarkup.includes('子智能体'))
   assert.ok(appMarkup.includes('主会话') && appMarkup.includes('整理日志'))
-  assert.ok(appMarkup.includes('来源工作区') && appMarkup.includes('主会话工作区'))
-  assert.ok(appMarkup.indexOf('来源工作区') < appMarkup.indexOf('主智能体'), '来源工作区应在主智能体上方')
+  assert.ok(appMarkup.includes('>工作区</span>') && appMarkup.includes('主会话工作区'))
+  assert.ok(appMarkup.indexOf('>工作区</span>') < appMarkup.indexOf('>主智能体</span>'), '工作区应在主智能体上方')
   assert.ok(!appMarkup.includes('子会话工作区'))
   assert.ok(!appMarkup.includes('子会话标题'), 'CUA 卡显示子智能体创建标签，不显示会话标题')
   assert.ok(!appMarkup.includes('log-reader'))
@@ -566,7 +661,7 @@ test('客户端 apply：注册全局等待卡片注入与 composer 审批占位�
   assert.ok(systemMarkup.includes('本会话允许'))
   assert.ok(systemMarkup.includes('拒绝 (25s)'))
   assert.ok(systemMarkup.includes('主会话') && systemMarkup.includes('整理日志'))
-  assert.ok(systemMarkup.includes('来源工作区') && systemMarkup.includes('主会话工作区'))
+  assert.ok(systemMarkup.includes('>工作区</span>') && systemMarkup.includes('主会话工作区'))
   assert.ok(!systemMarkup.includes('子会话标题'))
   assert.ok(!systemMarkup.includes('log-reader'))
   assert.ok(!systemMarkup.includes('风险提示'))
@@ -598,7 +693,7 @@ test('客户端 apply：注册全局等待卡片注入与 composer 审批占位�
   assert.ok(genericMarkup.includes('Approve vendor'))
   assert.ok(genericMarkup.includes('拒绝'))
   assert.ok(genericMarkup.includes('主会话') && genericMarkup.includes('整理日志'))
-  assert.ok(genericMarkup.includes('来源工作区') && genericMarkup.includes('主会话工作区'))
+  assert.ok(genericMarkup.includes('>工作区</span>') && genericMarkup.includes('主会话工作区'))
   assert.ok(!genericMarkup.includes('子会话标题'))
   assert.ok(!genericMarkup.includes('log-reader'))
   assert.ok(!genericMarkup.includes('确认工具调用'))
@@ -725,12 +820,19 @@ test('sudo 卡：不显示「请求来源」标题，保留主 / 子智能体行
   assert.ok(!markup.includes('dsh-root-password-requester-heading'))
   assert.ok(markup.includes('主智能体') && markup.includes('主会话'))
   assert.ok(markup.includes('子智能体') && markup.includes('整理日志'))
-  assert.ok(markup.includes('来源工作区') && markup.includes('主会话工作区'))
-  assert.ok(!markup.includes('子会话工作区'), 'sudo 卡的来源工作区取父会话所属工作区')
-  assert.ok(markup.indexOf('来源工作区') < markup.indexOf('主智能体'), '来源工作区应在主智能体上方')
+  assert.ok(markup.includes('>工作区</span>') && markup.includes('主会话工作区'))
+  assert.ok(!markup.includes('子会话工作区'), 'sudo 卡的工作区取父会话所属工作区')
+  assert.ok(markup.indexOf('>工作区</span>') < markup.indexOf('>主智能体</span>'), '工作区应在主智能体上方')
   assert.ok(!markup.includes('子会话标题'), 'sudo 卡显示子智能体创建标签，不显示会话标题')
   assert.ok(!markup.includes('log-reader'), '请求来源不显示子智能体名')
   assert.ok(!markup.includes('sub-1'), '请求来源不显示会话 id')
+  // 说明位置未变：sudo 的 aria-describedby 仍是 说明 → 警告 → 命令。
+  const sudoIntroId = markup.match(/<p id="([^"]+)" class="dsh-root-password-intro"/)?.[1]
+  const sudoWarningId = markup.match(/<p id="([^"]+)" class="dsh-root-password-warning"/)?.[1]
+  const sudoCommandId = markup.match(/<pre id="([^"]+)" class="dsh-root-password-command"/)?.[1]
+  const sudoDescribedBy = markup.match(/aria-describedby="([^"]*)"/)?.[1]?.split(' ') ?? []
+  assert.ok(sudoIntroId !== undefined && sudoWarningId !== undefined && sudoCommandId !== undefined)
+  assert.deepEqual(sudoDescribedBy, [sudoIntroId, sudoWarningId, sudoCommandId])
 })
 
 test('审批卡参数区：全部参数直接显示、命令去重、转义与边界', () => {

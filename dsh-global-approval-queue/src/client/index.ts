@@ -2,7 +2,7 @@
  * 浏览器半部：注册词条、样式表、全局等待卡片与 composer 审批占位。
  *
  * 卡片组件订阅 `uiSession.pendingInteractions`（跨会话审批与 approval-intent question）、会话
- * 列表与工作区列表（解析「来源工作区」），并继续每秒轮询宿主 `/root-password-api/pending`
+ * 列表与工作区列表（解析「工作区」），并继续每秒轮询宿主 `/root-password-api/pending`
  * （sudo 提示）。几类候选取合并在同一个模态队列里，一次只显示队首；只有 owner 会话能看到
  * sudo 提示，非 owner 收到的 403 会让 sudo 部分保持空。
  *
