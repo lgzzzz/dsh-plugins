@@ -6,7 +6,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { describeRequester } from '../src/host/requester.ts'
 
-function lookupsWith({ title = 'Session title', name = 'lead' } = {}) {
+function lookupsWith({ title = 'Session title', name = 'lead', label } = {}) {
   const calls = { gets: [], projections: [], names: [] }
   return {
     calls,
@@ -17,7 +17,9 @@ function lookupsWith({ title = 'Session title', name = 'lead' } = {}) {
           return {
             getProjections(session, keys) {
               calls.projections.push({ session, keys })
-              return { values: { title } }
+              const values = { title }
+              if (label !== undefined) values.subagent = { mode: 'continuable', label, seq: 1 }
+              return { values }
             },
           }
         }
@@ -63,6 +65,86 @@ test('subagent：origin=subagent 时 agentKind=subagent 并带 parentSessionId',
     sessionTitle: 'Child task',
     agentName: 'lead/worker',
     agentKind: 'subagent',
+    parentSessionId: 'root-1',
+  })
+})
+
+test('subagent 创建标签来自 subagent identity 投影，单独读取 subagent 投影', () => {
+  const agent = {
+    id: 'child-1',
+    session: { header: { id: 'child-1', origin: 'subagent', parentSession: 'root-1' } },
+  }
+  const { lookups, calls } = lookupsWith({ title: 'Child task', name: 'lead/worker', label: '整理日志' })
+  assert.deepEqual(describeRequester(agent, lookups), {
+    sessionId: 'child-1',
+    sessionTitle: 'Child task',
+    agentName: 'lead/worker',
+    agentKind: 'subagent',
+    subagentLabel: '整理日志',
+    parentSessionId: 'root-1',
+  })
+  assert.deepEqual(calls.projections, [
+    { session: agent.session, keys: ['title'] },
+    { session: agent.session, keys: ['subagent'] },
+  ])
+})
+
+test('subagent 标签投影缺失 / 异常时只省略 subagentLabel，其余字段照常', () => {
+  const agent = {
+    id: 'child-2',
+    session: { header: { id: 'child-2', origin: 'subagent', parentSession: 'root-1' } },
+  }
+  for (const getSubagent of [
+    () => undefined,
+    () => null,
+    () => ({ values: {} }),
+    () => ({ values: { subagent: null } }),
+    () => ({ values: { subagent: {} } }),
+    () => ({ values: { subagent: { mode: 'one-shot', seq: 1 } } }),
+    () => ({ values: { subagent: { mode: 'continuable', label: '' } } }),
+    () => ({ values: { subagent: { mode: 'continuable', label: 42 } } }),
+    () => { throw new Error('subagent projection failed') },
+  ]) {
+    const lookups = {
+      get(serviceName) {
+        if (serviceName === 'sessionProjections') {
+          return {
+            getProjections(_session, keys) {
+              return keys.includes('subagent') ? getSubagent() : { values: { title: 'Child task' } }
+            },
+          }
+        }
+        if (serviceName === 'subagents') return { namesOf: () => ({ self: 'lead/worker' }) }
+        return undefined
+      },
+    }
+    assert.deepEqual(describeRequester(agent, lookups), {
+      sessionId: 'child-2',
+      sessionTitle: 'Child task',
+      agentName: 'lead/worker',
+      agentKind: 'subagent',
+      parentSessionId: 'root-1',
+    })
+  }
+
+  // title 投影失败不影响 subagentLabel。
+  const titleFails = describeRequester(agent, {
+    get(serviceName) {
+      if (serviceName !== 'sessionProjections') return undefined
+      return {
+        getProjections(_session, keys) {
+          if (keys.includes('subagent')) {
+            return { values: { subagent: { mode: 'continuable', label: '整理日志' } } }
+          }
+          throw new Error('title failed')
+        },
+      }
+    },
+  })
+  assert.deepEqual(titleFails, {
+    sessionId: 'child-2',
+    agentKind: 'subagent',
+    subagentLabel: '整理日志',
     parentSessionId: 'root-1',
   })
 })

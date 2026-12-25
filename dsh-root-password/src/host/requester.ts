@@ -84,6 +84,27 @@ function titleOf(lookups: RequesterLookups, session: unknown): string | undefine
   }
 }
 
+/**
+ * 读子智能体创建标签：`subagent` identity 投影的 label（来自 subagent 工具的 description）。
+ * 服务缺席 / 投影缺失 / 抛错都得到 undefined。
+ */
+function subagentLabelOf(lookups: RequesterLookups, session: unknown): string | undefined {
+  if (session === undefined) return undefined
+  try {
+    const service = lookups.get('sessionProjections')
+    if (!isRecord(service) || typeof service.getProjections !== 'function') return undefined
+    const snapshot = service.getProjections(session, ['subagent'])
+    if (!isRecord(snapshot)) return undefined
+    const values = snapshot.values
+    if (!isRecord(values)) return undefined
+    const identity = values.subagent
+    if (!isRecord(identity)) return undefined
+    return nonEmptyString(identity.label)
+  } catch {
+    return undefined
+  }
+}
+
 /** 读 subagents 服务给出的代理名；服务缺席 / 抛错都得到 undefined。 */
 function nameOf(lookups: RequesterLookups, agent: unknown): string | undefined {
   try {
@@ -112,12 +133,14 @@ export function describeRequester(agent: unknown, lookups: RequesterLookups): Pr
   const agentKind: 'main' | 'subagent' = header.origin === 'subagent' ? 'subagent' : 'main'
   const sessionTitle = titleOf(lookups, session)
   const agentName = nameOf(lookups, agent)
+  const subagentLabel = agentKind === 'subagent' ? subagentLabelOf(lookups, session) : undefined
   const parentSessionId = agentKind === 'subagent' ? header.parentSession : undefined
   return {
     sessionId,
     ...(sessionTitle === undefined ? {} : { sessionTitle }),
     ...(agentName === undefined ? {} : { agentName }),
     agentKind,
+    ...(subagentLabel === undefined ? {} : { subagentLabel }),
     ...(parentSessionId === undefined ? {} : { parentSessionId }),
   }
 }

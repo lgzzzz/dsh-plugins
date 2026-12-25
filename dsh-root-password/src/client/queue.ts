@@ -418,11 +418,13 @@ export function shortSessionId(sessionId: string): string {
 /** 卡片上展示的请求来源：会话标题（或短 id）与代理标签所需的字段。 */
 export interface RequesterDisplay {
   readonly sessionId: string
-  /** 会话标题；没有标题时是短 id。 */
+  /** 会话标题；没有标题时是短 id（子智能体标签缺失时也用它兜底）。 */
   readonly sessionLabel: string
   readonly agentKind: 'main' | 'subagent'
   /** 子代理名（取不到时省略；UI 会退回「子代理」）。 */
   readonly agentName?: string
+  /** 子智能体创建时生成的标签（subagent 工具的 description）；主智能体与取不到时省略。 */
+  readonly subagentLabel?: string
   /** 子代理的父会话标题（或短 id）；主会话与取不到时省略。 */
   readonly parentSessionLabel?: string
   /** 子代理的父会话 id；主会话与取不到时省略。 */
@@ -431,7 +433,8 @@ export interface RequesterDisplay {
 
 /**
  * 把 PromptView.requester（或客户端推导出的 requester）变成可显示的标签数据。
- * 可选的 `list` 只用来补缺失的会话标题 / 子代理名；已有字段优先。
+ * 可选的 `list` 只用来补缺失的会话标题 / 子代理名 / 子智能体创建标签；已有字段优先。
+ * 子智能体标签缺失时会再读一次会话列表（不依赖标题 / 名字是否已经存在）；主智能体不带标签。
  * @param requester - 请求来源；null 表示宿主没拿到。
  * @param list - 会话列表快照（可选）。
  * @returns 显示数据；requester 为 null 时返回 null。
@@ -443,10 +446,14 @@ export function requesterDisplay(
   if (requester === null || requester === undefined) return null
   let sessionTitle = nonEmpty(requester.sessionTitle)
   let agentName = nonEmpty(requester.agentName)
-  if (list !== undefined && (sessionTitle === undefined || agentName === undefined)) {
+  const isSubagent = requester.agentKind === 'subagent'
+  let subagentLabel = isSubagent ? nonEmpty(requester.subagentLabel) : undefined
+  if (list !== undefined
+    && (sessionTitle === undefined || agentName === undefined || (isSubagent && subagentLabel === undefined))) {
     const derived = approvalRequester(requester.sessionId, list)
     sessionTitle ??= nonEmpty(derived.sessionTitle)
     agentName ??= nonEmpty(derived.agentName)
+    if (isSubagent) subagentLabel ??= nonEmpty(derived.subagentLabel)
   }
   let parentSessionLabel: string | undefined
   if (requester.parentSessionId !== undefined) {
@@ -458,6 +465,7 @@ export function requesterDisplay(
     sessionLabel: sessionTitle ?? shortSessionId(requester.sessionId),
     agentKind: requester.agentKind,
     ...(agentName === undefined ? {} : { agentName }),
+    ...(subagentLabel === undefined ? {} : { subagentLabel }),
     ...(parentSessionLabel === undefined ? {} : { parentSessionLabel }),
     ...(requester.parentSessionId === undefined ? {} : { parentSessionId: requester.parentSessionId }),
   }
@@ -491,7 +499,8 @@ function locateCatalogEntry(list: SessionListState, sessionId: string): { parent
 /**
  * 客户端从 `sessions.list` 推导一条审批的 requester（审批对象只带 sessionId）。
  * 会话标题取 title，再退 displayTitle，再退短 id；子代理名取父会话 subagentCatalog 的
- * name / label，再退会话标题。
+ * name / label，再退会话标题；子智能体创建标签取子会话 `subagent` identity 投影的 label，
+ * 其次同一 catalog 条目的 label（不使用 name / 会话标题）。
  * @param sessionId - 审批所属会话。
  * @param list - 会话列表快照；缺席时只用短 id。
  * @returns 可展示的 requester。
@@ -506,10 +515,15 @@ export function approvalRequester(sessionId: string, list: SessionListState | un
   const agentName = isSubagent
     ? nonEmpty(located?.entry.name) ?? nonEmpty(located?.entry.label) ?? nonEmpty(summary?.title)
     : undefined
+  // 创建标签只认 identity 投影的 label，其次同一条目的 catalog label；不拿 name / 会话标题充当标签。
+  const subagentLabel = isSubagent
+    ? nonEmpty(summary?.projectionValues?.subagent?.label) ?? nonEmpty(located?.entry.label)
+    : undefined
   return {
     sessionId,
     ...(sessionTitle === undefined ? {} : { sessionTitle }),
     ...(agentName === undefined ? {} : { agentName }),
+    ...(subagentLabel === undefined ? {} : { subagentLabel }),
     agentKind: isSubagent ? 'subagent' : 'main',
     ...(isSubagent && parentSessionId !== undefined ? { parentSessionId } : {}),
   }
@@ -537,6 +551,16 @@ export function commandOfToolCall(toolName: string, argsRaw: string): string | n
 /** 审批卡上单个参数值最多展示的字符数；命令块不走这个截断，仍显示完整命令。 */
 export const MAX_APPROVAL_ARGUMENT_CHARS = 8000
 
+/**
+ * 工具审批卡参数区不显示的顶层参数名：它们是模型附带的审批说明 / 沙箱与理由，
+ * 不是用户需要核对的工具参数。只过滤顶层键；嵌套对象里的同名字段照常显示。
+ */
+export const HIDDEN_APPROVAL_ARGUMENT_KEYS: readonly string[] = Object.freeze([
+  'description',
+  'sandbox_permissions',
+  'justification',
+])
+
 /** 一条可展示的工具调用参数（键 + 已格式化文本）。 */
 export interface ApprovalArgumentRow {
   /** 参数名；无法解析参数时是占位用的 `arguments`。 */
@@ -553,13 +577,13 @@ export interface ApprovalArgumentRow {
 
 /** 解析后的工具调用参数视图。 */
 export interface ApprovalArgumentView {
-  /** 可展示的参数行，保留 JSON 里的键顺序。 */
+  /** 可展示的参数行，保留 JSON 里的键顺序（已去掉顶层隐藏键）。 */
   readonly rows: readonly ApprovalArgumentRow[]
   /** 参数不是 JSON 对象（坏 JSON、数组、标量等），仅显示原始文本。 */
   readonly rawFallback: boolean
   /** 参数 JSON 无法解析。 */
   readonly malformed: boolean
-  /** 参数是空对象或空字符串，没有可展示的键。 */
+  /** 原始参数是空对象或空字符串（仅此才显示「（无参数）」）；隐藏键过滤后没有行时为 false。 */
   readonly empty: boolean
 }
 
@@ -602,8 +626,9 @@ function argumentValueRow(key: string, value: unknown): ApprovalArgumentRow {
 
 /**
  * 把 tool/call 的原始 arguments JSON 变成审批卡可展示的键值行。坏 JSON 回退为原始文本；
- * 非对象 JSON 显示格式化值；空对象 / 空字符串视为无参数。任何值超过展示上限都会截断并
- * 在结果里保留原长度，由 UI 标注。
+ * 非对象 JSON 显示格式化值；空对象 / 空字符串视为无参数。顶层 description / sandbox_permissions /
+ * justification 不显示；过滤后没有剩余行时 empty 仍为 false，组件因此返回 null、不渲染参数区。
+ * 嵌套对象里的同名字段保留。任何值超过展示上限都会截断并在结果里保留原长度，由 UI 标注。
  * @param argsRaw - tool/call 事件里的未解析 arguments 字符串。
  * @returns 参数视图。
  */
@@ -623,7 +648,9 @@ export function approvalArguments(argsRaw: string): ApprovalArgumentView {
   const entries = Object.entries(parsed as Record<string, unknown>)
   if (entries.length === 0) return { rows: [], rawFallback: false, malformed: false, empty: true }
   return {
-    rows: entries.map(([key, value]) => argumentValueRow(key, value)),
+    rows: entries
+      .filter(([key]) => !HIDDEN_APPROVAL_ARGUMENT_KEYS.includes(key))
+      .map(([key, value]) => argumentValueRow(key, value)),
     rawFallback: false,
     malformed: false,
     empty: false,

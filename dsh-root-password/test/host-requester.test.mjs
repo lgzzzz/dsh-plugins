@@ -151,3 +151,60 @@ test('index.ts 装配：卡片 requester 经 ctx 的 sessionProjections 与 suba
   for (const dispose of fake.effects) dispose()
   await assert.rejects(done, /no longer available/)
 })
+
+test('index.ts 装配：子智能体 requester 带 subagent identity 投影的创建标签', async () => {
+  const session = { header: { id: 'child-wire', origin: 'subagent', parentSession: 'root-wire' } }
+  const agent = { id: 'child-wire', session }
+  const calls = { projections: [], names: [] }
+  const services = new Map([
+    ['shell', fakeShell()],
+    ['sessionProjections', {
+      getProjections(subject, keys) {
+        calls.projections.push({ subject, keys })
+        if (keys.includes('subagent')) {
+          return {
+            asOfSeq: 0,
+            values: { subagent: { mode: 'continuable', label: '整理日志', seq: 1 } },
+            meta: {},
+          }
+        }
+        return { asOfSeq: 0, values: { title: '子会话标题' }, meta: {} }
+      },
+    }],
+    ['subagents', {
+      namesOf(subject) {
+        calls.names.push(subject)
+        return { self: 'lead/log-reader' }
+      },
+    }],
+  ])
+  const fake = fakeContext(services)
+  apply(fake.ctx, {})
+
+  const tool = fake.registeredTools.find(definition => definition.name === 'sudo_bash')
+  assert.ok(tool)
+  const done = tool.execute(
+    { description: 'Show the root user id', command: 'id -u' },
+    { name: 'sudo_bash', arguments: {}, signal: new AbortController().signal, agent },
+  )
+  done.catch(() => {})
+
+  const prompt = await waitForPending(fake.routes)
+  assert.equal(prompt.kind, 'password')
+  assert.deepEqual(prompt.requester, {
+    sessionId: 'child-wire',
+    sessionTitle: '子会话标题',
+    agentName: 'lead/log-reader',
+    agentKind: 'subagent',
+    subagentLabel: '整理日志',
+    parentSessionId: 'root-wire',
+  })
+  assert.deepEqual(calls.projections, [
+    { subject: session, keys: ['title'] },
+    { subject: session, keys: ['subagent'] },
+  ])
+  assert.deepEqual(calls.names, [agent])
+
+  for (const dispose of fake.effects) dispose()
+  await assert.rejects(done, /no longer available/)
+})

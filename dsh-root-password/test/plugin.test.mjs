@@ -327,7 +327,7 @@ test('客户端 apply：注册全局等待卡片注入与 composer 审批占位�
   }
   const byId = {
     'sub-1': {
-      id: 'sub-1', title: '查日志', displayTitle: '查日志', origin: 'subagent', parentId: 'main-1',
+      id: 'sub-1', title: '子会话标题', displayTitle: '子会话标题', origin: 'subagent', parentId: 'main-1',
       running: false, retainedBy: {}, blank: false, updatedAt: 0,
     },
     'main-1': { id: 'main-1', title: '主会话', displayTitle: '主会话', running: false, retainedBy: {}, blank: false, updatedAt: 0 },
@@ -341,7 +341,7 @@ test('客户端 apply：注册全局等待卡片注入与 composer 审批占位�
         state: 'ready',
         error: null,
         values: {
-          subagentCatalog: [{ id: 'sub-1', createdAt: 1, mode: 'continuable', name: 'log-reader', label: '查日志' }],
+          subagentCatalog: [{ id: 'sub-1', createdAt: 1, mode: 'continuable', name: 'log-reader', label: '整理日志' }],
         },
       },
     },
@@ -369,7 +369,7 @@ test('客户端 apply：注册全局等待卡片注入与 composer 审批占位�
   assert.ok(markup.includes('允许一次'))
   assert.ok(markup.includes('拒绝'))
   assert.ok(!markup.includes('sudo 密码'))
-  // 审批卡移除按键说明、黄色警告与「请求来源」标题；主 / 子智能体及其会话标题行保留。
+  // 审批卡移除按键说明、黄色警告与「请求来源」标题；主智能体会话标题与子智能体创建标签保留。
   assert.ok(!markup.includes('按 Enter 允许一次'))
   assert.ok(!markup.includes('Esc 拒绝'))
   assert.ok(!markup.includes('批准后该工具调用会继续执行'))
@@ -378,10 +378,34 @@ test('客户端 apply：注册全局等待卡片注入与 composer 审批占位�
   assert.ok(markup.includes('主智能体'))
   assert.ok(markup.includes('子智能体'))
   assert.ok(markup.includes('主会话'))
-  assert.ok(markup.includes('查日志'))
+  assert.ok(markup.includes('整理日志'))
+  assert.ok(!markup.includes('子会话标题'), '子智能体行显示创建标签，不显示会话标题')
   assert.ok(!markup.includes('log-reader'), '请求来源不显示子智能体名')
   assert.ok(!markup.includes('sub-1）'), '请求来源不显示短会话 id')
   assert.ok(markup.indexOf('主智能体') < markup.indexOf('子智能体'), '主智能体应排在子智能体前面')
+
+  // 创建标签缺失时退回旧的子会话标题（不显示 name / 短 id）。
+  const listedNoLabel = {
+    ...listed,
+    projectionsBySession: {
+      'main-1': {
+        ...listed.projectionsBySession['main-1'],
+        values: {
+          subagentCatalog: [{ id: 'sub-1', createdAt: 1, mode: 'one-shot', name: 'log-reader' }],
+        },
+      },
+    },
+  }
+  const noLabelMarkup = renderToStaticMarkup(react.createElement(overlay.component, {
+    t: translate,
+    pendingInteractions: pendingSource,
+    sessionList: { getSnapshot: () => listedNoLabel, subscribe: () => () => {} },
+    sessions,
+    resolveText: text => text.zh ?? text.en,
+  }))
+  assert.ok(noLabelMarkup.includes('主智能体') && noLabelMarkup.includes('子智能体'))
+  assert.ok(noLabelMarkup.includes('子会话标题'), '标签缺失时回退子会话的会话标题')
+  assert.ok(!noLabelMarkup.includes('log-reader'), '回退时不显示子智能体名')
 
   // composer 占位：只是一条无按钮的短文案，不重复渲染审批卡。
   const placeholder = renderToStaticMarkup(react.createElement(composer.component, { t: translate }))
@@ -438,7 +462,9 @@ test('客户端 apply：注册全局等待卡片注入与 composer 审批占位�
   assert.ok(appMarkup.includes('本会话允许'))
   assert.ok(appMarkup.includes('拒绝 (25s)'))
   assert.ok(appMarkup.includes('主智能体') && appMarkup.includes('子智能体'))
-  assert.ok(appMarkup.includes('主会话') && appMarkup.includes('查日志'))
+  assert.ok(appMarkup.includes('主会话') && appMarkup.includes('整理日志'))
+  assert.ok(!appMarkup.includes('子会话标题'), 'CUA 卡显示子智能体创建标签，不显示会话标题')
+  assert.ok(!appMarkup.includes('log-reader'))
   assert.ok(!appMarkup.includes('请求来源'))
   assert.ok(!appMarkup.includes('确认工具调用'))
   assert.ok(!appMarkup.includes('将执行的命令'))
@@ -479,6 +505,9 @@ test('客户端 apply：注册全局等待卡片注入与 composer 审批占位�
   assert.ok(systemMarkup.includes('授权仅在当前会话内有效，关闭会话或重启 DeepSeek Harness 后自动失效。'))
   assert.ok(systemMarkup.includes('本会话允许'))
   assert.ok(systemMarkup.includes('拒绝 (25s)'))
+  assert.ok(systemMarkup.includes('主会话') && systemMarkup.includes('整理日志'))
+  assert.ok(!systemMarkup.includes('子会话标题'))
+  assert.ok(!systemMarkup.includes('log-reader'))
   assert.ok(!systemMarkup.includes('风险提示'))
   assert.ok(!systemMarkup.includes('记住对此应用的选择'))
   assert.ok(!systemMarkup.includes('确认工具调用'))
@@ -506,6 +535,9 @@ test('客户端 apply：注册全局等待卡片注入与 composer 审批占位�
   assert.ok(genericMarkup.includes('Vendor detail'))
   assert.ok(genericMarkup.includes('Approve vendor'))
   assert.ok(genericMarkup.includes('拒绝'))
+  assert.ok(genericMarkup.includes('主会话') && genericMarkup.includes('整理日志'))
+  assert.ok(!genericMarkup.includes('子会话标题'))
+  assert.ok(!genericMarkup.includes('log-reader'))
   assert.ok(!genericMarkup.includes('确认工具调用'))
 
   // 卸载：effect 的清理函数全部应可安全调用。
@@ -533,7 +565,7 @@ test('sudo 卡：不显示「请求来源」标题，保留主 / 子智能体行
     remainingMs: 120_000,
     requester: {
       sessionId: 'sub-1',
-      sessionTitle: '查日志',
+      sessionTitle: '子会话标题',
       agentKind: 'subagent',
       agentName: 'log-reader',
       parentSessionId: 'main-1',
@@ -562,8 +594,31 @@ test('sudo 卡：不显示「请求来源」标题，保留主 / 子智能体行
   }, seededReact)
   const registered = []
   const pendingInteractions = { getSnapshot: () => new Map(), subscribe: () => () => {} }
+  const sudoListed = {
+    ids: ['main-1', 'sub-1'],
+    byId: {
+      'main-1': {
+        id: 'main-1', title: '主会话', displayTitle: '主会话',
+        running: false, retainedBy: {}, blank: false, updatedAt: 0,
+      },
+      'sub-1': {
+        id: 'sub-1', title: '子会话标题', displayTitle: '子会话标题', origin: 'subagent', parentId: 'main-1',
+        running: false, retainedBy: {}, blank: false, updatedAt: 0,
+      },
+    },
+    phase: 'ready',
+    projectionsBySession: {
+      'main-1': {
+        state: 'ready',
+        error: null,
+        values: {
+          subagentCatalog: [{ id: 'sub-1', createdAt: 1, mode: 'continuable', name: 'log-reader', label: '整理日志' }],
+        },
+      },
+    },
+  }
   const sessionList = {
-    getSnapshot: () => ({ ids: [], byId: {}, phase: 'ready', projectionsBySession: {} }),
+    getSnapshot: () => sudoListed,
     subscribe: () => () => {},
   }
   const sessions = { list: sessionList, retain() { throw new Error('本测试不应 retain 会话') } }
@@ -594,8 +649,9 @@ test('sudo 卡：不显示「请求来源」标题，保留主 / 子智能体行
   assert.ok(markup.includes('apt-get install -y nginx'))
   assert.ok(!markup.includes('请求来源'))
   assert.ok(!markup.includes('dsh-root-password-requester-heading'))
-  assert.ok(markup.includes('主智能体') && markup.includes('main-1'))
-  assert.ok(markup.includes('子智能体') && markup.includes('查日志'))
+  assert.ok(markup.includes('主智能体') && markup.includes('主会话'))
+  assert.ok(markup.includes('子智能体') && markup.includes('整理日志'))
+  assert.ok(!markup.includes('子会话标题'), 'sudo 卡显示子智能体创建标签，不显示会话标题')
   assert.ok(!markup.includes('log-reader'), '请求来源不显示子智能体名')
   assert.ok(!markup.includes('sub-1'), '请求来源不显示会话 id')
 })
@@ -650,16 +706,39 @@ test('审批卡参数区：全部参数直接显示、命令去重、转义与�
   assert.ok(editHtml.includes('new_string') && editHtml.includes('const value = 2'))
   assert.ok(editHtml.includes('replace_all'))
 
-  // bash / terminal_send：命令键已被命令块占用，这里只展示其余参数。
+  // bash / terminal_send：命令键已被命令块占用；三个审批附带顶层键不显示，其余参数照常。
   const bashHtml = render(approvalArguments(JSON.stringify({
     description: '列出目录',
     command: 'ls -la',
     timeoutMs: 30000,
+    sandbox_permissions: 'danger-full-access',
+    justification: '需要查看目录内容',
   })), 'command')
-  assert.ok(bashHtml.includes('description') && bashHtml.includes('列出目录'))
+  assert.ok(!bashHtml.includes('description'))
+  assert.ok(!bashHtml.includes('列出目录'))
+  assert.ok(!bashHtml.includes('sandbox_permissions'))
+  assert.ok(!bashHtml.includes('danger-full-access'))
+  assert.ok(!bashHtml.includes('justification'))
+  assert.ok(!bashHtml.includes('需要查看目录内容'))
   assert.ok(bashHtml.includes('timeoutMs') && bashHtml.includes('30000'))
   assert.ok(!bashHtml.includes('>command<'))
   assert.ok(!bashHtml.includes('ls -la'))
+  // 只剩隐藏键 + 命令时，命令由命令块显示，参数区整体不渲染（也不显示「（无参数）」）。
+  const onlyHiddenArgs = JSON.stringify({
+    description: '列出目录',
+    sandbox_permissions: 'danger-full-access',
+    justification: '需要查看目录内容',
+    command: 'ls -la',
+  })
+  const onlyHiddenView = approvalArguments(onlyHiddenArgs)
+  assert.equal(onlyHiddenView.empty, false)
+  assert.deepEqual(onlyHiddenView.rows.map(row => row.key), ['command'])
+  assert.equal(render(onlyHiddenView, 'command'), '')
+  assert.equal(render(approvalArguments(JSON.stringify({
+    description: '列出目录',
+    sandbox_permissions: 'danger-full-access',
+    justification: '需要查看目录内容',
+  }))), '')
   const terminalHtml = render(approvalArguments(JSON.stringify({
     sessionId: 'term-1',
     text: 'echo hi\n',
@@ -681,6 +760,11 @@ test('审批卡参数区：全部参数直接显示、命令去重、转义与�
   const structureHtml = render(approvalArguments(JSON.stringify({ queries: ['a', 'b'], options: { deep: true } })))
   assert.ok(structureHtml.includes('queries') && structureHtml.includes('&quot;a&quot;'))
   assert.ok(structureHtml.includes('options') && structureHtml.includes('&quot;deep&quot;'))
+  const nestedHtml = render(approvalArguments(JSON.stringify({
+    options: { description: '保留的嵌套说明', sandbox_permissions: 'nested', justification: 'nested' },
+  })))
+  assert.ok(nestedHtml.includes('options') && nestedHtml.includes('保留的嵌套说明'))
+  assert.ok(nestedHtml.includes('sandbox_permissions') && nestedHtml.includes('justification'))
   assert.ok(renderToStaticMarkup(react.createElement(ApprovalArguments, { view: null, t: translateZh })) === '')
 
   // 参数是不可信文本：HTML 必须被转义；超长值截断并标注原长度。

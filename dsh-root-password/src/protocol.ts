@@ -33,6 +33,8 @@ export interface PromptRequester {
   /** 代理名：根为 `lead`，子代理为路径名；取不到时省略。 */
   readonly agentName?: string | undefined
   readonly agentKind: 'main' | 'subagent'
+  /** 子智能体创建时生成的标签（subagent 工具的 description）；主智能体或取不到时省略。 */
+  readonly subagentLabel?: string | undefined
   /** 子代理的直接父会话。 */
   readonly parentSessionId?: string | undefined
 }

@@ -5,6 +5,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   EMPTY_QUEUE_ORDER,
+  HIDDEN_APPROVAL_ARGUMENT_KEYS,
   MAX_APPROVAL_ARGUMENT_CHARS,
   approvalArguments,
   approvalCommandFromEntries,
@@ -332,6 +333,7 @@ test('shortSessionId 与 requesterDisplay：无标题用短 id，主 / 子代理
   assert.equal(main.sessionLabel, '12345678…')
   assert.equal(main.agentKind, 'main')
   assert.equal('agentName' in main, false)
+  assert.equal('subagentLabel' in main, false)
 
   const sub = requesterDisplay({
     sessionId: 's-1',
@@ -342,13 +344,23 @@ test('shortSessionId 与 requesterDisplay：无标题用短 id，主 / 子代理
   assert.equal(sub.sessionLabel, '修复登录')
   assert.equal(sub.agentKind, 'subagent')
   assert.equal(sub.agentName, 'reviewer')
+  assert.equal(sub.subagentLabel, undefined)
+
+  const labeled = requesterDisplay({
+    sessionId: 's-2',
+    sessionTitle: '旧标题',
+    agentKind: 'subagent',
+    subagentLabel: '整理日志',
+  })
+  assert.equal(labeled.subagentLabel, '整理日志')
+  assert.equal(labeled.sessionLabel, '旧标题')
 })
 
 test('approvalRequester 从会话列表推导标题、主 / 子代理与父会话名称', () => {
   const list = sessionList({
     'main-1': summary('main-1', { title: '主会话', displayTitle: '主会话' }),
     'sub-1': summary('sub-1', {
-      title: '查日志', displayTitle: '查日志', origin: 'subagent', parentId: 'main-1',
+      title: '子会话标题', displayTitle: '子会话标题', origin: 'subagent', parentId: 'main-1',
     }),
     'sub-2': summary('sub-2', { displayTitle: 'sub-2', origin: 'subagent', parentId: 'main-1' }),
   }, {
@@ -357,7 +369,7 @@ test('approvalRequester 从会话列表推导标题、主 / 子代理与父会�
       error: null,
       values: {
         subagentCatalog: [
-          { id: 'sub-1', createdAt: 1, mode: 'continuable', label: '查一下日志', name: 'log-reader' },
+          { id: 'sub-1', createdAt: 1, mode: 'continuable', label: '整理日志', name: 'log-reader' },
           { id: 'sub-2', createdAt: 2, mode: 'one-shot', label: '一次性任务' },
         ],
       },
@@ -369,18 +381,26 @@ test('approvalRequester 从会话列表推导标题、主 / 子代理与父会�
   assert.equal(mainReq.sessionTitle, '主会话')
   assert.equal(mainReq.agentKind, 'main')
   assert.equal(mainReq.agentName, undefined)
+  assert.equal(mainReq.subagentLabel, undefined)
+  assert.ok(!('subagentLabel' in mainReq))
   assert.equal(mainReq.parentSessionId, undefined)
 
   const subReq = approvalRequester('sub-1', list)
   assert.equal(subReq.agentKind, 'subagent')
   assert.equal(subReq.parentSessionId, 'main-1')
   assert.equal(subReq.agentName, 'log-reader')
-  assert.equal(subReq.sessionTitle, '查日志')
-  assert.equal(requesterDisplay(subReq, list).parentSessionLabel, '主会话')
+  assert.equal(subReq.sessionTitle, '子会话标题')
+  assert.equal(subReq.subagentLabel, '整理日志')
+  assert.notEqual(subReq.subagentLabel, subReq.sessionTitle)
+  assert.notEqual(subReq.subagentLabel, subReq.agentName)
+  const subDisplay = requesterDisplay(subReq, list)
+  assert.equal(subDisplay.subagentLabel, '整理日志')
+  assert.equal(subDisplay.parentSessionLabel, '主会话')
 
   // 目录里没有 name 时退回 label；displayTitle 等于 id 时不当作标题。
   const sub2 = approvalRequester('sub-2', list)
   assert.equal(sub2.agentName, '一次性任务')
+  assert.equal(sub2.subagentLabel, '一次性任务')
   assert.equal(sub2.sessionTitle, undefined)
   assert.equal(requesterDisplay(sub2, list).sessionLabel, shortSessionId('sub-2'))
 
@@ -394,24 +414,91 @@ test('requesterDisplay 在 prompt requester 缺标题 / 名字时用会话列表
   const list = sessionList({
     'main-1': summary('main-1', { title: '主会话', displayTitle: '主会话' }),
     'sub-1': summary('sub-1', {
-      title: '查日志', displayTitle: '查日志', origin: 'subagent', parentId: 'main-1',
+      title: '子会话标题', displayTitle: '子会话标题', origin: 'subagent', parentId: 'main-1',
     }),
   }, {
     'main-1': {
       state: 'ready',
       error: null,
-      values: { subagentCatalog: [{ id: 'sub-1', createdAt: 1, mode: 'continuable', label: '查一下日志', name: 'log-reader' }] },
+      values: { subagentCatalog: [{ id: 'sub-1', createdAt: 1, mode: 'continuable', label: '整理日志', name: 'log-reader' }] },
     },
   })
   const main = requesterDisplay({ sessionId: 'main-1', agentKind: 'main' }, list)
   assert.equal(main.sessionLabel, '主会话')
   const sub = requesterDisplay({ sessionId: 'sub-1', agentKind: 'subagent' }, list)
-  assert.equal(sub.sessionLabel, '查日志')
+  assert.equal(sub.sessionLabel, '子会话标题')
   assert.equal(sub.agentName, 'log-reader')
-  // 已有字段优先，不被列表覆盖。
+  assert.equal(sub.subagentLabel, '整理日志')
+  // 已有字段优先，不被列表覆盖；但已有标题 / 名字时仍会补缺失的子智能体标签。
   const explicit = requesterDisplay({ sessionId: 'sub-1', sessionTitle: '已给标题', agentKind: 'subagent', agentName: 'explicit' }, list)
   assert.equal(explicit.sessionLabel, '已给标题')
   assert.equal(explicit.agentName, 'explicit')
+  assert.equal(explicit.subagentLabel, '整理日志')
+  assert.equal(requesterDisplay({ sessionId: 'main-1', agentKind: 'main', subagentLabel: '不该出现' }, list).subagentLabel, undefined)
+})
+
+test('approvalRequester：子智能体标签优先 subagent identity 投影，其次 catalog label', () => {
+  const catalog = [{ id: 'sub-1', createdAt: 1, mode: 'continuable', label: '整理日志', name: 'log-reader' }]
+  const withProjection = sessionList({
+    'main-1': summary('main-1', { title: '主会话', displayTitle: '主会话' }),
+    'sub-1': summary('sub-1', {
+      title: '子会话标题', displayTitle: '子会话标题', origin: 'subagent', parentId: 'main-1',
+      projectionValues: { subagent: { mode: 'continuable', label: '投影标签', seq: 1 } },
+    }),
+  }, {
+    'main-1': { state: 'ready', error: null, values: { subagentCatalog: catalog } },
+  })
+  const projected = approvalRequester('sub-1', withProjection)
+  assert.equal(projected.subagentLabel, '投影标签')
+  assert.equal(projected.sessionTitle, '子会话标题')
+  assert.equal(projected.agentName, 'log-reader')
+  assert.equal(requesterDisplay(projected, withProjection).subagentLabel, '投影标签')
+
+  // 投影缺失 / 为 null / 没有 label 时退回父会话 catalog 条目的 label。
+  for (const projectionValues of [
+    undefined,
+    {},
+    { subagent: null },
+    { subagent: { mode: 'one-shot', seq: 1 } },
+  ]) {
+    const list = sessionList({
+      'main-1': summary('main-1', { title: '主会话', displayTitle: '主会话' }),
+      'sub-1': summary('sub-1', {
+        title: '子会话标题', displayTitle: '子会话标题', origin: 'subagent', parentId: 'main-1',
+        ...(projectionValues === undefined ? {} : { projectionValues }),
+      }),
+    }, {
+      'main-1': { state: 'ready', error: null, values: { subagentCatalog: catalog } },
+    })
+    const req = approvalRequester('sub-1', list)
+    assert.equal(req.subagentLabel, '整理日志')
+    assert.equal(req.sessionTitle, '子会话标题')
+    assert.equal(req.agentName, 'log-reader')
+  }
+
+  // 投影和 catalog 都没有 label 时不用 name / 标题冒充；显示层回退旧 sessionLabel。
+  const noLabelList = sessionList({
+    'main-1': summary('main-1', { title: '主会话', displayTitle: '主会话' }),
+    'sub-1': summary('sub-1', {
+      title: '子会话标题', displayTitle: '子会话标题', origin: 'subagent', parentId: 'main-1',
+      projectionValues: { subagent: { mode: 'one-shot', seq: 1 } },
+    }),
+  }, {
+    'main-1': { state: 'ready', error: null, values: { subagentCatalog: [{ id: 'sub-1', createdAt: 1, mode: 'one-shot', name: 'log-reader' }] } },
+  })
+  const noLabel = approvalRequester('sub-1', noLabelList)
+  assert.equal(noLabel.subagentLabel, undefined)
+  assert.ok(!('subagentLabel' in noLabel))
+  assert.equal(noLabel.agentName, 'log-reader')
+  const noLabelDisplay = requesterDisplay(noLabel, noLabelList)
+  assert.equal(noLabelDisplay.subagentLabel, undefined)
+  assert.equal(noLabelDisplay.sessionLabel, '子会话标题')
+
+  // 主智能体不读取、也不带 subagentLabel。
+  const main = approvalRequester('main-1', withProjection)
+  assert.equal(main.subagentLabel, undefined)
+  assert.ok(!('subagentLabel' in main))
+  assert.equal(requesterDisplay(main, withProjection).subagentLabel, undefined)
 })
 
 test('commandOfToolCall：bash 取 command，terminal_send 取 text，坏 JSON / 缺失返回 null', () => {
@@ -483,7 +570,7 @@ test('approvalToolCallFromEntries 按 callId 返回工具名与原始 arguments'
 
 test('approvalArguments：按顶层参数顺序显示字符串、标量、对象与数组', () => {
   const view = approvalArguments(JSON.stringify({
-    description: '查看文件',
+    label: '查看文件',
     file_path: '/tmp/a b.ts',
     offset: 1,
     replace_all: false,
@@ -497,10 +584,10 @@ test('approvalArguments：按顶层参数顺序显示字符串、标量、对象
   assert.equal(view.malformed, false)
   assert.equal(view.empty, false)
   assert.deepEqual(view.rows.map(row => row.key), [
-    'description', 'file_path', 'offset', 'replace_all', 'nil', 'queries', 'options', 'empty_content', 'multiline',
+    'label', 'file_path', 'offset', 'replace_all', 'nil', 'queries', 'options', 'empty_content', 'multiline',
   ])
   const row = key => view.rows.find(item => item.key === key)
-  assert.equal(row('description').text, '查看文件')
+  assert.equal(row('label').text, '查看文件')
   assert.equal(row('file_path').text, '/tmp/a b.ts')
   assert.equal(row('offset').text, '1')
   assert.equal(row('replace_all').text, 'false')
@@ -520,17 +607,23 @@ test('approvalArguments：按顶层参数顺序显示字符串、标量、对象
 
 test('approvalArguments：实际 bash / read / write / edit / apply_patch / terminal_send 参数夹具', () => {
   const fixtures = [
-    ['bash', { description: '列出目录', command: 'ls -la', timeoutMs: 30000 }, 'ls -la'],
+    ['bash', {
+      description: '列出目录',
+      command: 'ls -la',
+      timeoutMs: 30000,
+      sandbox_permissions: 'danger-full-access',
+      justification: '需要读取目录内容',
+    }, 'ls -la', ['command', 'timeoutMs']],
     ['read', { file_path: '/Users/lz/demo/src/index.ts', offset: 10, limit: 50 }, null],
     ['write', { file_path: '/tmp/example.ts', content: 'export const value = 1\n' }, null],
     ['edit', { file_path: '/tmp/example.ts', old_string: 'const value = 1', new_string: 'const value = 2', replace_all: false }, null],
     ['apply_patch', { input: '*** Begin Patch\n*** Update File: /tmp/example.ts\n@@\n-old\n+new\n*** End Patch' }, null],
     ['terminal_send', { sessionId: 'term-1', text: 'npm test\n', submit: true }, 'npm test\n'],
   ]
-  for (const [name, args, command] of fixtures) {
+  for (const [name, args, command, expectedKeys] of fixtures) {
     const view = approvalArguments(JSON.stringify(args))
     assert.equal(view.rawFallback, false, name)
-    assert.deepEqual(view.rows.map(row => row.key), Object.keys(args), name)
+    assert.deepEqual(view.rows.map(row => row.key), expectedKeys ?? Object.keys(args), name)
     if (command !== null) assert.equal(commandOfToolCall(name, JSON.stringify(args)), command)
   }
   const readView = approvalArguments(JSON.stringify(fixtures[1][1]))
@@ -540,6 +633,62 @@ test('approvalArguments：实际 bash / read / write / edit / apply_patch / term
   const editView = approvalArguments(JSON.stringify(fixtures[3][1]))
   assert.equal(editView.rows.find(row => row.key === 'old_string').text, 'const value = 1')
   assert.equal(editView.rows.find(row => row.key === 'new_string').text, 'const value = 2')
+})
+
+test('approvalArguments：隐藏顶层 description / sandbox_permissions / justification，其余键顺序不变', () => {
+  assert.deepEqual(
+    [...HIDDEN_APPROVAL_ARGUMENT_KEYS].sort(),
+    ['description', 'justification', 'sandbox_permissions'],
+  )
+  const view = approvalArguments(JSON.stringify({
+    justification: '为了安装依赖',
+    file_path: '/tmp/demo.ts',
+    description: '读取示例文件',
+    sandbox_permissions: 'danger-full-access',
+    timeoutMs: 5000,
+    nested: {
+      description: '嵌套的说明',
+      justification: '嵌套理由',
+      sandbox_permissions: 'read-only',
+    },
+  }))
+  assert.equal(view.empty, false)
+  assert.equal(view.rawFallback, false)
+  assert.equal(view.malformed, false)
+  assert.deepEqual(view.rows.map(row => row.key), ['file_path', 'timeoutMs', 'nested'])
+  const nested = view.rows.find(row => row.key === 'nested')
+  assert.ok(nested.text.includes('"description": "嵌套的说明"'))
+  assert.ok(nested.text.includes('"justification": "嵌套理由"'))
+  assert.ok(nested.text.includes('"sandbox_permissions": "read-only"'))
+  for (const hidden of ['为了安装依赖', '读取示例文件', 'danger-full-access']) {
+    assert.ok(!view.rows.some(row => row.text.includes(hidden)), `不应出现隐藏键的值：${hidden}`)
+  }
+})
+
+test('approvalArguments：只含隐藏键时 rows 为空且 empty 仍为 false（参数区不渲染）', () => {
+  const view = approvalArguments(JSON.stringify({
+    description: '只给模型看的说明',
+    sandbox_permissions: 'danger-full-access',
+    justification: '只给模型看的理由',
+  }))
+  assert.deepEqual(view, { rows: [], rawFallback: false, malformed: false, empty: false })
+  for (const raw of ['{}', '', '   ']) {
+    assert.deepEqual(approvalArguments(raw), { rows: [], rawFallback: false, malformed: false, empty: true })
+  }
+})
+
+test('approvalArguments：坏 JSON / 非对象回退保留原文，顶层过滤不影响回退', () => {
+  const raw = '{"description":"原始文本","file_path":'
+  const bad = approvalArguments(raw)
+  assert.equal(bad.rawFallback, true)
+  assert.equal(bad.malformed, true)
+  assert.equal(bad.empty, false)
+  assert.equal(bad.rows.length, 1)
+  assert.equal(bad.rows[0].key, 'arguments')
+  assert.equal(bad.rows[0].text, raw)
+  const array = approvalArguments('[{"description":"保留在原始值里"}]')
+  assert.equal(array.rawFallback, true)
+  assert.ok(array.rows[0].text.includes('"description": "保留在原始值里"'))
 })
 
 test('approvalArguments：空参数、坏 JSON、非对象 JSON 与超长值边界', () => {

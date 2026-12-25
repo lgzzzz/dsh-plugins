@@ -12,7 +12,8 @@
  * — approval-intent question：按上游共享审批卡字段渲染标题 / 描述 / subject / warning / remember /
  *   倒计时，并显示主智能体 / 子智能体行；通过 `PendingQuestion.answer({ answers: [{ id, selected }] })` 作答。
  *
- * 所有卡片都不显示「请求来源」标题，来源只以主智能体 / 子智能体两行（及其会话标题）呈现。
+ * 所有卡片都不显示「请求来源」标题，来源只以主智能体 / 子智能体两行呈现：主智能体行是
+ * 主智能体会话的标题，子智能体行是创建子智能体时生成的标签（缺失时退回会话标题）。
  *
  * 没有候选时返回 `null`。卡片通过 `useDocumentPortal` 挂到 document.body，键盘归属由 document
  * 捕获阶段监听器持有（Escape 拒绝/取消、Enter 允许一次、Tab 在卡片内循环）。
@@ -160,12 +161,13 @@ function mainAgentText(info: RequesterDisplay): string | null {
 }
 
 /**
- * 「子智能体」那一行的值：子智能体对应对话的标题（不显示代理名）。
+ * 「子智能体」那一行的值：创建子智能体时生成的标签（subagent 工具的 description）。
+ * 标签取不到时退回该子会话的会话标题（或短 id）；不显示代理名。
  * @param info - requesterDisplay 的结果。
  * @returns 该行的值；主智能体请求时为 null。
  */
 function subAgentText(info: RequesterDisplay): string | null {
-  return info.agentKind === 'subagent' ? info.sessionLabel : null
+  return info.agentKind === 'subagent' ? info.subagentLabel ?? info.sessionLabel : null
 }
 
 /**
