@@ -1,6 +1,0 @@
-{
-  "meta": {
-    "title": "Unified main and subagent session titles",
-    "description": "All sessions (main/Lead and subagents/teammates, every origin) use one direct title pipeline: user and agent-message inputs are each copied into the human-message shape {seq,text} for generation under a shared UTF-8 byte budget (maxInputBytes, default and hard cap 4096). Titles are written as source user + messageSeqs []; explicit rename/inherited pins, auto-title markers, deterministic fallback, and persisted write-back for disposed sessions are preserved."
-  }
-}

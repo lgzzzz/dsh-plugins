@@ -1,6 +1,0 @@
-{
-  "meta": {
-    "title": "统一会话标题（主会话与子智能体）",
-    "description": "所有会话（主会话/Lead 与子智能体/团队成员，所有 origin）统一走直写标题管线：把 user 与 agent-message 各复制一份、统一为人类消息形态 {seq,text} 用于标题生成，共用 UTF-8 字节预算（maxInputBytes，默认且硬上限 4096）。标题一律写 source user + messageSeqs []；保留用户改名 pin/继承 pin、auto marker、确定性 fallback 与未完成会话的持久化写回。"
-  }
-}
