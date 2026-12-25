@@ -12,7 +12,6 @@
         "dsh-skill-technical-doc-writing",
         "dsh-workspace-activity-sort",
         "dsh-workspace-quick-switch",
-        "@deepseek-ai/dsh-experimental-session-titles-bundle",
         "dsh-quick-menu",
         "@deepseek-ai/dsh-experimental-forge-bundle",
         "dsh-agent-team-hero-toggle",

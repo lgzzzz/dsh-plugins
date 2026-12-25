@@ -66,17 +66,6 @@
   name: "@deepseek-ai/dsh-client-ui-conversation"
   config:
     busyEnter: steer
-# 「随对话更新的标题」插件的默认 maxOutputTokens: 64 对本路由的推理模型
-# (deepseek-v4.1-flash) 必然失败: 思考 token 计入输出上限, 64 个 token 全被
-# 思考用尽, 模型不产出任何标题文本, 于是每次生成都保留旧标题。patch 是整体
-# 替换 config, 故五个必填项须全部重写。
-- id: optional-session-title-all-prompts
-  config:
-    targetWords: 5
-    targetCjkCharacters: 10
-    maxInputBytes: 4096
-    maxOutputTokens: 4096
-    timeoutMs: 60000
 - id: ui-theme
   name: "@deepseek-ai/dsh-client-ui-theme"
   config:
