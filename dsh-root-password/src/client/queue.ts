@@ -630,56 +630,6 @@ export function approvalArguments(argsRaw: string): ApprovalArgumentView {
   }
 }
 
-/** 各工具默认展示的关键字段（按优先级）；命令字段由命令块单独展示。 */
-const TOOL_KEY_ARGUMENT_FIELDS: Readonly<Record<string, readonly string[]>> = {
-  read: ['file_path', 'path'],
-  write: ['file_path', 'path'],
-  edit: ['file_path', 'path'],
-  read_image: ['file_path', 'path'],
-  apply_patch: ['input'],
-  grep: ['pattern', 'path'],
-  glob: ['pattern', 'path'],
-  web_search: ['queries', 'query'],
-  web_fetch: ['url'],
-  bash: ['workdir'],
-  bash_persistent: ['workdir'],
-  terminal_send: ['sessionId'],
-  plugin_manager: ['action', 'target'],
-  team_task_get: ['task_id'],
-  team_task_update: ['task_id', 'action'],
-  send_message: ['agent'],
-}
-
-/** 未登记工具的关键字段优先级。 */
-const DEFAULT_KEY_ARGUMENT_FIELDS = [
-  'file_path', 'path', 'url', 'uri', 'queries', 'query', 'pattern',
-  'target', 'action', 'sessionId', 'workdir',
-] as const
-
-/**
- * 选默认展示的关键字段行。按工具或字段优先级取最多 3 个；未登记工具用通用关键字段顺序。
- * @param rows - 已排除命令字段的参数行。
- * @param toolName - tool/call 事件里的工具名。
- * @returns 默认展示的关键参数行。
- */
-export function selectKeyArgumentRows(
-  rows: readonly ApprovalArgumentRow[],
-  toolName: string | null | undefined,
-): readonly ApprovalArgumentRow[] {
-  const preferred = toolName !== null && toolName !== undefined
-    && Object.hasOwn(TOOL_KEY_ARGUMENT_FIELDS, toolName)
-    ? TOOL_KEY_ARGUMENT_FIELDS[toolName]
-    : DEFAULT_KEY_ARGUMENT_FIELDS
-  const selected: ApprovalArgumentRow[] = []
-  for (const key of preferred) {
-    const row = rows.find(candidate => candidate.key === key)
-    if (row === undefined) continue
-    selected.push(row)
-    if (selected.length === 3) break
-  }
-  return selected
-}
-
 /** 与审批 callId 对应的 tool/call 事件原始内容。 */
 export interface ApprovalToolCall {
   /** tool/call 事件里的工具名。 */

@@ -23,7 +23,6 @@ import {
   isApprovalIntentQuestion,
   orderQueue,
   requesterDisplay,
-  selectKeyArgumentRows,
   shortSessionId,
   sudoQueueKey,
   watchApprovalToolCall,
@@ -646,20 +645,4 @@ test('approvalFallbackToolCallFromEntries：仅在缺少 callId 时取最近未�
     result('old'),
   ], 'bash'), null)
   assert.equal(approvalFallbackToolCallFromEntries([null, {}, { type: 'event' }], 'bash'), null)
-})
-
-test('selectKeyArgumentRows：按工具 / 字段优先级挑关键字段，其余留给展开全部', () => {
-  const read = approvalArguments(JSON.stringify({ file_path: '/a.ts', offset: 1, limit: 20 }))
-  assert.deepEqual(selectKeyArgumentRows(read.rows, 'read').map(row => row.key), ['file_path'])
-  const write = approvalArguments(JSON.stringify({ content: 'x', file_path: '/a.ts' }))
-  assert.deepEqual(selectKeyArgumentRows(write.rows, 'write').map(row => row.key), ['file_path'])
-  const grep = approvalArguments(JSON.stringify({ path: 'src', pattern: 'TODO', include: '*.ts', extra: 1 }))
-  assert.deepEqual(selectKeyArgumentRows(grep.rows, 'grep').map(row => row.key), ['pattern', 'path'])
-  const web = approvalArguments(JSON.stringify({ url: 'https://example.test' }))
-  assert.deepEqual(selectKeyArgumentRows(web.rows, 'web_fetch').map(row => row.key), ['url'])
-  const patch = approvalArguments(JSON.stringify({ input: '*** Begin Patch\n*** End Patch' }))
-  assert.deepEqual(selectKeyArgumentRows(patch.rows, 'apply_patch').map(row => row.key), ['input'])
-  const unknown = approvalArguments(JSON.stringify({ foo: 'bar', file_path: '/a', path: '/b', url: 'u', workdir: '/w' }))
-  assert.deepEqual(selectKeyArgumentRows(unknown.rows, 'unknown_tool').map(row => row.key), ['file_path', 'path', 'url'])
-  assert.deepEqual(selectKeyArgumentRows(unknown.rows, null).map(row => row.key), ['file_path', 'path', 'url'])
 })

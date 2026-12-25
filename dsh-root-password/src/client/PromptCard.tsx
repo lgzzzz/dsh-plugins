@@ -907,7 +907,6 @@ export function PromptCard({
               <ApprovalArguments
                 id={paramsId}
                 view={argumentView}
-                toolName={activeToolCall?.name}
                 omitKey={command === null ? null : commandParameterKey}
                 t={t}
               />

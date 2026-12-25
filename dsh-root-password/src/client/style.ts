@@ -160,31 +160,6 @@ export const CARD_CSS = `
   line-height: 22px;
   color: var(--dsw-alias-label-secondary);
 }
-.dsh-root-password-params-more {
-  min-width: 0;
-}
-.dsh-root-password-params-more > summary {
-  cursor: pointer;
-  color: var(--dsw-alias-label-secondary);
-  font-size: 14px;
-  line-height: 22px;
-}
-.dsh-root-password-params-more .dsh-root-password-params-hide {
-  display: none;
-}
-.dsh-root-password-params-more[open] .dsh-root-password-params-show {
-  display: none;
-}
-.dsh-root-password-params-more[open] .dsh-root-password-params-hide {
-  display: inline;
-}
-.dsh-root-password-params-more-body {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  margin-top: 10px;
-  min-width: 0;
-}
 .dsh-root-password-approval-strip {
   display: flex;
   align-items: center;

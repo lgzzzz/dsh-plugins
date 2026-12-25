@@ -483,38 +483,42 @@ test('客户端 apply：注册全局等待卡片注入与 composer 审批占位�
   for (const dispose of effects) dispose()
 })
 
-test('审批卡参数区：实际工具参数夹具 SSR 显示、命令去重、转义与边界', () => {
+test('审批卡参数区：全部参数直接显示、命令去重、转义与边界', () => {
   const clientExports = loadClientExports()
   const { ApprovalArguments } = clientExports
   assert.equal(typeof ApprovalArguments, 'function')
   const require = createRequire(import.meta.url)
   const react = require('react')
   const { renderToStaticMarkup } = require('react-dom/server')
-  const render = (view, omitKey = null, toolName = null) => renderToStaticMarkup(react.createElement(ApprovalArguments, {
+  const render = (view, omitKey = null) => renderToStaticMarkup(react.createElement(ApprovalArguments, {
     id: 'params',
     view,
-    toolName,
     omitKey,
     t: translateZh,
   }))
 
-  // read：默认只露出关键字段 file_path，offset / limit 收在「展开全部参数」内。
+  // read：全部顶层参数按 JSON 顺序直接显示，没有任何折叠层。
   const readHtml = render(approvalArguments(JSON.stringify({
     file_path: '/Users/lz/demo/src/index.ts',
     offset: 10,
     limit: 50,
-  })), null, 'read')
+    options: { recursive: true },
+  })))
   assert.ok(readHtml.includes('data-root-password-params=""'))
   assert.ok(readHtml.includes('工具参数'))
-  assert.ok(readHtml.includes('展开全部参数') && readHtml.includes('收起全部参数'))
   assert.ok(readHtml.includes('file_path'))
   assert.ok(readHtml.includes('/Users/lz/demo/src/index.ts'))
   assert.ok(readHtml.includes('offset') && readHtml.includes('>10<'))
   assert.ok(readHtml.includes('limit') && readHtml.includes('>50<'))
-  const beforeDetails = readHtml.slice(0, readHtml.indexOf('<details'))
-  assert.ok(beforeDetails.includes('file_path'))
-  assert.ok(!beforeDetails.includes('offset'), '非关键字段默认应收在 details 中')
-  assert.ok(readHtml.includes('data-root-password-params-all=""'))
+  assert.ok(readHtml.includes('options') && readHtml.includes('recursive'))
+  assert.ok(!readHtml.includes('<details'))
+  assert.ok(!readHtml.includes('展开全部参数'))
+  assert.ok(!readHtml.includes('收起全部参数'))
+  assert.ok(!readHtml.includes('data-root-password-params-all'))
+  assert.deepEqual(
+    [...readHtml.matchAll(/data-root-password-param-key="([^"]+)"/g)].map(match => match[1]),
+    ['file_path', 'offset', 'limit', 'options'],
+  )
 
   // edit：路径与替换前后文本都要显示。
   const editHtml = render(approvalArguments(JSON.stringify({
@@ -547,6 +551,7 @@ test('审批卡参数区：实际工具参数夹具 SSR 显示、命令去重、
   assert.ok(terminalHtml.includes('submit'))
   assert.ok(!terminalHtml.includes('>text<'))
   assert.ok(!terminalHtml.includes('echo hi'))
+  assert.equal(render(approvalArguments(JSON.stringify({ command: 'pwd' })), 'command'), '')
 
   // 空参数仍明确告知；坏 JSON 回退原文；结构化值格式化为缩进 JSON。
   const emptyHtml = render(approvalArguments('{}'))
