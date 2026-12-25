@@ -1,6 +1,6 @@
 # 审核报告：代码质量、契约一致性与测试有效性
 
-- 审核对象：`/Users/lz/dsh-plugins/dsh-db-connections`，提交 **`ed8aaac` 修复真实 MySQL 验证发现的问题**（基线 `808a6c0`）
+- 审核对象：`/Users/lz/dsh-plugins/dsh-database-workbench`，提交 **`ed8aaac` 修复真实 MySQL 验证发现的问题**（基线 `808a6c0`）
 - 审核方式：只读。`git diff 808a6c0 ed8aaac`（18 文件，+2048 / −256）、4 个新增测试、4 个修改测试；用 `git archive 808a6c0` 在 `/private/tmp/review/quality/oldrepo/` 建了一份旧实现，**同一批新测试在新旧实现上对跑**；另做三组差分探针（分类器 79×3 方言、脱敏 27 例、coerceValue 20 例）
 - 交叉核对：`mysql2@3.26.6` 源码（`lib/base/connection.js`、`lib/pool_connection.js`、`lib/commands/query.js`）、修复团队的真实库证据 `/private/tmp/fix-driver/live-check.log`（36 PASS / 0 FAIL）与 `baseline-live.log`
 - 门禁复核：`tsc --noEmit` 0 错误；`node --test test/*.test.mjs` **298 pass / 0 fail**；`node --check lib/client.js` + `scripts/check-bundle.mjs` 通过
@@ -165,12 +165,12 @@
 
 ```bash
 # 新旧对跑（旧实现从 808a6c0 导出，新测试原样拷入）
-cd /private/tmp/review/quality/oldrepo/dsh-db-connections
+cd /private/tmp/review/quality/oldrepo/dsh-database-workbench
 node --test --test-timeout=8000 test/{approval-lexical-fixes,conn-fixes,service-envelope-io,mysql-live-fixes}.test.mjs
 
 # 分类差分（79 条 SQL × 3 方言，只有 20 处差异，逐条对应审计缺陷）
-node /private/tmp/review/quality/classify.mjs /private/tmp/review/quality/oldrepo/dsh-db-connections > old.json
-node /private/tmp/review/quality/classify.mjs /Users/lz/dsh-plugins/dsh-db-connections         > new.json
+node /private/tmp/review/quality/classify.mjs /private/tmp/review/quality/oldrepo/dsh-database-workbench > old.json
+node /private/tmp/review/quality/classify.mjs /Users/lz/dsh-plugins/dsh-database-workbench         > new.json
 
 # 脱敏 / 值转换差分
 node /private/tmp/review/quality/mask.mjs <root>   # 27 例，3 例差异 = P1-3

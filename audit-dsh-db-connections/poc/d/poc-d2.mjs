@@ -1,6 +1,6 @@
 // PoC D-2: db_redis_command 执行 SELECT 后共享客户端没有丢弃 → 连接被切库污染
 //        后续数据库 0 的 scan/get/write 全部落到 SELECT 后的库上。
-import { createRedisAdapter } from '/Users/lz/dsh-plugins/dsh-db-connections/src/host/drivers/redis.ts'
+import { createRedisAdapter } from '/Users/lz/dsh-plugins/dsh-database-workbench/src/host/drivers/redis.ts'
 
 function record(overrides = {}) {
   return {

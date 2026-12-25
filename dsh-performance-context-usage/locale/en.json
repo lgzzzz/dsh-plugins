@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Performance and context usage",
+    "description": "Three interface behaviours under the composer: the performance pill appends the session's average time to first token as a bare duration (e.g. 2.3秒); context occupancy reads as used/total tokens (e.g. 300K/500K, keeping the ring and the click-open breakdown panel); and Settings → General → Performance & usage is locked to Detailed. Disabling or uninstalling restores the upstream readings and Settings row."
+  }
+}

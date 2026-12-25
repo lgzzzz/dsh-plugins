@@ -1,6 +1,6 @@
-# 红队对抗审查：`dsh-db-connections` 修复后防线
+# 红队对抗审查：`dsh-database-workbench` 修复后防线
 
-- 审查对象：`/Users/lz/dsh-plugins/dsh-db-connections`（修复提交 `ed8aaac`「修复真实 MySQL 验证发现的问题」；审查期间工作区内容与该提交一致）
+- 审查对象：`/Users/lz/dsh-plugins/dsh-database-workbench`（修复提交 `ed8aaac`「修复真实 MySQL 验证发现的问题」；审查期间工作区内容与该提交一致）
 - 真实服务端：MySQL **26.10.0** @ `127.0.0.1:33306`（`dshtester / dshtest_pw`）
 - 审查时间：2026-12-14
 - 审查方式：**不信修复方结论**。全部经生产代码路径（`decidePreExecute` → `data.execute/query/script` → `createMysqlAdapter`）打真实服务器；插件判定取自 `classifyScript` / `decidePreExecute` 返回值，服务端后果取自 `information_schema`、`affectedRows`、`PROCESSLIST`、`DATABASE()`。

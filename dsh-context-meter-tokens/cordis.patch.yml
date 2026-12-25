@@ -1,5 +1,5 @@
 # dsh-context-meter-tokens 的退役兼容空壳挂载行：保留它只为让已挂载的 profile 链接不断开。
-# 本包不再注册任何槽位、样式或界面元素；上下文 Token 数等功能已合并到 dsh-stats-ttft。
+# 本包不再注册任何槽位、样式或界面元素；上下文 Token 数等功能已合并到 dsh-performance-context-usage。
 # 可在插件页停用或卸载本包；卸载步骤见 docs/dsh-context-meter-tokens.md。
 - insert:
     - id: dsh-context-meter-tokens

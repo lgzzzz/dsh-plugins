@@ -1,6 +1,6 @@
 # 审核一：回归与契约验证（真实 MySQL 复跑 + 全量测试）
 
-- 审核对象：`/Users/lz/dsh-plugins/dsh-db-connections` 的修复改动（相对 `HEAD`=808a6c0 的工作区 diff；审核开始后 16:06:20 该 diff 被提交为 `ed8aaac`「修复真实 MySQL 验证发现的问题」，提交内容与审核的工作区内容一致：22 个文件 = 18 改 + 4 新增测试，无额外/遗漏文件；提交后重跑 tsc/298 测试/产物检查全绿）
+- 审核对象：`/Users/lz/dsh-plugins/dsh-database-workbench` 的修复改动（相对 `HEAD`=808a6c0 的工作区 diff；审核开始后 16:06:20 该 diff 被提交为 `ed8aaac`「修复真实 MySQL 验证发现的问题」，提交内容与审核的工作区内容一致：22 个文件 = 18 改 + 4 新增测试，无额外/遗漏文件；提交后重跑 tsc/298 测试/产物检查全绿）
 - 依据：`/private/tmp/mysql-live-audit/REPORT.md`（P1×4、P2×14 + 补充 2 条、P3×7）
 - 环境：真实 MySQL **26.10.0** @ `127.0.0.1:33306`（`dshtester/dshtest_pw`），全组共用，未停/重启
 - 方式：源码 diff 逐文件读 + 重跑审计团队五个分片的原脚本 + `lead-int/http-e2e.mjs` + 自写 5 类端到端探针
@@ -69,7 +69,7 @@
 
 ```text
 # 1) 类型检查（仓库根 node_modules）
-$ cd dsh-db-connections && npx tsc --noEmit ; echo REAL_TSC_EXIT=$?
+$ cd dsh-database-workbench && npx tsc --noEmit ; echo REAL_TSC_EXIT=$?
 REAL_TSC_EXIT=0
 
 # 2) 全量单测

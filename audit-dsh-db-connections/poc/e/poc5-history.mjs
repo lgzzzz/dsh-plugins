@@ -2,7 +2,7 @@
 import { mkdtempSync, rmSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { createHistoryStore } from '/Users/lz/dsh-plugins/dsh-db-connections/src/host/history.ts'
+import { createHistoryStore } from '/Users/lz/dsh-plugins/dsh-database-workbench/src/host/history.ts'
 
 const dir = mkdtempSync(join(tmpdir(), 'audit-e-hist-'))
 const file = join(dir, 'history.json')

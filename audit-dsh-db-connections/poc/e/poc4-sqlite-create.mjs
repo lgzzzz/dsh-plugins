@@ -2,7 +2,7 @@
 import { mkdtempSync, writeFileSync, readFileSync, statSync, rmSync, mkdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { createSqliteFile } from '/Users/lz/dsh-plugins/dsh-db-connections/src/host/sqlite-create.ts'
+import { createSqliteFile } from '/Users/lz/dsh-plugins/dsh-database-workbench/src/host/sqlite-create.ts'
 
 const dir = mkdtempSync(join(tmpdir(), 'audit-e-sqlite-'))
 // 1. 已存在的文件：不应被覆盖

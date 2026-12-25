@@ -5,7 +5,7 @@
  * 让行为可以在 Node 里直接跑，不必引入 DOM 实现。上游没有对应的公开类型（这些是捕获层的
  * 测试接缝），因此保留本地声明，由使用方按需扩展。
  *
- * 本模块属于共享包 `dsh-dom-anchor-utils`，`dsh-changes-open-defaults` 的卡片 / 呈现 /
+ * 本模块属于共享包 `dsh-dom-anchor-utils`，`dsh-change-view-layout-defaults` 的卡片 / 呈现 /
  * 会话面板等模块按子路径引用；构建时内联进该包 bundle，没有独立运行时。
  */
 

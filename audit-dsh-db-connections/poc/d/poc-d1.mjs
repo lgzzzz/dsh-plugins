@@ -3,7 +3,7 @@ import {
   classifyRedisCommand,
   parseCommandLine,
   isConnectionStateCommand,
-} from '/Users/lz/dsh-plugins/dsh-db-connections/src/host/redis/commands.ts'
+} from '/Users/lz/dsh-plugins/dsh-database-workbench/src/host/redis/commands.ts'
 
 const cases = [
   'GET k', 'KEYS *', 'SCAN 0', 'INFO server', 'OBJECT ENCODING k', 'SORT mylist',

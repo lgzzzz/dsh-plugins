@@ -1,6 +1,6 @@
 # 审计 C：Web/HTTP 写通道与审批绕过
 
-- 审计对象：`/Users/lz/dsh-plugins/dsh-db-connections`（DSH 数据库客户端插件）
+- 审计对象：`/Users/lz/dsh-plugins/dsh-database-workbench`（DSH 数据库客户端插件）
 - 审计范围：`src/host/http.ts`、`src/host/data.ts`、`data-sql.ts` / `data-nosql.ts` 的 HTTP 入口、`src/protocol.ts`、`src/client/api.ts`、`index.ts` 的 `webServer` 注册、`test/http-tools.test.mjs` / `test/http-approval-fixes.test.mjs`
 - 审计方式：只读代码审计 + 用导出的纯函数 `createApiHandler` 构造真实服务（真实 `node:sqlite` 驱动）在 `/private/tmp/audit-c/` 下做 PoC；未对任何用户已保存连接或真实数据库执行写操作，未启动新服务器，未修改本机 dsh 配置。
 - PoC：`/private/tmp/audit-c/poc.mjs`（主流程，31/31 断言通过）、`/private/tmp/audit-c/attach.mjs`（ATTACH 写外部文件）

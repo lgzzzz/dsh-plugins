@@ -1,6 +1,6 @@
 # 审计 D：MongoDB / Redis 写路径的高危操作
 
-- 审计对象：`/Users/lz/dsh-plugins/dsh-db-connections`
+- 审计对象：`/Users/lz/dsh-plugins/dsh-database-workbench`
 - 范围：`src/host/data-nosql.ts`、`src/host/drivers/mongodb.ts`、`src/host/drivers/redis.ts`、`src/host/redis/commands.ts`，以及 `src/host/approval.ts`、`src/host/tools.ts`、`src/host/http.ts`、客户端 `MongoView.tsx` / `RedisView.tsx` 中与写路径相关的部分
 - 目标：判断 NoSQL 侧是否可能因为**一次错误操作 / 错误分类 / 错误默认值**造成不可逆数据丢失
 - 环境：本机**没有**运行中的 MongoDB / Redis（与 REVIEW.md 的前提一致）。分类、参数归一化用纯函数直接跑；驱动行为用假驱动 + 阅读 `ioredis` / `mongodb` 源码与官方文档确认。所有结论都标注了「已验证 / 未实测」

@@ -1,8 +1,8 @@
 // PoC D-3: Mongo 写路径 — 缺省 filter 等价于 {}，审批文案不显示 filter，
 //         replaceOne 覆盖整文档无需审批；insertMany 部分成功不回滚。
-import { createMongoAdapter } from '/Users/lz/dsh-plugins/dsh-db-connections/src/host/drivers/mongodb.ts'
-import { createMongoDataService, readMongoWriteOperation } from '/Users/lz/dsh-plugins/dsh-db-connections/src/host/data-nosql.ts'
-import { decidePreExecute } from '/Users/lz/dsh-plugins/dsh-db-connections/src/host/approval.ts'
+import { createMongoAdapter } from '/Users/lz/dsh-plugins/dsh-database-workbench/src/host/drivers/mongodb.ts'
+import { createMongoDataService, readMongoWriteOperation } from '/Users/lz/dsh-plugins/dsh-database-workbench/src/host/data-nosql.ts'
+import { decidePreExecute } from '/Users/lz/dsh-plugins/dsh-database-workbench/src/host/approval.ts'
 
 const record = {
   id: 'c_mongo000001', name: 'prod-mongo', type: 'mongodb', allowWrites: true,

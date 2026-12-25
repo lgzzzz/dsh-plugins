@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Fuzzy search in trigger menus",
+    "description": "The @ and / candidate menus accept letter-skipping abbreviations that may start anywhere, and match command, skill, and plugin descriptions too; @ files and sessions are re-ranked by the tightest alignment.",
+    "detail": "docs/DETAIL.md"
+  }
+}

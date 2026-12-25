@@ -1,4 +1,4 @@
 {
-  "description": "dsh-context-meter-tokens 已退役为兼容空壳：上下文占用 Token 数、TTFT 与「性能与用量」锁定都合并到 dsh-stats-ttft，由后者的 contract.json 覆盖上游锚点。本清单没有上游契约（checks 为空），check:css 只作为统一脚本入口保留。",
+  "description": "dsh-context-meter-tokens 已退役为兼容空壳：上下文占用 Token 数、TTFT 与「性能与用量」锁定都合并到 dsh-performance-context-usage，由后者的 contract.json 覆盖上游锚点。本清单没有上游契约（checks 为空），check:css 只作为统一脚本入口保留。",
   "checks": []
 }

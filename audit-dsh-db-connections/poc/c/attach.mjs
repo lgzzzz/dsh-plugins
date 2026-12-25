@@ -1,6 +1,6 @@
 import { mkdirSync, rmSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
-const ROOT='/Users/lz/dsh-plugins/dsh-db-connections/src/host'
+const ROOT='/Users/lz/dsh-plugins/dsh-database-workbench/src/host'
 const { createApiHandler, API_PREFIX } = await import(`${ROOT}/http.ts`)
 const { createJsonStore, STATE_VERSION } = await import(`${ROOT}/store.ts`)
 const { emptyConnections, sanitizeConnections, createConnectionsService } = await import(`${ROOT}/connections.ts`)

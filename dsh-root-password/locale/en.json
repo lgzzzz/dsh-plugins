@@ -1,6 +1,0 @@
-{
-  "meta": {
-    "title": "Global approvals and root password",
-    "description": "Puts DSH tool approvals, CUA and other approval-intent prompts, and sudo_bash prompts in one global modal queue; approval cards show requester rows, and tool approvals also show tool parameters."
-  }
-}

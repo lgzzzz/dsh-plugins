@@ -1,6 +1,6 @@
 /**
  * 解析本机安装的 DSH 包根（`@deepseek-ai/dsh` 的安装目录）。`scripts/check-css.mjs` 与
- * `dsh-ui-layout-pins/test/cascade.test.mjs` 共用，
+ * `dsh-lock-layout/test/cascade.test.mjs` 共用，
  * 保证静态契约校验与级联测试找到的是同一份上游产物。
  *
  * 顺序:显式参数 > `$DSH_ROOT` > `npm root -g` > 纯路径回退（`$APPDATA/npm/node_modules`、

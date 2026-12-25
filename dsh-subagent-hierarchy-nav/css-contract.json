@@ -1,0 +1,223 @@
+{
+  "description": "dsh-subagent-hierarchy-nav 依赖的 DSH 前端稳定契约：会话面板的分区槽与标准 props 里的会话列表选择器与会话状态表、父会话目录投影（`subagentCatalog`）与活动排序用的 `subagentTiming` 时间字段、上游「子智能体」一栏的活动注册（活动 id `subagents`）、活动生成入口（`subagentActivities`，同级栏复算它的 status / time）与会话面板的分组排序入口（`groupActivityItems`，同级栏复算它的分档），`sessions.refreshProjections` 补读、`uiWorkspace.openSession` 主视图导航，会话面板原生行的 DOM 契约（`data-session-panel-row` / `data-row-part` / 原生行悬停底色），以及两栏样式消费的 `--dsw-*` 设计令牌（含悬停 / 按下底色与选中行底）。check-css.mjs 逐条验证这些事实仍存在于上游构建产物中：槽位不再声明 / 渲染时整栏静默消失；`useSessions` / `useSessionStatus` 缺席时拿不到会话列表与实时运行位、整节渲染为空或排序分档与父会话面板分叉；目录投影或补读改名时「同级智能体」一栏永远为空或永远等不到数据；`subagentTiming`、活动 id、`subagentActivities` 或 `groupActivityItems` 改名时顺序规则需要重新核对；导航方法改名时点击不再跳转；令牌被改名时状态点、悬停底色与焦点环静默失效。",
+  "checks": [
+    {
+      "id": "session-panel-section-slot",
+      "plugin": "dsh-subagent-hierarchy-nav",
+      "token": "conversation.session.panel.section",
+      "paths": [
+        "dsh-client-ui-session-panel/lib"
+      ],
+      "hint": "会话面板不再声明或渲染 conversation.session.panel.section 槽：注册进去也不显示，「主智能体」一栏整栏静默消失"
+    },
+    {
+      "id": "use-sessions-standard-prop",
+      "plugin": "dsh-subagent-hierarchy-nav",
+      "token": "useSessions",
+      "paths": [
+        "dsh-client-ui-session/lib"
+      ],
+      "hint": "标准 props 不再提供 useSessions：拿不到会话列表 byId，上级链算不出来，整节渲染为空"
+    },
+    {
+      "id": "open-session-navigation",
+      "plugin": "dsh-subagent-hierarchy-nav",
+      "token": "openSession",
+      "paths": [
+        "dsh-client-ui-workspace/lib"
+      ],
+      "hint": "uiWorkspace.openSession 改名：点击上级 / 同级行后主视图不跳转（若方法整体消失，插件不会激活，两栏都不显示）"
+    },
+    {
+      "id": "subagent-catalog-projection",
+      "plugin": "dsh-subagent-hierarchy-nav",
+      "token": "subagentCatalog",
+      "paths": [
+        "dsh-subagent/lib",
+        "dsh-client-ui-subagent/lib"
+      ],
+      "hint": "父会话的 subagentCatalog 投影改名或消失：「同级智能体」一栏永远算不出同级、整节静默消失（「主智能体」一栏不受影响）"
+    },
+    {
+      "id": "refresh-projections",
+      "plugin": "dsh-subagent-hierarchy-nav",
+      "token": "refreshProjections",
+      "paths": [
+        "dsh-api-session-controller/lib"
+      ],
+      "hint": "sessions.refreshProjections 改名：页面重开后直接落在子会话里时补读不到父会话目录，同级一栏要等用户先打开过父会话才可能出现"
+    },
+    {
+      "id": "use-session-status-prop",
+      "plugin": "dsh-subagent-hierarchy-nav",
+      "token": "useSessionStatus",
+      "paths": [
+        "dsh-client-ui-session-status/lib"
+      ],
+      "hint": "会话状态表的标准 props useSessionStatus 改名或消失：同级栏拿不到实时运行位，运行中分档与父会话面板不再一致（「主智能体」一栏不受影响）"
+    },
+    {
+      "id": "subagent-timing-projection",
+      "plugin": "dsh-subagent-hierarchy-nav",
+      "token": "subagentTiming",
+      "paths": [
+        "dsh-subagent/lib",
+        "dsh-client-ui-subagent/lib"
+      ],
+      "hint": "subagentTiming 投影改名：同级栏的三个排序时间（运行中这一回合的开始时间、最后一回合的结束时间、最后一回合是否正常关闭）全部落空，只能退回创建时间与最近更新时间，顺序与父会话面板不再一致"
+    },
+    {
+      "id": "subagent-activity-id",
+      "plugin": "dsh-subagent-hierarchy-nav",
+      "pattern": "id:\\s*[`\"']subagents[`\"']",
+      "paths": [
+        "dsh-client-ui-subagent/lib"
+      ],
+      "hint": "上游「子智能体」一格不再注册为活动 subagents（改名或改登记方式）：同级栏复算的已不是同一栏，order 195 的落点也要重挑，否则两处顺序与位置都会分叉"
+    },
+    {
+      "id": "upstream-activity-order",
+      "plugin": "dsh-subagent-hierarchy-nav",
+      "token": "subagentActivities",
+      "paths": [
+        "dsh-client-ui-subagent/lib"
+      ],
+      "hint": "上游生成子智能体活动的 subagentActivities 改名 / 移除：同级栏按它的 status / time 复算顺序，规则一改两处就分叉，需要重新核对 orderLikeParentPanel"
+    },
+    {
+      "id": "activity-section-grouping",
+      "plugin": "dsh-subagent-hierarchy-nav",
+      "token": "groupActivityItems",
+      "paths": [
+        "dsh-client-ui-session-panel/lib"
+      ],
+      "hint": "会话面板分组排序入口 groupActivityItems 改名 / 改语义：同级栏按它的「未结束在前、组内 time 倒序」复算，分档一变两处就分叉"
+    },
+    {
+      "id": "radius-sm-var",
+      "plugin": "dsh-subagent-hierarchy-nav",
+      "token": "--dsw-radius-sm",
+      "paths": [
+        "dsh-client-ui-theme/lib"
+      ],
+      "hint": "--dsw-radius-sm 变量消失，行圆角退回直角，与面板里「子智能体」一行不再一致"
+    },
+    {
+      "id": "interactive-hover-var",
+      "plugin": "dsh-subagent-hierarchy-nav",
+      "token": "--dsw-alias-interactive-bg-hover",
+      "paths": [
+        "dsh-client-ui-theme/lib"
+      ],
+      "hint": "--dsw-alias-interactive-bg-hover 变量消失，悬停底色失效，行没有可点反馈"
+    },
+    {
+      "id": "interactive-active-var",
+      "plugin": "dsh-subagent-hierarchy-nav",
+      "token": "--dsw-alias-interactive-bg-active",
+      "paths": [
+        "dsh-client-ui-theme/lib"
+      ],
+      "hint": "--dsw-alias-interactive-bg-active 变量消失，按下态底色失效，与面板共用行的按下反馈不再一致"
+    },
+    {
+      "id": "label-primary-var",
+      "plugin": "dsh-subagent-hierarchy-nav",
+      "token": "--dsw-alias-label-primary",
+      "paths": [
+        "dsh-client-ui-theme/lib"
+      ],
+      "hint": "--dsw-alias-label-primary 变量消失，行标题失去正文色"
+    },
+    {
+      "id": "label-tertiary-var",
+      "plugin": "dsh-subagent-hierarchy-nav",
+      "token": "--dsw-alias-label-tertiary",
+      "paths": [
+        "dsh-client-ui-theme/lib"
+      ],
+      "hint": "--dsw-alias-label-tertiary 变量消失，角色标签与箭头的次级色失效"
+    },
+    {
+      "id": "state-idle-var",
+      "plugin": "dsh-subagent-hierarchy-nav",
+      "token": "--dsw-alias-state-idle-primary",
+      "paths": [
+        "dsh-client-ui-theme/lib"
+      ],
+      "hint": "--dsw-alias-state-idle-primary 变量消失，空闲状态点变透明，看不出会话状态"
+    },
+    {
+      "id": "state-business-var",
+      "plugin": "dsh-subagent-hierarchy-nav",
+      "token": "--dsw-alias-state-business-primary",
+      "paths": [
+        "dsh-client-ui-theme/lib"
+      ],
+      "hint": "--dsw-alias-state-business-primary 变量消失，运行中的状态点与焦点环备用色失效"
+    },
+    {
+      "id": "focus-ring-width-var",
+      "plugin": "dsh-subagent-hierarchy-nav",
+      "token": "--dsw-focus-ring-width",
+      "paths": [
+        "dsh-client-ui-theme/lib"
+      ],
+      "hint": "--dsw-focus-ring-width 变量消失，键盘焦点环整条失效"
+    },
+    {
+      "id": "focus-ring-color-var",
+      "plugin": "dsh-subagent-hierarchy-nav",
+      "token": "--dsw-focus-ring-color",
+      "paths": [
+        "dsh-client-ui-theme/lib"
+      ],
+      "hint": "--dsw-focus-ring-color 变量消失，焦点环退回备用色（仍可见但可能与主题不一致）"
+    },
+    {
+      "id": "appearance-selected-fill-var",
+      "plugin": "dsh-subagent-hierarchy-nav",
+      "token": "--dsw-alias-appearance-selected-fill",
+      "paths": [
+        "dsh-client-ui-theme/lib"
+      ],
+      "hint": "--dsw-alias-appearance-selected-fill 变量消失，「同级智能体」里当前会话那一行的选中底色失效，看不出哪一行是自己"
+    },
+    {
+      "id": "appearance-selected-border-var",
+      "plugin": "dsh-subagent-hierarchy-nav",
+      "token": "--dsw-alias-appearance-selected-border",
+      "paths": [
+        "dsh-client-ui-theme/lib"
+      ],
+      "hint": "--dsw-alias-appearance-selected-border 变量消失，当前会话那一行的选中描边失效（仍有底色，但对比变弱）"
+    },
+    {
+      "id": "native-panel-row-markup",
+      "plugin": "dsh-subagent-hierarchy-nav",
+      "token": "data-session-panel-row",
+      "paths": [
+        "dsh-client-ui-session-panel/lib"
+      ],
+      "hint": "原生会话面板行契约 data-session-panel-row 改名或消失：「同级智能体」一栏的行失去行高、悬停底色与焦点环，退化成裸文字"
+    },
+    {
+      "id": "native-row-part-body",
+      "plugin": "dsh-subagent-hierarchy-nav",
+      "token": "data-row-part",
+      "paths": [
+        "dsh-client-ui-session-panel/lib"
+      ],
+      "hint": "原生行部件 data-row-part（body / icon / content / trailing）改名：行内排版不再对齐面板列，按钮的可点区域也会缩到文字上"
+    },
+    {
+      "id": "native-row-hover",
+      "plugin": "dsh-subagent-hierarchy-nav",
+      "token": "--dsw-alias-interactive-bg-hover",
+      "paths": [
+        "dsh-client-ui-session-panel/lib"
+      ],
+      "hint": "原生行悬停底色的令牌不再出现在会话面板样式里：同级行悬停无反馈（「主智能体」一栏仍有自己的悬停规则）"
+    }
+  ]
+}

@@ -15,7 +15,7 @@ importers:
         specifier: ^0.23.5
         version: 0.23.5(typescript@5.9.3)
 
-  dsh-agent-team-hero-toggle:
+  dsh-new-session-team-mode:
     dependencies:
       '@deepseek-ai/schemastery':
         specifier: ~3.20.2-alpha.3
@@ -70,7 +70,7 @@ importers:
         specifier: ^5.9.3
         version: 5.9.3
 
-  dsh-approval-reject-stops-turn:
+  dsh-reject-approval-stops-turn:
     devDependencies:
       '@deepseek-ai/cordis':
         specifier: ~4.2.2-alpha.3
@@ -91,7 +91,7 @@ importers:
         specifier: ^5.9.3
         version: 5.9.3
 
-  dsh-auto-resume-card-off:
+  dsh-hide-auto-resume-card:
     devDependencies:
       '@deepseek-ai/cordis':
         specifier: ~4.2.2-alpha.3
@@ -115,7 +115,7 @@ importers:
         specifier: ^5.9.3
         version: 5.9.3
 
-  dsh-auto-resume-handle:
+  dsh-auto-handle-resume-notices:
     devDependencies:
       '@deepseek-ai/cordis':
         specifier: ~4.2.2-alpha.3
@@ -130,7 +130,7 @@ importers:
         specifier: ^5.9.3
         version: 5.9.3
 
-  dsh-changes-card-presentation:
+  dsh-compact-change-cards:
     devDependencies:
       '@deepseek-ai/cordis':
         specifier: ~4.2.2-alpha.3
@@ -142,7 +142,7 @@ importers:
         specifier: ^5.9.3
         version: 5.9.3
 
-  dsh-changes-comment-keys:
+  dsh-comment-box-shortcuts:
     devDependencies:
       '@deepseek-ai/cordis':
         specifier: ~4.2.2-alpha.3
@@ -157,7 +157,7 @@ importers:
         specifier: ^5.9.3
         version: 5.9.3
 
-  dsh-changes-open-defaults:
+  dsh-change-view-layout-defaults:
     devDependencies:
       '@deepseek-ai/cordis':
         specifier: ~4.2.2-alpha.3
@@ -175,7 +175,7 @@ importers:
         specifier: ^5.9.3
         version: 5.9.3
 
-  dsh-composer-focus-after-answer:
+  dsh-refocus-after-answer:
     devDependencies:
       '@deepseek-ai/cordis':
         specifier: ~4.2.2-alpha.3
@@ -214,7 +214,7 @@ importers:
         specifier: ^5.9.3
         version: 5.9.3
 
-  dsh-db-connections:
+  dsh-database-workbench:
     dependencies:
       ioredis:
         specifier: ^6.1.1
@@ -251,7 +251,7 @@ importers:
         specifier: ^5.9.3
         version: 5.9.3
 
-  dsh-desktop-notify:
+  dsh-background-desktop-alerts:
     devDependencies:
       '@deepseek-ai/cordis':
         specifier: ~4.2.2-alpha.3
@@ -293,7 +293,7 @@ importers:
         specifier: ^5.9.3
         version: 5.9.3
 
-  dsh-directory-picker-browse:
+  dsh-in-app-folder-browser:
     devDependencies:
       '@deepseek-ai/cordis':
         specifier: ~4.2.2-alpha.3
@@ -323,7 +323,7 @@ importers:
         specifier: ^5.9.3
         version: 5.9.3
 
-  dsh-email:
+  dsh-qq-mail:
     dependencies:
       '@deepseek-ai/dsh-tools':
         specifier: ^0.4.0-alpha.1
@@ -405,7 +405,7 @@ importers:
         specifier: ^5.9.3
         version: 5.9.3
 
-  dsh-file-read-guard:
+  dsh-file-read-blocking:
     dependencies:
       '@deepseek-ai/schemastery':
         specifier: ~3.20.2-alpha.3
@@ -430,7 +430,7 @@ importers:
         specifier: ^5.9.3
         version: 5.9.3
 
-  dsh-git-guard:
+  dsh-git-approval-guard:
     devDependencies:
       '@deepseek-ai/cordis':
         specifier: ~4.2.2-alpha.3
@@ -457,7 +457,7 @@ importers:
         specifier: ^5.9.3
         version: 5.9.3
 
-  dsh-jobs-detail-reveal:
+  dsh-job-output-reveal:
     devDependencies:
       '@deepseek-ai/cordis':
         specifier: ~4.2.2-alpha.3
@@ -469,7 +469,7 @@ importers:
         specifier: ^5.9.3
         version: 5.9.3
 
-  dsh-jobs-steady-rows:
+  dsh-job-sections:
     devDependencies:
       '@deepseek-ai/cordis':
         specifier: ~4.2.2-alpha.3
@@ -514,7 +514,7 @@ importers:
         specifier: ^5.9.3
         version: 5.9.3
 
-  dsh-keyboard-bridge:
+  dsh-global-keyboard-shortcuts:
     devDependencies:
       '@deepseek-ai/cordis':
         specifier: ~4.2.2-alpha.3
@@ -556,7 +556,7 @@ importers:
         specifier: ^5.9.3
         version: 5.9.3
 
-  dsh-keyboard-scroll-paging:
+  dsh-keyboard-paging:
     devDependencies:
       '@deepseek-ai/cordis':
         specifier: ~4.2.2-alpha.3
@@ -571,7 +571,7 @@ importers:
         specifier: ^5.9.3
         version: 5.9.3
 
-  dsh-models-page-hide-deepseek-api:
+  dsh-hide-deepseek-api-card:
     devDependencies:
       '@deepseek-ai/cordis':
         specifier: ~4.2.2-alpha.3
@@ -601,7 +601,7 @@ importers:
         specifier: ^5.9.3
         version: 5.9.3
 
-  dsh-plugin-manager-auto-approve:
+  dsh-auto-approve-plugin-manager:
     devDependencies:
       '@deepseek-ai/cordis':
         specifier: ~4.2.2-alpha.3
@@ -622,7 +622,7 @@ importers:
         specifier: ^5.9.3
         version: 5.9.3
 
-  dsh-proxy:
+  dsh-proxy-routing:
     dependencies:
       zod:
         specifier: 4.6.6
@@ -677,7 +677,7 @@ importers:
         specifier: ^5.9.3
         version: 5.9.3
 
-  dsh-question-skip-stops-turn:
+  dsh-skip-question-stops-turn:
     devDependencies:
       '@deepseek-ai/cordis':
         specifier: ~4.2.2-alpha.3
@@ -698,7 +698,7 @@ importers:
         specifier: ^5.9.3
         version: 5.9.3
 
-  dsh-quick-menu:
+  dsh-quick-command-palette:
     dependencies:
       '@deepseek-ai/schemastery':
         specifier: ~3.20.2-alpha.3
@@ -777,7 +777,7 @@ importers:
         specifier: ^5.9.3
         version: 5.9.3
 
-  dsh-restart:
+  dsh-restart-without-approval:
     devDependencies:
       '@deepseek-ai/cordis':
         specifier: ~4.2.2-alpha.3
@@ -801,7 +801,7 @@ importers:
         specifier: ^5.9.3
         version: 5.9.3
 
-  dsh-reverse-proxy:
+  dsh-lan-proxy:
     dependencies:
       '@deepseek-ai/schemastery':
         specifier: ~3.20.2-alpha.3
@@ -847,7 +847,7 @@ importers:
         specifier: ^5.9.3
         version: 5.9.3
 
-  dsh-root-password:
+  dsh-global-approval-queue:
     dependencies:
       '@deepseek-ai/schemastery':
         specifier: ~3.20.2-alpha.3
@@ -902,7 +902,7 @@ importers:
         specifier: ^5.9.3
         version: 5.9.3
 
-  dsh-session-create-timeout:
+  dsh-session-timeout-guard:
     devDependencies:
       '@deepseek-ai/cordis':
         specifier: ~4.2.2-alpha.3
@@ -935,7 +935,7 @@ importers:
         specifier: ^5.9.3
         version: 5.9.3
 
-  dsh-sidebar-session-highlight:
+  dsh-current-session-highlight:
     devDependencies:
       '@deepseek-ai/cordis':
         specifier: ~4.2.2-alpha.3
@@ -950,7 +950,7 @@ importers:
         specifier: ^5.9.3
         version: 5.9.3
 
-  dsh-skill-list-model-first:
+  dsh-skill-list-ordering:
     devDependencies:
       '@deepseek-ai/cordis':
         specifier: ~4.2.2-alpha.3
@@ -965,7 +965,7 @@ importers:
         specifier: ^5.9.3
         version: 5.9.3
 
-  dsh-skill-technical-doc-writing:
+  dsh-technical-writing-skill:
     devDependencies:
       '@deepseek-ai/cordis':
         specifier: ~4.2.2-alpha.3
@@ -980,7 +980,7 @@ importers:
         specifier: ^5.9.3
         version: 5.9.3
 
-  dsh-stats-ttft:
+  dsh-performance-context-usage:
     devDependencies:
       '@deepseek-ai/cordis':
         specifier: ~4.2.2-alpha.3
@@ -1028,7 +1028,7 @@ importers:
         specifier: ^5.9.3
         version: 5.9.3
 
-  dsh-subagent-approval:
+  dsh-subagent-approval-routing:
     devDependencies:
       '@deepseek-ai/cordis':
         specifier: ~4.2.2-alpha.3
@@ -1055,7 +1055,7 @@ importers:
         specifier: ^5.9.3
         version: 5.9.3
 
-  dsh-subagent-forge-panel:
+  dsh-hide-subagent-forge-row:
     devDependencies:
       '@deepseek-ai/cordis':
         specifier: ~4.2.2-alpha.3
@@ -1100,7 +1100,7 @@ importers:
         specifier: ^5.9.3
         version: 5.9.3
 
-  dsh-subagent-parent-nav:
+  dsh-subagent-hierarchy-nav:
     devDependencies:
       '@deepseek-ai/cordis':
         specifier: ~4.2.2-alpha.3
@@ -1154,7 +1154,7 @@ importers:
         specifier: ^5.9.3
         version: 5.9.3
 
-  dsh-today-token-usage:
+  dsh-token-usage-and-cost:
     devDependencies:
       '@deepseek-ai/cordis':
         specifier: ~4.2.2-alpha.3
@@ -1190,7 +1190,7 @@ importers:
         specifier: ^5.9.3
         version: 5.9.3
 
-  dsh-trajectory-composer-off:
+  dsh-hide-trajectory-composer:
     devDependencies:
       '@deepseek-ai/cordis':
         specifier: ~4.2.2-alpha.3
@@ -1205,7 +1205,7 @@ importers:
         specifier: ^5.9.3
         version: 5.9.3
 
-  dsh-trajectory-labels-center:
+  dsh-trajectory-label-alignment:
     devDependencies:
       '@deepseek-ai/cordis':
         specifier: ~4.2.2-alpha.3
@@ -1220,7 +1220,7 @@ importers:
         specifier: ^5.9.3
         version: 5.9.3
 
-  dsh-trigger-fuzzy-search:
+  dsh-fuzzy-trigger-search:
     devDependencies:
       '@deepseek-ai/cordis':
         specifier: ~4.2.2-alpha.3
@@ -1232,7 +1232,7 @@ importers:
         specifier: ^5.9.3
         version: 5.9.3
 
-  dsh-turn-process-control:
+  dsh-turn-process-display-control:
     devDependencies:
       '@deepseek-ai/cordis':
         specifier: ~4.2.2-alpha.3
@@ -1268,7 +1268,7 @@ importers:
         specifier: ^5.9.3
         version: 5.9.3
 
-  dsh-ui-conversation-reading:
+  dsh-conversation-reading-aids:
     devDependencies:
       '@deepseek-ai/cordis':
         specifier: ~4.2.2-alpha.3
@@ -1286,7 +1286,7 @@ importers:
         specifier: ^5.9.3
         version: 5.9.3
 
-  dsh-ui-layout-pins:
+  dsh-lock-layout:
     devDependencies:
       '@deepseek-ai/cordis':
         specifier: ~4.2.2-alpha.3
@@ -1307,7 +1307,7 @@ importers:
         specifier: ^5.9.3
         version: 5.9.3
 
-  dsh-ui-motion-off:
+  dsh-disable-ui-animations:
     devDependencies:
       '@deepseek-ai/cordis':
         specifier: ~4.2.2-alpha.3
@@ -1322,7 +1322,7 @@ importers:
         specifier: ^5.9.3
         version: 5.9.3
 
-  dsh-ui-typography:
+  dsh-unified-font-sizes:
     devDependencies:
       '@deepseek-ai/cordis':
         specifier: ~4.2.2-alpha.3
@@ -1337,7 +1337,7 @@ importers:
         specifier: ^5.9.3
         version: 5.9.3
 
-  dsh-workspace-activity-sort:
+  dsh-float-active-workspaces:
     devDependencies:
       '@deepseek-ai/cordis':
         specifier: ~4.2.2-alpha.3
@@ -1379,7 +1379,7 @@ importers:
         specifier: ^5.9.3
         version: 5.9.3
 
-  dsh-workspace-drag-off:
+  dsh-disable-workspace-drag:
     devDependencies:
       '@deepseek-ai/cordis':
         specifier: ~4.2.2-alpha.3
@@ -1391,7 +1391,7 @@ importers:
         specifier: ^5.9.3
         version: 5.9.3
 
-  dsh-workspace-quick-switch:
+  dsh-workspace-session-switcher:
     devDependencies:
       '@deepseek-ai/cordis':
         specifier: ~4.2.2-alpha.3
@@ -1439,7 +1439,7 @@ importers:
         specifier: ^5.9.3
         version: 5.9.3
 
-  dsh-workspace-recency-order:
+  dsh-workspace-session-recency:
     devDependencies:
       '@deepseek-ai/cordis':
         specifier: ~4.2.2-alpha.3

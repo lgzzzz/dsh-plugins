@@ -5,7 +5,7 @@
   "engines": {
     "dsh": ">=0.4.0-alpha.1 <0.4.1-0"
   },
-  "description": "已退役为兼容空壳：功能已并入 dsh-stats-ttft，本包不再注册界面，可卸载。",
+  "description": "已退役为兼容空壳：功能已并入 dsh-performance-context-usage，本包不再注册界面，可卸载。",
   "type": "module",
   "exports": {
     ".": {

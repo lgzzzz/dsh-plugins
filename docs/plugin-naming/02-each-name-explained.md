@@ -52,7 +52,7 @@
   ```
 
   两条 `import()` 都先过 `__rewriteRelativeImportExtension`（编译器按 `rewriteRelativeImportExtensions` 注入的 helper）：它只改 `./` / `../` 开头、以 `.ts` / `.tsx` / `.d.ts` / `.mts` / `.cts` 结尾的路径（换成对应的 `.js` / `.jsx` / `.mjs` / `.cjs`），其它说明符原样返回。所以 `name` 可以是三种东西：
-  - **裸包名**（如 `dsh-git-guard`、`@deepseek-ai/dsh-host-directory-picker-browse`）→ 加载那个包；
+  - **裸包名**（如 `dsh-git-approval-guard`、`@deepseek-ai/dsh-host-directory-picker-browse`）→ 加载那个包；
   - **相对路径**（如 `./local.ts`）→ 相对 `baseUrl` 加载本地文件；
   - **`cordis:` 内建**（如 `cordis:group`）→ 取 loader 注册的内建对象（不是包）。
 
@@ -92,7 +92,7 @@
   |---|---|---|---|
   | `export function apply` | 模块命名空间 `{ apply }` | `undefined` | 无显示名，`fiber.name` 回退到祖先 / `'root'` |
   | `export const name = 'x'` + `export function apply` | 命名空间 `{ name: 'x', apply }` | `'x'` | **生效** |
-  | `export const name = 'x'` + `export function apply` + `export default { name, apply }` | 取 `default` → `{ name: 'x', apply }` | `'x'` | 生效（本仓库 `dsh-git-guard` 就是这种） |
+  | `export const name = 'x'` + `export function apply` + `export default { name, apply }` | 取 `default` → `{ name: 'x', apply }` | `'x'` | 生效（本仓库 `dsh-git-approval-guard` 就是这种） |
   | `export default class X extends Service` | 取 `default` → 类 `X` | `'X'`（类名） | 名字变成类名；同模块的 `export const name` 成**死代码** |
 
 - **影响面**：只有日志前缀、`ctx.fiber.name`、错误 / effect 栈、以及重复注册报错里的 `<fiber.name>`。**它不提供任何服务、不决定加载顺序、不参与模块解析**。

@@ -1,7 +1,0 @@
-# dsh-auto-resume-handle 的 bundle 挂载行：随 dsh.profile.bundles 自动装。
-# 纯 Host：跟随官方 sessionAutoResume 服务主动处理恢复通知（待决定→resume、当前 run 已落定→dismiss、
-# 历史报告→acknowledge）。独立于 dsh-auto-resume-card-off（遮蔽兜底）：停用遮蔽插件不影响这里。
-# 包名 / patch id / patch name / 导出 name 四者写成同一个字符串，约定见 docs/plugin-naming.md。
-- insert:
-    - id: dsh-auto-resume-handle
-      name: dsh-auto-resume-handle

@@ -1,8 +1,8 @@
 /**
  * 快捷键插件共用的运行时查询：主视图当前保留的 Session、固定输入类型收窄与诊断输出。
  *
- * 本模块属于共享包 `dsh-shortcut-utils`：`dsh-keyboard-bridge` 取主视图 / 固定输入查询，
- * `dsh-turn-process-control` 取固定输入收窄与诊断前缀；各包只保留自己的插件名与 `warn`
+ * 本模块属于共享包 `dsh-shortcut-utils`：`dsh-global-keyboard-shortcuts` 取主视图 / 固定输入查询，
+ * `dsh-turn-process-display-control` 取固定输入收窄与诊断前缀；各包只保留自己的插件名与 `warn`
  * 前缀。构建时内联进各自 bundle，没有独立运行时。
  *
  * `mainViewSessionId` 读的是会话列表里 `retainedBy.mainView` 的计数，与上游

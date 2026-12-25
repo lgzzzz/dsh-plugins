@@ -1,6 +1,0 @@
-{
-  "meta": {
-    "title": "Subagent approval",
-    "description": "When the parent asks for approval, restores an in-process child's delegated approval policy to ask so its approval card works."
-  }
-}

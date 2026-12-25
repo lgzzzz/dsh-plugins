@@ -1,5 +1,5 @@
 /** PoC 3：历史脱敏的漏网样本（Mongo 命令、注释里的密码、连接串）。 */
-import { redactHistoryText } from '/Users/lz/dsh-plugins/dsh-db-connections/src/host/history.ts'
+import { redactHistoryText } from '/Users/lz/dsh-plugins/dsh-database-workbench/src/host/history.ts'
 
 const samples = [
   ['sql', "ALTER USER 'app'@'%' IDENTIFIED BY 'p@ss-1'"],

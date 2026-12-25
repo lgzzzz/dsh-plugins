@@ -125,46 +125,46 @@
       "path": "/home/lgzzz/.nvm/versions/node/v24.22.3/lib/node_modules/@deepseek-ai/dsh/node_modules/@deepseek-ai/dsh-workspace"
     },
     {
-      "name": "dsh-agent-team-hero-toggle",
+      "name": "dsh-new-session-team-mode",
       "version": "1.0.0",
-      "path": "/home/lgzzz/dsh-plugins/dsh-agent-team-hero-toggle",
-      "workspaceRelative": "dsh-agent-team-hero-toggle"
+      "path": "/home/lgzzz/dsh-plugins/dsh-new-session-team-mode",
+      "workspaceRelative": "dsh-new-session-team-mode"
     },
     {
-      "name": "dsh-approval-reject-stops-turn",
+      "name": "dsh-reject-approval-stops-turn",
       "version": "1.0.0",
-      "path": "/home/lgzzz/dsh-plugins/dsh-approval-reject-stops-turn",
-      "workspaceRelative": "dsh-approval-reject-stops-turn"
+      "path": "/home/lgzzz/dsh-plugins/dsh-reject-approval-stops-turn",
+      "workspaceRelative": "dsh-reject-approval-stops-turn"
     },
     {
-      "name": "dsh-auto-resume-card-off",
+      "name": "dsh-hide-auto-resume-card",
       "version": "1.0.0",
-      "path": "/home/lgzzz/dsh-plugins/dsh-auto-resume-card-off",
-      "workspaceRelative": "dsh-auto-resume-card-off"
+      "path": "/home/lgzzz/dsh-plugins/dsh-hide-auto-resume-card",
+      "workspaceRelative": "dsh-hide-auto-resume-card"
     },
     {
-      "name": "dsh-changes-card-presentation",
+      "name": "dsh-compact-change-cards",
       "version": "1.0.0",
-      "path": "/home/lgzzz/dsh-plugins/dsh-changes-card-presentation",
-      "workspaceRelative": "dsh-changes-card-presentation"
+      "path": "/home/lgzzz/dsh-plugins/dsh-compact-change-cards",
+      "workspaceRelative": "dsh-compact-change-cards"
     },
     {
-      "name": "dsh-changes-comment-keys",
+      "name": "dsh-comment-box-shortcuts",
       "version": "1.0.0",
-      "path": "/home/lgzzz/dsh-plugins/dsh-changes-comment-keys",
-      "workspaceRelative": "dsh-changes-comment-keys"
+      "path": "/home/lgzzz/dsh-plugins/dsh-comment-box-shortcuts",
+      "workspaceRelative": "dsh-comment-box-shortcuts"
     },
     {
-      "name": "dsh-changes-open-defaults",
+      "name": "dsh-change-view-layout-defaults",
       "version": "1.0.0",
-      "path": "/home/lgzzz/dsh-plugins/dsh-changes-open-defaults",
-      "workspaceRelative": "dsh-changes-open-defaults"
+      "path": "/home/lgzzz/dsh-plugins/dsh-change-view-layout-defaults",
+      "workspaceRelative": "dsh-change-view-layout-defaults"
     },
     {
-      "name": "dsh-composer-focus-after-answer",
+      "name": "dsh-refocus-after-answer",
       "version": "1.0.0",
-      "path": "/home/lgzzz/dsh-plugins/dsh-composer-focus-after-answer",
-      "workspaceRelative": "dsh-composer-focus-after-answer"
+      "path": "/home/lgzzz/dsh-plugins/dsh-refocus-after-answer",
+      "workspaceRelative": "dsh-refocus-after-answer"
     },
     {
       "name": "dsh-context-meter-tokens",
@@ -173,178 +173,178 @@
       "workspaceRelative": "dsh-context-meter-tokens"
     },
     {
-      "name": "dsh-db-connections",
+      "name": "dsh-database-workbench",
       "version": "0.3.0",
-      "path": "/home/lgzzz/dsh-plugins/dsh-db-connections",
-      "workspaceRelative": "dsh-db-connections"
+      "path": "/home/lgzzz/dsh-plugins/dsh-database-workbench",
+      "workspaceRelative": "dsh-database-workbench"
     },
     {
-      "name": "dsh-desktop-notify",
+      "name": "dsh-background-desktop-alerts",
       "version": "1.0.0",
-      "path": "/home/lgzzz/dsh-plugins/dsh-desktop-notify",
-      "workspaceRelative": "dsh-desktop-notify"
+      "path": "/home/lgzzz/dsh-plugins/dsh-background-desktop-alerts",
+      "workspaceRelative": "dsh-background-desktop-alerts"
     },
     {
-      "name": "dsh-directory-picker-browse",
+      "name": "dsh-in-app-folder-browser",
       "version": "1.1.0",
-      "path": "/home/lgzzz/dsh-plugins/dsh-directory-picker-browse",
-      "workspaceRelative": "dsh-directory-picker-browse"
+      "path": "/home/lgzzz/dsh-plugins/dsh-in-app-folder-browser",
+      "workspaceRelative": "dsh-in-app-folder-browser"
     },
     {
-      "name": "dsh-email",
+      "name": "dsh-qq-mail",
       "version": "0.1.0",
-      "path": "/home/lgzzz/dsh-plugins/dsh-email",
-      "workspaceRelative": "dsh-email"
+      "path": "/home/lgzzz/dsh-plugins/dsh-qq-mail",
+      "workspaceRelative": "dsh-qq-mail"
     },
     {
-      "name": "dsh-file-read-guard",
+      "name": "dsh-file-read-blocking",
       "version": "0.1.0",
-      "path": "/home/lgzzz/dsh-plugins/dsh-file-read-guard",
-      "workspaceRelative": "dsh-file-read-guard"
+      "path": "/home/lgzzz/dsh-plugins/dsh-file-read-blocking",
+      "workspaceRelative": "dsh-file-read-blocking"
     },
     {
-      "name": "dsh-git-guard",
+      "name": "dsh-git-approval-guard",
       "version": "2.5.0",
-      "path": "/home/lgzzz/dsh-plugins/dsh-git-guard",
-      "workspaceRelative": "dsh-git-guard"
+      "path": "/home/lgzzz/dsh-plugins/dsh-git-approval-guard",
+      "workspaceRelative": "dsh-git-approval-guard"
     },
     {
-      "name": "dsh-jobs-detail-reveal",
+      "name": "dsh-job-output-reveal",
       "version": "1.2.0",
-      "path": "/home/lgzzz/dsh-plugins/dsh-jobs-detail-reveal",
-      "workspaceRelative": "dsh-jobs-detail-reveal"
+      "path": "/home/lgzzz/dsh-plugins/dsh-job-output-reveal",
+      "workspaceRelative": "dsh-job-output-reveal"
     },
     {
-      "name": "dsh-jobs-steady-rows",
+      "name": "dsh-job-sections",
       "version": "1.0.0",
-      "path": "/home/lgzzz/dsh-plugins/dsh-jobs-steady-rows",
-      "workspaceRelative": "dsh-jobs-steady-rows"
+      "path": "/home/lgzzz/dsh-plugins/dsh-job-sections",
+      "workspaceRelative": "dsh-job-sections"
     },
     {
-      "name": "dsh-keyboard-bridge",
+      "name": "dsh-global-keyboard-shortcuts",
       "version": "1.0.0",
-      "path": "/home/lgzzz/dsh-plugins/dsh-keyboard-bridge",
-      "workspaceRelative": "dsh-keyboard-bridge"
+      "path": "/home/lgzzz/dsh-plugins/dsh-global-keyboard-shortcuts",
+      "workspaceRelative": "dsh-global-keyboard-shortcuts"
     },
     {
-      "name": "dsh-keyboard-scroll-paging",
+      "name": "dsh-keyboard-paging",
       "version": "1.0.0",
-      "path": "/home/lgzzz/dsh-plugins/dsh-keyboard-scroll-paging",
-      "workspaceRelative": "dsh-keyboard-scroll-paging"
+      "path": "/home/lgzzz/dsh-plugins/dsh-keyboard-paging",
+      "workspaceRelative": "dsh-keyboard-paging"
     },
     {
-      "name": "dsh-models-page-hide-deepseek-api",
+      "name": "dsh-hide-deepseek-api-card",
       "version": "1.0.0",
-      "path": "/home/lgzzz/dsh-plugins/dsh-models-page-hide-deepseek-api",
-      "workspaceRelative": "dsh-models-page-hide-deepseek-api"
+      "path": "/home/lgzzz/dsh-plugins/dsh-hide-deepseek-api-card",
+      "workspaceRelative": "dsh-hide-deepseek-api-card"
     },
     {
-      "name": "dsh-plugin-manager-auto-approve",
+      "name": "dsh-auto-approve-plugin-manager",
       "version": "1.0.0",
-      "path": "/home/lgzzz/dsh-plugins/dsh-plugin-manager-auto-approve",
-      "workspaceRelative": "dsh-plugin-manager-auto-approve"
+      "path": "/home/lgzzz/dsh-plugins/dsh-auto-approve-plugin-manager",
+      "workspaceRelative": "dsh-auto-approve-plugin-manager"
     },
     {
-      "name": "dsh-proxy",
+      "name": "dsh-proxy-routing",
       "version": "0.1.0",
-      "path": "/home/lgzzz/dsh-plugins/dsh-proxy",
-      "workspaceRelative": "dsh-proxy"
+      "path": "/home/lgzzz/dsh-plugins/dsh-proxy-routing",
+      "workspaceRelative": "dsh-proxy-routing"
     },
     {
-      "name": "dsh-question-skip-stops-turn",
+      "name": "dsh-skip-question-stops-turn",
       "version": "1.0.0",
-      "path": "/home/lgzzz/dsh-plugins/dsh-question-skip-stops-turn",
-      "workspaceRelative": "dsh-question-skip-stops-turn"
+      "path": "/home/lgzzz/dsh-plugins/dsh-skip-question-stops-turn",
+      "workspaceRelative": "dsh-skip-question-stops-turn"
     },
     {
-      "name": "dsh-quick-menu",
+      "name": "dsh-quick-command-palette",
       "version": "1.0.0",
-      "path": "/home/lgzzz/dsh-plugins/dsh-quick-menu",
-      "workspaceRelative": "dsh-quick-menu"
+      "path": "/home/lgzzz/dsh-plugins/dsh-quick-command-palette",
+      "workspaceRelative": "dsh-quick-command-palette"
     },
     {
-      "name": "dsh-restart",
+      "name": "dsh-restart-without-approval",
       "version": "1.0.0",
-      "path": "/home/lgzzz/dsh-plugins/dsh-restart",
-      "workspaceRelative": "dsh-restart"
+      "path": "/home/lgzzz/dsh-plugins/dsh-restart-without-approval",
+      "workspaceRelative": "dsh-restart-without-approval"
     },
     {
-      "name": "dsh-reverse-proxy",
+      "name": "dsh-lan-proxy",
       "version": "0.1.0",
-      "path": "/home/lgzzz/dsh-plugins/dsh-reverse-proxy",
-      "workspaceRelative": "dsh-reverse-proxy"
+      "path": "/home/lgzzz/dsh-plugins/dsh-lan-proxy",
+      "workspaceRelative": "dsh-lan-proxy"
     },
     {
-      "name": "dsh-root-password",
+      "name": "dsh-global-approval-queue",
       "version": "0.1.0",
-      "path": "/home/lgzzz/dsh-plugins/dsh-root-password",
-      "workspaceRelative": "dsh-root-password"
+      "path": "/home/lgzzz/dsh-plugins/dsh-global-approval-queue",
+      "workspaceRelative": "dsh-global-approval-queue"
     },
     {
-      "name": "dsh-session-create-timeout",
+      "name": "dsh-session-timeout-guard",
       "version": "1.0.0",
-      "path": "/home/lgzzz/dsh-plugins/dsh-session-create-timeout",
-      "workspaceRelative": "dsh-session-create-timeout"
+      "path": "/home/lgzzz/dsh-plugins/dsh-session-timeout-guard",
+      "workspaceRelative": "dsh-session-timeout-guard"
     },
     {
-      "name": "dsh-sidebar-session-highlight",
+      "name": "dsh-current-session-highlight",
       "version": "1.0.0",
-      "path": "/home/lgzzz/dsh-plugins/dsh-sidebar-session-highlight",
-      "workspaceRelative": "dsh-sidebar-session-highlight"
+      "path": "/home/lgzzz/dsh-plugins/dsh-current-session-highlight",
+      "workspaceRelative": "dsh-current-session-highlight"
     },
     {
-      "name": "dsh-skill-list-model-first",
+      "name": "dsh-skill-list-ordering",
       "version": "1.0.0",
-      "path": "/home/lgzzz/dsh-plugins/dsh-skill-list-model-first",
-      "workspaceRelative": "dsh-skill-list-model-first"
+      "path": "/home/lgzzz/dsh-plugins/dsh-skill-list-ordering",
+      "workspaceRelative": "dsh-skill-list-ordering"
     },
     {
-      "name": "dsh-skill-technical-doc-writing",
+      "name": "dsh-technical-writing-skill",
       "version": "1.0.0",
-      "path": "/home/lgzzz/dsh-plugins/dsh-skill-technical-doc-writing",
-      "workspaceRelative": "dsh-skill-technical-doc-writing"
+      "path": "/home/lgzzz/dsh-plugins/dsh-technical-writing-skill",
+      "workspaceRelative": "dsh-technical-writing-skill"
     },
     {
-      "name": "dsh-stats-ttft",
+      "name": "dsh-performance-context-usage",
       "version": "1.0.0",
-      "path": "/home/lgzzz/dsh-plugins/dsh-stats-ttft",
-      "workspaceRelative": "dsh-stats-ttft"
+      "path": "/home/lgzzz/dsh-plugins/dsh-performance-context-usage",
+      "workspaceRelative": "dsh-performance-context-usage"
     },
     {
-      "name": "dsh-subagent-forge-panel",
+      "name": "dsh-hide-subagent-forge-row",
       "version": "1.0.0",
-      "path": "/home/lgzzz/dsh-plugins/dsh-subagent-forge-panel",
-      "workspaceRelative": "dsh-subagent-forge-panel"
+      "path": "/home/lgzzz/dsh-plugins/dsh-hide-subagent-forge-row",
+      "workspaceRelative": "dsh-hide-subagent-forge-row"
     },
     {
-      "name": "dsh-subagent-parent-nav",
+      "name": "dsh-subagent-hierarchy-nav",
       "version": "1.0.0",
-      "path": "/home/lgzzz/dsh-plugins/dsh-subagent-parent-nav",
-      "workspaceRelative": "dsh-subagent-parent-nav"
+      "path": "/home/lgzzz/dsh-plugins/dsh-subagent-hierarchy-nav",
+      "workspaceRelative": "dsh-subagent-hierarchy-nav"
     },
     {
-      "name": "dsh-today-token-usage",
+      "name": "dsh-token-usage-and-cost",
       "version": "1.0.0",
-      "path": "/home/lgzzz/dsh-plugins/dsh-today-token-usage",
-      "workspaceRelative": "dsh-today-token-usage"
+      "path": "/home/lgzzz/dsh-plugins/dsh-token-usage-and-cost",
+      "workspaceRelative": "dsh-token-usage-and-cost"
     },
     {
-      "name": "dsh-trajectory-composer-off",
+      "name": "dsh-hide-trajectory-composer",
       "version": "1.0.0",
-      "path": "/home/lgzzz/dsh-plugins/dsh-trajectory-composer-off",
-      "workspaceRelative": "dsh-trajectory-composer-off"
+      "path": "/home/lgzzz/dsh-plugins/dsh-hide-trajectory-composer",
+      "workspaceRelative": "dsh-hide-trajectory-composer"
     },
     {
-      "name": "dsh-trajectory-labels-center",
+      "name": "dsh-trajectory-label-alignment",
       "version": "1.0.0",
-      "path": "/home/lgzzz/dsh-plugins/dsh-trajectory-labels-center",
-      "workspaceRelative": "dsh-trajectory-labels-center"
+      "path": "/home/lgzzz/dsh-plugins/dsh-trajectory-label-alignment",
+      "workspaceRelative": "dsh-trajectory-label-alignment"
     },
     {
-      "name": "dsh-trigger-fuzzy-search",
+      "name": "dsh-fuzzy-trigger-search",
       "version": "1.0.0",
-      "path": "/home/lgzzz/dsh-plugins/dsh-trigger-fuzzy-search",
-      "workspaceRelative": "dsh-trigger-fuzzy-search"
+      "path": "/home/lgzzz/dsh-plugins/dsh-fuzzy-trigger-search",
+      "workspaceRelative": "dsh-fuzzy-trigger-search"
     },
     {
       "name": "dsh-turn-process-collapse",
@@ -359,52 +359,52 @@
       "workspaceRelative": "dsh-turn-process-pin"
     },
     {
-      "name": "dsh-ui-conversation-reading",
+      "name": "dsh-conversation-reading-aids",
       "version": "1.0.0",
-      "path": "/home/lgzzz/dsh-plugins/dsh-ui-conversation-reading",
-      "workspaceRelative": "dsh-ui-conversation-reading"
+      "path": "/home/lgzzz/dsh-plugins/dsh-conversation-reading-aids",
+      "workspaceRelative": "dsh-conversation-reading-aids"
     },
     {
-      "name": "dsh-ui-layout-pins",
+      "name": "dsh-lock-layout",
       "version": "1.0.0",
-      "path": "/home/lgzzz/dsh-plugins/dsh-ui-layout-pins",
-      "workspaceRelative": "dsh-ui-layout-pins"
+      "path": "/home/lgzzz/dsh-plugins/dsh-lock-layout",
+      "workspaceRelative": "dsh-lock-layout"
     },
     {
-      "name": "dsh-ui-motion-off",
+      "name": "dsh-disable-ui-animations",
       "version": "1.0.0",
-      "path": "/home/lgzzz/dsh-plugins/dsh-ui-motion-off",
-      "workspaceRelative": "dsh-ui-motion-off"
+      "path": "/home/lgzzz/dsh-plugins/dsh-disable-ui-animations",
+      "workspaceRelative": "dsh-disable-ui-animations"
     },
     {
-      "name": "dsh-ui-typography",
+      "name": "dsh-unified-font-sizes",
       "version": "1.0.0",
-      "path": "/home/lgzzz/dsh-plugins/dsh-ui-typography",
-      "workspaceRelative": "dsh-ui-typography"
+      "path": "/home/lgzzz/dsh-plugins/dsh-unified-font-sizes",
+      "workspaceRelative": "dsh-unified-font-sizes"
     },
     {
-      "name": "dsh-workspace-activity-sort",
+      "name": "dsh-float-active-workspaces",
       "version": "1.0.0",
-      "path": "/home/lgzzz/dsh-plugins/dsh-workspace-activity-sort",
-      "workspaceRelative": "dsh-workspace-activity-sort"
+      "path": "/home/lgzzz/dsh-plugins/dsh-float-active-workspaces",
+      "workspaceRelative": "dsh-float-active-workspaces"
     },
     {
-      "name": "dsh-workspace-drag-off",
+      "name": "dsh-disable-workspace-drag",
       "version": "1.0.0",
-      "path": "/home/lgzzz/dsh-plugins/dsh-workspace-drag-off",
-      "workspaceRelative": "dsh-workspace-drag-off"
+      "path": "/home/lgzzz/dsh-plugins/dsh-disable-workspace-drag",
+      "workspaceRelative": "dsh-disable-workspace-drag"
     },
     {
-      "name": "dsh-workspace-quick-switch",
+      "name": "dsh-workspace-session-switcher",
       "version": "1.0.0",
-      "path": "/home/lgzzz/dsh-plugins/dsh-workspace-quick-switch",
-      "workspaceRelative": "dsh-workspace-quick-switch"
+      "path": "/home/lgzzz/dsh-plugins/dsh-workspace-session-switcher",
+      "workspaceRelative": "dsh-workspace-session-switcher"
     },
     {
-      "name": "dsh-workspace-recency-order",
+      "name": "dsh-workspace-session-recency",
       "version": "1.0.0",
-      "path": "/home/lgzzz/dsh-plugins/dsh-workspace-recency-order",
-      "workspaceRelative": "dsh-workspace-recency-order"
+      "path": "/home/lgzzz/dsh-plugins/dsh-workspace-session-recency",
+      "workspaceRelative": "dsh-workspace-session-recency"
     }
   ],
   "envKeys": [

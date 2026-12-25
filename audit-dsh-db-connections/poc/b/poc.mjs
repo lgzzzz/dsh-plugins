@@ -5,12 +5,12 @@
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { createJsonStore, STATE_VERSION } from '/Users/lz/dsh-plugins/dsh-db-connections/src/host/store.ts'
-import { emptyConnections, sanitizeConnections, createConnectionsService } from '/Users/lz/dsh-plugins/dsh-db-connections/src/host/connections.ts'
-import { createHistoryStore } from '/Users/lz/dsh-plugins/dsh-db-connections/src/host/history.ts'
-import { createPoolManager } from '/Users/lz/dsh-plugins/dsh-db-connections/src/host/pool.ts'
-import { createDataService } from '/Users/lz/dsh-plugins/dsh-db-connections/src/host/data.ts'
-import { createSqliteFile } from '/Users/lz/dsh-plugins/dsh-db-connections/src/host/sqlite-create.ts'
+import { createJsonStore, STATE_VERSION } from '/Users/lz/dsh-plugins/dsh-database-workbench/src/host/store.ts'
+import { emptyConnections, sanitizeConnections, createConnectionsService } from '/Users/lz/dsh-plugins/dsh-database-workbench/src/host/connections.ts'
+import { createHistoryStore } from '/Users/lz/dsh-plugins/dsh-database-workbench/src/host/history.ts'
+import { createPoolManager } from '/Users/lz/dsh-plugins/dsh-database-workbench/src/host/pool.ts'
+import { createDataService } from '/Users/lz/dsh-plugins/dsh-database-workbench/src/host/data.ts'
+import { createSqliteFile } from '/Users/lz/dsh-plugins/dsh-database-workbench/src/host/sqlite-create.ts'
 
 const dir = mkdtempSync(join(tmpdir(), 'audit-b-'))
 const dbPath = join(dir, 'test.db')

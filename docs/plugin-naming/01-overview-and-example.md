@@ -22,20 +22,20 @@
 
 ```jsonc
 // package.json
-{ "name": "dsh-git-guard",               // ← 包名（身份）
+{ "name": "dsh-git-approval-guard",               // ← 包名（身份）
   "dsh": { "bundle": { "patch": "./cordis.patch.yml" } } }
 ```
 
 ```yaml
 # cordis.patch.yml
 - insert:
-    - id: dsh-git-guard                  # ← 哪一行（可省略，省略则随机 8 位 hex）
-      name: dsh-git-guard                # ← 要加载哪个模块（也可写 ./local.ts / cordis:group / 完整包名）
+    - id: dsh-git-approval-guard                  # ← 哪一行（可省略，省略则随机 8 位 hex）
+      name: dsh-git-approval-guard                # ← 要加载哪个模块（也可写 ./local.ts / cordis:group / 完整包名）
 ```
 
 ```ts
 // index.ts（宿主半部，Node Type Stripping 直载）
-export const name = 'dsh-git-guard'      // ← 日志名，可选
+export const name = 'dsh-git-approval-guard'      // ← 日志名，可选
 export function apply(ctx: Context) {}
 ```
 
@@ -46,7 +46,7 @@ class MetricsService extends Service {
 }
 ```
 
-一个「id 与 name 不同」的例子（本仓库 `dsh-directory-picker-browse/cordis.patch.yml`）：
+一个「id 与 name 不同」的例子（本仓库 `dsh-in-app-folder-browser/cordis.patch.yml`）：
 
 ```yaml
 - id: directory-picker                   # 定位官方那行，禁用它

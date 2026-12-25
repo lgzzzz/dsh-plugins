@@ -1,0 +1,50 @@
+{
+  "name": "dsh-turn-process-display-control",
+  "version": "1.0.0",
+  "private": true,
+  "engines": {
+    "dsh": ">=0.4.0-alpha.1 <0.4.1-0"
+  },
+  "description": "锁定已结束轮次的中间过程、⌘⌥. 折叠步骤并平铺过程组展开体，强制锁定三项工作步骤显示设置。",
+  "type": "module",
+  "exports": {
+    ".": {
+      "default": "./index.ts"
+    },
+    "./client": {
+      "default": "./lib/client.js"
+    },
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "dsh": {
+    "client": {
+      "platform": "web",
+      "immediately": true
+    },
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "scripts": {
+    "build": "tsdown",
+    "typecheck": "tsc --noEmit",
+    "check:css": "node ../scripts/check-css.mjs",
+    "check": "node --check lib/client.js && node --check index.ts",
+    "test": "node test/run-all.mjs"
+  },
+  "devDependencies": {
+    "@deepseek-ai/cordis": "~4.2.2-alpha.3",
+    "@deepseek-ai/dsh-client-locale": "^0.4.0-alpha.1",
+    "@deepseek-ai/dsh-client-shortcuts": "^0.4.0-alpha.1",
+    "@deepseek-ai/dsh-client-store": "^0.4.0-alpha.1",
+    "@deepseek-ai/dsh-client-ui-conversation": "^0.4.0-alpha.1",
+    "@deepseek-ai/dsh-client-ui-chat": "^0.4.0-alpha.1",
+    "@deepseek-ai/dsh-settings": "^0.4.0-alpha.1",
+    "dsh-dom-anchor-utils": "workspace:*",
+    "dsh-shortcut-utils": "workspace:*",
+    "tsdown": "^0.23.5",
+    "typescript": "^5.9.3"
+  }
+}

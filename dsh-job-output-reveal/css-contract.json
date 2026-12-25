@@ -1,0 +1,59 @@
+{
+  "description": "dsh-job-output-reveal 依赖的 DSH 前端稳定契约：会话面板根 `data-session-panel` 是 `overflow-y: auto` 的滚动口，活动分栏里的活动行 `data-activity-row`（后台任务一行就是它）、行内唯一带 `aria-expanded` 的开合按钮，以及展开后挂载的内容容器 `data-activity-content`。check-css.mjs 逐条验证这些事实仍存在于上游构建产物中：面板或行锚点改名时找不到滚动目标；面板不再是滚动口时改 `scrollTop` 没有效果、输出露不出来；`aria-expanded` 不在行内按钮上时认不出开合；内容容器缺席时认不出详情是否挂载。",
+  "checks": [
+    {
+      "id": "panel-root",
+      "plugin": "dsh-job-output-reveal",
+      "token": "\"data-session-panel\":owner.presentation",
+      "paths": [
+        "dsh-client-ui-session-panel/lib"
+      ],
+      "hint": "会话面板根不再打 data-session-panel：插件找不到滚动口，点开命令详情后仍要自己往下滚"
+    },
+    {
+      "id": "panel-scroller",
+      "plugin": "dsh-job-output-reveal",
+      "pattern": "overflow-y:\\s*auto",
+      "paths": [
+        "dsh-client-ui-session-panel/lib"
+      ],
+      "hint": "会话面板不再是 overflow-y:auto 的滚动口：改 scrollTop 没有效果，滚动条可能挂在别的元素上"
+    },
+    {
+      "id": "jobs-row-anchor",
+      "plugin": "dsh-job-output-reveal",
+      "token": "data-activity-row",
+      "paths": [
+        "dsh-client-ui-session-panel/lib"
+      ],
+      "hint": "活动行不再打 data-activity-row：认不出被点的是哪一行，滚动不触发"
+    },
+    {
+      "id": "jobs-row-toggle",
+      "plugin": "dsh-job-output-reveal",
+      "pattern": "\"aria-expanded\":isExpand\\?expanded:void 0",
+      "paths": [
+        "dsh-client-ui-session-panel/lib"
+      ],
+      "hint": "行内开合按钮不再带 aria-expanded：认不出这一下是点开还是收起，滚动不触发"
+    },
+    {
+      "id": "jobs-row-button-structure",
+      "plugin": "dsh-job-output-reveal",
+      "pattern": "\"data-activity-row\":item\\.id[\\s\\S]{0,400}?children:\\[bodyElement",
+      "paths": [
+        "dsh-client-ui-session-panel/lib"
+      ],
+      "hint": "开合按钮不再是 data-activity-row 行内渲染：认不出「点开的是哪一行」，整块输出滚进可视区的行为落空"
+    },
+    {
+      "id": "jobs-detail-content",
+      "plugin": "dsh-job-output-reveal",
+      "token": "data-activity-content",
+      "paths": [
+        "dsh-client-ui-session-panel/lib"
+      ],
+      "hint": "展开的内容容器不再打 data-activity-content：认不出详情是否已经挂载，等待循环到点就放弃"
+    }
+  ]
+}

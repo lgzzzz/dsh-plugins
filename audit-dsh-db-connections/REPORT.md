@@ -1,13 +1,13 @@
-# dsh-db-connections 安全审计报告
+# dsh-database-workbench 安全审计报告
 
-- **审计对象**：`/Users/lz/dsh-plugins/dsh-db-connections` v0.3.0（git HEAD `c3a3a6b`，工作区未改动）
+- **审计对象**：`/Users/lz/dsh-plugins/dsh-database-workbench` v0.3.0（git HEAD `c3a3a6b`，工作区未改动）
 - **审计时间**：2026-12-14
 - **审计方式**：5 路并行（SQL 分类 / 执行层 / HTTP 通道 / NoSQL / 本地状态与 UI）+ Lead 复核收敛
 - **审计问题**：这个插件会不会**因为错误**对数据库造成**不可逆**的修改？
 - **基线**：`node --test test/*.test.mjs` → **135 pass / 0 fail**
 - **发现总数**：**76 条**（P0 × 3、P1 × 10、P2 × 36、P3 × 27）
 - **修复状态**：见 [FIX-STATUS.md](</Users/lz/dsh-plugins/audit-dsh-db-connections/FIX-STATUS.md>)（2026-12-14 修复轮：P1 全部已修、P0 两条已修一条部分修）
-- **修复记录**：[FIXLOG.md 第 9 节](</Users/lz/dsh-plugins/dsh-db-connections/FIXLOG.md>)
+- **修复记录**：[FIXLOG.md 第 9 节](</Users/lz/dsh-plugins/dsh-database-workbench/FIXLOG.md>)
 
 ---
 

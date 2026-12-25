@@ -1,7 +1,7 @@
 // PoC D-4: Mongo 写路径的库默认值覆盖 URL 里的库：省略 database 时落到 admin
-import { createMongoAdapter } from '/Users/lz/dsh-plugins/dsh-db-connections/src/host/drivers/mongodb.ts'
-import { createMongoDataService } from '/Users/lz/dsh-plugins/dsh-db-connections/src/host/data-nosql.ts'
-import { resolveNetworkEndpoint } from '/Users/lz/dsh-plugins/dsh-db-connections/src/host/drivers/endpoint.ts'
+import { createMongoAdapter } from '/Users/lz/dsh-plugins/dsh-database-workbench/src/host/drivers/mongodb.ts'
+import { createMongoDataService } from '/Users/lz/dsh-plugins/dsh-database-workbench/src/host/data-nosql.ts'
+import { resolveNetworkEndpoint } from '/Users/lz/dsh-plugins/dsh-database-workbench/src/host/drivers/endpoint.ts'
 
 const record = {
   id: 'c_mongo000001', name: 'prod-mongo', type: 'mongodb', allowWrites: true,

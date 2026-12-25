@@ -2,8 +2,8 @@
 import { mkdtempSync, rmSync, statSync, readFileSync, readdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { createJsonStore, STATE_VERSION } from '/Users/lz/dsh-plugins/dsh-db-connections/src/host/store.ts'
-import { emptyConnections, sanitizeConnections } from '/Users/lz/dsh-plugins/dsh-db-connections/src/host/connections.ts'
+import { createJsonStore, STATE_VERSION } from '/Users/lz/dsh-plugins/dsh-database-workbench/src/host/store.ts'
+import { emptyConnections, sanitizeConnections } from '/Users/lz/dsh-plugins/dsh-database-workbench/src/host/connections.ts'
 
 const dir = mkdtempSync(join(tmpdir(), 'audit-e-perm-'))
 const file = join(dir, 'connections.json')

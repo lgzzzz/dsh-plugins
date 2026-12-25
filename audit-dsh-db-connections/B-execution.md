@@ -1,6 +1,6 @@
 # 审计 B：SQL 执行链路与驱动的事务 / 部分失败语义
 
-- 审计对象：`dsh-db-connections`（工作区 `c3a3a6b` 之后、`FIXLOG.md` 所述第二轮修复已应用的状态）
+- 审计对象：`dsh-database-workbench`（工作区 `c3a3a6b` 之后、`FIXLOG.md` 所述第二轮修复已应用的状态）
 - 审计方式：只读源码 + 真实 SQLite 端到端 PoC（`/private/tmp/audit-b/` 下自建库，直接 import `src/host/*.ts` 构造 `connections / pool / history / data` 服务）；MySQL / PostgreSQL 本机无实例，相关结论为静态分析 + 官方语义，逐条标注「未实测」
 - 基线：`node --test test/*.test.mjs` → **135 pass / 0 fail**；既有测试没有任何一条断言「服务层在语句失败时返回什么」，也没有覆盖 COMMIT 失败、删除 key 校验、主键识别、int64
 - 安全红线：未对任何已保存连接或真实数据库执行写/删；所有破坏性实验都在 `/private/tmp` 新建 SQLite 文件上完成

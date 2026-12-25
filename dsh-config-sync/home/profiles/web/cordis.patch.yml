@@ -81,8 +81,8 @@
   config:
     trustedHosts: !!js ctx.webStartup.trustedHosts
     cookieMaxAgeDays: 400
-- id: dsh-quick-menu
-  name: dsh-quick-menu
+- id: dsh-quick-command-palette
+  name: dsh-quick-command-palette
   config:
     models:
       - provider: opencode-go
@@ -123,8 +123,8 @@
     reasoningEffort: max
     retryPolicy:
       mode: always
-- id: dsh-agent-team-hero-toggle
-  name: dsh-agent-team-hero-toggle
+- id: dsh-new-session-team-mode
+  name: dsh-new-session-team-mode
   config:
     defaultEnabled: true
   disabled: false
@@ -148,13 +148,13 @@
       - {{HOME}}/.cache/go-build
       - {{HOME}}/.config/go
 
-# 文件读取保护（dsh-file-read-guard）：lz-code 下任意层级的 tmp 目录整棵子树受保护。
+# 文件读取保护（dsh-file-read-blocking）：lz-code 下任意层级的 tmp 目录整棵子树受保护。
 # listing: allow 表示目录结构可列（ls / find / glob 看得到有哪些文件），只拒绝读文件内容；
 # 写 / 改 / 删一并拒绝；grepAncestor: allow 表示祖先目录的 grep 照常放行——lz-code 根的
 # .gitignore 里加了 tmp/ 与 .tmp/，ripgrep 默认跳过它们，祖先 grep 读不到 tmp 内容。
 # 另有一个空的 worktree {{HOME}}/.trae-cn/worktrees/lz-code，需要时照样加一行。
-- id: dsh-file-read-guard
-  name: dsh-file-read-guard
+- id: dsh-file-read-blocking
+  name: dsh-file-read-blocking
   config:
     folders:
       - root: {{HOME}}/IdeaProjects/lz-code

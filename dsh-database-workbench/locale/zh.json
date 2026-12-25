@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "数据库工作台",
+    "description": "在左侧栏管理 MySQL / PostgreSQL / SQLite / MongoDB / Redis 连接：浏览库表与键空间、执行查询、编辑数据。密码只写入不回显。"
+  }
+}

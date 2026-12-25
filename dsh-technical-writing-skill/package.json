@@ -1,0 +1,35 @@
+{
+  "name": "dsh-technical-writing-skill",
+  "version": "1.0.0",
+  "description": "把「通用技术文档与文案标准」技能打包成插件自带资产，装上即可调用 technical-doc。",
+  "type": "module",
+  "main": "index.ts",
+  "exports": {
+    ".": {
+      "default": "./index.ts"
+    },
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "private": true,
+  "engines": {
+    "dsh": ">=0.4.0-alpha.1 <0.4.1-0"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "node test/run-all.mjs",
+    "check": "node --check index.ts"
+  },
+  "devDependencies": {
+    "@deepseek-ai/cordis": "~4.2.2-alpha.3",
+    "@deepseek-ai/dsh-skill": "^0.4.0-alpha.1",
+    "@types/node": "^24.19.2",
+    "typescript": "^5.9.3"
+  }
+}

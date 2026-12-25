@@ -1,4 +1,4 @@
-# 审核结果：dsh-db-connections 真实 MySQL 修复轮（ed8aaac）
+# 审核结果：dsh-database-workbench 真实 MySQL 修复轮（ed8aaac）
 
 > **给正在编写单元测试的团队**：本目录是三方独立审核的汇总。请按 [`ACTION-ITEMS.md`](#) 逐条处理——上半部分是**需要改代码**的问题，下半部分是**需要写测试**的缺口清单。
 > **本轮不再修改代码**（用户已明确）：审核方只出结论，修复由你们做。
@@ -10,7 +10,7 @@
 | 项目 | 值 |
 |---|---|
 | 仓库 | `/Users/lz/dsh-plugins` |
-| 插件 | `dsh-db-connections` |
+| 插件 | `dsh-database-workbench` |
 | 提交 | `ed8aaac 修复真实 MySQL 验证发现的问题`（基线 `808a6c0`，已推送 `origin/main`） |
 | 规模 | 18 文件改动（+2048 / −256）+ 4 个新增测试文件 + 4 个既有测试调整 |
 | 门禁 | `tsc --noEmit` 0 错误；`node --test test/*.test.mjs` **298 pass / 0 fail**；`node --check lib/client.js` + `check-bundle` + `check-css` 通过 |

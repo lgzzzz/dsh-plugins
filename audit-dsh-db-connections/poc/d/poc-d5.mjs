@@ -1,6 +1,6 @@
 // PoC D-5: Redis 写命令超时后仍在服务端执行；命令串按 token 单条发送（无“展示 GET 实际 FLUSHALL”）
-import { createRedisAdapter } from '/Users/lz/dsh-plugins/dsh-db-connections/src/host/drivers/redis.ts'
-import { parseCommandLine } from '/Users/lz/dsh-plugins/dsh-db-connections/src/host/redis/commands.ts'
+import { createRedisAdapter } from '/Users/lz/dsh-plugins/dsh-database-workbench/src/host/drivers/redis.ts'
+import { parseCommandLine } from '/Users/lz/dsh-plugins/dsh-database-workbench/src/host/redis/commands.ts'
 
 function record(overrides = {}) {
   return {

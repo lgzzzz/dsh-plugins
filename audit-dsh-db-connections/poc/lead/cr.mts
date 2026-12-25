@@ -1,4 +1,4 @@
-import { classifyScript } from '/Users/lz/dsh-plugins/dsh-db-connections/src/host/sql/safety.ts'
+import { classifyScript } from '/Users/lz/dsh-plugins/dsh-database-workbench/src/host/sql/safety.ts'
 const cases = [
   ['postgres', 'DELETE FROM t -- x\r; DROP TABLE victim; -- '],
   ['postgres', 'DELETE FROM t -- x\n; DROP TABLE victim; -- '],

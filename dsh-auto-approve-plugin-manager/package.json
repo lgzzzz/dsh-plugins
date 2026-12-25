@@ -1,0 +1,38 @@
+{
+  "name": "dsh-auto-approve-plugin-manager",
+  "version": "1.0.0",
+  "private": true,
+  "description": "让 plugin_manager 调用免授权；改动 Git 操作保护插件时仍询问用户。",
+  "type": "module",
+  "main": "index.ts",
+  "engines": {
+    "dsh": ">=0.4.0-alpha.1 <0.4.1-0"
+  },
+  "exports": {
+    ".": {
+      "default": "./index.ts"
+    },
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "check:css": "node ../scripts/check-css.mjs",
+    "test": "node test/run-all.mjs",
+    "check": "node --check index.ts && node --check test/run-all.mjs"
+  },
+  "devDependencies": {
+    "@deepseek-ai/cordis": "~4.2.2-alpha.3",
+    "@deepseek-ai/dsh-system-prompt": "^0.4.0-alpha.1",
+    "@deepseek-ai/dsh-tools": "^0.4.0-alpha.1",
+    "@deepseek-ai/dsh-user-approval": "^0.4.0-alpha.1",
+    "@types/node": "^24.19.2",
+    "typescript": "^5.9.3"
+  }
+}

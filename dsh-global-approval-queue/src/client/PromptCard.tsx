@@ -1,0 +1,1063 @@
+/**
+ * `shell.overlay` 里的全局等待卡片：把 DSH 的工具审批（`kind === 'approval'`）与
+ * approval-intent question（`kind === 'question'` 且 `intent.kind === 'approval'`，例如 CUA
+ * 应用 / 系统输入授权）跨所有会话合并，并加上 sudo 提示（1 秒轮询 `/root-password-api/pending`），
+ * 一次只显示队首。
+ *
+ * — sudo 提示：显示目标、目录、模型用途、主智能体 / 子智能体行与**完整命令**；用户确认或输入
+ *   sudo 密码。密码只存在于本地 React 状态和一次 POST 请求体里，不写 storage、不写草稿、不打印日志。
+ * — 工具审批：固定标题「确认工具调用」，显示工具名、本地化原因、主智能体 / 子智能体行与从关联
+ *   `tool/call` 读到的完整命令 / 参数（参数区不显示「工具参数」标题）；调用
+ *   `PendingApproval.answer('allowed-once' | 'rejected')` 作答，不复制也不改写宿主审批。
+ * — approval-intent question：按上游共享审批卡字段渲染标题 / 描述 / subject / warning / remember /
+ *   倒计时，并显示主智能体 / 子智能体行；通过 `PendingQuestion.answer({ answers: [{ id, selected }] })` 作答。
+ *
+ * 所有卡片都不显示「请求来源」标题，来源只以主智能体 / 子智能体两行呈现：主智能体行是
+ * 主智能体会话的标题，子智能体行是创建子智能体时生成的标签（缺失时退回会话标题）。
+ *
+ * 没有候选时返回 `null`。卡片通过 `useDocumentPortal` 挂到 document.body，键盘归属由 document
+ * 捕获阶段监听器持有（Escape 拒绝/取消、Enter 允许一次、Tab 在卡片内循环）。
+ */
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ComponentType,
+  type FormEvent,
+  type ReactElement,
+  type ReactNode,
+} from 'react'
+import {
+  ANSWER_PATH,
+  MAX_PASSWORD_LENGTH,
+  PENDING_PATH,
+  type PendingResponse,
+  type PromptAction,
+  type PromptView,
+} from '../protocol.ts'
+// 类型声明合并：approval 的 PendingApproval / conversation 的 conversation facet 等。
+import type {} from '@deepseek-ai/dsh-client-ui-approval/client'
+import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
+import type {
+  ISessions,
+  SessionListState,
+  SessionReference,
+} from '@deepseek-ai/dsh-api-session-controller/client'
+import type { SessionPendingInteraction } from '@deepseek-ai/dsh-client-ui-session/client'
+import type { Translate } from './locale.ts'
+import { ApprovalArguments } from './ApprovalArguments.tsx'
+import {
+  buildAnswer,
+  formatRemaining,
+  isInsecureTransport,
+  remainingMs,
+  sortPrompts,
+} from './model.ts'
+import {
+  approvalFallbackToolCallFromEntries,
+  approvalIntentAnswer,
+  approvalIntentQuestionItem,
+  approvalArguments,
+  approvalReasonText,
+  approvalRequester,
+  approvalToolCallFromEntries,
+  collectAllApprovals,
+  commandOfToolCall,
+  collectQueue,
+  createApprovalAnswerGate,
+  EMPTY_QUEUE_ORDER,
+  orderQueue,
+  requesterDisplay,
+  watchApprovalToolCall,
+  type ApprovalAnswerGate,
+  type ApprovalDecision,
+  type ApprovalDisplayReason,
+  type ApprovalIntentQuestionLike,
+  type ApprovalQuestionItem,
+  type ApprovalQuestionSnapshot,
+  type ApprovalQuestionWarning,
+  type ApprovalToolCall,
+  type PendingDomainLike,
+  type QueueOrderState,
+  type RequesterDisplay,
+} from './queue.ts'
+
+/** 文档 portal 组件的最小形状（由 `useDocumentPortal` 返回）。 */
+type PortalComponent = ComponentType<{ children?: ReactNode }>
+
+/** 队列观察源的最小形状（`HostObservable` / `ObservableSnapshot` 都满足）。 */
+interface SnapshotSource<T> {
+  getSnapshot(): T
+  subscribe(listener: () => void): () => void
+}
+
+/** 卡片 props：翻译函数、标准 `useDocumentPortal` 座位与宿主注入的队列观察源。 */
+export interface PromptCardProps {
+  readonly t: Translate
+  readonly useDocumentPortal?: () => PortalComponent | null
+  /** 所有会话的最高优先级待处理交互（跨会话审批就在这里）。 */
+  readonly pendingInteractions: SnapshotSource<ReadonlyMap<SessionListState['ids'][number], SessionPendingInteraction>>
+  /** `uiSession` 的内部待处理域；用于找回被同会话更高优先级交互遮住的审批。 */
+  readonly pendingDomains?: readonly PendingDomainLike[]
+  /** 会话列表快照，用于解析审批的来源会话与代理。 */
+  readonly sessionList: SnapshotSource<SessionListState>
+  /** 会话控制服务；只在审批卡显示期间按需 retain 会话读取对应 tool/call 的命令。 */
+  readonly sessions: ISessions
+  /** 解析审批 displayReason 的本地化文案（`ctx.locale.resolveText`）。 */
+  readonly resolveText: (text: ApprovalDisplayReason) => string
+}
+
+/** 卡片上当前的提示类型。 */
+type CardKind = 'password' | 'confirm' | 'approval' | 'question'
+
+/** 轮询间隔（毫秒）。 */
+const POLL_MS = 1000
+/** 回答请求的超时（毫秒）；超时后恢复输入并提示网络错误。 */
+const ANSWER_TIMEOUT_MS = 30_000
+/** 卡片内可聚焦元素。 */
+const FOCUSABLE_SELECTOR = 'button:not([disabled]), input:not([disabled]), [tabindex="0"]'
+
+/** 没有 approval-intent question 时 `useSyncExternalStore` 的稳定空观察源。 */
+const NOOP_SUBSCRIBE = (_listener: () => void): (() => void) => () => {}
+const EMPTY_QUESTION_SNAPSHOT: ApprovalQuestionSnapshot = { channel: 'none', closed: true }
+const readEmptyQuestionSnapshot = (): ApprovalQuestionSnapshot => EMPTY_QUESTION_SNAPSHOT
+
+/** 取当前页面是否经由非本机明文 HTTP 打开。 */
+function pageUsesInsecureTransport(): boolean {
+  return isInsecureTransport(window.location.protocol, window.location.hostname)
+}
+
+/** 卡片内当前可见、可聚焦的控件（含用于阅读 / 滚动的命令块）。 */
+function focusablesWithin(root: HTMLElement): HTMLElement[] {
+  return Array.from(root.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR))
+    .filter(element => element.getClientRects().length > 0)
+}
+
+/** 事件目标是否落在可输入文本的控件里（此时 Enter 不归审批快捷键）。 */
+function isTextEntryTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false
+  if (target.isContentEditable) return true
+  const tag = target.tagName
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true
+  return target.closest('input, textarea, select, [contenteditable=""], [contenteditable="true"]') !== null
+}
+
+/** 事件目标是否是按钮 / 链接（Enter 交给它自己的激活语义，避免抢走「拒绝」按钮上的 Enter）。 */
+function isButtonLikeTarget(target: EventTarget | null): boolean {
+  return target instanceof Element && target.closest('button, a[href], [role="button"]') !== null
+}
+
+/**
+ * 「主智能体」那一行的值：主智能体对应对话的标题（子代理请求时是其父会话的标题）。
+ * @param info - requesterDisplay 的结果。
+ * @returns 该行的值；子代理的父会话信息完全缺失时为 null。
+ */
+function mainAgentText(info: RequesterDisplay): string | null {
+  if (info.agentKind !== 'subagent') return info.sessionLabel
+  return info.parentSessionLabel ?? null
+}
+
+/**
+ * 「子智能体」那一行的值：创建子智能体时生成的标签（subagent 工具的 description）。
+ * 标签取不到时退回该子会话的会话标题（或短 id）；不显示代理名。
+ * @param info - requesterDisplay 的结果。
+ * @returns 该行的值；主智能体请求时为 null。
+ */
+function subAgentText(info: RequesterDisplay): string | null {
+  return info.agentKind === 'subagent' ? info.subagentLabel ?? info.sessionLabel : null
+}
+
+/**
+ * 取 approval-intent question 的风险说明：CUA 应用授权用上游固定文案，其它 intent 若有前向
+ * 兼容的 `warning` 字段则按原样显示；结构不完整时不显示，避免渲染坏内容。
+ * @param item - 当前 approval-intent question 项。
+ * @param t - 翻译函数。
+ * @returns 可展示的风险说明，或 null。
+ */
+function questionWarningOf(item: ApprovalQuestionItem, t: Translate): ApprovalQuestionWarning | null {
+  if (item.id === 'cua-app-access') {
+    return { label: t('approvalRisks'), title: t('cuaRiskTitle'), detail: t('cuaRiskNotice') }
+  }
+  const warning = item.intent?.warning
+  if (warning === undefined
+    || typeof warning.title !== 'string'
+    || typeof warning.detail !== 'string'
+    || warning.title.trim() === ''
+    || warning.detail.trim() === '') return null
+  return {
+    ...(typeof warning.label === 'string' && warning.label.trim() !== ''
+      ? { label: warning.label }
+      : { label: t('approvalRisks') }),
+    title: warning.title,
+    detail: warning.detail,
+  }
+}
+
+/**
+ * 全局等待卡片（sudo 提示 + 工具审批的统一队列）。
+ * @param props - 翻译函数、标准 portal 座位与注入的队列观察源。
+ * @returns 卡片元素；队列为空时为 `null`。
+ */
+export function PromptCard({
+  t,
+  useDocumentPortal,
+  pendingInteractions,
+  pendingDomains,
+  sessionList,
+  sessions,
+  resolveText,
+}: PromptCardProps): ReactElement | null {
+  const [prompts, setPrompts] = useState<PromptView[]>([])
+  const [receivedAt, setReceivedAt] = useState(0)
+  const [now, setNow] = useState(() => Date.now())
+  const [password, setPassword] = useState('')
+  const [revealed, setRevealed] = useState(false)
+  /** 正在提交（或等待答案落定）的队列键；切换队首后新队首自然不再 busy。 */
+  const [busyKey, setBusyKey] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [offline, setOffline] = useState(false)
+  /** 当前队首审批对应的 tool/call 原始参数（带审批键，避免切换队首时短暂显示旧参数）。 */
+  const [toolCall, setToolCall] = useState<{ readonly approvalKey: string; readonly call: ApprovalToolCall } | null>(null)
+  /** approval-intent question 的持久授权勾选状态（切换队首时清零）。 */
+  const [remembered, setRemembered] = useState(false)
+
+  const cardRef = useRef<HTMLDivElement>(null)
+  const inputRef = useRef<HTMLInputElement>(null)
+  const confirmRef = useRef<HTMLButtonElement>(null)
+  const cancelRef = useRef<HTMLButtonElement>(null)
+  const expiredRef = useRef(false)
+  const previousFocusRef = useRef<HTMLElement | null>(null)
+  /** 已在本页提交 / 取消过的 sudo 提示 id；用于挡住回答之前发出的那一次轮询回包。 */
+  const answeredRef = useRef<Set<string>>(new Set())
+  /** 供 document 级键盘监听器读取的最新状态 / 动作，避免每次重挂监听。 */
+  const busyRef = useRef(false)
+  const sourceRef = useRef<'sudo' | 'approval' | 'question' | null>(null)
+  const activeKeyRef = useRef<string | null>(null)
+  const answerRef = useRef<(action: PromptAction) => void>(() => {})
+  const approvalAnswerRef = useRef<(outcome: ApprovalDecision) => void>(() => {})
+  const questionAnswerRef = useRef<(outcome: 'allow' | 'reject') => void>(() => {})
+  const questionBusyRef = useRef<string | null>(null)
+  /** 审批作答去重闸门（同一条审批只转发一次 `answer()`）。 */
+  const gateRef = useRef<ApprovalAnswerGate | null>(null)
+  /** 跨渲染保留的到队顺序（按本页首次发现）。 */
+  const orderRef = useRef<QueueOrderState>(EMPTY_QUEUE_ORDER)
+  const baseId = useId()
+  const titleId = `${baseId}-title`
+  const introId = `${baseId}-intro`
+  const warningId = `${baseId}-warning`
+  const insecureId = `${baseId}-insecure`
+  const commandId = `${baseId}-command`
+  const paramsId = `${baseId}-params`
+  const lastErrorId = `${baseId}-last-error`
+
+  // 订阅：所有会话的待处理交互（跨会话审批）与会话列表（解析请求来源）。
+  const subscribePending = useCallback(
+    (listener: () => void) => pendingInteractions.subscribe(listener),
+    [pendingInteractions],
+  )
+  const readPending = useCallback(() => pendingInteractions.getSnapshot(), [pendingInteractions])
+  const pendingMap = useSyncExternalStore(subscribePending, readPending, readPending)
+  const subscribeSessions = useCallback(
+    (listener: () => void) => sessionList.subscribe(listener),
+    [sessionList],
+  )
+  const readSessions = useCallback(() => sessionList.getSnapshot(), [sessionList])
+  const sessionSnapshot = useSyncExternalStore(subscribeSessions, readSessions, readSessions)
+
+  // 合并队列：sudo 提示 + 所有会话的审批类交互，按本页首次发现 / 到队顺序只取队首。
+  // pendingInteractions 只暴露每会话最高优先级项，因此再读 pendingDomains 补齐被遮住的审批。
+  const approvals = collectAllApprovals(pendingMap.values(), pendingDomains)
+  const items = collectQueue(prompts, approvals)
+  const queue = orderQueue(orderRef.current, items, Date.now())
+  // 队列彻底空了就丢掉旧到队状态，避免长时间挂载后保留无用的键（也可能复用）。
+  orderRef.current = queue.items.length === 0 ? EMPTY_QUEUE_ORDER : queue.state
+  const current = queue.head
+  const currentKey = current?.key ?? null
+  const prompt = current?.source === 'sudo' ? current.prompt : null
+  const interaction = current?.source === 'approval' ? current.approval : null
+  const approval = interaction !== null && interaction.kind === 'approval' ? interaction : null
+  const questionCandidate = interaction !== null && interaction.kind === 'question' ? interaction : null
+  const questionItem = questionCandidate === null ? null : approvalIntentQuestionItem(questionCandidate)
+  const questionApproval = questionCandidate !== null && questionItem !== null ? questionCandidate : null
+  const kind: CardKind | null = prompt !== null
+    ? prompt.kind
+    : approval !== null
+      ? 'approval'
+      : questionApproval !== null ? 'question' : null
+  const questionSnapshot = useSyncExternalStore(
+    questionApproval?.subscribe ?? NOOP_SUBSCRIBE,
+    questionApproval?.getSnapshot ?? readEmptyQuestionSnapshot,
+    questionApproval?.getSnapshot ?? readEmptyQuestionSnapshot,
+  )
+  const questionAnswerable = questionApproval !== null
+    && questionItem !== null
+    && questionSnapshot.channel !== 'none'
+    && !questionSnapshot.closed
+  const open = current !== null
+  const remaining = prompt === null ? 0 : remainingMs(prompt, receivedAt, now)
+  const expired = prompt !== null && remaining <= 0
+  expiredRef.current = expired
+  const busy = currentKey !== null && busyKey === currentKey
+  busyRef.current = busy
+  sourceRef.current = prompt !== null
+    ? 'sudo'
+    : approval !== null
+      ? 'approval'
+      : questionApproval !== null ? 'question' : null
+  activeKeyRef.current = currentKey
+
+  // 轮询：串行执行，回答前发出的回包不会把已结束的提示又带回来。
+  useEffect(() => {
+    let stopped = false
+    let timer: ReturnType<typeof setTimeout> | undefined
+    let controller: AbortController | undefined
+
+    const tick = async (): Promise<void> => {
+      if (stopped || controller !== undefined) return
+      if (timer !== undefined) {
+        clearTimeout(timer)
+        timer = undefined
+      }
+      const next = new AbortController()
+      controller = next
+      try {
+        const response = await fetch(PENDING_PATH, {
+          method: 'GET',
+          credentials: 'same-origin',
+          cache: 'no-store',
+          headers: { accept: 'application/json' },
+          signal: next.signal,
+        })
+        if (stopped) return
+        if (response.status === 401 || response.status === 403) {
+          // 非 owner 视角（或会话失效）不显示也不保留任何提示。
+          setPrompts([])
+          setOffline(false)
+          return
+        }
+        if (!response.ok) throw new Error(`HTTP ${response.status}`)
+        const data = await response.json() as PendingResponse
+        if (stopped) return
+        const raw = Array.isArray(data?.prompts) ? data.prompts : []
+        const answered = answeredRef.current
+        for (const id of [...answered]) {
+          if (!raw.some(prompt => prompt.id === id)) answered.delete(id)
+        }
+        const list = sortPrompts(raw).filter(prompt => !answered.has(prompt.id))
+        setPrompts(list)
+        const stamp = Date.now()
+        setReceivedAt(stamp)
+        setNow(stamp)
+        setOffline(false)
+      } catch (caught) {
+        if (stopped || next.signal.aborted) return
+        void caught
+        setOffline(true)
+      } finally {
+        if (controller === next) controller = undefined
+        if (!stopped) timer = setTimeout(() => { void tick() }, POLL_MS)
+      }
+    }
+
+    const refreshSoon = (): void => {
+      if (document.visibilityState === 'visible') void tick()
+    }
+    void tick()
+    document.addEventListener('visibilitychange', refreshSoon)
+    window.addEventListener('focus', refreshSoon)
+    window.addEventListener('online', refreshSoon)
+    return () => {
+      stopped = true
+      if (timer !== undefined) clearTimeout(timer)
+      controller?.abort()
+      document.removeEventListener('visibilitychange', refreshSoon)
+      window.removeEventListener('focus', refreshSoon)
+      window.removeEventListener('online', refreshSoon)
+    }
+  }, [])
+
+  // 切换队首（含 sudo ↔ 审批）时清空敏感状态 / 旧错误 / 旧 busy，并把焦点交给新的主控件。
+  useEffect(() => {
+    setPassword('')
+    setRevealed(false)
+    setError(null)
+    setBusyKey(null)
+    setRemembered(false)
+    questionBusyRef.current = null
+    if (currentKey === null) return
+    const focusTimer = setTimeout(() => {
+      if (expiredRef.current) {
+        cancelRef.current?.focus()
+      } else if (kind === 'password' && inputRef.current !== null && !inputRef.current.disabled) {
+        inputRef.current.focus()
+      } else if ((kind === 'confirm' || kind === 'approval' || kind === 'question') && confirmRef.current !== null && !confirmRef.current.disabled) {
+        confirmRef.current.focus()
+      } else {
+        cardRef.current?.focus()
+      }
+    }, 0)
+    return () => clearTimeout(focusTimer)
+  }, [currentKey, kind])
+
+  // 卡片打开期间记住之前的焦点，关闭时交还（通常是会话输入框）。
+  useEffect(() => {
+    if (!open) return
+    const active = document.activeElement
+    previousFocusRef.current = active instanceof HTMLElement ? active : null
+    return () => {
+      const previous = previousFocusRef.current
+      previousFocusRef.current = null
+      if (previous !== null && previous.isConnected) previous.focus({ preventScroll: true })
+    }
+  }, [open])
+
+  // sudo 提示的倒计时每秒刷新；每轮轮询也会重置到服务器给的剩余时间。审批没有倒计时。
+  useEffect(() => {
+    if (prompt === null) return
+    setNow(Date.now())
+    const timer = setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(timer)
+  }, [currentKey, prompt === null])
+
+  // 请求结束 / 失败 / 超时导致控件禁用时，如果焦点落到 body，交还给仍可操作的控件。
+  useEffect(() => {
+    if (currentKey === null) return
+    if (expired) {
+      if (!busy) cancelRef.current?.focus()
+      return
+    }
+    if (busy) return
+    const root = cardRef.current
+    if (root === null || root.contains(document.activeElement)) return
+    if (kind === 'password' && inputRef.current !== null && !inputRef.current.disabled) {
+      inputRef.current.focus()
+    } else if ((kind === 'confirm' || kind === 'approval' || kind === 'question') && confirmRef.current !== null && !confirmRef.current.disabled) {
+      confirmRef.current.focus()
+    } else {
+      root.focus()
+    }
+  }, [busy, currentKey, kind, expired])
+
+  // 审批卡显示期间短暂 retain 对应会话，从事件窗口里找该 callId 的 tool/call 取完整参数；
+  // 审批请求与事件日志是两条链路：订阅 eventSource 直到解析出调用（可能稍后才 append），
+  // 答完 / 换队首 / 卸载时停止观察并释放。取不到就只是不显示参数区，不影响作答。
+  const approvalCallId = approval?.callId === undefined ? null : String(approval.callId)
+  const approvalToolName = approval?.toolName ?? null
+  const approvalSessionId = approval?.sessionId ?? null
+  useEffect(() => {
+    setToolCall(null)
+    if (approvalSessionId === null || currentKey === null) return
+    if (approvalCallId === null && approvalToolName === null) return
+    let cancelled = false
+    let reference: SessionReference | undefined
+    let stopWatch: (() => void) | undefined
+    try {
+      reference = sessions.retain(approvalSessionId as SessionListState['ids'][number], {
+        source: 'dsh-global-approval-queue',
+        facets: { conversation: true },
+      })
+    } catch {
+      return
+    }
+    void reference.ready.then((binding) => {
+      if (cancelled) return
+      const resolveCall = (entries: readonly unknown[]): ApprovalToolCall | null => approvalCallId !== null
+        ? approvalToolCallFromEntries(entries, approvalCallId)
+        : approvalToolName === null
+          ? null
+          : approvalFallbackToolCallFromEntries(entries, approvalToolName)
+      stopWatch = watchApprovalToolCall(binding.eventSource, resolveCall, (found) => {
+        if (!cancelled) setToolCall({ approvalKey: currentKey, call: found })
+      })
+    }).catch(() => {
+      // 会话打不开 / 历史没加载到：不显示参数。
+    })
+    return () => {
+      cancelled = true
+      stopWatch?.()
+      reference?.release()
+    }
+  }, [currentKey, approvalSessionId, approvalCallId, approvalToolName, sessions])
+
+  const submitAnswer = async (action: PromptAction): Promise<void> => {
+    if (prompt === null || busy || currentKey === null) return
+    const key = currentKey
+    const target = prompt
+    const body = buildAnswer(target, action, password)
+    if (body === null) return
+    setBusyKey(key)
+    setError(null)
+    try {
+      const response = await fetch(ANSWER_PATH, {
+        method: 'POST',
+        credentials: 'same-origin',
+        cache: 'no-store',
+        headers: { 'content-type': 'application/json', accept: 'application/json' },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(ANSWER_TIMEOUT_MS),
+      })
+      if (response.status === 401 || response.status === 403) {
+        answeredRef.current.add(target.id)
+        setPassword('')
+        setRevealed(false)
+        setPrompts(prev => prev.filter(item => item.id !== target.id))
+        return
+      }
+      if (response.ok) {
+        answeredRef.current.add(target.id)
+        setPassword('')
+        setRevealed(false)
+        setPrompts(prev => prev.filter(item => item.id !== target.id))
+        return
+      }
+      if (response.status === 404 || response.status === 409) {
+        // 另一个标签页先回答了，或提示已超时；安静地撤下当前卡片。
+        answeredRef.current.add(target.id)
+        setPassword('')
+        setRevealed(false)
+        setPrompts(prev => prev.filter(item => item.id !== target.id))
+        return
+      }
+      let message: string | null = null
+      try {
+        const failure = await response.json() as { error?: { message?: unknown } }
+        if (typeof failure.error?.message === 'string') message = failure.error.message
+      } catch {
+        // 非 JSON 错误体：使用通用文案。
+      }
+      setError(message === null ? t('errorSubmit') : t('errorSubmitDetail', { message }))
+    } catch {
+      setError(t('errorNetwork'))
+    } finally {
+      setBusyKey(previous => (previous === key ? null : previous))
+    }
+  }
+  answerRef.current = (action) => { void submitAnswer(action) }
+
+  const submitApproval = (outcome: ApprovalDecision): void => {
+    if (approval === null || busy || currentKey === null) return
+    const key = currentKey
+    const gate = gateRef.current ?? (gateRef.current = createApprovalAnswerGate())
+    const answer = gate.answer(approval, outcome)
+    if (answer === undefined) return
+    setBusyKey(key)
+    setError(null)
+    void answer.then(() => {
+      // 成功：宿主 listener 会把这条待处理审批从 pendingInteractions 里移除，队列自动前进。
+    }, () => {
+      if (activeKeyRef.current === key) setError(t('approvalFailed'))
+    }).finally(() => {
+      setBusyKey(previous => (previous === key ? null : previous))
+    })
+  }
+  approvalAnswerRef.current = submitApproval
+
+  const submitQuestionApproval = (outcome: 'allow' | 'reject'): void => {
+    if (questionApproval === null || questionItem === null || currentKey === null || busy) return
+    const snapshot = questionApproval.getSnapshot()
+    if (snapshot.closed || snapshot.channel === 'none') return
+    if (questionBusyRef.current === currentKey) return
+    const answerBody = approvalIntentAnswer(questionItem, outcome, remembered)
+    if (answerBody === null) return
+    const key = currentKey
+    questionBusyRef.current = key
+    setBusyKey(key)
+    setError(null)
+    const fail = (): void => {
+      if (questionBusyRef.current === key) questionBusyRef.current = null
+      if (activeKeyRef.current === key) setError(t('approvalFailed'))
+      setBusyKey(previous => (previous === key ? null : previous))
+    }
+    let answer: Promise<void>
+    try {
+      answer = questionApproval.answer(answerBody)
+    } catch {
+      fail()
+      return
+    }
+    void answer.then(() => {
+      // 成功：保持 busy 直到队列移除该卡片；队首切换时清空。
+    }, fail)
+  }
+  questionAnswerRef.current = submitQuestionApproval
+
+  // 键盘归属放在 document 捕获阶段：焦点在不相关的元素上（点了遮罩、控件临时禁用导致
+  // 焦点落到 body、下方还有 DSH Modal 的焦点陷阱）时，Escape / Enter / Tab 仍由本卡片处理。
+  useEffect(() => {
+    if (currentKey === null) return
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.defaultPrevented || event.isComposing) return
+      if (event.ctrlKey || event.altKey || event.metaKey) return
+      if (event.key === 'Escape') {
+        if (event.shiftKey) return
+        event.preventDefault()
+        event.stopPropagation()
+        if (event.repeat || busyRef.current) return
+        if (sourceRef.current === 'question') questionAnswerRef.current('reject')
+        else if (sourceRef.current === 'approval') approvalAnswerRef.current('rejected')
+        else answerRef.current('cancel')
+        return
+      }
+      if (event.key === 'Enter' && (sourceRef.current === 'approval' || sourceRef.current === 'question')) {
+        if (event.shiftKey) return
+        if (isTextEntryTarget(event.target) || isButtonLikeTarget(event.target)) return
+        event.preventDefault()
+        event.stopPropagation()
+        if (event.repeat || busyRef.current) return
+        if (sourceRef.current === 'question') questionAnswerRef.current('allow')
+        else approvalAnswerRef.current('allowed-once')
+        return
+      }
+      if (event.key !== 'Tab') return
+      const root = cardRef.current
+      if (root === null) return
+      event.preventDefault()
+      event.stopPropagation()
+      const items = focusablesWithin(root)
+      if (items.length === 0) {
+        root.focus()
+        return
+      }
+      const active = document.activeElement
+      const index = active instanceof HTMLElement ? items.indexOf(active) : -1
+      let next: number
+      if (event.shiftKey) next = index <= 0 ? items.length - 1 : index - 1
+      else next = index === -1 || index === items.length - 1 ? 0 : index + 1
+      items[next]?.focus()
+    }
+    document.addEventListener('keydown', onKeyDown, true)
+    return () => document.removeEventListener('keydown', onKeyDown, true)
+  }, [currentKey])
+
+  const onSubmit = (event: FormEvent<HTMLFormElement>): void => {
+    event.preventDefault()
+    if (current === null || busy) return
+    if (questionApproval !== null) {
+      submitQuestionApproval('allow')
+      return
+    }
+    if (approval !== null) {
+      submitApproval('allowed-once')
+      return
+    }
+    if (prompt === null) return
+    if (prompt.kind === 'confirm') {
+      void submitAnswer('confirm')
+      return
+    }
+    if (password.length === 0) {
+      setError(t('passwordRequired'))
+      return
+    }
+    void submitAnswer('submit')
+  }
+
+  const Portal = useDocumentPortal?.() ?? null
+  if (current === null) return null
+
+  const targetText = prompt === null
+    ? ''
+    : prompt.hostLabel === null
+      ? t('localTarget')
+      : t('remoteTarget', { name: prompt.hostLabel })
+  const intro = prompt === null
+    ? ''
+    : prompt.kind === 'password'
+      ? t('introPassword', { user: prompt.user })
+      : prompt.reason === 'root'
+        ? t('introConfirmRoot', { target: targetText })
+        : t('introConfirmPasswordless', { target: targetText })
+  const reasonText = approval === null
+    ? ''
+    : approvalReasonText(approval, resolveText, t('approvalNoReason'))
+  const activeToolCall = approval !== null && toolCall !== null && toolCall.approvalKey === currentKey
+    ? toolCall.call
+    : null
+  const command = activeToolCall === null ? null : commandOfToolCall(activeToolCall.name, activeToolCall.arguments)
+  const argumentView = activeToolCall === null ? null : approvalArguments(activeToolCall.arguments)
+  const commandParameterKey = activeToolCall === null
+    ? null
+    : activeToolCall.name === 'terminal_send' ? 'text' : 'command'
+  const requesterSessionId = approval?.sessionId ?? questionApproval?.sessionId ?? null
+  const requesterInfo = requesterSessionId !== null
+    ? requesterDisplay(approvalRequester(requesterSessionId, sessionSnapshot), sessionSnapshot)
+    : prompt === null
+      ? null
+      : requesterDisplay(prompt.requester, sessionSnapshot)
+  const requesterMainText = requesterInfo === null ? null : mainAgentText(requesterInfo)
+  const requesterSubagentText = requesterInfo === null ? null : subAgentText(requesterInfo)
+  const questionText = (text: ApprovalDisplayReason | undefined): string | null => {
+    if (text === undefined) return null
+    try {
+      const value = resolveText(text)
+      return value.trim().length > 0 ? value : null
+    } catch {
+      return null
+    }
+  }
+  const questionIntent = questionItem?.intent
+  const questionTitle = questionItem === null
+    ? ''
+    : questionText(questionIntent?.display?.question) ?? questionItem.question
+  const questionDescription = questionItem === null
+    ? null
+    : questionText(questionIntent?.display?.detail)
+      ?? (questionItem.detail !== undefined && questionItem.detail.trim().length > 0 ? questionItem.detail : null)
+  const questionAllowLabel = questionIntent === undefined
+    ? t('approvalAllowOnce')
+    : questionText(questionIntent.display?.approve)
+      ?? (questionIntent.approve !== undefined && questionIntent.approve.length > 0
+        ? questionIntent.approve
+        : t('approvalAllowOnce'))
+  const questionSubject = questionIntent?.subject !== undefined
+    && typeof questionIntent.subject.name === 'string'
+    && questionIntent.subject.name.trim() !== ''
+    ? questionIntent.subject
+    : null
+  const questionRemember = questionIntent?.remember
+  const questionRememberLabel = questionSubject !== null
+    ? t('approvalRememberForApp')
+    : t('approvalRememberChoice')
+  const questionRejectLabel = questionSnapshot.autoReject !== undefined
+    ? t('approvalRejectCountdown', {
+      seconds: Math.max(0, Math.ceil(questionSnapshot.autoReject.remainingMs / 1000)),
+    })
+    : t('approvalReject')
+  const questionWarning = questionItem === null ? null : questionWarningOf(questionItem, t)
+  const queued = Math.max(0, queue.items.length - 1)
+  const insecure = prompt !== null && prompt.kind === 'password' && pageUsesInsecureTransport()
+  const hasLastError = prompt !== null && prompt.lastError !== null && prompt.lastError !== ''
+  const primaryDisabled = busy
+    || expired
+    || (approval !== null && !approval.answerable)
+    || (questionApproval !== null && !questionAnswerable)
+    || (prompt !== null && prompt.kind === 'password' && password.length === 0)
+  const hasParamsSection = argumentView !== null
+    && (argumentView.empty || argumentView.rows.some(row => command === null || row.key !== commandParameterKey))
+  const describedBy = [
+    introId,
+    prompt !== null ? warningId : null,
+    insecure ? insecureId : null,
+    prompt !== null || command !== null ? commandId : null,
+    hasParamsSection ? paramsId : null,
+    hasLastError ? lastErrorId : null,
+  ]
+    .filter((id): id is string => id !== null)
+    .join(' ')
+  const cardDescribedBy = questionApproval !== null
+    ? (questionDescription !== null ? introId : undefined)
+    : describedBy
+
+  /** 点击遮罩时把焦点留在卡片里（默认会落到 body）。 */
+  const focusPrimary = (): void => {
+    if (prompt?.kind === 'password' && inputRef.current !== null && !inputRef.current.disabled) {
+      inputRef.current.focus()
+      return
+    }
+    if ((prompt?.kind === 'confirm' || approval !== null || questionApproval !== null)
+      && confirmRef.current !== null && !confirmRef.current.disabled) {
+      confirmRef.current.focus()
+      return
+    }
+    cardRef.current?.focus()
+  }
+
+  /** 用户在 CUA / approval-intent 卡上移动 / 聚焦 / 按键时暂停仍由 Host 掌控的自动拒绝倒计时。 */
+  const holdQuestionCountdown = (): void => {
+    questionApproval?.getSnapshot().autoReject?.hold()
+  }
+
+  const overlay = (
+    <div className="dsh-root-password-overlay" data-root-password-overlay="">
+      <div
+        className="dsh-root-password-backdrop"
+        aria-hidden="true"
+        onMouseDown={(event) => {
+          event.preventDefault()
+          focusPrimary()
+        }}
+      />
+      <div
+        ref={cardRef}
+        className="dsh-root-password-card"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        aria-describedby={cardDescribedBy}
+        aria-busy={busy}
+        tabIndex={-1}
+        data-root-password-card=""
+        data-root-password-source={current.source}
+        data-root-password-kind={questionApproval !== null ? 'question-approval' : approval !== null ? 'tool-approval' : undefined}
+        onMouseMove={questionApproval === null ? undefined : holdQuestionCountdown}
+        onFocusCapture={questionApproval === null ? undefined : holdQuestionCountdown}
+        onKeyDownCapture={questionApproval === null ? undefined : holdQuestionCountdown}
+        onClick={(event) => { event.stopPropagation() }}
+      >
+        <form className="dsh-root-password-form" onSubmit={onSubmit}>
+          {questionApproval !== null ? (
+            <div className="dsh-root-password-approval-strip" data-root-password-waiting="">
+              <span className="dsh-root-password-approval-strip-dot" aria-hidden="true" />
+              {t('approvalWaiting')}
+            </div>
+          ) : null}
+          {questionApproval !== null && questionSubject !== null ? (
+            <div className="dsh-root-password-subject">
+              {questionSubject.icon !== undefined ? (
+                <img src={questionSubject.icon} alt="" width={40} height={40} draggable={false} />
+              ) : null}
+              <strong>{questionSubject.name}</strong>
+            </div>
+          ) : null}
+          <div className="dsh-root-password-head">
+            <h2 id={titleId} className="dsh-root-password-title">
+              {questionApproval !== null
+                ? questionTitle
+                : kind === 'approval'
+                ? t('cardTitleApproval')
+                : kind === 'password'
+                  ? t('cardTitlePassword')
+                  : t('cardTitleConfirm')}
+            </h2>
+            {prompt?.kind === 'password' ? (
+              <span className="dsh-root-password-attempt">
+                {t('attemptLabel', { attempt: prompt.attempt, max: prompt.maxAttempts })}
+              </span>
+            ) : null}
+          </div>
+
+          {questionApproval !== null ? (
+            <>
+              {questionWarning !== null ? (
+                <details className="dsh-root-password-intent-warning" data-root-password-intent-warning="">
+                  <summary>{questionWarning.label ?? t('approvalRisks')}</summary>
+                  <div className="dsh-root-password-intent-warning-title">{questionWarning.title}</div>
+                  {questionWarning.detail.split('\n\n').map((paragraph, index) => (
+                    <p key={String(index)}>{paragraph}</p>
+                  ))}
+                </details>
+              ) : null}
+              {questionDescription !== null ? (
+                <p id={introId} className="dsh-root-password-intro">{questionDescription}</p>
+              ) : null}
+              {requesterInfo !== null ? (
+                <div className="dsh-root-password-meta">
+                  {requesterMainText !== null ? (
+                    <>
+                      <span className="dsh-root-password-meta-label">{t('requesterMain')}</span>
+                      <span className="dsh-root-password-meta-value dsh-root-password-description">
+                        {requesterMainText}
+                      </span>
+                    </>
+                  ) : null}
+                  {requesterSubagentText !== null ? (
+                    <>
+                      <span className="dsh-root-password-meta-label">{t('requesterSubagentLabel')}</span>
+                      <span className="dsh-root-password-meta-value dsh-root-password-description">
+                        {requesterSubagentText}
+                      </span>
+                    </>
+                  ) : null}
+                </div>
+              ) : null}
+              {questionRemember !== undefined ? (
+                <label className="dsh-root-password-remember">
+                  <input
+                    type="checkbox"
+                    checked={remembered}
+                    disabled={busy || !questionAnswerable}
+                    onChange={(event) => { setRemembered(event.target.checked) }}
+                  />
+                  <span>{questionRememberLabel}</span>
+                </label>
+              ) : null}
+            </>
+          ) : approval !== null ? (
+            <>
+              <p id={introId} className="dsh-root-password-intro">{reasonText}</p>
+              <div className="dsh-root-password-meta">
+                <span className="dsh-root-password-meta-label">{t('approvalToolLabel')}</span>
+                <span className="dsh-root-password-meta-value">{approval.toolName}</span>
+                {requesterInfo !== null ? (
+                  <>
+                    {requesterMainText !== null ? (
+                      <>
+                        <span className="dsh-root-password-meta-label">{t('requesterMain')}</span>
+                        <span className="dsh-root-password-meta-value dsh-root-password-description">
+                          {requesterMainText}
+                        </span>
+                      </>
+                    ) : null}
+                    {requesterSubagentText !== null ? (
+                      <>
+                        <span className="dsh-root-password-meta-label">{t('requesterSubagentLabel')}</span>
+                        <span className="dsh-root-password-meta-value dsh-root-password-description">
+                          {requesterSubagentText}
+                        </span>
+                      </>
+                    ) : null}
+                  </>
+                ) : null}
+              </div>
+              {command !== null ? (
+                <div className="dsh-root-password-field">
+                  <div className="dsh-root-password-label">{t('approvalCommandLabel')}</div>
+                  <pre id={commandId} className="dsh-root-password-command" tabIndex={0} data-root-password-command="">{command}</pre>
+                </div>
+              ) : null}
+              <ApprovalArguments
+                id={paramsId}
+                view={argumentView}
+                omitKey={command === null ? null : commandParameterKey}
+                t={t}
+              />
+            </>
+          ) : prompt !== null ? (
+            <>
+              <p id={introId} className="dsh-root-password-intro">{intro}</p>
+              <p id={warningId} className="dsh-root-password-warning">{t('warning')}</p>
+              {insecure ? <p id={insecureId} className="dsh-root-password-insecure">{t('insecure')}</p> : null}
+
+              <div className="dsh-root-password-meta">
+                <span className="dsh-root-password-meta-label">{t('targetLabel')}</span>
+                <span className="dsh-root-password-meta-value">{targetText}</span>
+                <span className="dsh-root-password-meta-label">{t('cwdLabel')}</span>
+                <span className="dsh-root-password-meta-value">{prompt.cwd}</span>
+                <span className="dsh-root-password-meta-label">{t('descriptionLabel')}</span>
+                <span className="dsh-root-password-meta-value dsh-root-password-description">{prompt.description}</span>
+                {requesterInfo !== null ? (
+                  <>
+                    {requesterMainText !== null ? (
+                      <>
+                        <span className="dsh-root-password-meta-label">{t('requesterMain')}</span>
+                        <span className="dsh-root-password-meta-value dsh-root-password-description">
+                          {requesterMainText}
+                        </span>
+                      </>
+                    ) : null}
+                    {requesterSubagentText !== null ? (
+                      <>
+                        <span className="dsh-root-password-meta-label">{t('requesterSubagentLabel')}</span>
+                        <span className="dsh-root-password-meta-value dsh-root-password-description">
+                          {requesterSubagentText}
+                        </span>
+                      </>
+                    ) : null}
+                  </>
+                ) : null}
+              </div>
+
+              <div className="dsh-root-password-field">
+                <div className="dsh-root-password-label">{t('commandLabel')}</div>
+                <pre id={commandId} className="dsh-root-password-command" tabIndex={0} data-root-password-command="">{prompt.command}</pre>
+              </div>
+
+              {hasLastError ? (
+                <p id={lastErrorId} className="dsh-root-password-last-error" role="alert">
+                  {t('lastErrorLabel', { message: prompt.lastError })}
+                </p>
+              ) : null}
+
+              {prompt.kind === 'password' ? (
+                <div className="dsh-root-password-field">
+                  <label className="dsh-root-password-label" htmlFor={`${baseId}-password`}>
+                    {t('passwordLabel')}
+                  </label>
+                  <div className="dsh-root-password-input-row">
+                    <input
+                      ref={inputRef}
+                      id={`${baseId}-password`}
+                      className="dsh-root-password-input"
+                      type={revealed ? 'text' : 'password'}
+                      value={password}
+                      maxLength={MAX_PASSWORD_LENGTH}
+                      placeholder={t('passwordPlaceholder')}
+                      autoComplete="off"
+                      autoCorrect="off"
+                      autoCapitalize="off"
+                      spellCheck={false}
+                      disabled={busy || expired}
+                      aria-invalid={error !== null}
+                      onChange={(event) => {
+                        setPassword(event.target.value)
+                        if (error !== null) setError(null)
+                      }}
+                    />
+                    <button
+                      type="button"
+                      className="dsh-root-password-eye"
+                      aria-label={revealed ? t('hidePassword') : t('showPassword')}
+                      aria-pressed={revealed}
+                      disabled={busy || expired}
+                      onClick={() => { setRevealed(value => !value) }}
+                    >
+                      {revealed ? t('hide') : t('show')}
+                    </button>
+                  </div>
+                </div>
+              ) : null}
+            </>
+          ) : null}
+
+          {error !== null ? <p className="dsh-root-password-error" role="alert">{error}</p> : null}
+          {offline ? <p className="dsh-root-password-offline" role="status">{t('offline')}</p> : null}
+
+          {prompt !== null || queued > 0 ? (
+            <div className="dsh-root-password-foot">
+              {prompt !== null ? (
+                <span
+                  className={expired ? 'dsh-root-password-expired' : undefined}
+                  role={expired ? 'status' : undefined}
+                >
+                  {expired ? t('expired') : t('remaining', { time: formatRemaining(remaining) })}
+                </span>
+              ) : null}
+              {queued > 0 ? <span>{t('queued', { count: queued })}</span> : null}
+            </div>
+          ) : null}
+
+          <div className="dsh-root-password-actions">
+            <button
+              ref={cancelRef}
+              type="button"
+              className="dsh-root-password-button"
+              disabled={busy
+                || (approval !== null && !approval.answerable)
+                || (questionApproval !== null && !questionAnswerable)}
+              onClick={() => {
+                if (questionApproval !== null) submitQuestionApproval('reject')
+                else if (approval !== null) submitApproval('rejected')
+                else void submitAnswer('cancel')
+              }}
+            >
+              {questionApproval !== null
+                ? questionRejectLabel
+                : approval !== null ? t('approvalReject') : t('cancel')}
+            </button>
+            <button
+              ref={confirmRef}
+              type="submit"
+              className="dsh-root-password-button dsh-root-password-primary"
+              disabled={primaryDisabled}
+            >
+              {busy
+                ? t('submitting')
+                : questionApproval !== null
+                  ? questionAllowLabel
+                  : approval !== null
+                    ? t('approvalAllowOnce')
+                    : prompt?.kind === 'password'
+                      ? t('submit')
+                      : t('confirm')}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  )
+
+  return Portal === null ? overlay : <Portal>{overlay}</Portal>
+}

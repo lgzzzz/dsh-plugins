@@ -1,6 +1,6 @@
 # 审计 E：本地配置持久化与客户端 UI 的误操作面
 
-- 审计对象：`/Users/lz/dsh-plugins/dsh-db-connections`
+- 审计对象：`/Users/lz/dsh-plugins/dsh-database-workbench`
 - 范围：宿主 `src/host/store.ts`、`paths.ts`、`connections.ts`、`model.ts`、`history.ts`、`sqlite-create.ts`、`drivers/endpoint.ts`；客户端 `src/client/*`（重点 `DataView.tsx`、`SqlView.tsx`、`RedisView.tsx`、`MongoView.tsx`、`ConnectionForm.tsx`、`Sidebar.tsx`、`Panel.tsx`、`DataGrid.tsx`、`ui.tsx`、`HistoryView.tsx`、`api.ts`）
 - 目标：判断「本地状态是否会整份损坏/丢失」与「用户在界面上手滑或误解会不会删库」
 - 隔离方式：全部 PoC 使用 `/private/tmp` 下的临时目录与临时 `HOME`，**没有读写用户真实的 `~/.dsh`，没有对任何真实数据库执行任何写操作**；客户端为 `.tsx`，采用源码静态审查 + 关键表达式拷贝到 `/private/tmp/audit-e/` 验证

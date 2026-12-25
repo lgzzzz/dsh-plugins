@@ -1,4 +1,4 @@
-import { classifyScript } from '/Users/lz/dsh-plugins/dsh-db-connections/src/host/sql/safety.ts'
+import { classifyScript } from '/Users/lz/dsh-plugins/dsh-database-workbench/src/host/sql/safety.ts'
 const cases: [string, string][] = [
   ['mysql', 'SELECT 1; DROP TABLE t'],
   ['mysql', '/*!50000 DROP TABLE t */'],

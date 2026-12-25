@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Database workbench",
+    "description": "Manage MySQL, PostgreSQL, SQLite, MongoDB, and Redis connections in the sidebar: browse schemas and keyspaces, run queries, and edit data. Passwords are write-only."
+  }
+}

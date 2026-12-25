@@ -1,4 +1,4 @@
-import { classifyScript } from '/Users/lz/dsh-plugins/dsh-db-connections/src/host/sql/safety.ts'
+import { classifyScript } from '/Users/lz/dsh-plugins/dsh-database-workbench/src/host/sql/safety.ts'
 const bits = ["'", '"', '`', '/*', '*/', '/*!', '--', '#', ';', '(', ')', '$$', '$tag$', 'E\'', '\\', '\n', '\r\n', '\x00', '\u200b', '\ufeff', 'DROP', 'SELECT', 'EXPLAIN', 'ANALYZE', 'PRAGMA', 'WITH', 'COPY', ' ', '\t']
 let throws = 0, samples: string[] = []
 const rnd = () => bits[Math.floor(Math.random() * bits.length)]

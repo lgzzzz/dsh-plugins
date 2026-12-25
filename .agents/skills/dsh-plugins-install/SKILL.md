@@ -31,7 +31,7 @@ profile 以 `link:` 指向本仓库，宿主直接读各插件 `package.json` �
 ## 1. 先装「插件安装免授权」插件
 
 ```text
-plugin_manager { action: "install_bundle", target: "<仓库根>/dsh-plugin-manager-auto-approve" }
+plugin_manager { action: "install_bundle", target: "<仓库根>/dsh-auto-approve-plugin-manager" }
 ```
 
 插件生效前这张安装卡省不掉；允许后 `plugin_manager` 不再询问。装完用
@@ -43,11 +43,11 @@ plugin_manager { action: "install_bundle", target: "<仓库根>/dsh-plugin-manag
 ## 2. 再装「`ds restart` 免授权」插件
 
 ```text
-plugin_manager { action: "install_bundle", target: "<仓库根>/dsh-restart" }
+plugin_manager { action: "install_bundle", target: "<仓库根>/dsh-restart-without-approval" }
 ```
 
 它只豁免单独一条 `ds restart`；`ds start`、`ds stop`、`sudo`、串联、管道、`-f` 仍会询问。
-`dsh-restart` 这一行已存在且启用时跳过本步。
+`dsh-restart-without-approval` 这一行已存在且启用时跳过本步。
 
 装完用只读命令确认本机 `ds`：`command -v ds`、`ds --help`（是否支持 `restart`）、`ds status`
 （实际 scheme/TLS、端口、状态文件）。不要假定固定路径或端口，也不要仅凭有 `ds` 就认定它支持
@@ -65,7 +65,7 @@ plugin_manager { action: "install_bundle", target: "<仓库根>/<目录名>" }
 ```
 
 - 每装一个看返回：成功且 `enabled` 为真再装下一个；失败就停下报告，不要跳过去继续。
-- `dsh-git-guard` 会额外弹一张卡，这是设计行为；拒绝则这次调用失败、profile 不变。
+- `dsh-git-approval-guard` 会额外弹一张卡，这是设计行为；拒绝则这次调用失败、profile 不变。
 - 只装带 `dsh.bundle` 的 `dsh-*` 目录。`dsh-shortcut-utils`、`dsh-dom-anchor-utils`
   是共享工具包；`example/`、`dbx/`、`scripts/`、`.agents/` 不是插件。
 - 不要用 `dsh plugin add`（改 profile 的 bash 调用会走沙箱升级授权），也不要用
@@ -82,7 +82,7 @@ bash(command: "ds restart", sandbox_permissions: "danger-full-access", justifica
 执行前确认第 2 步查到的本机 `ds` 确实支持 `restart`；不支持时不要执行这一步，
 按附录处置，不要直接覆盖成仓库的 `bin/ds`。
 
-`dsh-changes-card-presentation` 在宿主启动时给上游产物打补丁，
+`dsh-compact-change-cards` 在宿主启动时给上游产物打补丁，
 不重启不生效。重启会断开并结束本轮调用（预期行为），重启后由用户继续；安装过程中不要提前重启。
 
 ## 结果怎么算成功
@@ -115,18 +115,18 @@ uname -s; uname -m            # 平台
 
 **怎么决定：**
 
-- 现有 `ds` 支持 `restart` 且 `ds status` 正常：直接用它，不改脚本、不替换 PATH。无论它是 HTTP 还是 HTTPS、状态文件在哪，插件都按 `ds restart` 命令文本放行；重启后的验证按它的 `ds status` 与日志口径做（见技能 `dsh-restart`）。
-- 现有 `ds` 不支持 `restart`（例如某些主机的 TLS 版 `ds` 只有 `start/stop/status/help`，状态文件在 `~/.dsh-web/`）：**禁止把仓库 `dsh-restart/bin/ds` 直接覆盖到它上面。** 两者不是同一实现：仓库副本默认 HTTP，状态文件默认在 `$HOME/.dsh-web.pid` / `$HOME/.dsh-web.log`，带后台 `restart` 与 `restart-log`，并依赖日志里的 `dsh web: ` 行取地址；直接覆盖会认不到现有的 TLS 实例及其状态文件，可能按不同配置再起一个实例或撞端口。此时：
+- 现有 `ds` 支持 `restart` 且 `ds status` 正常：直接用它，不改脚本、不替换 PATH。无论它是 HTTP 还是 HTTPS、状态文件在哪，插件都按 `ds restart` 命令文本放行；重启后的验证按它的 `ds status` 与日志口径做（见技能 `dsh-restart-without-approval`）。
+- 现有 `ds` 不支持 `restart`（例如某些主机的 TLS 版 `ds` 只有 `start/stop/status/help`，状态文件在 `~/.dsh-web/`）：**禁止把仓库 `dsh-restart-without-approval/bin/ds` 直接覆盖到它上面。** 两者不是同一实现：仓库副本默认 HTTP，状态文件默认在 `$HOME/.dsh-web.pid` / `$HOME/.dsh-web.log`，带后台 `restart` 与 `restart-log`，并依赖日志里的 `dsh web: ` 行取地址；直接覆盖会认不到现有的 TLS 实例及其状态文件，可能按不同配置再起一个实例或撞端口。此时：
   1. 保留现有 `ds`，收尾重启改用它的实际命令（例如 `ds stop` 后 `ds start`，这两条会弹授权卡），或由用户在自己的终端重启；
   2. 只有用户确认要切换到仓库这份实现时，才按下面步骤适配副本，并先处理旧实例的状态、端口与 TLS 参数。
 
 只想临时换端口、不改脚本：用 `ds restart --port 3099`（端口/参数以本机 `ds --help` 支持的方式为准），或临时覆盖它的环境变量。
 
-### 2. 适配：复制出 `dsh-restart/bin/ds.local`
+### 2. 适配：复制出 `dsh-restart-without-approval/bin/ds.local`
 
-只在已经决定以仓库 `bin/ds` 为蓝本适配本机时改副本；`dsh-restart/bin/ds` 保持分发的蓝本不动。
+只在已经决定以仓库 `bin/ds` 为蓝本适配本机时改副本；`dsh-restart-without-approval/bin/ds` 保持分发的蓝本不动。
 
-1. 复制：`cp -p dsh-restart/bin/ds dsh-restart/bin/ds.local`（`dsh-restart/bin/ds.local` 已加入 `.gitignore`，不进版本库）。
+1. 复制：`cp -p dsh-restart-without-approval/bin/ds dsh-restart-without-approval/bin/ds.local`（`dsh-restart-without-approval/bin/ds.local` 已加入 `.gitignore`，不进版本库）。
 2. 只改 `ds.local` 顶部变量块（`set -euo pipefail` 之后）；需要动函数就加注释说明本机为什么不同。
 
    顶部可配置项（左侧环境变量可覆盖右侧默认值）：
@@ -140,7 +140,7 @@ uname -s; uname -m            # 平台
    | `DSH_WEB_BIN` → `DSH_BIN` | `dsh` | 换成 `command -v dsh` 的绝对路径 |
 
 3. 对齐启动方式与状态：如果本机实例用 TLS、固定 host/port 或额外参数，把这些参数放进适配后的启动命令（`do_start()` 里 `"$DSH_BIN" web --no-open` 之后），或每次 `ds restart` 透传；若本机日志里不是 `^dsh web: <url>` 这一行，改 `log_url()`，否则 `ds status` 永远报不出地址。
-4. 语法与差异：`bash -n dsh-restart/bin/ds.local`、`diff -u dsh-restart/bin/ds dsh-restart/bin/ds.local`。
+4. 语法与差异：`bash -n dsh-restart-without-approval/bin/ds.local`、`diff -u dsh-restart-without-approval/bin/ds dsh-restart-without-approval/bin/ds.local`。
 5. 只读干跑，不碰生产实例——用临时目录下的状态路径跑 `status`：
 
    ```bash
@@ -149,18 +149,18 @@ uname -s; uname -m            # 平台
    DSH_WEB_LOG_FILE="$TMP_STATE.log" \
    DSH_WEB_RESTART_LOG="$TMP_STATE-restart.log" \
    DSH_WEB_RESTART_LOCK="$TMP_STATE.lock" \
-   bash dsh-restart/bin/ds.local status
+   bash dsh-restart-without-approval/bin/ds.local status
    ```
 
    `status` 必须报「未运行」；若它读到了生产 PID 文件，说明临时覆盖没生效，先停下。
 6. 真启动一次前先确认状态路径已对齐，再执行（会停掉当前 dsh web 并切断正在跑的会话，这是预期）：
 
    ```bash
-   bash dsh-restart/bin/ds.local restart
-   bash dsh-restart/bin/ds.local status    # 新 PID、新地址/新 scheme
+   bash dsh-restart-without-approval/bin/ds.local restart
+   bash dsh-restart-without-approval/bin/ds.local status    # 新 PID、新地址/新 scheme
    ```
 
-   直接跑 `dsh-restart/bin/ds.local` 不在插件免授权名单里，会走正常授权卡；决定长期使用后按下节装到 PATH，让 `ds restart` 恢复免授权。
+   直接跑 `dsh-restart-without-approval/bin/ds.local` 不在插件免授权名单里，会走正常授权卡；决定长期使用后按下节装到 PATH，让 `ds restart` 恢复免授权。
 
 下面这些是实现细节，只有本机真跑不通才动：
 
@@ -177,14 +177,14 @@ uname -s; uname -m            # 平台
 DS_PATH="$(command -v ds)"                       # 当前生效的 ds（已有 ds 时）
 ls -l "$DS_PATH"
 cp -Pp "$DS_PATH" "$DS_PATH.bak.$(date +%Y%m%d)" # 符号链接按链接备份，普通文件按内容备份
-ln -sfn "$PWD/dsh-restart/bin/ds.local" "$DS_PATH"
+ln -sfn "$PWD/dsh-restart-without-approval/bin/ds.local" "$DS_PATH"
 command -v ds && ls -l "$(command -v ds)"
 ds status
 ```
 
-- 没有现成的 `ds` 时：选一个在 `PATH` 上的目录（如 `~/.local/bin`，必要时先 `mkdir -p` 并把它加入 `PATH`），执行 `ln -sfn "$PWD/dsh-restart/bin/ds.local" ~/.local/bin/ds`。
+- 没有现成的 `ds` 时：选一个在 `PATH` 上的目录（如 `~/.local/bin`，必要时先 `mkdir -p` 并把它加入 `PATH`），执行 `ln -sfn "$PWD/dsh-restart-without-approval/bin/ds.local" ~/.local/bin/ds`。
 - 这一步是系统级改动（写 `PATH` 上的目录，系统目录可能需要更高权限），先向用户确认再执行，不要在没有明确要求时替换 `PATH` 上的脚本。
-- 插件的免授权名单是：裸 `ds`、当前 `PATH` 实际解析到的 `ds` 绝对路径，以及插件自带的 `<插件>/bin/ds`。装到 PATH 上的 symlink 后，`ds restart` 与用 `command -v ds` 输出拼出的绝对路径加 `restart` 都免授权（命令里不要写 `$()`，直接用展开后的路径）；直接写别的绝对路径（例如 `dsh-restart/bin/ds.local restart`）会走授权卡。
+- 插件的免授权名单是：裸 `ds`、当前 `PATH` 实际解析到的 `ds` 绝对路径，以及插件自带的 `<插件>/bin/ds`。装到 PATH 上的 symlink 后，`ds restart` 与用 `command -v ds` 输出拼出的绝对路径加 `restart` 都免授权（命令里不要写 `$()`，直接用展开后的路径）；直接写别的绝对路径（例如 `dsh-restart-without-approval/bin/ds.local restart`）会走授权卡。
 
 回滚：
 
@@ -192,19 +192,19 @@ ds status
 mv "$DS_PATH.bak.YYYYMMDD" "$DS_PATH"   # 还原原脚本（普通文件或符号链接）
 ```
 
-插件自带的 `dsh-restart/bin/ds` 不要改；本机副本 `dsh-restart/bin/ds.local` 删掉即可（已被 `.gitignore` 忽略）。
+插件自带的 `dsh-restart-without-approval/bin/ds` 不要改；本机副本 `dsh-restart-without-approval/bin/ds.local` 删掉即可（已被 `.gitignore` 忽略）。
 
 ### 4. Windows 边界
 
 以上步骤只适用于 Linux / macOS 的 POSIX 环境：
 
 - `bin/ds` 是 bash 脚本，依赖 `ps -o`、`pgrep`、`kill -- -PGID`、`nohup`、`set -m` 与 symlink；Windows 原生 cmd / PowerShell 的进程、路径和链接语义不同；
-- `dsh-restart` 的免授权只匹配 `bash` 工具里的 `ds restart` 命令文本，插件在 `PATH` 上解析名为 `ds` 的可执行文件，不处理 Windows 的 `ds.cmd` / `ds.exe` 等扩展名；
+- `dsh-restart-without-approval` 的免授权只匹配 `bash` 工具里的 `ds restart` 命令文本，插件在 `PATH` 上解析名为 `ds` 的可执行文件，不处理 Windows 的 `ds.cmd` / `ds.exe` 等扩展名；
 - Windows 上不要照搬 symlink 或替换脚本：先确认现有 `ds` 是否支持 `restart`（例如 PowerShell 的 `Get-Command ds`）；不支持就保留现有实现，由用户在自己的终端重启，或在 WSL / Git Bash 中另行适配并验证，不要把仓库 `bin/ds` 直接覆盖过去。
 
 ### 5. 收尾核对
 
-- `bash -n dsh-restart/bin/ds.local` 通过，`ds status` 能给出当前实例的 PID 与访问地址；
+- `bash -n dsh-restart-without-approval/bin/ds.local` 通过，`ds status` 能给出当前实例的 PID 与访问地址；
 - 重启前实例在运行时，重启后 `ds status` 的 PID 与重启前不同，地址/scheme 以实际输出为准；
 - `ds stop` 后进程组真的消失（`kill -0 -- -PGID` 失败）；
 - 若该实现使用重启锁，worker 退出后锁已释放；重启日志按 `ds --help` 显示的位置核对。

@@ -1,6 +1,6 @@
 # 审计 A：SQL 分类器与工具审批是否可被绕过
 
-- 审计对象：`/Users/lz/dsh-plugins/dsh-db-connections`（v0.3.0，宿主直载 `index.ts` / `src/**/*.ts`）
+- 审计对象：`/Users/lz/dsh-plugins/dsh-database-workbench`（v0.3.0，宿主直载 `index.ts` / `src/**/*.ts`）
 - 审计范围：`src/host/sql/{safety,tokenize,identifiers,pagination}.ts`、`src/host/approval.ts`、`src/host/redis/commands.ts` 的**分类**部分；为判定「分类结果如何被消费」额外读了 `src/host/data-sql.ts`、`src/host/tools.ts`、`src/host/http.ts`、`src/host/drivers/{postgres,mysql,sqlite}.ts`、`src/host/drivers/sqlite-worker.mjs`、`src/host/history.ts`。
 - 方式：只读静态分析 + 纯函数 PoC（`node --experimental-strip-types` 直接 import 插件 `.ts`）+ 用 `node:sqlite` 对 SQLite 侧语义做真实复核。**全程没有连接任何真实数据库，没有写用户数据**，临时文件只在 `/private/tmp/audit-a/`。
 - 证据标记：**[已验证]** = 本机有实际输入/输出；**[未验证-依据源码/文档]** = 本机无 MySQL/PG 实例，结论来自驱动源码、协议规则或数据库官方词法定义。
@@ -305,7 +305,7 @@ cd /private/tmp/audit-a
 node --experimental-strip-types probe4.mjs
 node --experimental-strip-types probe5.mjs
 node sqlite-semantics.mjs
-cd /Users/lz/dsh-plugins/dsh-db-connections
+cd /Users/lz/dsh-plugins/dsh-database-workbench
 node --test test/sql-safety-fixes.test.mjs test/unit.test.mjs test/http-approval-fixes.test.mjs  # 39/39 通过（修复前基线）
 ```
 
