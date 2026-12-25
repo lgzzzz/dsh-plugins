@@ -471,6 +471,81 @@ export function requesterDisplay(
   }
 }
 
+/** 工作区列表项的结构子集（`WorkspaceView` 的显示字段）。 */
+export interface WorkspaceItemLike {
+  readonly workspaceId?: string
+  readonly title?: string
+  readonly path?: string
+  readonly sessionIds?: readonly string[]
+}
+
+/** 推导来源工作区所需的请求者字段（`PromptRequester` 与 `RequesterDisplay` 都满足）。 */
+export interface RequesterWorkspaceSource {
+  readonly sessionId: string
+  readonly agentKind: 'main' | 'subagent'
+  readonly parentSessionId?: string | undefined
+}
+
+/** 请求的主智能体会话所属的工作区（用于「来源工作区」一行）。 */
+export interface SourceWorkspace {
+  readonly workspaceId?: string
+  /** 展示标题：工作区 title；为空时是 path 的末段或原 path。 */
+  readonly title: string
+}
+
+/**
+ * 工作区的可展示标题：title 优先；为空时退 path 的末段，根路径 / 没有末段时退原 path。
+ * 两者都取不到时返回 undefined（调用方不渲染来源工作区，绝不编造）。
+ * @param workspace - 工作区列表项。
+ * @returns 可展示标题，或 undefined。
+ */
+function workspaceDisplayTitle(workspace: WorkspaceItemLike): string | undefined {
+  const title = nonEmpty(workspace.title)
+  if (title !== undefined) return title
+  const rawPath = nonEmpty(workspace.path)
+  if (rawPath === undefined) return undefined
+  const path = rawPath.trim()
+  const parts = path.split(/[\\/]/).filter(part => part.length > 0)
+  return parts.length > 0 ? parts[parts.length - 1] : path
+}
+
+/**
+ * 由会话推导「来源工作区」：主智能体取自己的会话，子智能体先取其父会话（即「主智能体」行），
+ * 父会话找不到归属时再试请求会话本身。按工作区列表顺序在 `sessionIds` 中找归属；工作区 title
+ * 为空时用 path 末段 / 原 path 兜底。没有 requester、列表未到、会话未归组等情况返回 null
+ * （卡片不渲染来源工作区行）。
+ * @param requester - 请求来源（`PromptRequester`，或 `requesterDisplay` 的结果）。
+ * @param workspaces - `ctx.workspaces.list` 快照的 items。
+ * @returns 找到的工作区，或 null。
+ */
+export function sourceWorkspaceOf(
+  requester: RequesterWorkspaceSource | null | undefined,
+  workspaces: readonly WorkspaceItemLike[] | null | undefined,
+): SourceWorkspace | null {
+  if (requester === null || requester === undefined) return null
+  if (!Array.isArray(workspaces)) return null
+  const candidates = requester.agentKind === 'subagent'
+    ? [requester.parentSessionId, requester.sessionId]
+    : [requester.sessionId]
+  for (const candidate of candidates) {
+    const sessionId = nonEmpty(candidate)
+    if (sessionId === undefined) continue
+    for (const workspace of workspaces) {
+      if (typeof workspace !== 'object' || workspace === null) continue
+      if (!Array.isArray(workspace.sessionIds)) continue
+      if (!workspace.sessionIds.some((id: unknown) => typeof id === 'string' && id === sessionId)) continue
+      const title = workspaceDisplayTitle(workspace)
+      if (title === undefined) continue
+      const workspaceId = nonEmpty(workspace.workspaceId)
+      return {
+        ...(workspaceId === undefined ? {} : { workspaceId }),
+        title,
+      }
+    }
+  }
+  return null
+}
+
 /** 父会话 subagentCatalog 里的一个条目（只取显示名用到的字段）。 */
 interface CatalogEntryLike {
   readonly id: string

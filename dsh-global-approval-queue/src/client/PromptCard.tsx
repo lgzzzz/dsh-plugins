@@ -4,7 +4,7 @@
  * 应用 / 系统输入授权）跨所有会话合并，并加上 sudo 提示（1 秒轮询 `/root-password-api/pending`），
  * 一次只显示队首。
  *
- * — sudo 提示：显示目标、目录、模型用途、主智能体 / 子智能体行与**完整命令**；用户确认或输入
+ * — sudo 提示：显示目标、目录、模型用途、来源工作区、主智能体 / 子智能体行与**完整命令**；用户确认或输入
  *   sudo 密码。密码只存在于本地 React 状态和一次 POST 请求体里，不写 storage、不写草稿、不打印日志。
  * — 工具审批：固定标题「确认工具调用」，显示工具名、本地化原因、主智能体 / 子智能体行与从关联
  *   `tool/call` 读到的完整命令 / 参数（参数区不显示「工具参数」标题）；调用
@@ -12,8 +12,9 @@
  * — approval-intent question：按上游共享审批卡字段渲染标题 / 描述 / subject / warning / remember /
  *   倒计时，并显示主智能体 / 子智能体行；通过 `PendingQuestion.answer({ answers: [{ id, selected }] })` 作答。
  *
- * 所有卡片都不显示「请求来源」标题，来源只以主智能体 / 子智能体两行呈现：主智能体行是
- * 主智能体会话的标题，子智能体行是创建子智能体时生成的标签（缺失时退回会话标题）。
+ * 所有卡片都不显示「请求来源」标题：主智能体行正上方是「来源工作区」行（主智能体会话所属的
+ * DSH Workspace 标题，取不到时不显示）；其下是主智能体 / 子智能体两行，主智能体行是主智能体
+ * 会话的标题，子智能体行是创建子智能体时生成的标签（缺失时退回会话标题）。
  *
  * 没有候选时返回 `null`。卡片通过 `useDocumentPortal` 挂到 document.body。每张卡成为队首时先进入
  * 2 秒只读冷却（首帧无截止点即锁定，截止点在提交后的 effect 里起算；鼠标和键盘都不作答）；
@@ -87,6 +88,7 @@ import {
   EMPTY_QUEUE_ORDER,
   orderQueue,
   requesterDisplay,
+  sourceWorkspaceOf,
   watchApprovalToolCall,
   type ApprovalAnswerGate,
   type ApprovalDecision,
@@ -99,6 +101,7 @@ import {
   type PendingDomainLike,
   type QueueOrderState,
   type RequesterDisplay,
+  type WorkspaceItemLike,
 } from './queue.ts'
 
 /** 文档 portal 组件的最小形状（由 `useDocumentPortal` 返回）。 */
@@ -108,6 +111,11 @@ type PortalComponent = ComponentType<{ children?: ReactNode }>
 interface SnapshotSource<T> {
   getSnapshot(): T
   subscribe(listener: () => void): () => void
+}
+
+/** 工作区列表快照的最小形状（`WorkspaceSnapshot` 的结构子集）。 */
+interface WorkspaceListSnapshot {
+  readonly items: readonly WorkspaceItemLike[]
 }
 
 /** 卡片 props：翻译函数、标准 `useDocumentPortal` 座位与宿主注入的队列观察源。 */
@@ -120,6 +128,8 @@ export interface PromptCardProps {
   readonly pendingDomains?: readonly PendingDomainLike[]
   /** 会话列表快照，用于解析审批的来源会话与代理。 */
   readonly sessionList: SnapshotSource<SessionListState>
+  /** 工作区列表快照（`ctx.workspaces.list`），用于解析主智能体会话所属的「来源工作区」。 */
+  readonly workspaceList: SnapshotSource<WorkspaceListSnapshot>
   /** 会话控制服务；只在审批卡显示期间按需 retain 会话读取对应 tool/call 的命令。 */
   readonly sessions: ISessions
   /** 解析审批 displayReason 的本地化文案（`ctx.locale.resolveText`）。 */
@@ -201,6 +211,7 @@ export function PromptCard({
   pendingInteractions,
   pendingDomains,
   sessionList,
+  workspaceList,
   sessions,
   resolveText,
 }: PromptCardProps): ReactElement | null {
@@ -268,6 +279,12 @@ export function PromptCard({
   )
   const readSessions = useCallback(() => sessionList.getSnapshot(), [sessionList])
   const sessionSnapshot = useSyncExternalStore(subscribeSessions, readSessions, readSessions)
+  const subscribeWorkspaces = useCallback(
+    (listener: () => void) => workspaceList.subscribe(listener),
+    [workspaceList],
+  )
+  const readWorkspaces = useCallback(() => workspaceList.getSnapshot(), [workspaceList])
+  const workspaceSnapshot = useSyncExternalStore(subscribeWorkspaces, readWorkspaces, readWorkspaces)
 
   // 合并队列：sudo 提示 + 所有会话的审批类交互，按本页首次发现 / 到队顺序只取队首。
   // pendingInteractions 只暴露每会话最高优先级项，因此再读 pendingDomains 补齐被遮住的审批。
@@ -783,13 +800,23 @@ export function PromptCard({
     ? null
     : activeToolCall.name === 'terminal_send' ? 'text' : 'command'
   const requesterSessionId = approval?.sessionId ?? questionApproval?.sessionId ?? null
-  const requesterInfo = requesterSessionId !== null
-    ? requesterDisplay(approvalRequester(requesterSessionId, sessionSnapshot), sessionSnapshot)
-    : prompt === null
-      ? null
-      : requesterDisplay(prompt.requester, sessionSnapshot)
+  const requesterSource = requesterSessionId !== null
+    ? approvalRequester(requesterSessionId, sessionSnapshot)
+    : prompt?.requester ?? null
+  const requesterInfo = requesterDisplay(requesterSource, sessionSnapshot)
+  const requesterWorkspace = sourceWorkspaceOf(requesterInfo, workspaceSnapshot.items)
+  const requesterWorkspaceTitle = requesterWorkspace === null ? null : requesterWorkspace.title
   const requesterMainText = requesterInfo === null ? null : mainAgentText(requesterInfo)
   const requesterSubagentText = requesterInfo === null ? null : subAgentText(requesterInfo)
+  /** 「来源工作区」一行：与主智能体行同样的 meta 样式；没有归属时不渲染。 */
+  const requesterWorkspaceRow = requesterWorkspaceTitle === null ? null : (
+    <>
+      <span className="dsh-root-password-meta-label">{t('requesterWorkspace')}</span>
+      <span className="dsh-root-password-meta-value dsh-root-password-description">
+        {requesterWorkspaceTitle}
+      </span>
+    </>
+  )
   const questionText = (text: ApprovalDisplayReason | undefined): string | null => {
     if (text === undefined) return null
     try {
@@ -952,6 +979,7 @@ export function PromptCard({
               ) : null}
               {requesterInfo !== null ? (
                 <div className="dsh-root-password-meta">
+                  {requesterWorkspaceRow}
                   {requesterMainText !== null ? (
                     <>
                       <span className="dsh-root-password-meta-label">{t('requesterMain')}</span>
@@ -993,6 +1021,7 @@ export function PromptCard({
                 <span className="dsh-root-password-meta-value">{approval.toolName}</span>
                 {requesterInfo !== null ? (
                   <>
+                    {requesterWorkspaceRow}
                     {requesterMainText !== null ? (
                       <>
                         <span className="dsh-root-password-meta-label">{t('requesterMain')}</span>
@@ -1040,6 +1069,7 @@ export function PromptCard({
                 <span className="dsh-root-password-meta-value dsh-root-password-description">{prompt.description}</span>
                 {requesterInfo !== null ? (
                   <>
+                    {requesterWorkspaceRow}
                     {requesterMainText !== null ? (
                       <>
                         <span className="dsh-root-password-meta-label">{t('requesterMain')}</span>

@@ -1,10 +1,10 @@
 /**
  * 浏览器半部：注册词条、样式表、全局等待卡片与 composer 审批占位。
  *
- * 卡片组件订阅 `uiSession.pendingInteractions`（跨会话审批与 approval-intent question）与会话
- * 列表，并继续每秒轮询宿主 `/root-password-api/pending`（sudo 提示）。几类候选取合并在同一个
- * 模态队列里，一次只显示队首；只有 owner 会话能看到 sudo 提示，非 owner 收到的 403 会让
- * sudo 部分保持空。
+ * 卡片组件订阅 `uiSession.pendingInteractions`（跨会话审批与 approval-intent question）、会话
+ * 列表与工作区列表（解析「来源工作区」），并继续每秒轮询宿主 `/root-password-api/pending`
+ * （sudo 提示）。几类候选取合并在同一个模态队列里，一次只显示队首；只有 owner 会话能看到
+ * sudo 提示，非 owner 收到的 403 会让 sudo 部分保持空。
  *
  * composer 链上另注册一条 priority -2 的占位，压过 dsh-client-ui-approval 的审批卡（priority 1）、
  * question composer（默认 0）与 CUA ApplicationApproval（priority -1），避免同一个审批在会话里
@@ -18,6 +18,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-slots'
 import type {} from '@deepseek-ai/dsh-client-ui-session/client'
 import type {} from '@deepseek-ai/dsh-api-session-controller/client'
+import type {} from '@deepseek-ai/dsh-api-workspace-controller/client'
 import type {} from '@deepseek-ai/dsh-client-ui-approval/client'
 import type { ComposerChainProps } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type { SessionPendingInteraction } from '@deepseek-ai/dsh-client-ui-session/client'
@@ -30,8 +31,8 @@ import { installStyleTag } from './style.ts'
 /** 客户端插件 id（与客户端 bundle 名、locale 注册项一致）。 */
 export const name = 'dsh-global-approval-queue'
 
-/** 需要槽位、词条、待处理交互与会话列表服务；任一缺席就不激活。 */
-export const inject = ['slots', 'locale', 'uiSession', 'sessions']
+/** 需要槽位、词条、待处理交互、会话列表与工作区列表服务；任一缺席就不激活。 */
+export const inject = ['slots', 'locale', 'uiSession', 'sessions', 'workspaces']
 
 /** 纯展示组件，额外导出供无浏览器的 SSR 测试直接渲染参数夹具。 */
 export { ApprovalArguments } from './ApprovalArguments.tsx'
@@ -65,6 +66,7 @@ export function apply(ctx: Context): void {
         pendingInteractions: ctx.uiSession.pendingInteractions,
         pendingDomains,
         sessionList: ctx.sessions.list,
+        workspaceList: ctx.workspaces.list,
         sessions: ctx.sessions,
         resolveText: (text: { readonly en: string; readonly [locale: string]: string }) => ctx.locale.resolveText(text),
       }),

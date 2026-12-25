@@ -25,6 +25,7 @@ import {
   orderQueue,
   requesterDisplay,
   shortSessionId,
+  sourceWorkspaceOf,
   sudoQueueKey,
   watchApprovalToolCall,
 } from '../src/client/queue.ts'
@@ -499,6 +500,80 @@ test('approvalRequester：子智能体标签优先 subagent identity 投影，�
   assert.equal(main.subagentLabel, undefined)
   assert.ok(!('subagentLabel' in main))
   assert.equal(requesterDisplay(main, withProjection).subagentLabel, undefined)
+})
+
+test('sourceWorkspaceOf：主智能体取自己的会话，子智能体优先父会话工作区', () => {
+  const workspaces = [
+    { workspaceId: 'ws-main', title: '主会话工作区', path: '/Users/lz/main', sessionIds: ['main-1'] },
+    { workspaceId: 'ws-sub', title: '子会话工作区', path: '/Users/lz/sub', sessionIds: ['sub-1', 'sub-2'] },
+    { workspaceId: 'ws-empty', title: '空工作区', path: '/tmp/empty', sessionIds: [] },
+  ]
+  assert.deepEqual(
+    sourceWorkspaceOf({ sessionId: 'main-1', agentKind: 'main' }, workspaces),
+    { workspaceId: 'ws-main', title: '主会话工作区' },
+  )
+  // 子智能体的「主智能体」行是父会话：即使请求会话本身归在别的（或同一个）工作区，也取父会话。
+  assert.deepEqual(
+    sourceWorkspaceOf({ sessionId: 'sub-1', agentKind: 'subagent', parentSessionId: 'main-1' }, workspaces),
+    { workspaceId: 'ws-main', title: '主会话工作区' },
+  )
+  // 父会话未归组时回退请求会话本身的工作区。
+  assert.deepEqual(
+    sourceWorkspaceOf({ sessionId: 'sub-2', agentKind: 'subagent', parentSessionId: 'ghost-main' }, workspaces),
+    { workspaceId: 'ws-sub', title: '子会话工作区' },
+  )
+  // 子智能体缺少 parentSessionId 时只能试请求会话本身。
+  assert.deepEqual(
+    sourceWorkspaceOf({ sessionId: 'sub-1', agentKind: 'subagent' }, workspaces),
+    { workspaceId: 'ws-sub', title: '子会话工作区' },
+  )
+  // 主智能体只用请求会话本身，不读 parentSessionId。
+  assert.equal(
+    sourceWorkspaceOf({ sessionId: 'main-unknown', agentKind: 'main', parentSessionId: 'main-1' }, workspaces),
+    null,
+  )
+  assert.deepEqual(
+    sourceWorkspaceOf({ sessionId: 'sub-1', agentKind: 'main', parentSessionId: 'ghost-main' }, workspaces),
+    { workspaceId: 'ws-sub', title: '子会话工作区' },
+  )
+  // 没有 workspaceId 时只返回标题。
+  assert.deepEqual(
+    sourceWorkspaceOf({ sessionId: 's-no-id', agentKind: 'main' }, [
+      { title: '无 id 工作区', sessionIds: ['s-no-id'] },
+    ]),
+    { title: '无 id 工作区' },
+  )
+})
+
+test('sourceWorkspaceOf：标题为空用 path 末段 / 原 path 兜底，取不到归属返回 null', () => {
+  const byPath = [
+    { workspaceId: 'ws-slash', title: '   ', path: '/Users/lz/projects/demo/', sessionIds: ['s-path'] },
+    { workspaceId: 'ws-root', title: '', path: '/', sessionIds: ['s-root'] },
+    { workspaceId: 'ws-none', title: '', sessionIds: ['s-none'] },
+  ]
+  assert.deepEqual(
+    sourceWorkspaceOf({ sessionId: 's-path', agentKind: 'main' }, byPath),
+    { workspaceId: 'ws-slash', title: 'demo' },
+  )
+  assert.deepEqual(
+    sourceWorkspaceOf({ sessionId: 's-root', agentKind: 'main' }, byPath),
+    { workspaceId: 'ws-root', title: '/' },
+  )
+  assert.deepEqual(
+    sourceWorkspaceOf({ sessionId: 's-win', agentKind: 'main' }, [
+      { workspaceId: 'ws-win', path: 'C:\\work\\repo', sessionIds: ['s-win'] },
+    ]),
+    { workspaceId: 'ws-win', title: 'repo' },
+  )
+  assert.equal(sourceWorkspaceOf({ sessionId: 's-none', agentKind: 'main' }, byPath), null)
+  assert.equal(sourceWorkspaceOf({ sessionId: 'missing', agentKind: 'main' }, byPath), null)
+  assert.equal(sourceWorkspaceOf({ sessionId: 'main-1', agentKind: 'main' }, []), null)
+  assert.equal(sourceWorkspaceOf({ sessionId: 'main-1', agentKind: 'main' }, null), null)
+  assert.equal(sourceWorkspaceOf({ sessionId: 'main-1', agentKind: 'main' }, [{ workspaceId: 'ws', title: 'x' }]), null)
+  assert.equal(sourceWorkspaceOf(null, byPath), null)
+  assert.equal(sourceWorkspaceOf(undefined, byPath), null)
+  // 畸形项不应抛错。
+  assert.equal(sourceWorkspaceOf({ sessionId: 's-path', agentKind: 'main' }, [null, { title: '坏项' }]), null)
 })
 
 test('commandOfToolCall：bash 取 command，terminal_send 取 text，坏 JSON / 缺失返回 null', () => {

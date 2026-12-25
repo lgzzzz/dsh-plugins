@@ -49,6 +49,7 @@
   "devDependencies": {
     "@deepseek-ai/cordis": "~4.2.2-alpha.3",
     "@deepseek-ai/dsh-api-session-controller": "^0.4.0-alpha.1",
+    "@deepseek-ai/dsh-api-workspace-controller": "^0.4.0-alpha.1",
     "@deepseek-ai/dsh-client-locale": "^0.4.0-alpha.1",
     "@deepseek-ai/dsh-client-ui-approval": "^0.4.0-alpha.1",
     "@deepseek-ai/dsh-client-ui-conversation": "^0.4.0-alpha.1",

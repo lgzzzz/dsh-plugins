@@ -152,6 +152,8 @@ test('客户端产物：模块加载格式、必要的 UI 字符串与不使用�
   assert.ok(bundle.includes('（无参数）'))
   assert.ok(bundle.includes('主智能体'))
   assert.ok(bundle.includes('子智能体'))
+  assert.ok(bundle.includes('来源工作区'))
+  assert.ok(bundle.includes('Source workspace'))
   assert.ok(bundle.includes('已截断'))
   assert.ok(!bundle.includes('localStorage'))
   assert.ok(!bundle.includes('sessionStorage'))
@@ -182,6 +184,8 @@ test('locale 已移除两个标题键，保留参数与来源行文案', () => {
   assert.equal(zh.approvalRawArguments, '原始参数')
   assert.equal(zh.requesterMain, '主智能体')
   assert.equal(zh.requesterSubagentLabel, '子智能体')
+  assert.equal(zh.requesterWorkspace, '来源工作区')
+  assert.equal(en.requesterWorkspace, 'Source workspace')
   assert.ok(en.approvalParamsEmpty.length > 0 && en.approvalRawArguments.length > 0)
 })
 
@@ -233,7 +237,7 @@ function loadClientExports(sandbox = {}, reactModule = null) {
 test('客户端 bundle 作为 ModuleLoader 工厂可在无 DOM 环境下加载', () => {
   const clientExports = loadClientExports()
   assert.equal(clientExports.name, 'dsh-global-approval-queue')
-  assert.deepEqual(Array.from(clientExports.inject), ['slots', 'locale', 'uiSession', 'sessions'])
+  assert.deepEqual(Array.from(clientExports.inject), ['slots', 'locale', 'uiSession', 'sessions', 'workspaces'])
   assert.equal(typeof clientExports.apply, 'function')
 })
 
@@ -254,6 +258,11 @@ test('客户端 apply：注册全局等待卡片注入与 composer 审批占位�
   const pendingDomains = []
   const sessionList = {
     getSnapshot: () => ({ ids: [], byId: {}, phase: 'ready', projectionsBySession: {} }),
+    subscribe: () => () => {},
+  }
+  let workspaceItems = []
+  const workspaceList = {
+    getSnapshot: () => ({ items: workspaceItems }),
     subscribe: () => () => {},
   }
   const sessions = { list: sessionList, retain() { throw new Error('本测试不应 retain 会话') } }
@@ -281,6 +290,7 @@ test('客户端 apply：注册全局等待卡片注入与 composer 审批占位�
     },
     uiSession: { pendingInteractions, pendingDomains },
     sessions,
+    workspaces: { list: workspaceList },
   }
   clientExports.apply(ctx)
 
@@ -299,6 +309,7 @@ test('客户端 apply：注册全局等待卡片注入与 composer 审批占位�
   assert.equal(injected.pendingInteractions, pendingInteractions)
   assert.equal(injected.pendingDomains, pendingDomains)
   assert.equal(injected.sessionList, sessionList)
+  assert.equal(injected.workspaceList, workspaceList)
   assert.equal(injected.sessions, sessions)
   assert.equal(injected.resolveText({ en: 'Allow?' }), 'Allow?')
 
@@ -356,6 +367,12 @@ test('客户端 apply：注册全局等待卡片注入与 composer 审批占位�
       },
     },
   }
+  // 审批请求来自子会话 sub-1，其父会话 main-1 属于「主会话工作区」；子会话自己被算在另一个工作区，
+  // 用来确认「来源工作区」取的是父会话（主智能体行）而不是请求会话本身。
+  workspaceItems = [
+    { workspaceId: 'ws-main', title: '主会话工作区', path: '/Users/lz/main', sessionIds: ['main-1'] },
+    { workspaceId: 'ws-sub', title: '子会话工作区', path: '/Users/lz/sub', sessionIds: ['sub-1'] },
+  ]
   const pendingMap = new Map([['sub-1', renderedApproval]])
   const pendingSource = { getSnapshot: () => pendingMap, subscribe: () => () => {} }
   const listedSource = { getSnapshot: () => listed, subscribe: () => () => {} }
@@ -366,6 +383,7 @@ test('客户端 apply：注册全局等待卡片注入与 composer 审批占位�
     t: translate,
     pendingInteractions: pendingSource,
     sessionList: listedSource,
+    workspaceList,
     sessions,
     resolveText: text => text.zh ?? text.en,
   }))
@@ -401,6 +419,10 @@ test('客户端 apply：注册全局等待卡片注入与 composer 审批占位�
   assert.ok(!markup.includes('log-reader'), '请求来源不显示子智能体名')
   assert.ok(!markup.includes('sub-1）'), '请求来源不显示短会话 id')
   assert.ok(markup.indexOf('主智能体') < markup.indexOf('子智能体'), '主智能体应排在子智能体前面')
+  assert.ok(markup.includes('来源工作区'), '审批卡应显示来源工作区')
+  assert.ok(markup.includes('主会话工作区'), '来源工作区应取主智能体（父）会话所属工作区')
+  assert.ok(!markup.includes('子会话工作区'), '子智能体请求不取子会话自己的工作区')
+  assert.ok(markup.indexOf('来源工作区') < markup.indexOf('主智能体'), '来源工作区应在主智能体上方')
 
   // 创建标签缺失时退回旧的子会话标题（不显示 name / 短 id）。
   const listedNoLabel = {
@@ -418,12 +440,25 @@ test('客户端 apply：注册全局等待卡片注入与 composer 审批占位�
     t: translate,
     pendingInteractions: pendingSource,
     sessionList: { getSnapshot: () => listedNoLabel, subscribe: () => () => {} },
+    workspaceList,
     sessions,
     resolveText: text => text.zh ?? text.en,
   }))
   assert.ok(noLabelMarkup.includes('主智能体') && noLabelMarkup.includes('子智能体'))
   assert.ok(noLabelMarkup.includes('子会话标题'), '标签缺失时回退子会话的会话标题')
   assert.ok(!noLabelMarkup.includes('log-reader'), '回退时不显示子智能体名')
+
+  // 工作区列表尚未到达（或会话未归组）时不渲染「来源工作区」行。
+  const noWorkspaceMarkup = renderToStaticMarkup(react.createElement(overlay.component, {
+    t: translate,
+    pendingInteractions: pendingSource,
+    sessionList: listedSource,
+    workspaceList: { getSnapshot: () => ({ items: [] }), subscribe: () => () => {} },
+    sessions,
+    resolveText: text => text.zh ?? text.en,
+  }))
+  assert.ok(!noWorkspaceMarkup.includes('来源工作区'))
+  assert.ok(noWorkspaceMarkup.includes('主智能体'))
 
   // composer 占位：只是一条无按钮的短文案，不重复渲染审批卡。
   const placeholder = renderToStaticMarkup(react.createElement(composer.component, { t: translate }))
@@ -467,6 +502,7 @@ test('客户端 apply：注册全局等待卡片注入与 composer 审批占位�
     t: translate,
     pendingInteractions: { getSnapshot: () => appMap, subscribe: () => () => {} },
     sessionList: listedSource,
+    workspaceList,
     sessions,
     resolveText: text => text.zh ?? text.en,
   }))
@@ -483,6 +519,9 @@ test('客户端 apply：注册全局等待卡片注入与 composer 审批占位�
   assert.ok(appMarkup.includes('拒绝 (25s)'))
   assert.ok(appMarkup.includes('主智能体') && appMarkup.includes('子智能体'))
   assert.ok(appMarkup.includes('主会话') && appMarkup.includes('整理日志'))
+  assert.ok(appMarkup.includes('来源工作区') && appMarkup.includes('主会话工作区'))
+  assert.ok(appMarkup.indexOf('来源工作区') < appMarkup.indexOf('主智能体'), '来源工作区应在主智能体上方')
+  assert.ok(!appMarkup.includes('子会话工作区'))
   assert.ok(!appMarkup.includes('子会话标题'), 'CUA 卡显示子智能体创建标签，不显示会话标题')
   assert.ok(!appMarkup.includes('log-reader'))
   assert.ok(!appMarkup.includes('请求来源'))
@@ -518,6 +557,7 @@ test('客户端 apply：注册全局等待卡片注入与 composer 审批占位�
     t: translate,
     pendingInteractions: { getSnapshot: () => systemMap, subscribe: () => () => {} },
     sessionList: listedSource,
+    workspaceList,
     sessions,
     resolveText: text => text.zh ?? text.en,
   }))
@@ -526,6 +566,7 @@ test('客户端 apply：注册全局等待卡片注入与 composer 审批占位�
   assert.ok(systemMarkup.includes('本会话允许'))
   assert.ok(systemMarkup.includes('拒绝 (25s)'))
   assert.ok(systemMarkup.includes('主会话') && systemMarkup.includes('整理日志'))
+  assert.ok(systemMarkup.includes('来源工作区') && systemMarkup.includes('主会话工作区'))
   assert.ok(!systemMarkup.includes('子会话标题'))
   assert.ok(!systemMarkup.includes('log-reader'))
   assert.ok(!systemMarkup.includes('风险提示'))
@@ -548,6 +589,7 @@ test('客户端 apply：注册全局等待卡片注入与 composer 审批占位�
     t: translate,
     pendingInteractions: { getSnapshot: () => genericMap, subscribe: () => () => {} },
     sessionList: listedSource,
+    workspaceList,
     sessions,
     resolveText: text => text.zh ?? text.en,
   }))
@@ -556,6 +598,7 @@ test('客户端 apply：注册全局等待卡片注入与 composer 审批占位�
   assert.ok(genericMarkup.includes('Approve vendor'))
   assert.ok(genericMarkup.includes('拒绝'))
   assert.ok(genericMarkup.includes('主会话') && genericMarkup.includes('整理日志'))
+  assert.ok(genericMarkup.includes('来源工作区') && genericMarkup.includes('主会话工作区'))
   assert.ok(!genericMarkup.includes('子会话标题'))
   assert.ok(!genericMarkup.includes('log-reader'))
   assert.ok(!genericMarkup.includes('确认工具调用'))
@@ -642,6 +685,15 @@ test('sudo 卡：不显示「请求来源」标题，保留主 / 子智能体行
     subscribe: () => () => {},
   }
   const sessions = { list: sessionList, retain() { throw new Error('本测试不应 retain 会话') } }
+  const workspaceList = {
+    getSnapshot: () => ({
+      items: [
+        { workspaceId: 'ws-main', title: '主会话工作区', path: '/Users/lz/main', sessionIds: ['main-1'] },
+        { workspaceId: 'ws-sub', title: '子会话工作区', path: '/Users/lz/sub', sessionIds: ['sub-1'] },
+      ],
+    }),
+    subscribe: () => () => {},
+  }
   clientExports.apply({
     effect(callback) { callback() },
     locale: { register() { return () => {} }, resolveText: text => typeof text === 'string' ? text : text.en },
@@ -654,6 +706,7 @@ test('sudo 卡：不显示「请求来源」标题，保留主 / 子智能体行
     },
     uiSession: { pendingInteractions, pendingDomains: [] },
     sessions,
+    workspaces: { list: workspaceList },
   })
   const overlay = registered.find(entry => entry.options.name === 'shell.overlay')
   assert.ok(overlay, '应注册 shell.overlay')
@@ -661,6 +714,7 @@ test('sudo 卡：不显示「请求来源」标题，保留主 / 子智能体行
     t: translateZh,
     pendingInteractions,
     sessionList,
+    workspaceList,
     sessions,
     resolveText: text => text.zh ?? text.en,
   }))
@@ -671,6 +725,9 @@ test('sudo 卡：不显示「请求来源」标题，保留主 / 子智能体行
   assert.ok(!markup.includes('dsh-root-password-requester-heading'))
   assert.ok(markup.includes('主智能体') && markup.includes('主会话'))
   assert.ok(markup.includes('子智能体') && markup.includes('整理日志'))
+  assert.ok(markup.includes('来源工作区') && markup.includes('主会话工作区'))
+  assert.ok(!markup.includes('子会话工作区'), 'sudo 卡的来源工作区取父会话所属工作区')
+  assert.ok(markup.indexOf('来源工作区') < markup.indexOf('主智能体'), '来源工作区应在主智能体上方')
   assert.ok(!markup.includes('子会话标题'), 'sudo 卡显示子智能体创建标签，不显示会话标题')
   assert.ok(!markup.includes('log-reader'), '请求来源不显示子智能体名')
   assert.ok(!markup.includes('sub-1'), '请求来源不显示会话 id')

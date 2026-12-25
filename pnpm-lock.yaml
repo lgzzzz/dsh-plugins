@@ -847,6 +847,9 @@ importers:
       '@deepseek-ai/dsh-api-session-controller':
         specifier: ^0.4.0-alpha.1
         version: 0.4.0-alpha.1(e9b484dc4a53802fdd21fcfdbc124118)
+      '@deepseek-ai/dsh-api-workspace-controller':
+        specifier: ^0.4.0-alpha.1
+        version: 0.4.0-alpha.1(4da98177aa9fbec6f604ddd5925bd955)
       '@deepseek-ai/dsh-client-locale':
         specifier: ^0.4.0-alpha.1
         version: 0.4.0-alpha.1(@deepseek-ai/cordis@4.2.2-alpha.3)
