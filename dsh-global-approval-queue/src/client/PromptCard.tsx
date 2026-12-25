@@ -403,13 +403,13 @@ export function PromptCard({
     if (currentKey === null) return
     const focusTimer = setTimeout(() => {
       if (expiredRef.current) {
-        cancelRef.current?.focus()
+        cancelRef.current?.focus({ preventScroll: true })
       } else if (kind === 'password' && inputRef.current !== null && !inputRef.current.disabled) {
-        inputRef.current.focus()
+        inputRef.current.focus({ preventScroll: true })
       } else if ((kind === 'confirm' || kind === 'approval' || kind === 'question') && confirmRef.current !== null && !confirmRef.current.disabled) {
-        confirmRef.current.focus()
+        confirmRef.current.focus({ preventScroll: true })
       } else {
-        cardRef.current?.focus()
+        cardRef.current?.focus({ preventScroll: true })
       }
     }, 0)
     return () => clearTimeout(focusTimer)
@@ -439,18 +439,18 @@ export function PromptCard({
   useEffect(() => {
     if (currentKey === null) return
     if (expired) {
-      if (!busy) cancelRef.current?.focus()
+      if (!busy) cancelRef.current?.focus({ preventScroll: true })
       return
     }
     if (busy) return
     const root = cardRef.current
     if (root === null || root.contains(document.activeElement)) return
     if (kind === 'password' && inputRef.current !== null && !inputRef.current.disabled) {
-      inputRef.current.focus()
+      inputRef.current.focus({ preventScroll: true })
     } else if ((kind === 'confirm' || kind === 'approval' || kind === 'question') && confirmRef.current !== null && !confirmRef.current.disabled) {
-      confirmRef.current.focus()
+      confirmRef.current.focus({ preventScroll: true })
     } else {
-      root.focus()
+      root.focus({ preventScroll: true })
     }
   }, [busy, currentKey, kind, expired])
 
@@ -474,6 +474,8 @@ export function PromptCard({
 
   // 冷却结束后把焦点交回主控件（密码卡片是输入框，其余是确认按钮），用户可立即输入或用
   // Enter / Esc；若焦点已经在卡片内其它控件上，或另一层模态盖在上面，则不抢焦点。
+  // 所有程序化 focus 都带 preventScroll：长内容卡在窄屏下确认按钮可能位于滚动区下方，
+  // 普通 focus() 会把卡片内部 scrollTop 拉走造成视觉跳动。
   const wasCoolingRef = useRef(true)
   useEffect(() => {
     const wasCooling = wasCoolingRef.current
@@ -485,12 +487,12 @@ export function PromptCard({
     const active = document.activeElement
     if (active !== null && active !== root && root.contains(active)) return
     if (prompt?.kind === 'password' && inputRef.current !== null && !inputRef.current.disabled) {
-      inputRef.current.focus()
+      inputRef.current.focus({ preventScroll: true })
     } else if ((prompt?.kind === 'confirm' || approval !== null || questionApproval !== null)
       && confirmRef.current !== null && !confirmRef.current.disabled) {
-      confirmRef.current.focus()
+      confirmRef.current.focus({ preventScroll: true })
     } else {
-      root.focus()
+      root.focus({ preventScroll: true })
     }
   }, [coolingDown, currentKey])
 
@@ -854,15 +856,15 @@ export function PromptCard({
   /** 点击遮罩时把焦点留在卡片里（默认会落到 body）。 */
   const focusPrimary = (): void => {
     if (prompt?.kind === 'password' && inputRef.current !== null && !inputRef.current.disabled) {
-      inputRef.current.focus()
+      inputRef.current.focus({ preventScroll: true })
       return
     }
     if ((prompt?.kind === 'confirm' || approval !== null || questionApproval !== null)
       && confirmRef.current !== null && !confirmRef.current.disabled) {
-      confirmRef.current.focus()
+      confirmRef.current.focus({ preventScroll: true })
       return
     }
-    cardRef.current?.focus()
+    cardRef.current?.focus({ preventScroll: true })
   }
 
   /** 用户在 CUA / approval-intent 卡上移动 / 聚焦 / 按键时暂停仍由 Host 掌控的自动拒绝倒计时。 */
@@ -930,12 +932,6 @@ export function PromptCard({
               </span>
             ) : null}
           </div>
-          {coolingDown ? (
-            <p className="dsh-root-password-cooldown" data-root-password-cooling-hint="" role="status">
-              {t('cooldownHint')}
-            </p>
-          ) : null}
-
           {questionApproval !== null ? (
             <>
               {questionWarning !== null ? (

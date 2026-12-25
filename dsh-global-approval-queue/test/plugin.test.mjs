@@ -163,10 +163,20 @@ test('客户端产物：模块加载格式、必要的 UI 字符串与不使用�
   assert.equal(typeof Config, 'function')
 })
 
+test('PromptCard 的程序化 focus 全部带 preventScroll（长卡解锁不滚动）', () => {
+  const source = readFileSync(resolve(root, 'src/client/PromptCard.tsx'), 'utf8')
+  const focusArguments = [...source.matchAll(/\.focus\(([^)]*)\)/g)].map(match => match[1])
+  assert.ok(focusArguments.length > 0, '应找到程序化聚焦调用')
+  for (const args of focusArguments) {
+    assert.ok(args.includes('preventScroll: true'), `focus 参数缺少 preventScroll: ${args}`)
+  }
+})
+
 test('locale 已移除两个标题键，保留参数与来源行文案', () => {
   for (const dictionary of [zh, en]) {
     assert.ok(!('approvalParamsLabel' in dictionary))
     assert.ok(!('approvalRequesterLabel' in dictionary))
+    assert.ok(!('cooldownHint' in dictionary))
   }
   assert.equal(zh.approvalParamsEmpty, '（无参数）')
   assert.equal(zh.approvalRawArguments, '原始参数')
@@ -371,9 +381,12 @@ test('客户端 apply：注册全局等待卡片注入与 composer 审批占位�
   assert.ok(!markup.includes('sudo 密码'))
   // 每张卡首次渲染先进入 2 秒冷却：整卡标出冷却态，两个决定按钮都必须禁用。
   assert.ok(markup.includes('data-root-password-cooling="true"'))
-  assert.ok(markup.includes('data-root-password-cooling-hint=""'))
-  assert.ok(markup.includes('请稍候，冷却结束后再操作。'))
   assert.ok((markup.match(/disabled=""/g) ?? []).length >= 2, '冷却中拒绝与允许按钮都应禁用')
+  // 不再渲染任何冷却提示，也没有隐藏占位节点。
+  assert.ok(!markup.includes('data-root-password-cooling-hint'))
+  assert.ok(!markup.includes('data-root-password-cooldown-state'))
+  assert.ok(!markup.includes('dsh-root-password-cooldown'))
+  assert.ok(!markup.includes('请稍候，冷却结束后再操作。'))
   // 审批卡移除按键说明、黄色警告与「请求来源」标题；主智能体会话标题与子智能体创建标签保留。
   assert.ok(!markup.includes('按 Enter 允许一次'))
   assert.ok(!markup.includes('Esc 拒绝'))
@@ -459,6 +472,7 @@ test('客户端 apply：注册全局等待卡片注入与 composer 审批占位�
   }))
   assert.ok(appMarkup.includes('data-root-password-kind="question-approval"'))
   assert.ok(appMarkup.includes('data-root-password-cooling="true"'))
+  assert.ok(!appMarkup.includes('data-root-password-cooling-hint'))
   assert.ok(appMarkup.includes('允许智能体自动操作此应用吗？'))
   assert.ok(appMarkup.includes('允许后，智能体将能够查看并操作此应用。你可随时在插件设置中管理应用权限。'))
   assert.ok(appMarkup.includes('Google Chrome') && appMarkup.includes('https://example.test/icon.png'))
