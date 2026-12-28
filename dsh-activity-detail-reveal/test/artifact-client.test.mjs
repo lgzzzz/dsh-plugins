@@ -117,9 +117,9 @@ try {
   dom.toggle.setAttribute('aria-expanded', 'true')
   dom.item.children['[data-activity-content]'] = dom.detail
   win.runFrames(6)
-  // 可视范围 18–606（面板顶 12 + 上内边距 6 ~ 面板顶 + 高 600 − 下内边距 6）；
-  // 详情 530–840，下一条任务行 846–874 → 滚到 874 − 606：详情整块 + 下一行整行可见。
-  check('产物把详情和下一条任务整块滚进可视区', dom.panel.scrollTop, 874 - 606)
+  // 可视范围 18–609（面板顶 12 + 上内边距 6 ~ 面板顶 + 高 600 − 底部余量 3；下内边距仍是 6）；
+  // 详情 530–840，下一条任务行 846–874 → 滚到 874 − 609：详情整块 + 下一行整行可见。
+  check('产物把详情和下一条任务整块滚进可视区', dom.panel.scrollTop, 874 - 609)
   check('产物不写面板内联样式', dom.panel.style.size, 0)
 } finally {
   delete globalThis.window

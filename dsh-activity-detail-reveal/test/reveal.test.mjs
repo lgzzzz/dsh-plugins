@@ -5,8 +5,9 @@
  * `anchors.test.mjs` 一致，含 HoverCard 那层 `<span>`；面板的滚动口行为（`scrollTop` 夹逼、
  * 祖先滚动带动后代视口坐标）按真实浏览器照做，见 `helpers.mjs` 的 `fakeElement`。
  *
- * 几何取真实量级：面板 757px 高、上/下内边距各 6px、面板顶在视口 88px 处，于是内容区的可视
- * 范围是视口的 94–839px；任务行 28px 高、在视口 500px 处，详情紧跟在它下面。
+ * 几何取真实量级：面板 757px 高、上内边距 6px、下内边距 6px、底部余量 3px、面板顶在视口
+ * 88px 处，于是可视范围是视口的 94–842px（滚动口底边 845px 上方 3px）；任务行 28px 高、
+ * 在视口 500px 处，详情紧跟在它下面。下内边距仍按 6px 配置，用来确认底部余量固定为 3px。
  *
  * 对齐的口径是「详情 + 一个任务行」：详情下沿不压在面板底边上，下面那条任务的状态跟着露出来。
  *
@@ -57,7 +58,7 @@ function fakeWindow() {
  * 搭一棵「面板 → 列表 → 行 + 详情」的树。
  *
  * 默认：面板顶 88、高 757、内容 1400px；行在视口 500px 处；详情紧接着行下面（530 起）。
- * 内容区的可视范围是视口 94–839px（面板顶 + 上内边距 ~ 面板顶 + clientHeight − 下内边距）。
+ * 可视范围是视口 94–842px（面板顶 + 上内边距 ~ 面板顶 + clientHeight − 底部 3px 余量）。
  *
  * @param {object} options
  * @param {number} [options.panelTop] 面板顶在视口里的位置
@@ -154,7 +155,7 @@ function click(win, target) {
   dispose()
 }
 
-// 详情下沿露不出来：滚到「详情 + 一个任务行」的下沿（详情 530–870、行高 28，可视下沿 839）。
+// 详情下沿露不出来：滚到「详情 + 一个任务行」的下沿（详情 530–870、行高 28，可视下沿 842）。
 {
   const win = fakeWindow()
   const dom = buildDom()
@@ -162,10 +163,11 @@ function click(win, target) {
   click(win, dom.toggle)
   dom.open()
   win.runFrames(6)
-  check('把下一条任务整行带进来', dom.panel.scrollTop, 904 - 839)
-  check('详情下沿让出一行（含详情块 6px 下边距）', Math.round(dom.detail.getBoundingClientRect().bottom), 839 - 34)
-  check('下一条任务整行可见', Math.round(dom.next.getBoundingClientRect().bottom), 839)
-  check('下一条任务的顶边也在可视区里', Math.round(dom.next.getBoundingClientRect().top), 839 - 28)
+  check('把下一条任务整行带进来', dom.panel.scrollTop, 904 - 842)
+  check('详情下沿让出一行（含详情块 6px 下边距）', Math.round(dom.detail.getBoundingClientRect().bottom), 842 - 34)
+  check('下一条任务整行可见', Math.round(dom.next.getBoundingClientRect().bottom), 842)
+  check('下一条任务下沿距滚动口底边 3px', 845 - Math.round(dom.next.getBoundingClientRect().bottom), 3)
+  check('下一条任务的顶边也在可视区里', Math.round(dom.next.getBoundingClientRect().top), 842 - 28)
   check('不写面板样式', dom.panel.style.size, 0)
   dispose()
 }
@@ -178,8 +180,8 @@ function click(win, target) {
   click(win, dom.toggle)
   dom.open()
   win.runFrames(6)
-  check('详情可见但贴着底边时也补一整行', dom.panel.scrollTop, (826 + 28) - 839)
-  check('下一条任务整行可见', Math.round(dom.next.getBoundingClientRect().bottom), 839)
+  check('详情可见但贴着底边时也补一整行', dom.panel.scrollTop, (826 + 28) - 842)
+  check('下一条任务整行可见', Math.round(dom.next.getBoundingClientRect().bottom), 842)
   dispose()
 }
 
@@ -191,8 +193,8 @@ function click(win, target) {
   click(win, dom.toggle)
   dom.open()
   win.runFrames(6)
-  check('没有下一条时按一个行高留白', dom.panel.scrollTop, 870 + 28 - 839)
-  check('详情下沿比可视区下沿高出一行', Math.round(dom.detail.getBoundingClientRect().bottom), 839 - 28)
+  check('没有下一条时按一个行高留白', dom.panel.scrollTop, 870 + 28 - 842)
+  check('详情下沿比可视区下沿高出一行', Math.round(dom.detail.getBoundingClientRect().bottom), 842 - 28)
   dispose()
 }
 
@@ -292,7 +294,7 @@ function click(win, target) {
   check('详情没来时一直等', win.pendingFrames(), 1)
   dom.open()
   win.runFrames(6)
-  check('详情晚到也能归位', dom.panel.scrollTop, 904 - 839)
+  check('详情晚到也能归位', dom.panel.scrollTop, 904 - 842)
   dispose()
 }
 
@@ -307,8 +309,8 @@ function click(win, target) {
   check('还装得下时不滚', dom.panel.scrollTop, 0)
   dom.open({ detailHeight: 500 })
   win.runFrames(6)
-  check('长高到 500 后补足一行', dom.panel.scrollTop, (530 + 500 + 28) - 839)
-  check('详情下沿留出一行', Math.round(dom.detail.getBoundingClientRect().bottom), 839 - 28)
+  check('长高到 500 后补足一行', dom.panel.scrollTop, (530 + 500 + 28) - 842)
+  check('详情下沿留出一行', Math.round(dom.detail.getBoundingClientRect().bottom), 842 - 28)
   dispose()
 }
 

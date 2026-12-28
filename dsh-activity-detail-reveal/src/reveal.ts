@@ -8,8 +8,9 @@
  * 对齐先保证**标题行不被顶出可视区**：所有活动行都成立，标题行最多被顶到面板滚动口上沿下方
  * 3px（保留顶边余量，同时吃掉大部分上内边距，避免滚过的内容在顶部露出）。详情比可视区还高时
  * 把行顶到该位置、详情从下方开始；详情装得下时按「最少滚动」对齐（已经整块在里面就不动；
- * 下沿露不出来只滚那一段；上沿被盖住就滚回来），并多留**一个任务行的高度**：还有下一条任务就
- * 连它的整行一起带进来，最后一条则当留白。
+ * 下沿露不出来只滚那一段；上沿被盖住就滚回来），目标块下沿与滚动口底边保留 3px（与标题行
+ * 顶部余量对称），并多留**一个任务行的高度**：还有下一条任务就连它的整行一起带进来，最后一条
+ * 则当留白。
  *
  * 一次点击的时序：先按帧等 `aria-expanded` 落定（前几帧读到 `false` 是正常的，也可能这一下是
  * 收起），再等详情挂载（`[data-activity-content]` 要等这次提交渲染，上游 `isExpand && expanded`），
@@ -24,7 +25,7 @@
 
 import { isRowExpanded, jobRowOf, jobTargetsOf, rowToggleOf, sessionPanelOf } from './anchors.ts'
 import type { JobTargets } from './anchors.ts'
-import { revealScrollTop } from './plan.ts'
+import { revealScrollTop, REVEAL_BOTTOM_INSET_PX } from './plan.ts'
 
 /**
  * 等「点开之后详情挂载」的上限（帧）。详情要等观察流的第一帧，通常几十毫秒；按 60fps 折算
@@ -54,7 +55,7 @@ const STABLE_FRAMES = 3
  * `lib.dom` 没声明在 `Window` 接口上的成员影响。
  */
 export interface RevealWindow {
-  /** 读计算样式：面板的上下内边距。 */
+  /** 读计算样式：面板的上内边距。 */
   getComputedStyle(element: Element): CSSStyleDeclaration
   /** 排队一帧：等 React 提交展开状态、等详情挂载与几何落定。 */
   requestAnimationFrame(callback: FrameRequestCallback): number
@@ -117,11 +118,11 @@ export function installJobDetailReveal(win: RevealWindow = window): () => void {
     const { panel, row, detail } = targets
     const style = win.getComputedStyle(panel)
     const paddingTop = pixels(style.paddingTop)
-    const paddingBottom = pixels(style.paddingBottom)
     const panelRect = panel.getBoundingClientRect()
     const detailRect = detail.getBoundingClientRect()
-    const visibleHeight = panel.clientHeight - paddingTop - paddingBottom
-    // 多让出一个任务行：详情下沿不压在面板底边上，下一条任务的状态跟着露出来。
+    const visibleHeight = panel.clientHeight - paddingTop - REVEAL_BOTTOM_INSET_PX
+    // 目标块下沿与滚动口底边保留 3px；再多让出一个任务行：详情下沿不压在面板底边上，
+    // 下一条任务的状态跟着露出来。
     // 下面还有任务行时按它的整行算（那一行连同详情块自己的下边距一起露出来）；
     // 已经是最后一条时就让一个行高当留白。详情本来就快占满可视区时不多让，免得把输出顶出去。
     const rowRect = row.getBoundingClientRect()
@@ -134,7 +135,6 @@ export function installJobDetailReveal(win: RevealWindow = window): () => void {
       panelTop: panelRect.top,
       panelBorderTop: panel.clientTop,
       paddingTop,
-      paddingBottom,
       clientHeight: panel.clientHeight,
       scrollTop: panel.scrollTop,
       rowTop: rowRect.top,

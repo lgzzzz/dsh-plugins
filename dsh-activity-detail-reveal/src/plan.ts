@@ -8,7 +8,8 @@
  * 几个口径：
  *
  * - 可视范围用视口坐标表示：上沿 = 面板顶 + 上边框 + 上内边距，下沿 = 面板顶 + 上边框 +
- *   `clientHeight` − 下内边距；目标块已经整块在里面时不动它（读者滚到哪儿就是哪儿）；
+ *   `clientHeight` − {@link REVEAL_BOTTOM_INSET_PX}（固定 3px 底部余量）；目标块已经整块在
+ *   里面时不动它（读者滚到哪儿就是哪儿）；
  * - **标题行保护**：任何结果都不能大于 {@link rowScrollTop} 的结果，即被点击的标题行最多被顶到
  *   滚动口上沿下方 3px（面板顶 + 上边框 + {@link TITLE_ROW_TOP_INSET_PX}）；它原本在上沿之上
  *   时会被收回上沿。相比内容区上沿，标题行多吃掉 `上内边距 − 3px`，既占去大部分内边距带、
@@ -40,6 +41,12 @@ export interface RowScrollInput {
 export const TITLE_ROW_TOP_INSET_PX = 3
 
 /**
+ * 详情目标块下沿与面板滚动口底边之间保留的余量（px）：与标题行顶部 3px 余量对称；下沿按这个
+ * 固定值计算，不随面板的下内边距变化。
+ */
+export const REVEAL_BOTTOM_INSET_PX = 3
+
+/**
  * 把任务行顶到面板滚动口上沿下方 3px 需要的 `scrollTop`。
  *
  * 和旧版 `dsh-jobs-detail-reveal` 的定位口径相比，不再减掉整个上内边距，只保留 3px 顶边余量：
@@ -60,8 +67,6 @@ export function rowScrollTop(input: RowScrollInput): number {
 export interface RevealInput extends RowScrollInput {
   /** 面板的上内边距（px）；用于详情目标块的可视区上沿。 */
   readonly paddingTop: number
-  /** 面板的下内边距（px）。 */
-  readonly paddingBottom: number
   /** 面板的可视高度（`clientHeight`，含上下内边距，px）。 */
   readonly clientHeight: number
   /** 目标块顶边距视口顶部的距离（px）。 */
@@ -78,7 +83,7 @@ export interface RevealInput extends RowScrollInput {
  */
 export function revealScrollTop(input: RevealInput): number {
   const visibleTop = input.panelTop + input.panelBorderTop + input.paddingTop
-  const visibleBottom = input.panelTop + input.panelBorderTop + input.clientHeight - input.paddingBottom
+  const visibleBottom = input.panelTop + input.panelBorderTop + input.clientHeight - REVEAL_BOTTOM_INSET_PX
   const height = input.targetBottom - input.targetTop
   if (height > visibleBottom - visibleTop) {
     // 装不下：没有空间同时容纳详情与标题行；让标题行停在滚动口上沿下方 3px。

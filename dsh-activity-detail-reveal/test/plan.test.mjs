@@ -1,8 +1,8 @@
 /**
  * `src/plan.ts` 的行为测试：标题行定位 `rowScrollTop`（顶到滚动口上沿下方 3px）与详情滚动 `revealScrollTop`。
  *
- * 几何都按真实面板的量级取（面板顶 88px、可视高 757px、上/下内边距各 6px → 内容区可视范围
- * 是视口的 94–839px），断言用整数，方便读。
+ * 几何都按真实面板的量级取（面板顶 88px、可视高 757px、上内边距 6px、底部余量 3px → 可视范围
+ * 是视口的 94–842px），断言用整数，方便读。
  * 跑全部请用 `node test/run-all.mjs`（或 `pnpm test`）。
  */
 import { revealScrollTop, rowScrollTop } from '../src/plan.ts'
@@ -50,7 +50,6 @@ const PANEL = {
   panelTop: 88,
   panelBorderTop: 0,
   paddingTop: 6,
-  paddingBottom: 6,
   clientHeight: 757,
   scrollTop: 0,
 }
@@ -71,9 +70,21 @@ check(
 )
 
 check(
-  '详情下沿露不出来：只滚露不出来的那一段（870 越过下沿 839）',
+  '目标块下沿正好停在滚动口底边上方 3px：不滚',
+  reveal(400, 442),
+  0,
+)
+
+check(
+  '目标块下沿越过 3px 余量 1px：只滚 1px',
+  reveal(400, 443),
+  1,
+)
+
+check(
+  '详情下沿露不出来：只滚露不出来的那一段（870 越过下沿 842）',
   reveal(530, 340),
-  870 - 839,
+  870 - 842,
 )
 
 check(
@@ -127,7 +138,7 @@ check(
 check(
   '已经滚过一段时，目标是在当前位置上加偏移',
   reveal(600, 340, 50),
-  50 + (940 - 839),
+  50 + (940 - 842),
 )
 
 check(
@@ -137,9 +148,9 @@ check(
 )
 
 check(
-  '面板有上边框：边框宽度算进可视区上沿（下沿随之到 841）',
+  '面板有上边框：边框宽度算进可视区上沿（下沿随之到 844）',
   revealScrollTop({ ...PANEL, panelBorderTop: 2, rowTop: 500, targetTop: 530, targetBottom: 870 }),
-  870 - 841,
+  870 - 844,
 )
 
 finish()
