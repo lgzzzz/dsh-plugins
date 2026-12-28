@@ -210,7 +210,7 @@ function click(win, target) {
   dispose()
 }
 
-// 详情比可视区还高（900px）：所有活动行都先把标题行顶到可视区上沿，详情从行下方开始。
+// 详情比可视区还高（900px）：所有活动行都把标题行顶到面板滚动口上沿下方 3px，详情从行下方开始。
 {
   const win = fakeWindow()
   const dom = buildDom({ rowTop: 300, detailHeight: 900 })
@@ -218,14 +218,14 @@ function click(win, target) {
   click(win, dom.toggle)
   dom.open()
   win.runFrames(6)
-  check('装不下时把标题行顶到可视区上沿', dom.panel.scrollTop, 300 - 94)
-  check('标题行顶边落在可视区上沿', Math.round(dom.row.getBoundingClientRect().top), 94)
-  check('详情从标题行下方开始', Math.round(dom.detail.getBoundingClientRect().top), 124)
+  check('装不下时把标题行顶到滚动口上沿下方 3px', dom.panel.scrollTop, 300 - 91)
+  check('标题行顶边落在 91px', Math.round(dom.row.getBoundingClientRect().top), 91)
+  check('详情从标题行下方开始', Math.round(dom.detail.getBoundingClientRect().top), 121)
   check('校正完成就收手', win.pendingFrames(), 0)
   dispose()
 }
 
-// 标题行已经在可视区上沿：高详情也不再继续往下顶。
+// 标题行在内容区上沿（94px）时还能多推 3px，顶到滚动口上沿下方 3px（91px）。
 {
   const win = fakeWindow()
   const dom = buildDom({ rowTop: 300, detailHeight: 900 })
@@ -234,12 +234,26 @@ function click(win, target) {
   click(win, dom.toggle)
   dom.open()
   win.runFrames(6)
-  check('标题行已在上沿时不继续下滚', dom.panel.scrollTop, 300 - 94)
-  check('标题行仍停在可视区上沿', Math.round(dom.row.getBoundingClientRect().top), 94)
+  check('从内容区上沿再往上推到 91px', dom.panel.scrollTop, 300 - 91)
+  check('标题行落在 91px', Math.round(dom.row.getBoundingClientRect().top), 91)
   dispose()
 }
 
-// 标题行已经被人工滚到可视区上沿之上：展开时把它收回上沿。
+// 标题行已经在滚动口上沿下方 3px：高详情也不再继续往下顶。
+{
+  const win = fakeWindow()
+  const dom = buildDom({ rowTop: 300, detailHeight: 900 })
+  dom.panel.scrollTop = 300 - 91
+  const dispose = installJobDetailReveal(win)
+  click(win, dom.toggle)
+  dom.open()
+  win.runFrames(6)
+  check('标题行已在 91px 时不继续下滚', dom.panel.scrollTop, 300 - 91)
+  check('标题行仍停在 91px', Math.round(dom.row.getBoundingClientRect().top), 91)
+  dispose()
+}
+
+// 标题行已经被人工滚到 91px 之上：展开时把它收回 91px。
 {
   const win = fakeWindow()
   const dom = buildDom({ rowTop: 300, detailHeight: 900 })
@@ -248,12 +262,12 @@ function click(win, target) {
   click(win, dom.toggle)
   dom.open()
   win.runFrames(6)
-  check('标题行被收回可视区上沿', dom.panel.scrollTop, 300 - 94)
-  check('收回后标题行顶边落在上沿', Math.round(dom.row.getBoundingClientRect().top), 94)
+  check('标题行被收回 91px', dom.panel.scrollTop, 300 - 91)
+  check('收回后标题行顶边落在 91px', Math.round(dom.row.getBoundingClientRect().top), 91)
   dispose()
 }
 
-// 详情装得下，但把下一条任务带进来会推走标题行：宁可少滚，也要留住标题行。
+// 详情装得下，但把下一条任务带进来会推走标题行：最多把标题行推到 91px。
 {
   const win = fakeWindow()
   const dom = buildDom({ rowTop: 94, detailHeight: 700 })
@@ -261,9 +275,9 @@ function click(win, target) {
   click(win, dom.toggle)
   dom.open()
   win.runFrames(6)
-  check('装得下但会推走标题行时不滚', dom.panel.scrollTop, 0)
-  check('标题行仍在可视区上沿', Math.round(dom.row.getBoundingClientRect().top), 94)
-  check('详情顶在标题行下方', Math.round(dom.detail.getBoundingClientRect().top), 124)
+  check('装得下时也只把标题行推到 91px', dom.panel.scrollTop, 94 - 91)
+  check('标题行停在 91px', Math.round(dom.row.getBoundingClientRect().top), 91)
+  check('详情顶在标题行下方', Math.round(dom.detail.getBoundingClientRect().top), 121)
   dispose()
 }
 

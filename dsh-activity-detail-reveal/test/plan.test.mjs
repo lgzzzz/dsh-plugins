@@ -1,5 +1,5 @@
 /**
- * `src/plan.ts` 的行为测试：旧版标题行定位 `rowScrollTop` 与详情滚动 `revealScrollTop`。
+ * `src/plan.ts` 的行为测试：标题行定位 `rowScrollTop`（顶到滚动口上沿下方 3px）与详情滚动 `revealScrollTop`。
  *
  * 几何都按真实面板的量级取（面板顶 88px、可视高 757px、上/下内边距各 6px → 内容区可视范围
  * 是视口的 94–839px），断言用整数，方便读。
@@ -8,40 +8,39 @@
 import { revealScrollTop, rowScrollTop } from '../src/plan.ts'
 import { check, finish } from './helpers.mjs'
 
-// ---- 旧版标题行定位（从 cab2907 提取） -------------------------------------
+// ---- 标题行定位（从 cab2907 提取；现顶到滚动口上沿下方 3px） ----
 
 /** 旧版测试里的面板量级。 */
 const OLD_PANEL_TOP = 12
-const OLD_PADDING = 6
 
 check(
-  '行在下方：目标 scrollTop = 行位置 − 上内边距',
-  rowScrollTop({ panelTop: OLD_PANEL_TOP, panelBorderTop: 0, paddingTop: OLD_PADDING, scrollTop: 0, rowTop: 500 }),
-  482,
+  '行在下方：目标 scrollTop = 行位置 − 面板顶 − 3px 余量',
+  rowScrollTop({ panelTop: OLD_PANEL_TOP, panelBorderTop: 0, scrollTop: 0, rowTop: 500 }),
+  485,
 )
 
 check(
-  '已滚动过：换算回内容坐标后仍是同一个目标',
-  rowScrollTop({ panelTop: OLD_PANEL_TOP, panelBorderTop: 0, paddingTop: OLD_PADDING, scrollTop: 100, rowTop: 400 }),
-  482,
+   '已滚动过：换算回内容坐标后仍是同一个目标',
+  rowScrollTop({ panelTop: OLD_PANEL_TOP, panelBorderTop: 0, scrollTop: 100, rowTop: 400 }),
+  485,
 )
 
 check(
-  '行本来就在顶部：不滚（行顶在内容区起点时目标为 0）',
-  rowScrollTop({ panelTop: OLD_PANEL_TOP, panelBorderTop: 0, paddingTop: OLD_PADDING, scrollTop: 0, rowTop: OLD_PANEL_TOP + OLD_PADDING }),
+  '行本来就在滚动口上沿下方 3px：不滚（目标为 0）',
+  rowScrollTop({ panelTop: OLD_PANEL_TOP, panelBorderTop: 0, scrollTop: 0, rowTop: OLD_PANEL_TOP + 3 }),
   0,
 )
 
 check(
-  '行在内容区起点之上：夹到 0，不写出负的 scrollTop',
-  rowScrollTop({ panelTop: OLD_PANEL_TOP, panelBorderTop: 0, paddingTop: OLD_PADDING, scrollTop: 0, rowTop: 4 }),
+  '行在目标位置之上：夹到 0，不写出负的 scrollTop',
+  rowScrollTop({ panelTop: OLD_PANEL_TOP, panelBorderTop: 0, scrollTop: 0, rowTop: 4 }),
   0,
 )
 
 check(
-  '面板有上边框：边框宽度不计入内容区起点',
-  rowScrollTop({ panelTop: OLD_PANEL_TOP, panelBorderTop: 2, paddingTop: OLD_PADDING, scrollTop: 0, rowTop: 500 }),
-  480,
+  '面板有上边框：边框宽度算进滚动口上沿，仍再留 3px',
+  rowScrollTop({ panelTop: OLD_PANEL_TOP, panelBorderTop: 2, scrollTop: 0, rowTop: 500 }),
+  483,
 )
 
 // ---- 详情滚动 + 标题行保护 ---------------------------------------------------
@@ -78,15 +77,15 @@ check(
 )
 
 check(
-  '详情在可视区上方被盖住：标题行收回可视区上沿（当前已滚 400）',
+  '详情在可视区上方被盖住：标题行收回 91px（当前已滚 400）',
   reveal(0, 340, 400),
-  400 + (-30 - 94),
+  400 + (-30 - 91),
 )
 
 check(
-  '详情比可视区还高（900px）：标题行顶到可视区上沿',
+  '详情比可视区还高（900px）：标题行顶到滚动口上沿下方 3px（91px）',
   reveal(300, 900),
-  270 - 94,
+  270 - 91,
 )
 
 check(
@@ -96,9 +95,15 @@ check(
 )
 
 check(
-  '标题行已经在上沿：高详情不再继续下滚',
+  '标题行在内容区上沿（94）时仍可多推 3px，到滚动口上沿下方 3px（91）',
   reveal(124, 900, 406, 94),
-  406,
+  409,
+)
+
+check(
+  '标题行已经在滚动口上沿下方 3px：高详情不再继续下滚',
+  reveal(121, 900, 209, 91),
+  209,
 )
 
 check(
@@ -108,15 +113,15 @@ check(
 )
 
 check(
-  '标题行原本在可视区上沿之上：展开时收回上沿',
+  '标题行原本在可视区上沿之上：展开时收回 91px',
   revealScrollTop({ ...PANEL, scrollTop: 450, rowTop: 50, targetTop: 80, targetBottom: 980 }),
-  406,
+  409,
 )
 
 check(
-  '详情装得下，但下沿露不出来时也不把标题行顶出上沿',
+  '详情装得下，但下沿露不出来时最多把标题行推到 91px',
   revealScrollTop({ ...PANEL, scrollTop: 0, rowTop: 94, targetTop: 124, targetBottom: 860 }),
-  0,
+  3,
 )
 
 check(
