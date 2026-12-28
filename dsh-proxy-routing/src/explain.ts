@@ -225,6 +225,12 @@ export function explainFlow(
 
   for (let index = 0; index < routing.rules.length; index += 1) {
     const rule = routing.rules[index]!
+    if (rule.invalid === true) {
+      warnings.push(
+        `规则 #${rule.id} 已失效（原出口 "${rule.out}" 不可用），不参与仿真；改到可用出口并显式传 invalid:false 后才能恢复`,
+      )
+      continue
+    }
     if (rule.enabled === false) continue
     const match = rule.match
     for (const [key, values] of Object.entries(match)) {

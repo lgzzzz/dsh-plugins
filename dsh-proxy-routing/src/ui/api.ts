@@ -71,6 +71,8 @@ export interface Rule {
   id: string
   name?: string
   enabled?: boolean
+  /** 引用旧节点的失效规则；仅失效时为 true，独立于 enabled，修复时需显式传 false。 */
+  invalid?: boolean
   match: Record<string, string[] | undefined>
   out: string
 }
@@ -169,6 +171,8 @@ export interface PanelState {
     }
     ruleCount: number
     enabledRuleCount: number
+    /** 失效规则数；旧宿主不给这个字段时按没有失效规则显示。 */
+    invalidRuleCount?: number
     nodeCount: number
     selectedNode: { id: string; tag: string; name: string; label?: string } | null
     exits: string[]
@@ -227,6 +231,16 @@ export interface MessageResult {
   /** `/core` 会带成败标记；订阅导入、测延迟只给 message。 */
   ok?: boolean
   message: string
+}
+
+/**
+ * 订阅导入的结果。只读取面板用到的字段；旧宿主也返回这些字段。
+ * 失败（如下载或解析失败）时 `subscription` 为 `null`，不会改变旧订阅。
+ */
+export interface SubscriptionImportResult extends MessageResult {
+  added?: number
+  updated?: number
+  subscription?: SubscriptionSummary | null
 }
 
 /**

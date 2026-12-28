@@ -1,7 +1,8 @@
 /**
  * 「规则」页签：临时规则只读提示 + 默认出口 + 有序规则列表 + 校验 / 应用 / 重置。
  *
- * 规则的新增由模型通过工具完成，面板不提供新增表单，只调整启用、顺序与默认出口。
+ * 规则的新增由模型通过工具完成，面板不提供新增表单，只调整启用、顺序与默认出口，
+ * 并为失效规则选择新的可用出口。
  * 列表顺序即匹配顺序，上移 / 下移直接改草稿数组；应用前先由 `/check` 拿诊断，
  * 与 `proxy_routing_check` 工具共用同一份后端校验。
  */
@@ -36,6 +37,7 @@ function exitNodeName(
   proxyLabel: string | null,
   t: Translate,
 ): string | null {
+  if (rule.invalid === true) return null
   if (verdictOf(rule.out) !== 'proxy') return null
   return rule.out === 'proxy' ? proxyLabel : exitText(rule.out, labels, t)
 }
@@ -184,6 +186,18 @@ export function RulesTab(props: RulesTabProps) {
     update({ ...draft, rules })
   }
 
+  /**
+   * 为失效规则选择可用出口：只改草稿里的 `out` 并显式写 `invalid: false`，不改 `enabled`。
+   * 原来停用的规则修复后仍保持停用，由用户决定何时启用。
+   */
+  const repair = (index: number, out: string): void => {
+    if (out === '' || !exits.includes(out)) return
+    const rules = draft.rules.map((entry, at) => (
+      at === index ? { ...entry, out, invalid: false } : entry
+    ))
+    update({ ...draft, rules })
+  }
+
   const remove = (index: number): void => {
     update({ ...draft, rules: draft.rules.filter((_, at) => at !== index) })
   }
@@ -237,10 +251,16 @@ export function RulesTab(props: RulesTabProps) {
 
       {draft.rules.length === 0 ? <Empty>{t('rules.empty')}</Empty> : null}
       {draft.rules.map((rule, index) => {
+        const invalid = rule.invalid === true
         // 节点名放规则名之后：出口列只显示策略（代理 / 直连 / 拦截），与实际去向分两处，顺序固定。
-        const nodeName = exitNodeName(rule, exitLabels, proxyLabel, t)
+        const nodeName = invalid ? null : exitNodeName(rule, exitLabels, proxyLabel, t)
         return (
-          <div key={rule.id} className={css['row']} data-disabled={rule.enabled === false}>
+          <div
+            key={rule.id}
+            className={css['row']}
+            data-disabled={rule.enabled === false}
+            data-invalid={invalid}
+          >
             <input
               type="checkbox"
               checked={rule.enabled !== false}
@@ -263,12 +283,33 @@ export function RulesTab(props: RulesTabProps) {
             <Button variant="icon" title={t('rules.remove')} onClick={() => { remove(index) }}>
               X
             </Button>
-            <Tag title={rule.out}>{exitText(verdictOf(rule.out), exitLabels, t)}</Tag>
+            {invalid ? (
+              <span className={css['invalidBadge']}>{t('rules.invalid')}</span>
+            ) : (
+              <Tag title={rule.out}>{exitText(verdictOf(rule.out), exitLabels, t)}</Tag>
+            )}
             <span className={css['ruleMain']}>
               <span className={css['ruleName']}>{ruleTitle(rule)}</span>
               <span className={css['ruleMatch']}>{matchSummary(rule.match, '')}</span>
+              {invalid ? (
+                <span className={css['invalidNote']}>
+                  {fill(t('rules.invalid.oldExit'), { exit: rule.out })}
+                </span>
+              ) : null}
             </span>
-            {nodeName === null ? null : <Tag title={rule.out}>{nodeName}</Tag>}
+            {invalid ? (
+              <SelectInput
+                className={css['invalidSelect']}
+                value=""
+                aria-label={t('rules.invalid.select')}
+                onChange={(event) => { repair(index, event.target.value) }}
+              >
+                <option value="" disabled>{t('rules.invalid.select')}</option>
+                {exits.map((exit) => (
+                  <option key={exit} value={exit}>{exitText(exit, exitLabels, t)}</option>
+                ))}
+              </SelectInput>
+            ) : nodeName === null ? null : <Tag title={rule.out}>{nodeName}</Tag>}
           </div>
         )
       })}

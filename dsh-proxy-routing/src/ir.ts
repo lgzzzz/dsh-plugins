@@ -50,6 +50,12 @@ export interface Rule {
   name?: string
   /** 省略等于启用；禁用的规则留在库里但不参与编译与仿真。 */
   enabled?: boolean
+  /**
+   * 服务端维护的失效状态：仅引用已删除出口的规则为 true，正常规则省略。
+   * 与 enabled 正交；失效规则不参与编译与仿真，须显式传 invalid: false
+   * 并把 out 改到当前可用出口后才能恢复。
+   */
+  invalid?: boolean
   match: Match
   out: string
 }
@@ -98,6 +104,16 @@ export interface GeoFacts {
 /** 空规则集：所有流量走选中节点。 */
 export function defaultRouting(): Routing {
   return { default: 'proxy', rules: [] }
+}
+
+/** 规则是否处于失效状态（仅 true 表示失效）。 */
+export function isRuleInvalidated(rule: Pick<Rule, 'invalid'>): boolean {
+  return rule.invalid === true
+}
+
+/** 规则是否参与编译与仿真：未禁用且未失效。 */
+export function isRuleEffective(rule: Pick<Rule, 'enabled' | 'invalid'>): boolean {
+  return rule.enabled !== false && rule.invalid !== true
 }
 
 function diagnostic(severity: Severity, code: string, path: string, message: string, ruleId?: string): Diagnostic {
@@ -171,8 +187,8 @@ export function validateRoutingShape(candidate: unknown): Diagnostic[] {
       return
     }
     for (const key of Object.keys(rule)) {
-      if (!['id', 'name', 'enabled', 'match', 'out'].includes(key)) {
-        push('error', 'rule/unknown-field', joinPath(at, key), `未知字段 ${key}；规则只接受 id、name、enabled、match、out`, ruleId)
+      if (!['id', 'name', 'enabled', 'invalid', 'match', 'out'].includes(key)) {
+        push('error', 'rule/unknown-field', joinPath(at, key), `未知字段 ${key}；规则只接受 id、name、enabled、invalid、match、out`, ruleId)
       }
     }
 
@@ -196,6 +212,10 @@ export function validateRoutingShape(candidate: unknown): Diagnostic[] {
 
     if (rule.enabled !== undefined && typeof rule.enabled !== 'boolean') {
       push('error', 'rule/enabled-invalid', joinPath(at, 'enabled'), 'enabled 必须是布尔值；省略等于启用', ruleId)
+    }
+
+    if (rule.invalid !== undefined && typeof rule.invalid !== 'boolean') {
+      push('error', 'rule/invalid-invalid', joinPath(at, 'invalid'), 'invalid 必须是布尔值；true 表示规则已失效，正常规则应省略', ruleId)
     }
 
     if (typeof rule.out !== 'string' || rule.out.trim() === '') {
@@ -340,6 +360,17 @@ export function checkSemantics(
   rules.forEach((rule: unknown, index: number) => {
     if (!isPlainObject(rule)) return
     const ruleId = typeof rule.id === 'string' ? rule.id : undefined
+    if (rule.invalid === true) {
+      const out = typeof rule.out === 'string' ? rule.out : String(rule.out ?? '')
+      push(
+        'warning',
+        'rule/invalid',
+        `routing.rules[${index}].out`,
+        `规则 #${ruleId ?? index + 1} 已失效（出口 "${out}" 不可用）；保留规则但不参与编译，改到可用出口并显式传 invalid:false 后才能恢复`,
+        ruleId,
+      )
+      return
+    }
     if (typeof rule.out === 'string' && rule.out !== '' && !known.has(rule.out)) {
       push('error', 'rule/exit-unknown', `routing.rules[${index}].out`, `出口 "${show(rule.out)}" 不存在；可用出口：${knownList}`, ruleId)
     }
@@ -368,7 +399,7 @@ export function checkSemantics(
     }
   })
 
-  const enabled = rules.filter((rule: unknown): rule is Rule => isPlainObject(rule) && rule.enabled !== false) as Rule[]
+  const enabled = rules.filter((rule: unknown): rule is Rule => isPlainObject(rule) && isRuleEffective(rule as Partial<Rule>)) as Rule[]
   enabled.forEach((rule, laterIndex) => {
     for (let earlierIndex = 0; earlierIndex < laterIndex; earlierIndex += 1) {
       const earlier = enabled[earlierIndex]!
@@ -388,6 +419,44 @@ export function checkSemantics(
   })
 
   return out
+}
+
+/**
+ * 归一化候选规则里的 `invalid` 字段（写/校验入口共用）。
+ *
+ * - 库里原本失效的规则，只有显式 `invalid: false` 才清除失效；改 out、enabled、
+ *   name、顺序或省略 invalid 都保持失效。
+ * - 正常/新规则传 `invalid: true` 会被忽略，`invalid: false` 也会被移除。
+ * - 非布尔 `invalid` 保留给形状校验报错，不在归一化阶段吞掉错误。
+ * @param candidate - 请求给出的候选规则集（可以是任意形状）。
+ * @param stored - 当前库里的规则集，用于判断规则是否原本失效。
+ * @returns 归一化后的候选；形状无法辨认时原样返回。
+ */
+export function normalizeRuleInvalidFlags(candidate: unknown, stored: Routing): unknown {
+  if (!isPlainObject(candidate) || !Array.isArray(candidate.rules)) return candidate
+  const storedById = new Map<string, Rule>()
+  for (const rule of stored.rules) storedById.set(rule.id, rule)
+  const rules = candidate.rules.map((rule: unknown) => {
+    if (!isPlainObject(rule) || typeof rule.id !== 'string') return rule
+    const existing = storedById.get(rule.id)
+    const wasInvalid = existing?.invalid === true
+    const rawInvalid = rule['invalid']
+    if (typeof rawInvalid !== 'boolean') {
+      // 非布尔值交给 validateRoutingShape 报错；只有原本失效且字段缺省时才补 true。
+      if (rawInvalid === undefined && wasInvalid) return { ...rule, invalid: true }
+      return rule
+    }
+    if (wasInvalid) {
+      if (rawInvalid === false) {
+        const { invalid: _dropped, ...rest } = rule
+        return rest
+      }
+      return { ...rule, invalid: true }
+    }
+    const { invalid: _dropped, ...rest } = rule
+    return rest
+  })
+  return { ...candidate, rules }
 }
 
 function checkGeoUse(

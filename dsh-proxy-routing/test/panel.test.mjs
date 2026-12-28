@@ -209,6 +209,79 @@ function main() {
   checkEqual(dicts.zh['usage.summary'], '近 {days} 天：上行 {up} · 下行 {down}', '流量汇总文案带占位符')
   checkEqual(effects.length, 5, 'apply 只留五个 effect：两套字典 + 三个槽位（样式由构建产物自注入）')
 
+  const newKeys = [
+    'rules.invalid',
+    'rules.invalid.oldExit',
+    'rules.invalid.select',
+    'nodes.importReplace',
+    'nodes.replaceNotice',
+    'nodes.subscriptionSummary',
+  ]
+  for (const key of newKeys) {
+    check(Object.prototype.hasOwnProperty.call(dicts.zh, key) && dicts.zh[key] !== '', `中文词条存在：${key}`)
+    check(Object.prototype.hasOwnProperty.call(dicts.en, key) && dicts.en[key] !== '', `英文词条存在：${key}`)
+  }
+  checkEqual(dicts.zh['rules.invalid'], '失效', '失效徽标的中文词条')
+  checkEqual(dicts.en['rules.invalid'], 'Unavailable', '失效徽标的英文词条')
+  checkEqual(dicts.zh['rules.invalid.select'], '选择可用出口', '失效规则修复选择器的中文词条')
+  checkEqual(dicts.en['rules.invalid.select'], 'Choose a usable exit', '失效规则修复选择器的英文词条')
+  checkEqual(dicts.zh['nodes.importReplace'], '导入并替换', '替换导入按钮的中文词条')
+  checkEqual(dicts.en['nodes.importReplace'], 'Import and replace', '替换导入按钮的英文词条')
+  check(
+    dicts.zh['rules.invalid.oldExit'].includes('{exit}') && dicts.en['rules.invalid.oldExit'].includes('{exit}'),
+    '失效原出口文案在两种语言里都保留 {exit} 占位符',
+  )
+  check(
+    dicts.zh['nodes.subscriptionSummary'].includes('{name}')
+      && dicts.zh['nodes.subscriptionSummary'].includes('{count}')
+      && dicts.en['nodes.subscriptionSummary'].includes('{name}')
+      && dicts.en['nodes.subscriptionSummary'].includes('{count}'),
+    '当前订阅摘要文案在两种语言里都保留 {name} / {count} 占位符',
+  )
+  checkEqual(dicts.zh['nodes.subscriptions'], '当前订阅', '订阅摘要标题改成当前订阅')
+  checkEqual(dicts.en['nodes.subscriptions'], 'Current subscription', 'Current subscription 英文词条')
+
+  const bundleText = readFileSync(bundlePath, 'utf8')
+  check(
+    bundleText.includes('data-invalid')
+      && bundleText.includes('data-invalid=true')
+      && bundleText.includes('invalidBadge'),
+    '构建产物包含失效行标记、样式与徽标类名',
+  )
+  check(
+    bundleText.includes('选择可用出口')
+      && bundleText.includes('rules.invalid.select')
+      && bundleText.includes('rules.invalid.oldExit'),
+    '构建产物包含失效规则修复选择器及其文案键',
+  )
+  check(
+    bundleText.includes('导入并替换')
+      && bundleText.includes('nodes.importReplace')
+      && bundleText.includes('nodes.replaceNotice'),
+    '构建产物包含替换导入按钮与破坏性提示',
+  )
+  const importBlock = bundleText.slice(
+    bundleText.indexOf('importSubscription:'),
+    bundleText.indexOf('testLatency:'),
+  )
+  check(
+    importBlock.includes('result.subscription !== void 0')
+      && importBlock.includes('dirtyRef.current = false')
+      && importBlock.includes('api("/state")')
+      && importBlock.includes('rules: next.routing.rules'),
+    '构建产物包含导入成功后重置草稿、dirty 与诊断并重新拉取 /state',
+  )
+  const repairStart = bundleText.indexOf('const repair =')
+  const repairBlock = repairStart === -1
+    ? ''
+    : bundleText.slice(repairStart, bundleText.indexOf('const remove =', repairStart))
+  check(
+    repairBlock.includes('out,')
+      && repairBlock.includes('invalid: false')
+      && !repairBlock.includes('enabled'),
+    '构建产物包含修复失效时只改 out 并显式 invalid:false、不改 enabled',
+  )
+
   checkEqual(documentStub.tags.length, 2, '两份 CSS Modules 各自注入一条 <style>')
   for (const tag of documentStub.tags) {
     const css = tag.textContent

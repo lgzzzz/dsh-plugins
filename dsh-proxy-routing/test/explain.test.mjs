@@ -122,4 +122,53 @@ checkEqual(fallbackNamed.matched, null, '没有规则时不命中')
 checkEqual(fallbackNamed.fallbackOut, 'hk-01', '默认出口仍是出口名')
 checkEqual(fallbackNamed.fallbackOutLabel, '🇭🇰 香港01', '默认出口的展示名是节点名字')
 
+console.log('explain: 失效规则')
+
+const withInvalid = {
+  default: 'proxy',
+  rules: [
+    {
+      id: 'stale',
+      name: '已失效',
+      enabled: true,
+      invalid: true,
+      match: { domain: ['domain:api.example'] },
+      out: 'gone-node',
+    },
+    { id: 'live', match: { domain: ['domain:api.example'] }, out: 'direct' },
+  ],
+}
+const invalidFlow = explainFlow(withInvalid, { domain: 'x.api.example' })
+checkEqual(invalidFlow.matched?.id, 'live', '失效规则不参与匹配，后续有效规则正常命中')
+checkEqual(invalidFlow.matched?.position, 2, '命中位置仍是规则在列表中的真实位置')
+checkEqual(invalidFlow.uncertain, [], '失效规则不进入 uncertain')
+check(
+  invalidFlow.warnings.some(
+    (line) => line.includes('stale') && line.includes('gone-node') && line.includes('已失效'),
+  ),
+  'warnings 提示失效规则及原出口',
+)
+
+const invalidOnly = explainFlow({
+  default: 'direct',
+  rules: [
+    { id: 'stale-only', enabled: true, invalid: true, match: { domain: ['domain:x.example'] }, out: 'gone-node' },
+  ],
+}, { domain: 'a.x.example' })
+checkEqual(invalidOnly.matched, null, '只有失效规则时不命中')
+checkEqual(invalidOnly.fallbackOut, 'direct', '只有失效规则时回落到默认出口')
+check(
+  invalidOnly.warnings.some((line) => line.includes('stale-only') && line.includes('gone-node')),
+  '只有失效规则时也给出 warning',
+)
+
+const invalidDisabled = explainFlow({
+  default: 'proxy',
+  rules: [
+    { id: 'stale-off', enabled: false, invalid: true, match: { domain: ['domain:off.example'] }, out: 'gone-node' },
+  ],
+}, { domain: 'x.off.example' })
+checkEqual(invalidDisabled.matched, null, '失效且停用的规则不命中')
+check(invalidDisabled.warnings.some((line) => line.includes('stale-off')), '失效且停用仍提示失效')
+
 finish('explain')

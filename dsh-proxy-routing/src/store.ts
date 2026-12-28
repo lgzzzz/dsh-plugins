@@ -183,6 +183,11 @@ export class ProxyStore {
     return this.handle.table('nodes').delete(id)
   }
 
+  /** 批量删除节点，一次落盘；返回实际删除的条数。 */
+  async deleteNodes(ids: readonly string[]): Promise<number> {
+    return this.handle.table('nodes').deleteMany(ids)
+  }
+
   /** 写入或覆盖一条订阅记录。 */
   async putSubscription(record: SubscriptionRecord): Promise<void> {
     await this.handle.table('subscriptions').put(record.id, record)
@@ -191,6 +196,11 @@ export class ProxyStore {
   /** 删除一条订阅记录；返回它是否存在。节点要由调用方另行处理。 */
   async deleteSubscription(id: string): Promise<boolean> {
     return this.handle.table('subscriptions').delete(id)
+  }
+
+  /** 批量删除订阅记录，一次落盘；返回实际删除的条数。 */
+  async deleteSubscriptions(ids: readonly string[]): Promise<number> {
+    return this.handle.table('subscriptions').deleteMany(ids)
   }
 
   /** 当前落盘的唯一临时规则；没有时为 null。是否过期由调用方按当前时间判断。 */

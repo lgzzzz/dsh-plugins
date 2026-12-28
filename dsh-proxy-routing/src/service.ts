@@ -18,6 +18,8 @@ import {
   asRouting,
   checkSemantics,
   EXIT_BUILTIN,
+  isRuleEffective,
+  normalizeRuleInvalidFlags,
   validateRoutingShape,
   type Diagnostic,
   type GeoFacts,
@@ -96,6 +98,21 @@ export interface SubscriptionResult {
   subscription: SubscriptionRecord | null
   /** 前几个节点（已脱敏），给模型一个「导进来了什么」的样本。 */
   sample: ReturnType<typeof redactNode>[]
+  /** 被替换掉的旧订阅记录。 */
+  removedSubscriptions: SubscriptionRecord[]
+  /** 随替换删除的旧节点数（含独立节点）。 */
+  removedNodeCount: number
+  /** 因原出口被删除而标记失效的规则 id。 */
+  invalidatedRules: string[]
+  /** 被改写的 default 原值；没有改写时为 null。 */
+  previousDefault: string | null
+  /** 是否有生效中的临时规则指向被删出口。 */
+  temporaryRuleAffected: boolean
+  /** 是否已清除受影响的临时规则并取消到期定时器。 */
+  temporaryRuleCleared: boolean
+  /** 替换完成后的选中节点。 */
+  selectedNode: { id: string; tag: string; name: string; label: string } | null
+  diagnostics: Diagnostic[]
   message: string
 }
 
@@ -125,8 +142,8 @@ export interface SubscriptionRemovalResult {
   affectedRules: string[]
   /** `default` 是否指向这些出口。 */
   defaultAffected: boolean
-  /** `force` 下被禁用的规则 id。 */
-  disabledRules: string[]
+  /** `force` 下被标记失效的规则 id。 */
+  invalidatedRules: string[]
   /** `force` 下被改写的 `default` 原值。 */
   previousDefault: string | null
   /** 是否有生效中的临时规则指向将被删除的出口。 */
@@ -177,8 +194,10 @@ export interface StatusView {
   core: CoreStatus
   /** 生效规则总数：永久规则 + 当前生效的临时规则（若有）。 */
   ruleCount: number
-  /** 生效规则里未禁用的条数（临时规则恒为启用）。 */
+  /** 生效规则里未禁用且未失效的条数（临时规则恒为启用）。 */
   enabledRuleCount: number
+  /** 生效规则里处于失效状态的条数（失效与 enabled 独立）。 */
+  invalidRuleCount: number
   nodeCount: number
   selectedNode: { id: string; tag: string; name: string; label: string } | null
   exits: string[]
@@ -236,6 +255,8 @@ export interface CheckResult {
   exits: string[]
   /** 出口名 → 展示名；节点出口显示节点名字。 */
   exitLabels: Record<string, string>
+  /** 校验所用的永久规则（已带归一化后的 invalid 字段）。 */
+  rules: Rule[]
   compiled: { rules: unknown[]; skipped: { id: string; reason: string }[] } | null
   /** 本次校验按生效顺序叠加的临时规则；没有或已过期时为 null。 */
   temporaryRule: TemporaryRuleView | null
@@ -260,8 +281,10 @@ export class ProxyService {
   private readonly log: RingLog
   /** 插件已卸载：自动启动的异步流程据此放弃后续动作。 */
   private disposed = false
-  /** 规则 / 临时规则 / 订阅移除 / 到期清理共用的串行链尾：定时器不能插进正在进行的写入或应用。 */
+  /** 规则 / 临时规则 / 订阅增删 / 选择与内核动作 / 到期清理共用的串行链尾：定时器不能插进正在进行的写入或应用。 */
   private mutationTail: Promise<void> = Promise.resolve()
+  /** 已有用户停止请求在排队等锁：唤醒中的 revive 看到后按用户意愿停回。 */
+  private stopRequested = false
   /** 临时规则到期定时器；`.unref()` 过，不独自持有进程。 */
   private temporaryTimer: NodeJS.Timeout | undefined
   /** 到期 / 设置 / 清除撞上内核 starting 时：等启动落定再应用当前生效规则的轮询定时器。 */
@@ -575,7 +598,8 @@ export class ProxyService {
     const now = Date.now()
     const snapshot = this.store.snapshot()
     const effective = effectiveRouting(snapshot.routing, snapshot.temporaryRule, now)
-    const enabledRuleCount = effective.rules.filter((rule) => rule.enabled !== false).length
+    const enabledRuleCount = effective.rules.filter((rule) => isRuleEffective(rule)).length
+    const invalidRuleCount = effective.rules.filter((rule) => rule.invalid === true).length
     const labels = this.exitLabels()
     const temporary = snapshot.temporaryRule
     const temporaryView =
@@ -587,6 +611,7 @@ export class ProxyService {
       core: this.core.status(),
       ruleCount: effective.rules.length,
       enabledRuleCount,
+      invalidRuleCount,
       nodeCount: snapshot.nodes.length,
       selectedNode: selectedNodeView(snapshot.nodes, snapshot.selectedNode),
       exits: this.exits(),
@@ -669,6 +694,7 @@ export class ProxyService {
     const temporary = options.temporaryRule === undefined ? this.store.temporaryRule() : options.temporaryRule
     const active = temporary !== null && isTemporaryRuleActive(temporary, now) ? temporary : null
     const effective = composeCandidateWithTemporary(candidate, active)
+    const permanentRules = isPlainObject(candidate) && Array.isArray(candidate.rules) ? (candidate.rules as Rule[]) : []
     const shape = validateRoutingShape(effective)
     const shapeOk = shape.every((entry) => entry.severity !== 'error')
     const exits = this.exits()
@@ -678,7 +704,7 @@ export class ProxyService {
     const routing = asRouting(effective)
     // 编译要求结构完整（规则一定有 match），所以形状没过就不编译。
     if (routing === undefined || !shapeOk) {
-      return { valid: false, diagnostics, exits, exitLabels: labels, compiled: null, temporaryRule: temporaryView }
+      return { valid: false, diagnostics, exits, exitLabels: labels, rules: permanentRules, compiled: null, temporaryRule: temporaryView }
     }
     const compiled = compileRouting(routing, { nodes: this.store.nodes() })
     return {
@@ -686,6 +712,7 @@ export class ProxyService {
       diagnostics,
       exits,
       exitLabels: labels,
+      rules: permanentRules,
       compiled,
       temporaryRule: temporaryView,
     }
@@ -737,10 +764,11 @@ export class ProxyService {
     changes: RoutingWriteResult['changes']
     error?: Diagnostic
   } {
+    const stored = this.store.routing()
     if (request.mode === 'replace') {
       if (request.routing === undefined) {
         return {
-          routing: this.store.routing(),
+          routing: stored,
           changes: null,
           error: {
             severity: 'error',
@@ -750,14 +778,14 @@ export class ProxyService {
           },
         }
       }
-      return { routing: request.routing, changes: null }
+      return { routing: normalizeRuleInvalidFlags(request.routing, stored), changes: null }
     }
-    const patched = applyRoutingPatch(this.store.routing(), {
+    const patched = applyRoutingPatch(stored, {
       upsert: Array.isArray(request.upsert) ? (request.upsert as Rule[]) : undefined,
       delete: Array.isArray(request.delete) ? request.delete : undefined,
       ...(request.default === undefined ? {} : { default: request.default }),
     })
-    return { routing: patched.routing, changes: patched.changes }
+    return { routing: normalizeRuleInvalidFlags(patched.routing, stored), changes: patched.changes }
   }
 
   /**
@@ -1209,8 +1237,178 @@ export class ProxyService {
   }
 
   /**
-   * 导入一个订阅：给 URL 就取一次，给文本就直接解析。
+   * 启动后、自动启动前的幂等归一化：修正历史多订阅、孤儿节点、nodeCount 与悬空选中。
+   *
+   * - 多条订阅保留 updatedAt 最新一条（并列按 addedAt、id），其余订阅及其节点删除，
+   *   引用被删出口的规则失效、default 兜底、受影响临时规则清除。
+   * - 只清理被删订阅名下与 subscriptionId 指向不存在订阅的孤儿节点；没有 subscriptionId 的
+   *   独立节点（如 keepNodes 留下的）保留。
+   * - 节点数、选中节点修正为与库存一致；重复调用不再产生写入。
+   */
+  async normalizeState(): Promise<void> {
+    await this.runRuleMutation(undefined, () => this.normalizeStateLocked())
+  }
+
+  /** `normalizeState` 的串行主体；调用时已持有规则互斥锁。 */
+  private async normalizeStateLocked(): Promise<void> {
+    const now = Date.now()
+    const subscriptions = this.store.subscriptions()
+    const nodes = this.store.nodes()
+    const current = this.store.routing()
+    const selectedId = this.store.selectedNode()
+    const storedTemporary = this.store.temporaryRule()
+    const activeTemporary = storedTemporary !== null && isTemporaryRuleActive(storedTemporary, now) ? storedTemporary : null
+
+    const kept =
+      subscriptions.length > 1
+        ? [...subscriptions].sort(compareSubscriptions)[0] ?? null
+        : subscriptions[0] ?? null
+    const removedSubscriptions = subscriptions.filter((record) => record.id !== kept?.id)
+    const keptId = kept?.id
+    // 独立节点（无 subscriptionId）始终保留；只清理被删订阅名下与指向不存在订阅的孤儿节点。
+    const isOrphan = (node: ProxyNode): boolean => node.subscriptionId !== undefined && node.subscriptionId !== keptId
+    const removedNodes = nodes.filter(isOrphan)
+    const remainingNodes = nodes.filter((node) => !isOrphan(node))
+    const removedExits = new Set(removedNodes.map((node) => node.tag))
+
+    let nextRouting = current
+    let routingChanged = false
+    let invalidated: { id: string; path: string; previousOut: string }[] = []
+    let previousDefault: string | null = null
+    if (removedExits.size > 0) {
+      const invalidation = invalidateRulesForExits(current, removedExits)
+      nextRouting = invalidation.routing
+      invalidated = invalidation.affected
+      routingChanged = invalidated.length > 0
+    }
+
+    let nextSelected = selectedId
+    let selectionMoved = false
+    if (selectedId !== null && !remainingNodes.some((node) => node.id === selectedId)) {
+      nextSelected = remainingNodes[0]?.id ?? null
+      selectionMoved = true
+    }
+
+    if (removedExits.size > 0 && removedExits.has(nextRouting.default)) {
+      const fallback = remainingNodes.length > 0 && nextSelected !== null ? 'proxy' : 'direct'
+      const rewritten = rewriteDefaultForRemovedExit(nextRouting, removedExits, fallback)
+      nextRouting = rewritten.routing
+      previousDefault = rewritten.previousDefault
+      if (previousDefault !== null) routingChanged = true
+    }
+
+    const temporaryRuleAffected = activeTemporary !== null && removedExits.has(activeTemporary.out)
+    let temporaryRuleCleared = false
+    const keptNodeCount = keptId === undefined ? 0 : remainingNodes.filter((node) => node.subscriptionId === keptId).length
+    const countChanged = kept !== null && kept.nodeCount !== keptNodeCount
+
+    if (routingChanged) await this.store.setRouting(nextRouting)
+    if (temporaryRuleAffected && activeTemporary !== null) {
+      await this.store.deleteTemporaryRule()
+      this.clearTemporaryTimer()
+      temporaryRuleCleared = true
+    }
+    if (removedNodes.length > 0) await this.store.deleteNodes(removedNodes.map((node) => node.id))
+    if (removedSubscriptions.length > 0) {
+      await this.store.deleteSubscriptions(removedSubscriptions.map((record) => record.id))
+    }
+    if (countChanged && kept !== null) {
+      await this.store.putSubscription({ ...kept, nodeCount: keptNodeCount })
+    }
+    if (selectionMoved) await this.store.selectNode(nextSelected)
+
+    const changed = routingChanged || temporaryRuleCleared || removedNodes.length > 0 || removedSubscriptions.length > 0 || countChanged || selectionMoved
+    if (!changed) return
+    const parts: string[] = []
+    if (kept !== null) parts.push(`保留订阅「${kept.name}」`)
+    if (removedSubscriptions.length > 0) parts.push(`删除旧订阅 ${removedSubscriptions.length} 个`)
+    if (removedNodes.length > 0) parts.push(`删除孤儿/多余节点 ${removedNodes.length} 个`)
+    if (invalidated.length > 0) parts.push(`标记 ${invalidated.length} 条规则失效`)
+    if (previousDefault !== null) parts.push(`默认出口由「${previousDefault}」改为「${nextRouting.default}」`)
+    if (temporaryRuleCleared && activeTemporary !== null) parts.push(`清除受影响临时规则 #${activeTemporary.id}`)
+    if (countChanged) parts.push(`修正订阅节点数`)
+    if (selectionMoved) parts.push(nextSelected === null ? '清除悬空选中' : '修正悬空选中')
+    this.log.push('action', `启动归一化：${parts.join('；')}`)
+  }
+
+  /** 生成失败结果，字段齐全，避免调用方处理半套形状。 */
+  private subscriptionFailure(message: string, extra: Partial<SubscriptionResult> = {}): SubscriptionResult {
+    return {
+      added: 0,
+      updated: 0,
+      skipped: 0,
+      errors: [],
+      subscription: null,
+      sample: [],
+      removedSubscriptions: [],
+      removedNodeCount: 0,
+      invalidatedRules: [],
+      previousDefault: null,
+      temporaryRuleAffected: false,
+      temporaryRuleCleared: false,
+      selectedNode: selectedNodeView(this.store.nodes(), this.store.selectedNode()),
+      diagnostics: [],
+      message,
+      ...extra,
+    }
+  }
+
+  /**
+   * 尽力回滚一次失败的订阅替换。任何一步失败都只记录日志，不掩盖原始异常。
+   * @param snapshot - 替换开始前的完整状态。
+   * @param details - 本次替换已写入/清除的标识，用于精确撤销。
+   */
+  private async rollbackSubscriptionReplacement(
+    snapshot: {
+      routing: Routing
+      selectedNode: string | null
+      nodes: ProxyNode[]
+      subscriptions: SubscriptionRecord[]
+      temporaryRule: TemporaryRuleRecord | null
+    },
+    details: { newSubscriptionId: string; newNodeIds: string[]; temporaryRuleCleared: boolean },
+  ): Promise<void> {
+    const errors: string[] = []
+    const attempt = async (label: string, action: () => Promise<unknown>): Promise<void> => {
+      try {
+        await action()
+      } catch (error) {
+        errors.push(`${label}：${(error as Error).message}`)
+      }
+    }
+    await attempt('删除新订阅', () => this.store.deleteSubscription(details.newSubscriptionId))
+    if (details.newNodeIds.length > 0) {
+      await attempt('删除新节点', () => this.store.deleteNodes(details.newNodeIds))
+    }
+    await attempt('恢复旧节点', async () => {
+      for (const node of snapshot.nodes) await this.store.putNode(node)
+    })
+    await attempt('恢复旧订阅', async () => {
+      for (const record of snapshot.subscriptions) await this.store.putSubscription(record)
+    })
+    await attempt('恢复规则', () => this.store.setRouting(snapshot.routing))
+    await attempt('恢复选中节点', () => this.store.selectNode(snapshot.selectedNode))
+    if (details.temporaryRuleCleared) {
+      if (snapshot.temporaryRule === null) {
+        await attempt('删除临时规则', () => this.store.deleteTemporaryRule())
+      } else {
+        await attempt('恢复临时规则', () => this.store.putTemporaryRule(snapshot.temporaryRule!))
+      }
+      this.armTemporaryTimer()
+    }
+    if (errors.length > 0) {
+      this.log.push('error', `订阅替换回滚未完全成功：${errors.join('；')}`)
+    }
+  }
+
+  /**
+   * 导入一个订阅并替换现有订阅：给 URL 就取一次，给文本就直接解析。
    * URL 用完即弃，只把脱敏后的来源写进记录。
+   *
+   * 下载与解析在锁外完成，至少解析出 1 个节点后才进入锁内替换。锁内重新读取状态，
+   * 删除全部旧订阅与旧节点（含独立节点），新节点以空库存分配 id/tag，选中新订阅第一个节点；
+   * 引用旧节点 tag 的规则保留原 out/enabled 并标记 invalid，default 改写为 proxy/direct，
+   * 受影响临时规则清除。预校验失败或写库异常会保留/尽力恢复旧状态。不自动重启内核。
    * @param input - URL 或订阅原文与可选名字。
    * @param signal - 取消信号；中止时中断正在进行的下载并抛取消原因。
    */
@@ -1232,73 +1430,166 @@ export class ProxyService {
         body = await response.text()
       } catch (error) {
         if (signal?.aborted === true) throw abortError(signal)
-        return {
-          added: 0,
-          updated: 0,
-          skipped: 0,
-          errors: [],
-          subscription: null,
-          sample: [],
-          message: `取订阅失败：${(error as Error).message}`,
-        }
+        return this.subscriptionFailure(`取订阅失败：${(error as Error).message}`)
       }
     }
     if (body.trim() === '') {
-      return { added: 0, updated: 0, skipped: 0, errors: [], subscription: null, sample: [], message: '没有可解析的内容：请给 url 或 text' }
+      return this.subscriptionFailure('没有可解析的内容：请给 url 或 text')
     }
     throwIfAborted(signal)
 
     const parsed = parseSubscription(body)
     if (parsed.nodes.length === 0) {
-      return {
-        added: 0,
-        updated: 0,
-        skipped: 0,
-        errors: parsed.errors.slice(0, 10),
-        subscription: null,
-        sample: [],
-        message: parsed.errors.length === 0 ? '没有解析到任何节点' : `没有解析到节点：${parsed.errors[0]?.reason ?? ''}`,
-      }
+      return this.subscriptionFailure(
+        parsed.errors.length === 0 ? '没有解析到任何节点' : `没有解析到节点：${parsed.errors[0]?.reason ?? ''}`,
+        { errors: parsed.errors.slice(0, 10) },
+      )
     }
 
-    const subscriptionId = `sub-${name === '' ? Date.now().toString(36) : slugKey(name)}`
-    const existing = this.store.nodes()
-    const existingIds = new Set(existing.map((node) => node.id))
-    const created = assignIdentities(parsed.nodes, existing).map((node) => ({ ...node, subscriptionId }))
-    let added = 0
-    let updated = 0
-    for (const node of created) {
-      await this.store.putNode(node)
-      if (existingIds.has(node.id)) updated += 1
-      else added += 1
-    }
+    return await this.runRuleMutation(signal, () => this.addSubscriptionLocked(parsed, { source, name }, signal))
+  }
 
+  /** `addSubscription` 的锁内主体；重新读取状态后执行完整替换。 */
+  private async addSubscriptionLocked(
+    parsed: ReturnType<typeof parseSubscription>,
+    meta: { source: string; name: string },
+    signal?: AbortSignal,
+  ): Promise<SubscriptionResult> {
+    throwIfAborted(signal)
+    const current = this.store.routing()
+    const oldNodes = this.store.nodes()
+    const oldSubscriptions = this.store.subscriptions()
+    const oldSelected = this.store.selectedNode()
     const now = Date.now()
-    const previousSub = this.store.subscriptions().find((record) => record.id === subscriptionId)
+    const storedTemporary = this.store.temporaryRule()
+    const activeTemporary = storedTemporary !== null && isTemporaryRuleActive(storedTemporary, now) ? storedTemporary : null
+    const removedExits = new Set(oldNodes.map((node) => node.tag))
+
+    const subscriptionId = `sub-${meta.name === '' ? now.toString(36) : slugKey(meta.name)}`
+    const created = assignIdentities(parsed.nodes, []).map((node) => ({ ...node, subscriptionId }))
+    const first = created[0]
+    const invalidation = invalidateRulesForExits(current, removedExits)
+    let nextRouting = invalidation.routing
+    const fallback = created.length > 0 ? 'proxy' : 'direct'
+    const defaultRewrite = rewriteDefaultForRemovedExit(nextRouting, removedExits, fallback)
+    nextRouting = defaultRewrite.routing
+    const previousDefault = defaultRewrite.previousDefault
+    const temporaryRuleAffected = activeTemporary !== null && removedExits.has(activeTemporary.out)
+
+    const check = this.check(nextRouting, { temporaryRule: temporaryRuleAffected ? null : activeTemporary, now })
+    if (!check.valid) {
+      const firstError = check.diagnostics.find((entry) => entry.severity === 'error')
+      return this.subscriptionFailure(
+        `订阅未替换：改写后的规则仍有 error（${firstError?.message ?? '未知原因'}）`,
+        { diagnostics: check.diagnostics },
+      )
+    }
+
     const record: SubscriptionRecord = {
       id: subscriptionId,
-      name: name === '' ? subscriptionId : name,
-      source,
-      addedAt: previousSub?.addedAt ?? now,
+      name: meta.name === '' ? subscriptionId : meta.name,
+      source: meta.source,
+      addedAt: now,
       updatedAt: now,
       nodeCount: created.length,
     }
-    await this.store.putSubscription(record)
-
-    if (this.store.selectedNode() === null) {
-      const first = created[0]
-      if (first !== undefined) await this.store.selectNode(first.id)
+    const diagnostics: Diagnostic[] = invalidation.affected.map((entry) => ({
+      severity: 'warning' as const,
+      code: 'subscription/rule-invalidated',
+      path: entry.path,
+      message: `出口 "${entry.previousOut}" 随旧订阅替换失效，规则 #${entry.id} 已标记为失效；改到可用出口并显式传 invalid:false 后才生效`,
+      ruleId: entry.id,
+    }))
+    if (temporaryRuleAffected && activeTemporary !== null) {
+      diagnostics.push({
+        severity: 'warning',
+        code: 'subscription/temporary-rule-cleared',
+        path: 'temporaryRule',
+        message: `临时规则 #${activeTemporary.id} 的出口 "${activeTemporary.out}" 随旧订阅替换失效，已清除临时规则并取消到期定时器`,
+        ruleId: activeTemporary.id,
+      })
     }
 
-    this.log.push('action', `订阅已导入：新增 ${added}，更新 ${updated}，来源 ${source}`)
+    const snapshot = {
+      routing: deepClone(current),
+      selectedNode: oldSelected,
+      nodes: oldNodes,
+      subscriptions: oldSubscriptions,
+      temporaryRule: activeTemporary,
+    }
+    let temporaryRuleCleared = false
+    const newNodeIds: string[] = []
+    try {
+      throwIfAborted(signal)
+      if (invalidation.affected.length > 0 || previousDefault !== null) {
+        await this.store.setRouting(nextRouting)
+      }
+      if (temporaryRuleAffected && activeTemporary !== null) {
+        throwIfAborted(signal)
+        await this.store.deleteTemporaryRule()
+        this.clearTemporaryTimer()
+        temporaryRuleCleared = true
+      }
+      if (oldNodes.length > 0) {
+        throwIfAborted(signal)
+        await this.store.deleteNodes(oldNodes.map((node) => node.id))
+      }
+      if (oldSubscriptions.length > 0) {
+        throwIfAborted(signal)
+        await this.store.deleteSubscriptions(oldSubscriptions.map((entry) => entry.id))
+      }
+      for (const node of created) {
+        throwIfAborted(signal)
+        await this.store.putNode(node)
+        newNodeIds.push(node.id)
+      }
+      throwIfAborted(signal)
+      await this.store.putSubscription(record)
+      throwIfAborted(signal)
+      await this.store.selectNode(first?.id ?? null)
+      throwIfAborted(signal)
+    } catch (error) {
+      await this.rollbackSubscriptionReplacement(
+        snapshot,
+        { newSubscriptionId: subscriptionId, newNodeIds, temporaryRuleCleared },
+      )
+      throw error
+    }
+
+    const parts: string[] = []
+    if (oldSubscriptions.length > 0 || oldNodes.length > 0) {
+      parts.push(`导入并替换完成：删除旧订阅 ${oldSubscriptions.length} 个、旧节点 ${oldNodes.length} 个，新增 ${created.length} 个节点`)
+    } else {
+      parts.push(`导入完成：新增 ${created.length} 个节点`)
+    }
+    if (invalidation.affected.length > 0) {
+      parts.push(`${invalidation.affected.length} 条规则引用旧节点出口，已标记为失效（${invalidation.affected.map((entry) => entry.id).join('、')}）`)
+    }
+    if (previousDefault !== null) parts.push(`默认出口由「${previousDefault}」改为「${nextRouting.default}」`)
+    if (temporaryRuleCleared && activeTemporary !== null) {
+      parts.push(`临时规则 #${activeTemporary.id} 指向已删除出口，已清除并取消到期定时器`)
+    }
+    if (parsed.errors.length > 0) parts.push(`${parsed.errors.length} 行无法解析`)
+    parts.push('不自动重启内核，重启后生效')
+    const message = parts.join('；')
+    this.log.push('action', `订阅已导入：${message}（来源 ${meta.source}）`)
+
     return {
-      added,
-      updated,
+      added: created.length,
+      updated: 0,
       skipped: parsed.errors.length,
       errors: parsed.errors.slice(0, 10),
       subscription: record,
       sample: created.slice(0, 5).map(redactNode),
-      message: `导入完成：新增 ${added} 个节点，更新 ${updated} 个${parsed.errors.length === 0 ? '' : `，${parsed.errors.length} 行无法解析`}`,
+      removedSubscriptions: oldSubscriptions,
+      removedNodeCount: oldNodes.length,
+      invalidatedRules: invalidation.affected.map((entry) => entry.id),
+      previousDefault,
+      temporaryRuleAffected,
+      temporaryRuleCleared,
+      selectedNode: selectedNodeView(created, first?.id ?? null),
+      diagnostics,
+      message,
     }
   }
 
@@ -1306,10 +1597,11 @@ export class ProxyService {
    * 移除一份订阅：默认连同它导入的节点一起删；`keepNodes: true` 只删记录。
    *
    * 删节点会让出口消失，所以先查规则：还有规则或 `default` 指向这些出口时，不带 `force` 就
-   * 拒绝，并把这些规则原样报回去。带 `force` 时把受影响的规则禁用、出口改到仍然可用的
-   * `proxy`（没有节点时 `direct`），`default` 同样改写，这样规则集仍然通过校验，用户可以
-   * 之后改好出口再逐条启用。生效中的临时规则也指向被删出口时同样拒绝；`force` 下删除
-   * 它的记录并取消到期定时器，不留下指向不存在出口的临时规则。
+   * 拒绝，并把这些规则原样报回去。带 `force` 时把受影响的规则标记为失效（保留原 `out` 与
+   * `enabled`），`default` 改写为仍然可用的 `proxy`（没有节点时 `direct`），这样规则集仍
+   * 然通过校验，用户可以之后改好出口并用 `invalid: false` 修复。生效中的临时规则也指向
+   * 被删出口时同样拒绝；`force` 下删除它的记录并取消到期定时器，不留下指向不存在出口的
+   * 临时规则。
    *
    * 内核不会自动重启：删除只改库，内核仍是删除前的配置；重启后才生效。
    * @param input - 订阅 id / 名字与 keepNodes / force 选项。
@@ -1347,7 +1639,7 @@ export class ProxyService {
       exits: [],
       affectedRules: [],
       defaultAffected: false,
-      disabledRules: [],
+      invalidatedRules: [],
       previousDefault: null,
       temporaryRuleAffected: false,
       temporaryRuleCleared: false,
@@ -1401,7 +1693,7 @@ export class ProxyService {
         })
       }
       return refusal(
-        `没有移除：${reasons.join('，')}。先用 proxy_routing_write 把这些规则改到别的出口、用 proxy_routing_temp clear 清除临时规则，或传 force: true（受影响的规则会被禁用并改到 proxy / direct，default 也会改写，受影响的临时规则会被清除）。`,
+        `没有移除：${reasons.join('，')}。先用 proxy_routing_write 把这些规则改到别的出口、用 proxy_routing_temp clear 清除临时规则，或传 force: true（受影响的规则会保留原出口并标记失效，default 也会改写，受影响的临时规则会被清除）。`,
         {
           exits,
           affectedRules: affectedRules.map((rule) => rule.id),
@@ -1413,23 +1705,16 @@ export class ProxyService {
     }
 
     let nextRouting = current
-    let rewriteExit: string | null = null
     let previousDefault: string | null = null
-    const disabled: { id: string; path: string; previousOut: string }[] = []
+    const invalidated: { id: string; path: string; previousOut: string }[] = []
     if (!keepNodes && (affectedRules.length > 0 || defaultAffected)) {
       const target = remaining.length > 0 ? 'proxy' : 'direct'
-      rewriteExit = target
-      const routed = deepClone(current)
-      routed.rules.forEach((rule, index) => {
-        if (!removed.has(rule.out)) return
-        disabled.push({ id: rule.id, path: `routing.rules[${index}].out`, previousOut: rule.out })
-        rule.enabled = false
-        rule.out = target
-      })
-      if (removed.has(routed.default)) {
-        previousDefault = routed.default
-        routed.default = target
-      }
+      const invalidation = invalidateRulesForExits(current, removed)
+      invalidated.push(...invalidation.affected)
+      let routed = invalidation.routing
+      const defaultRewrite = rewriteDefaultForRemovedExit(routed, removed, target)
+      routed = defaultRewrite.routing
+      previousDefault = defaultRewrite.previousDefault
       // 受影响的临时规则即将被删除，改写后的永久规则不能因为它还指向被删出口而被误判。
       const check = temporaryRuleAffected ? this.check(routed, { temporaryRule: null }) : this.check(routed)
       if (!check.valid) {
@@ -1457,13 +1742,13 @@ export class ProxyService {
       temporaryRuleCleared = true
       this.log.push('action', `临时规则已随订阅移除清除：${describeTemporaryRule(activeTemporary, this.exitLabels())}`)
     }
-    for (const node of owned) {
-      if (keepNodes) {
+    if (keepNodes) {
+      for (const node of owned) {
         const { subscriptionId: _dropped, ...standalone } = node
         await this.store.putNode(standalone)
-      } else {
-        await this.store.deleteNode(node.id)
       }
+    } else if (owned.length > 0) {
+      await this.store.deleteNodes(owned.map((node) => node.id))
     }
     await this.store.deleteSubscription(record.id)
 
@@ -1485,22 +1770,24 @@ export class ProxyService {
     if (selectionMoved) {
       parts.push(selected === null ? '选中的节点已被删除，现在没有选中节点' : `选中的节点已被删除，已切换到「${selected.label}」`)
     }
-    if (disabled.length > 0) {
-      parts.push(`${disabled.length} 条规则指向的出口已删除，已把出口改到 ${rewriteExit} 并禁用（${disabled.map((entry) => entry.id).join('、')}）`)
+    if (invalidated.length > 0) {
+      parts.push(`${invalidated.length} 条规则指向的出口已删除，已标记为失效（保留原出口，${invalidated.map((entry) => entry.id).join('、')}）`)
     }
     if (previousDefault !== null) parts.push(`默认出口由「${previousDefault}」改为「${nextRouting.default}」`)
     if (temporaryRuleCleared && activeTemporary !== null) {
       parts.push(`临时规则 #${activeTemporary.id} 指向已删除的出口，已一并清除`)
     }
-    if (!keepNodes && owned.length > 0 && this.core.status().running) parts.push('内核仍是删除前的配置，重启后生效')
+    if (!keepNodes && (owned.length > 0 || invalidated.length > 0 || previousDefault !== null || temporaryRuleCleared)) {
+      parts.push(this.core.status().running ? '不自动重启内核：内核仍是删除前的配置，重启后生效' : '不自动重启内核，重启后生效')
+    }
 
     const message = parts.join('；')
     this.log.push('action', message)
-    const diagnostics: Diagnostic[] = disabled.map((entry) => ({
+    const diagnostics: Diagnostic[] = invalidated.map((entry) => ({
       severity: 'warning' as const,
-      code: 'subscription/rule-disabled',
+      code: 'subscription/rule-invalidated',
       path: entry.path,
-      message: `出口 "${entry.previousOut}" 随订阅删除，规则 #${entry.id} 已把出口改到 ${rewriteExit} 并禁用；改好出口后再启用`,
+      message: `出口 "${entry.previousOut}" 随订阅「${record.name}」删除，规则 #${entry.id} 已失效；改到可用出口并显式传 invalid:false 后才生效`,
       ruleId: entry.id,
     }))
     if (temporaryRuleCleared && activeTemporary !== null) {
@@ -1521,7 +1808,7 @@ export class ProxyService {
       exits,
       affectedRules: affectedRules.map((rule) => rule.id),
       defaultAffected,
-      disabledRules: disabled.map((entry) => entry.id),
+      invalidatedRules: invalidated.map((entry) => entry.id),
       previousDefault,
       temporaryRuleAffected,
       temporaryRuleCleared,
@@ -1555,6 +1842,11 @@ export class ProxyService {
 
   /** 选节点；`id` 可以写节点 id、出口名或名字。会写入状态，但不自动重启内核。 */
   async selectNode(id: string): Promise<{ ok: boolean; message: string }> {
+    return await this.runRuleMutation(undefined, () => this.selectNodeLocked(id))
+  }
+
+  /** `selectNode` 的串行主体；调用时已持有规则互斥锁。 */
+  private async selectNodeLocked(id: string): Promise<{ ok: boolean; message: string }> {
     const node = this.store.nodes().find(
       (entry) => entry.id === id || entry.tag === id || nodeLabel(entry) === id,
     )
@@ -1565,16 +1857,35 @@ export class ProxyService {
     return { ok: true, message: `已选中 ${label}；重启内核后生效` }
   }
 
-  /** 启停内核。 */
+  /**
+   * 启停内核。
+   *
+   * 规则锁只保护「选中节点检查 + buildConfig 快照」，耗时的内核启停放在锁外，
+   * 这样内核处于 starting 时仍能保存规则 / 临时规则并走延迟应用路径。
+  */
   async coreAction(action: CoreAction): Promise<{ ok: boolean; message: string; status: CoreStatus }> {
     if (action === 'stop') {
-      await this.core.stop()
-      return { ok: true, message: '内核已停止', status: this.core.status() }
+      this.stopRequested = true
+      try {
+        return await this.runRuleMutation(undefined, async () => {
+          await this.core.stop()
+          return { ok: true, message: '内核已停止', status: this.core.status() }
+        })
+      } finally {
+        this.stopRequested = false
+      }
     }
-    if (this.store.selectedNode() === null) {
-      return { ok: false, message: '还没有选中的节点，先导入订阅并选一个节点', status: this.core.status() }
+
+    const prepared = await this.runRuleMutation(undefined, async () => {
+      if (!this.hasSelectedNode()) {
+        return { ok: false as const, message: '还没有选中的节点，先导入订阅并选一个节点', status: this.core.status() }
+      }
+      return { ok: true as const, built: this.buildConfig() }
+    })
+    if (!prepared.ok) {
+      return { ok: false, message: prepared.message, status: prepared.status }
     }
-    const built = this.buildConfig()
+    const built = prepared.built
     try {
       if (action === 'restart' && this.core.status().running) await this.core.stop('internal')
       await this.core.start(built.config, built.proxyLabel)
@@ -1594,21 +1905,30 @@ export class ProxyService {
    * （`-test` + spawn + 等端口），期间用户按了停止就把刚起来的进程停回去，而且要把这个
    * 「停」记成用户的意图（`stop('user')`）—— 否则「本应运行」还留着 true，下一轮看门狗
    * 又会把它拉起来。
+   *
+   * 规则锁只用于前置检查与 buildConfig 快照；耗时的 resolveBinary / core.apply 在锁外执行，
+   * 期间规则 / 临时规则仍可保存（starting 时会延迟应用），apply 之后继续检查停止意图。
    * @param reason - 触发重启的原因，写进日志。
    */
   async revive(reason: string): Promise<void> {
+    // 先做一次无锁快速检查，避免已停止/已卸载时还去碰二进制；进入锁后再检查一次。
     if (this.disposed) throw new Error('插件已卸载')
-    // 用户已经点了「停止」：他要的是「停着」。看门狗在探测到内核没了之后不该把它拉起来。
     if (!this.core.wanted) throw new Error('用户已停止内核')
-    // 在任何 await 之前记下停止次数：这之后的任一时刻用户都可能点「停止」。
-    const epoch = this.core.stopEpoch
-    if (this.store.selectedNode() === null) throw new Error('还没有选中的节点')
     const binary = await this.core.resolveBinary()
     if (binary.path === null) throw new Error(binary.error ?? '没有可用的 xray 可执行文件')
-    const built = this.buildConfig()
+    const prepared = await this.runRuleMutation(undefined, async () => {
+      if (this.disposed) throw new Error('插件已卸载')
+      // 用户已经点了「停止」：他要的是「停着」。看门狗在探测到内核没了之后不该把它拉起来。
+      if (!this.core.wanted) throw new Error('用户已停止内核')
+      // 在任何 await 之前记下停止次数：这之后的任一时刻用户都可能点「停止」。
+      const epoch = this.core.stopEpoch
+      if (!this.hasSelectedNode()) throw new Error('还没有选中的节点')
+      return { epoch, built: this.buildConfig() }
+    })
+    if (this.disposed || this.core.stopEpoch !== prepared.epoch) throw new Error('重启期间用户已停止内核')
     this.log.push('action', `看门狗重启内核：${reason}`)
-    const outcome = await this.core.apply(built.config, built.proxyLabel)
-    if (this.core.stopEpoch !== epoch || this.disposed) {
+    const outcome = await this.core.apply(prepared.built.config, prepared.built.proxyLabel)
+    if (this.core.stopEpoch !== prepared.epoch || this.disposed || this.stopRequested) {
       // 用户的「停止」优先于看门狗的「重启」：把刚起来的进程停回去，并把这个「停」
       // 记成用户的意图 —— 用 internal 会留下 desired，下一轮看门狗又会拉起。
       await this.core.stop('user')
@@ -1616,6 +1936,11 @@ export class ProxyService {
       throw new Error('重启期间用户已停止内核')
     }
     if (!outcome.applied) throw new Error(outcome.error ?? '内核拒绝启动')
+  }
+
+  /** 当前是否有一个真实存在的选中节点（防止悬空 id 被当成可启动）。 */
+  private hasSelectedNode(): boolean {
+    return selectedNodeView(this.store.nodes(), this.store.selectedNode()) !== null
   }
 
   /** 插件卸载：停内核、关存储域。 */
@@ -1644,6 +1969,8 @@ export class ProxyService {
    */
   async boot(): Promise<void> {
     try {
+      // 先归一化历史数据，再自动启动内核：避免用多条订阅/孤儿节点/悬空选中生成配置。
+      await this.normalizeState()
       const binary = await this.core.resolveBinary()
       ensureDataDir(this.config)
       if (binary.path === null) {
@@ -1680,26 +2007,31 @@ export class ProxyService {
    * 按配置自动启动内核：`autoStart` 开启、有选中节点、内核未在运行、端口空闲时才尝试。
    *
    * 失败只写日志，交给面板的启停按钮重试；插件卸载后不会再拉起内核。
+   * 规则锁只保护前置检查与 buildConfig 快照，core.start 在锁外执行。
    */
   async autoStart(): Promise<void> {
-    if (this.disposed) return
-    if (!this.config.autoStart) {
-      this.log.push('action', '自动启动已关闭（autoStart: false）')
-      return
-    }
-    const state = this.core.status().state
-    if (state === 'running' || state === 'starting') return
-    if (this.store.selectedNode() === null) {
-      this.log.push('action', '自动启动跳过：还没有选中节点')
-      return
-    }
+    const prepared = await this.runRuleMutation(undefined, async () => {
+      if (this.disposed) return null
+      if (!this.config.autoStart) {
+        this.log.push('action', '自动启动已关闭（autoStart: false）')
+        return null
+      }
+      const state = this.core.status().state
+      if (state === 'running' || state === 'starting') return null
+      if (!this.hasSelectedNode()) {
+        this.log.push('action', '自动启动跳过：还没有选中节点')
+        return null
+      }
+      return { epoch: this.core.stopEpoch, built: this.buildConfig() }
+    })
+    if (prepared === null) return
     const binary = await this.core.resolveBinary()
     if (binary.path === null) {
       this.log.push('error', `自动启动跳过：${binary.error ?? '没有可用的 xray 可执行文件'}`)
       return
     }
-    if (this.disposed) return
-    const built = this.buildConfig()
+    if (this.disposed || this.core.stopEpoch !== prepared.epoch) return
+    const built = prepared.built
     this.log.push('action', '自动启动：跟随插件加载启动内核')
     try {
       await this.core.start(built.config, built.proxyLabel)
@@ -1724,6 +2056,39 @@ export class ProxyService {
       subscriptions: snapshot.subscriptions,
     }
   }
+}
+
+/** 多订阅归一化排序：updatedAt 最新优先，其次 addedAt 最新，最后 id 升序保证确定性。 */
+function compareSubscriptions(a: SubscriptionRecord, b: SubscriptionRecord): number {
+  if (a.updatedAt !== b.updatedAt) return b.updatedAt - a.updatedAt
+  if (a.addedAt !== b.addedAt) return b.addedAt - a.addedAt
+  return a.id < b.id ? -1 : a.id > b.id ? 1 : 0
+}
+
+/** 把 out 命中被删出口的规则标记为失效（保留原 out/enabled 并深拷贝）。 */
+function invalidateRulesForExits(
+  current: Routing,
+  removedExits: ReadonlySet<string>,
+): { routing: Routing; affected: { id: string; path: string; previousOut: string }[] } {
+  if (removedExits.size === 0) return { routing: current, affected: [] }
+  const routing = deepClone(current)
+  const affected: { id: string; path: string; previousOut: string }[] = []
+  routing.rules.forEach((rule, index) => {
+    if (!removedExits.has(rule.out)) return
+    affected.push({ id: rule.id, path: `routing.rules[${index}].out`, previousOut: rule.out })
+    rule.invalid = true
+  })
+  return { routing, affected }
+}
+
+/** default 指向被删出口时改到 fallback，并返回原值；否则原样返回。 */
+function rewriteDefaultForRemovedExit(
+  routing: Routing,
+  removedExits: ReadonlySet<string>,
+  fallback: string,
+): { routing: Routing; previousDefault: string | null } {
+  if (!removedExits.has(routing.default)) return { routing, previousDefault: null }
+  return { routing: { ...routing, default: fallback }, previousDefault: routing.default }
 }
 
 function describeChanges(changes: { added: string[]; replaced: string[]; removed: string[]; defaultChanged: boolean; total: number }): string {

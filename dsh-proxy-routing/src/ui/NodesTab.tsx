@@ -9,6 +9,7 @@ import { useState } from 'react'
 import type { NodeSummary, SubscriptionSummary } from './api.ts'
 import { Actions, Button, Empty, Field, Form, Hint, TextInput } from './Controls.tsx'
 import { nodeLabelOf } from './labels.ts'
+import { fill } from './locale.ts'
 import { useTranslate } from './locale-context.tsx'
 import css from './Panel.module.css'
 
@@ -20,7 +21,7 @@ export interface NodesTabProps {
   subscriptions: readonly SubscriptionSummary[]
   /** 是否有写操作在途。 */
   busy: boolean
-  /** 导入一条订阅。 */
+  /** 导入一条订阅；已有订阅时后端会替换当前订阅及其全部节点。 */
   onImport: (url: string, name: string) => void
   /** 对全部节点测延迟。 */
   onLatency: () => void
@@ -35,9 +36,15 @@ export function NodesTab(props: NodesTabProps) {
   const t = useTranslate()
   const [url, setUrl] = useState('')
   const [name, setName] = useState('')
+  const subscription = props.subscriptions[0]
 
   return (
     <div>
+      {subscription === undefined ? null : (
+        <div className={css['replaceNotice']} role="note">
+          {t('nodes.replaceNotice')}
+        </div>
+      )}
       <Form>
         <Actions place="lead">
           <Button
@@ -48,7 +55,7 @@ export function NodesTab(props: NodesTabProps) {
               setUrl('')
             }}
           >
-            {t('nodes.import')}
+            {subscription === undefined ? t('nodes.import') : t('nodes.importReplace')}
           </Button>
           <Button
             disabled={props.busy || props.nodes.length === 0}
@@ -84,12 +91,15 @@ export function NodesTab(props: NodesTabProps) {
         </div>
       ))}
 
-      {props.subscriptions.length > 0 ? (
+      {subscription === undefined ? null : (
         <Hint space="spaced">
           {t('nodes.subscriptions')}：
-          {props.subscriptions.map((record) => `${record.name}（${record.nodeCount}）`).join('、')}
+          {fill(t('nodes.subscriptionSummary'), {
+            name: subscription.name,
+            count: String(subscription.nodeCount),
+          })}
         </Hint>
-      ) : null}
+      )}
     </div>
   )
 }

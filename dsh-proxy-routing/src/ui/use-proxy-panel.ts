@@ -8,7 +8,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, describeError } from './api.ts'
 import type {
-  CheckResult, Diagnostic, MessageResult, PanelState, Routing, WriteResult,
+  CheckResult, Diagnostic, MessageResult, PanelState, Routing, SubscriptionImportResult, WriteResult,
 } from './api.ts'
 import type { LocaleKey } from './locale.ts'
 
@@ -47,7 +47,7 @@ export interface ProxyPanelController {
   readonly stop: () => void
   /** 重启内核。 */
   readonly restart: () => void
-  /** 导入一条订阅。 */
+  /** 导入一条订阅；成功后以服务端快照重置草稿。 */
   readonly importSubscription: (url: string, name: string) => void
   /** 对所有节点测一轮 TCP 延迟。 */
   readonly testLatency: () => void
@@ -161,12 +161,35 @@ export function useProxyPanel(t: (key: LocaleKey) => string): ProxyPanelControll
 
   const importSubscription = useCallback(
     (url: string, name: string) => {
-      void run(async () => (await api<MessageResult>('/subscription', {
-        url,
-        ...(name === '' ? {} : { name }),
-      })).message)
+      void (async () => {
+        setBusy(true)
+        setError('')
+        try {
+          const result = await api<SubscriptionImportResult>('/subscription', {
+            url,
+            ...(name === '' ? {} : { name }),
+          })
+          setMessage(result.message)
+          const succeeded = result.subscription !== undefined
+            ? result.subscription !== null
+            : (result.added ?? 0) > 0 || (result.updated ?? 0) > 0
+          if (!succeeded) return
+          // 导入成功会删除旧订阅/节点并让旧规则失效；即使用户有未应用草稿，也必须丢弃它，
+          // 否则下一次应用会用旧草稿覆盖后端刚写入的失效状态。
+          dirtyRef.current = false
+          setDirty(false)
+          setDiagnostics([])
+          const next = await api<PanelState>('/state')
+          setState(next)
+          setDraft({ default: next.routing.default, rules: next.routing.rules })
+        } catch (caught) {
+          setError(describeError(caught))
+        } finally {
+          setBusy(false)
+        }
+      })()
     },
-    [run],
+    [],
   )
 
   const testLatency = useCallback(() => {

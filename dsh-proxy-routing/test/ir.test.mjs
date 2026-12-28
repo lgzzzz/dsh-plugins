@@ -2,7 +2,14 @@
  * 规则形状校验：字段类型、枚举、数值、id、规模上限。
  */
 
-import { applyRoutingPatch, moveRule, validateRoutingShape } from '../src/ir.ts'
+import {
+  applyRoutingPatch,
+  isRuleEffective,
+  isRuleInvalidated,
+  moveRule,
+  normalizeRuleInvalidFlags,
+  validateRoutingShape,
+} from '../src/ir.ts'
 import { check, checkEqual, checkHasCode, checkNoError, finish } from './helpers.mjs'
 
 const valid = {
@@ -38,6 +45,26 @@ checkHasCode(validateRoutingShape(badId), 'rule/id-invalid', '非法 id 被拒')
 
 const missingId = { default: 'proxy', rules: [{ match: { port: ['80'] }, out: 'proxy' }] }
 checkHasCode(validateRoutingShape(missingId), 'rule/id-missing', '缺少 id 被拒')
+
+const invalidShape = { default: 'proxy', rules: [{ id: 'stale', invalid: true, match: { port: ['80'] }, out: 'gone' }] }
+checkEqual(validateRoutingShape(invalidShape), [], 'invalid 布尔字段通过形状校验')
+for (const value of ['true', 1, null, {}, []]) {
+  const diagnostics = validateRoutingShape({
+    default: 'proxy',
+    rules: [{ id: 'x', invalid: value, match: { port: ['80'] }, out: 'proxy' }],
+  })
+  const hit = diagnostics.find((entry) => entry.code === 'rule/invalid-invalid')
+  check(hit !== undefined, `invalid=${JSON.stringify(value)} 被形状校验拒绝`)
+  checkEqual(hit?.path, 'routing.rules[0].invalid', 'invalid 诊断路径指向字段')
+}
+checkEqual(validateRoutingShape({
+  default: 'proxy',
+  rules: [{ id: 'x', invalid: false, match: { port: ['80'] }, out: 'proxy' }],
+}), [], 'invalid:false 也是合法布尔值')
+check(
+  !validateRoutingShape(invalidShape).some((entry) => entry.code === 'rule/unknown-field'),
+  'invalid 已列入允许字段，不再报未知字段',
+)
 
 const emptyMatch = { default: 'proxy', rules: [{ id: 'x', match: {}, out: 'proxy' }] }
 checkHasCode(validateRoutingShape(emptyMatch), 'rule/match-empty', '空 match 被拒')
@@ -98,5 +125,111 @@ check(deleted.routing.rules !== base.rules && base.rules.length === 2, '补丁�
 const moved = moveRule(base, 0, 1)
 checkEqual(moved.rules.map((rule) => rule.id), ['b', 'a'], '移动规则改变顺序')
 checkEqual(moveRule(base, 0, 9).rules.map((rule) => rule.id), ['a', 'b'], '越界移动原样返回')
+
+console.log('ir: 失效状态与归一化')
+
+checkEqual(isRuleInvalidated({ invalid: true }), true, 'invalid:true 判定为失效')
+checkEqual(isRuleInvalidated({ invalid: false }), false, 'invalid:false 不算失效')
+checkEqual(isRuleInvalidated({}), false, '省略 invalid 不算失效')
+checkEqual(isRuleEffective({}), true, '省略 enabled/invalid 的规则有效')
+checkEqual(isRuleEffective({ enabled: false }), false, 'enabled:false 不生效')
+checkEqual(isRuleEffective({ invalid: true }), false, 'invalid:true 不生效')
+checkEqual(isRuleEffective({ enabled: true, invalid: true }), false, 'enabled:true 也不能让失效规则生效')
+checkEqual(isRuleEffective({ enabled: false, invalid: false }), false, 'invalid:false 不会打开停用规则')
+
+const storedForNormalize = {
+  default: 'proxy',
+  rules: [
+    {
+      id: 'stale',
+      name: '旧规则',
+      enabled: false,
+      invalid: true,
+      match: { domain: ['domain:stale.example'] },
+      out: 'old-node',
+    },
+    { id: 'normal', match: { domain: ['domain:normal.example'] }, out: 'direct' },
+  ],
+}
+const staleWithoutInvalid = {
+  id: 'stale',
+  name: '旧规则',
+  enabled: false,
+  match: { domain: ['domain:stale.example'] },
+  out: 'old-node',
+}
+
+const omitted = normalizeRuleInvalidFlags({
+  default: 'proxy',
+  rules: [staleWithoutInvalid],
+}, storedForNormalize)
+checkEqual(omitted.rules[0].invalid, true, '省略 invalid 时原本失效的规则保持失效')
+
+const changed = normalizeRuleInvalidFlags({
+  default: 'proxy',
+  rules: [{
+    id: 'stale',
+    name: '改名',
+    enabled: true,
+    match: { domain: ['domain:stale.example'] },
+    out: 'new-node',
+  }],
+}, storedForNormalize)
+checkEqual(changed.rules[0].invalid, true, '只改 enabled / out / name 仍保持失效')
+checkEqual(changed.rules[0].name, '改名', '归一化保留改动后的 name')
+checkEqual(changed.rules[0].out, 'new-node', '归一化保留改动后的 out')
+checkEqual(changed.rules[0].enabled, true, '归一化保留改动后的 enabled')
+
+const reordered = normalizeRuleInvalidFlags({
+  default: 'proxy',
+  rules: [
+    storedForNormalize.rules[1],
+    staleWithoutInvalid,
+  ],
+}, storedForNormalize)
+checkEqual(reordered.rules.map((rule) => rule.id), ['normal', 'stale'], '归一化保持候选顺序')
+checkEqual(reordered.rules[1].invalid, true, '规则换顺序也不解除失效')
+
+const explicitTrue = normalizeRuleInvalidFlags({
+  default: 'proxy',
+  rules: [{ ...staleWithoutInvalid, invalid: true }],
+}, storedForNormalize)
+checkEqual(explicitTrue.rules[0].invalid, true, '失效规则显式 invalid:true 仍是失效')
+
+const explicitFalse = normalizeRuleInvalidFlags({
+  default: 'proxy',
+  rules: [{ ...staleWithoutInvalid, out: 'new-node', invalid: false }],
+}, storedForNormalize)
+check(!('invalid' in explicitFalse.rules[0]), '失效规则显式 invalid:false 后移除标记')
+checkEqual(explicitFalse.rules[0].enabled, false, '清除失效不改变 enabled')
+checkEqual(explicitFalse.rules[0].out, 'new-node', '显式清除失效不覆盖新 out')
+
+const normalWithTrue = normalizeRuleInvalidFlags({
+  default: 'proxy',
+  rules: [{ ...storedForNormalize.rules[1], invalid: true }],
+}, storedForNormalize)
+check(!('invalid' in normalWithTrue.rules[0]), '正常规则传 invalid:true 会被忽略并移除')
+
+const normalWithFalse = normalizeRuleInvalidFlags({
+  default: 'proxy',
+  rules: [{ ...storedForNormalize.rules[1], invalid: false }],
+}, storedForNormalize)
+check(!('invalid' in normalWithFalse.rules[0]), '正常规则上的 invalid:false 也会被归一化移除')
+
+const freshWithTrue = normalizeRuleInvalidFlags({
+  default: 'proxy',
+  rules: [{ id: 'fresh', match: { port: ['80'] }, out: 'direct', invalid: true }],
+}, storedForNormalize)
+check(!('invalid' in freshWithTrue.rules[0]), '新规则传 invalid:true 不会变成失效规则')
+
+const nonBoolean = normalizeRuleInvalidFlags({
+  default: 'proxy',
+  rules: [{ ...staleWithoutInvalid, invalid: 'yes' }],
+}, storedForNormalize)
+checkEqual(nonBoolean.rules[0].invalid, 'yes', '非布尔 invalid 保留给形状校验报错')
+checkEqual(storedForNormalize.rules[0].invalid, true, '归一化不修改库里的原规则')
+
+const unshaped = { default: 'proxy', rules: 'bad' }
+checkEqual(normalizeRuleInvalidFlags(unshaped, storedForNormalize), unshaped, '形状不可辨认时原样返回')
 
 finish('ir')

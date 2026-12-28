@@ -67,7 +67,7 @@
 | 分流规则编辑 / 校验 / 应用 | ✅ 结构化 | | 核心 |
 | 规则仿真（这条流量走哪） | ✅ | | v2rayA 没有，AI 调试的关键 |
 | 节点 / 服务器管理 | ✅ 单节点选择 | 多分组、负载均衡 | MVP 用确定性选择，便于解释 |
-| 订阅导入 / 更新 | ✅ ss/vmess/vless/trojan + base64 | hysteria2、Clash YAML | 四种协议覆盖大多数机场 |
+| 订阅导入 / 替换 | ✅ ss/vmess/vless/trojan + base64 | hysteria2、Clash YAML | 单订阅替换：导入成功清空旧订阅与全部旧节点 |
 | 延迟测试 | ✅ TCP 握手 | 真流量测速 | 便宜够用 |
 | 内核生命周期 | ✅ 单实例 | | 只认上游 xray |
 | 嗅探 sniffing | ✅ | | `protocol` 匹配依赖它 |
@@ -181,6 +181,7 @@ type Rule = {
   id: string                      // 稳定标识，供增量编辑与诊断引用
   name?: string                   // 人类可读的名字，UI 与 explain 用
   enabled?: boolean               // 默认 true
+  invalid?: boolean               // 服务端维护的失效态；只有失效规则持久化 true，正常规则省略
   match: Match
   out: string                     // 出口名：proxy / direct / block / 节点 tag
 }
@@ -213,6 +214,8 @@ type Match = {
 
 `geosite:`、`geoip:`、`ext:`、`domain:`、`full:`、`regexp:` 这些前缀**不是语法，是值约定**——它们本来就是 xray 的字符串格式，原样保留。
 
+`invalid` 是服务端维护的失效态，不是调用方随手写的开关：正常规则不落盘该字段，只有失效规则持久化 `invalid: true`。它与 `enabled` 正交——`enabled: false` 是主动停用，`invalid` 表示规则引用的出口已随库存变更消失；两者都让规则跳过编译与仿真，但修复失效只把 `out` 写为可用出口并显式传 `invalid: false`，原来的 `enabled` 原样保留。同 tag 的新节点不会自动清除它。
+
 `user`、`attrs`、`balancerTag`、`domainMatcher` 这些字段暂不开放：它们对应多用户、属性路由、负载均衡等能力，等相应的节点/入站功能落地再加，避免 schema 先长出用不上的分支。
 
 ### 6.3 编译映射
@@ -231,18 +234,20 @@ type Match = {
 | `rule.out` | `outboundTag` |
 | `routing.default` | 末尾追加一条 catch-all 规则 |
 | `enabled: false` | 编译时跳过，保留在库里 |
+| `invalid: true` | 编译时跳过（即使 `enabled` 为 true），`skipped` 记录原因，`stats.invalid` 计数 |
 
 编译时按 v2rayA 的做法**前置注入**两条隐式规则：代理服务器自身地址 → `direct`（防环）、Apple Push 域名 → `direct`。这两条不占 IR 的 id，只在编译产物里出现。
 
 ### 6.4 语义检查
 
-1. **出口必须存在**：`proxy`/`direct`/`block` 内置，其余必须是节点库存里真实存在的出口名（分组或单个节点）——否则报错。
+1. **出口必须存在**：`proxy`/`direct`/`block` 内置，其余必须是节点库存里真实存在的出口名（分组或单个节点）——否则报错。失效规则例外：它引用的旧出口允许已经不存在，只给 `rule/invalid` warning，不报出口缺失 error；它也不参与顺序遮蔽判断。非失效规则的未知出口与不存在的 `default` 仍然是 error。
 2. **id 唯一且稳定**：重复 id 直接拒绝；`id` 只允许 `[a-z0-9_-]{1,32}`。
 3. **顺序遮蔽**：前序规则完全覆盖后续规则时给 warning（例如前面有一条 `{domain:["geosite:cn"]} -> direct`，后面又写 `{domain:["domain:baidu.com"]} -> us`，后者永远不会命中）。
 4. **`protocol` 需要嗅探**：用了 `protocol` 而嗅探未开 → warning + 一键开启。
 5. **`ext:` 路径逃逸**：只允许数据目录内的 `.dat`，`../` 一律拒绝。
 6. **geo 标签存在性**：`geosite:openai` 若不在已加载的 `.dat` 里，内核会拒绝启动（`illegal domain rule`）；能检测就提前报，检测不了降级为 warning。
 7. **规模上限**：规则条数、单条条件的值个数、`ext` 文件大小都要有上限，避免一次写入把内核拖死。
+8. **失效态的修复门槛**：写入与校验共用同一套候选归一化——已有失效规则只有在 `out` 是当前可用出口且显式传 `invalid: false` 时才清除 `invalid`；省略 `invalid`，或只改 `out` / `enabled` / `name` / 顺序而没有显式 `invalid: false`，都保持失效。正常规则或新规则传 `invalid: true` 被忽略，`invalid: false` 归一化移除。修复保留原来的 `enabled`。`check` 对失效规则只产生 warning，只要没有 error，`valid` 仍为 true。
 
 ### 6.5 仿真 explain
 
@@ -264,6 +269,7 @@ type Match = {
 - `domain` 匹配的是**目的地域名**（SOCKS 传入的域名，或嗅探出的 SNI）；只给 IP 时 `domain` 条件不参与。
 - `ip` 条件在 `domainStrategy: AsIs` 下只对 IP 目标生效；`IPIfNonMatch` 会先解析域名再重试。
 - `geosite:`/`geoip:` 需要解析 `.dat` 才能精确判断；没解析时返回 `"unknown"` 而不是假装匹配。
+- `invalid: true` 的规则不参与匹配判断，并在 `warnings` 里说明；即使 `enabled: true` 也不会命中，修复后才重新参与仿真。
 
 `geosite.dat` / `geoip.dat` 是 v2fly 的 protobuf 格式，字段极简（`GeoIPList{entry{country_code, cidr[]}}`、`GeoSiteList{entry{country_code, domain{type,value}[]}}`），写一个 ~100 行的手工 protobuf 读取器即可，不必引重依赖。
 
@@ -279,16 +285,16 @@ type Match = {
 
 | 工具 | 类型 | 作用 | 关键返回 |
 |---|---|---|---|
-| `proxy_status` | 读 | 内核状态、端口、生效规则数（含临时规则）、当前临时规则、最后错误 | `{running, ports, ruleCount, enabledRuleCount, temporaryRule, lastError}` |
-| `proxy_nodes_list` | 读 | 分组、节点、协议、延迟、订阅状态 | 脱敏后的节点列表 |
-| `proxy_subscription_add` | 写 | 添加/更新订阅并同步 | `{added, updated, skipped, errors}` |
-| `proxy_subscription_remove` | 写 | 移除订阅及其节点；规则仍引用被删出口时默认拒绝，`force` 才继续 | `{removed, nodeCount, affectedRules, disabledRules, previousDefault}` |
+| `proxy_status` | 读 | 内核状态、端口、生效规则数（含临时规则；`enabledRuleCount` 只统计有效且启用，`invalidRuleCount` 统计失效）、当前临时规则、最后错误 | `{running, ports, ruleCount, enabledRuleCount, invalidRuleCount, temporaryRule, lastError}` |
+| `proxy_nodes_list` | 读 | 当前单订阅、节点、协议、延迟、订阅状态 | 脱敏后的节点列表 |
+| `proxy_subscription_add` | 写 | 用新订阅替换全部订阅与节点（含独立节点）；失败保留旧状态；不重启内核 | `{added, updated, skipped, errors, removedSubscriptions, removedNodeCount, invalidatedRules, previousDefault, temporaryRuleAffected, temporaryRuleCleared, selectedNode, diagnostics, subscription, sample, message}`（`updated` 恒为 0） |
+| `proxy_subscription_remove` | 写 | 移除订阅及其节点；规则、临时规则或 `default` 仍引用被删出口时默认拒绝，`force` 才继续（受影响规则失效，不改写出口） | `{removed, nodeCount, affectedRules, invalidatedRules, previousDefault, temporaryRuleAffected, temporaryRuleCleared, selectedNode, diagnostics, message}` |
 | `proxy_latency_test` | 读 | 并发测指定节点/全部节点 TCP 握手（单节点 3 秒超时） | `{nodeId, ms, ok}` |
-| `proxy_routing_read` | 读 | 当前永久 IR + 当前临时规则 + 编译摘要 + 可用出口名 | `{default, rules, temporaryRule, exits, compiled, diagnostics}` |
+| `proxy_routing_read` | 读 | 当前永久 IR（失效规则带 `invalid: true`）+ 当前临时规则 + 编译摘要 + 可用出口名 | `{default, rules, temporaryRule, exits, compiled, diagnostics}` |
 | `proxy_traffic_read` | 读 | 内核访问日志：某域名/IP 实际走了哪个出口 | `{live, entries, summary}` |
-| `proxy_routing_check` | 读 | 只校验不落盘：schema、语义、编译、拟生成配置 | 诊断数组（带 ruleId）+ 出口名 |
-| `proxy_route_explain` | 读 | 仿真一条流命中哪条规则 | 见 §6.5 |
-| `proxy_routing_write` | 写 | 改永久规则并应用（含回滚）；保留临时规则 | diff + 应用结果 + 新状态 |
+| `proxy_routing_check` | 读 | 只校验不落盘：schema、语义、编译、拟生成配置；失效规则只给 warning | 诊断数组（带 ruleId）+ 归一化后的 `rules` + 出口名 |
+| `proxy_route_explain` | 读 | 仿真一条流命中哪条规则；失效规则跳过并提示 | 见 §6.5 |
+| `proxy_routing_write` | 写 | 改永久规则并应用（含回滚）；保留临时规则；修复失效需让 `out` 指向可用出口并显式 `invalid: false` | diff + 应用结果 + 新状态 |
 | `proxy_routing_temp` | 写 | 设置或清除唯一一条临时规则（排在永久规则之前，TTL 到期自动失效）；内核在跑时立即应用 | `{saved, applied, temporaryRule, previousTemporaryRule, diagnostics, core, message, routing}` |
 
 设计取舍：
@@ -297,7 +303,7 @@ type Match = {
 - **临时规则独立于永久规则**：同一时刻只有一条，排在全部永久规则之前；`proxy_routing_read` 里单独返回 `temporaryRule`，`proxy_routing_write` 不会改动它；按绝对到期时间持久化，到期自动撤下并在运行中的内核上应用（启动中则等启动落定后应用）。
 - **预测与实际分开**：`proxy_route_explain` 仿真「应该走哪」，`proxy_traffic_read` 读访问日志回答「实际走了哪」；后者的出口是内核真正执行的 outboundTag。
 - **不做 `proxy_apply` 大工具**：写操作只有"改规则"、"改临时规则"和"改订阅"三类，参数少、语义清楚。
-- **订阅增删对称**：`add` 与 `remove` 都只改库、不重启内核，重启后生效。`remove` 先查规则：还有规则、临时规则或 `default` 指向将被删除的出口时不静默丢出口 —— 默认拒绝并报出受影响的规则，`force: true` 才把这些规则禁用、出口改到 `proxy`（没有节点时 `direct`），`default` 同样改写，临时规则会被清除。
+- **单订阅替换与失效态**：`add` 成功会把库存整体换成新订阅的节点——旧订阅与全部旧节点（包括 `keepNodes` 留下的独立节点）都删除；`remove` 的 `force: true` 也统一为失效语义：引用被删节点 tag 的永久规则保留原 `out` 与 `enabled`，只标 `invalid: true`，不再被改写出口或强制禁用。`default` 指向被删出口时，有节点则落到 `proxy`，否则 `direct`；受影响的临时规则被清除并取消定时器。两个入口都不重启内核，结果与日志说明重启后生效。`add` 在锁外下载解析，至少解析到 1 个节点才进入替换；锁内重新读取状态，删除所有旧订阅与旧节点，新节点以空库存分配 id/tag，选中新订阅第一个节点，预校验最终规则后写库，异常时按快照尽力回滚。下载、解析、空结果、取消或预校验失败都不触碰旧状态。`remove` 仍先查规则：还有规则、临时规则或 `default` 指向将被删除的出口且没带 `force` 时拒绝并报出受影响的规则；`keepNodes: true` 只删订阅记录，节点留作独立节点，因此不会让规则失效。结果字段 `invalidatedRules` 列出被置为失效的规则，诊断码为 `subscription/rule-invalidated`。
 - 工具名统一 `proxy_` 前缀，避免和未来内置工具撞名。
 - `proxy_routing_check` 与 `proxy_routing_write` 参数同构（`routing` 或 `upsert`/`delete`），只是不落盘；这样"先校验再写"两次调用的输入完全一致，模型不用换形状。
 - **工具超时**：每个工具声明 `timeoutMs: 5000`，由 DSH 的超时策略在超时后中止 `exec.signal`；订阅下载、TCP 延迟探测、`xray -test` 与内核启动都把信号传到底层并尽早收尾。规则写入若在应用阶段被取消，回滚已保存的规则并停掉/回滚内核操作。延迟测试并发执行且单节点 3 秒超时，逐节点结果在外层 5 秒超时前返回。
@@ -335,7 +341,9 @@ type Match = {
 }
 ```
 
-`Rule` 的结构就是 §6.2 的定义；实际 schema 把它的字段**内联**进 `rules` 和 `upsert` 的 `items`，不用 `$ref`——不同模型 provider 对 `$defs` 的支持不一致，内联最稳，代价只是 schema 变长。`match` 里每个字段都被 JSON Schema 约束住（枚举、端口 pattern、`minProperties: 1`），模型在工具边界就能拿到字段级错误。
+`Rule` 的结构就是 §6.2 的定义；实际 schema 把它的字段（含可选 `invalid`）**内联**进 `rules` 和 `upsert` 的 `items`，不用 `$ref`——不同模型 provider 对 `$defs` 的支持不一致，内联最稳，代价只是 schema 变长。`match` 里每个字段都被 JSON Schema 约束住（枚举、端口 pattern、`minProperties: 1`），模型在工具边界就能拿到字段级错误。
+
+写入与校验共用的候选归一化会先处理 `invalid`：已有失效规则只有在 `out` 是当前可用出口且显式传 `invalid: false` 时才清除失效；省略 `invalid`，或只改 `out` / `enabled` / `name` / 顺序，都保持失效。正常规则或新规则传 `invalid: true` 被忽略，`invalid: false` 归一化移除；只有失效规则持久化 `invalid: true`。修复请求的 `out` 不是可用出口时按 `rule/exit-unknown` 报 error 并拒绝保存；修复保留原来的 `enabled`，停用中的规则修好后仍然停用。同 tag 的新节点不会让失效规则自动恢复。
 
 `execute` 的执行顺序固定：schema 校验 → 语义检查 → 生成新配置 → `xray -test` → 写库 → 重启内核 → 探测端口 → 失败恢复旧库并重启 → 返回结构化结果。写坏规则最多损失一次重启，不会留下半生效状态。
 
@@ -375,6 +383,8 @@ ctx.skills.register({
 分类边界不是"读与写"，而是"schema 是否便宜 + 用法是否要先读文档"：`proxy_routing_read` 是只读的但常驻，
 因为它最常被先问到；`proxy_route_explain` 也是只读的但受控，因为它的四种结论需要 skill 解释。
 
+skill 正文与工具 schema 同步说明失效规则：`invalid` 与 `enabled` 的区别、只有 `out` 是可用出口并显式传 `invalid: false` 才修复、订阅导入是单订阅替换、`remove` 的 `force` 只把受影响规则置为失效而不是禁用并改出口。
+
 ### 7.4 一次真实闭环
 
 用户："openai 和 anthropic 走美国节点，公司域名直连，广告全拦。"
@@ -406,7 +416,9 @@ stopped ──start──► starting ──端口就绪──► running
 ```
 
 - **启动**：`start()` 先探测 socks / http 端口是否已被占用 → 写 `config.generated.json`（0600）→ `ctx.subprocess.spawn` → 轮询端口（250ms × 24，约 6 秒）→ running；`apply()` 在重启前先跑 `xray -test -config` 校验。
+- **启动归一化**：`apply()` 在暴露工具与面板之前、`boot()` 在自动启动之前都会幂等执行归一化：重算保留订阅的 `nodeCount`。库中若存有多条订阅，只保留 `updatedAt` 最新的一条（并列按 `addedAt` 降序、`id` 升序），其余订阅及其名下节点删除；同时删除 `subscriptionId` 指向不存在订阅的孤儿节点。没有 `subscriptionId` 的独立节点（如 `keepNodes` 留下的）始终保留。引用被删 tag 的规则标 `invalid: true`（保留原 `out` 与 `enabled`）；`selectedNode` 指向已删节点时改为剩余节点的第一个（没有则 `null`），原本为 `null` 时保持 `null`。`default` 落到被删 tag 时，仅在仍有剩余节点且最终选中节点非空时改为 `proxy`，否则改为 `direct`；受影响的临时规则清除并取消定时器。归一化可重复执行，结果不变，已归一化的库不会改写任何内容。
 - **自动启动**：`apply()` 末尾走 `boot()`：定位二进制、把路径与版本写进日志，再按 `autoStart`（默认 `true`）启动内核。没有选中节点时跳过；二进制缺失、端口被占用或启动失败只写日志（后两者把状态置为 error），都不阻塞插件加载。`shutdown()` 先标记已卸载，启动流程若在卸载后才完成，会把刚起来的进程停掉。
+- **规则互斥锁**：导入替换、移除、规则写入、临时规则设置 / 到期应用、选节点与启动归一化在锁内读写状态并应用；`coreAction`、`autoStart` 与看门狗 `revive` 只在锁内做前置检查与 `buildConfig` 快照，耗时的 `core.start` / `core.apply` 在锁外执行（`coreAction` 的停止仍由锁内 `core.stop` 完成），以保留内核处于 `starting` 时临时规则先保存、启动落定后延迟应用的契约。已持锁的路径只调用不再加锁的内部实现，避免重入死锁。
 - **端口占用**：spawn 前先探测 socks / http 端口，已被占用就直接失败并在日志与状态里点名是哪个端口，不等端口超时；端口轮询同时等 `handle.done`，进程先退出（二进制不可执行、配置被拒）时立刻失败，避免「新进程已退出、旧进程仍在监听」被误判为 running。
 - **重启**：`terminate()` → `waitForExit()` → 重新 spawn。xray 不支持热加载配置，所以必须重启。
 - **回滚**：保存旧 IR 与新 IR，新配置启动失败时写回旧 IR 再启动一次，把内核 stderr 尾部返回给调用方（与 v2rayA 的 `ApplyCoreConfig` 同款语义）。
@@ -561,6 +573,7 @@ const proxyDomain = defineDomain({
 ```
 
 - **规则**放 `global`，因为 `rules[]` 的顺序就是匹配顺序，拆成表会引入"顺序存哪"的第二份真相；整份原子写更简单。
+- **旧数据收敛**：`routing.rules[]` 里的 `invalid: true` 随规则一起持久化。库中若存在多条订阅并存，启动归一化按 §8 收敛为一条（保留 `updatedAt` 最新，并列按 `addedAt`、`id`），同时修正 `nodeCount`、孤儿节点与悬空选中。
 - **非敏感**：节点地址/端口/协议、分组、UI 偏好 → storage domain。
 - **敏感**：订阅 URL（可能含 token）、节点 UUID/密码/REALITY 私钥 → `ctx.credentials`，domain 里只存 `secretRef`；凭据服务若不接受自定义键，退化为 `$DSH_HOME/proxy/secrets.json`（0600）。
 - **运行时文件**：`$DSH_HOME/proxy/`（0700）放 `config.generated.json`、`config.last-good.json`、`traffic-daily.json`、geo 数据、`audit.log`。不写工作区，不写 `cordis.patch.yml`。
@@ -579,15 +592,17 @@ const proxyDomain = defineDomain({
 │ [x] 直连   国内域名 → 直连     domain geosite:cn             │
 │ [x] 代理   AI → 代理           domain geosite:openai …  🇺🇸 美国01 │
 │ [ ] 直连   公司域名 → 直连     domain domain:corp.example    │
+│ [x] 失效   AI → 代理（原节点已删） [选择可用出口 ▾]             │
 └──────────────────────────────────────────────────────────┘
 ```
 
 - **状态条**：状态点固定在行首，启停按钮紧跟状态点（运行中是重启 / 停止，停止时是主操作「启动」），其后才是状态词与端口 / 规则 / 节点 / 内核版本；不再用弹性空白把按钮推到行末。
 - **规则 tab**：默认出口与校验 / 应用 / 重置在同一行、位于列表上方，按钮紧跟在选择框右侧，该行与列表留出间距；列表每行依次是启用开关、上移 / 下移、删除、出口列、规则名与匹配条件、节点名。出口列固定显示策略（代理 / 直连 / 拦截），节点名统一排在规则名**之后**：`out` 是节点出口时显示该节点，是 `proxy` 时显示当前选中节点，直连 / 拦截不显示。顺序在每一行都一致，规则名里也不再重复写节点名或延迟。默认出口不提供 `proxy`（它只是当前选中节点的别名），只列具体节点与 `direct` / `block`。新增规则只由模型通过工具完成，面板不提供新增表单。
+- **失效规则**：失效行用独立于禁用态的「失效」徽标与样式标出，不与 `enabled: false` 混淆；启用复选框仍独立切换且只改 `enabled`，不会清除 `invalid`。失效行显示原出口提示与「选择可用出口」下拉框（列出当前 `exits`，placeholder 不可选）；用户选中后本地草稿把 `out` 换成所选出口、把 `invalid` 置为 `false`，不改 `enabled`，原本停用的规则修复后仍保持停用。失效行不走 `verdictOf()` 显示成「代理」，而是明确显示失效与原出口。
 - **规则命名**：`name` 统一写「<对象> → <去处>」，去处只写直连 / 代理 / 拦截，不带节点名、延迟与 emoji；对象用产品本名（`GitHub`、`V2EX`），多个对象用 ` / ` 分隔。约定同时写进随插件分发的 `proxy-routing` skill，模型新增规则时照此命名，避免出现「拦截广告」「GitHub 走代理」「OpenCode 走韩国 01（最快 405ms）」三种句式并存。
 - **应用**：先 `check`，有 error 禁用；有 warning 允许但二次确认；应用后 toast 显示变更条数。
 - **仿真**只保留 agent 工具 `proxy_route_explain`（与 `service.explain` 同一实现）；HTTP `POST /proxy-api/explain` 仍在，供排查时直接查一条流量。面板不再提供「模拟」页签。
-- **节点 tab**：导入订阅与测延迟两个按钮在订阅表单的行首、即订阅地址与名字的左侧，按输入框下沿对齐；其下是节点库存（名字、协议、地址与端口）。节点页不提供「选为默认」，默认出口与规则出口都在规则 tab 选择。
+- **节点 tab**：导入订阅与测延迟两个按钮在订阅表单的行首、即订阅地址与名字的左侧，按输入框下沿对齐；其下是节点库存（名字、协议、地址与端口）。只保留一份订阅；已有订阅时显示破坏性替换提示——会删除现有订阅与全部节点，引用旧节点 tag 的规则会失效并需换到可用出口才能恢复，导入在下次内核重启后生效——按钮文案为「导入并替换」，直接执行默认替换。订阅导入成功后即使有未保存的规则草稿也重新拉取 `/state`，把草稿、`dirty` 与诊断重置为服务端快照并保留返回的 `message`；失败或出错不清草稿。节点页不提供「选为默认」，默认出口与规则出口都在规则 tab 选择。
 - **连接 tab**：排在页签第一位，也是面板打开时默认落到的页签；`GET /proxy-api/traffic` 返回访问日志里的最近连接（最新在前），顶部按域名/IP 与出口分类过滤，汇总覆盖整个环形窗口；徽标区分代理 / 直连 / 拦截，代理记录在行末显示实际节点名字，直连与拦截不显示出口。内核停止后仍显示本次会话的历史，并把 `live` 置 false 说明原因。
 - **日志 tab**：`/state` 带回内核与动作日志的尾部（最多 500 行），**最新的在最上面**：接口仍按时间正序返回（`tailText()` 拼内核 stderr 要的是原顺序），只在渲染时倒过来，最新一条不用滚到底才看得到。点明每条连接的出口去「连接」页签看。
 - **流量统计 tab**：排在「连接」之后。`GET /proxy-api/usage?days=30` 返回最近 30 天（升序、缺失天补 0）；页面倒序渲染、今天在最上面，每天一行日期 / 上行 / 下行与一条按窗口内最大日总量归一化的分段横条（上行用品牌色、下行用成功色），顶部汇总整个窗口的上下行，底部写统计边界。30 秒刷新一次，也提供手动刷新。
@@ -595,7 +610,7 @@ const proxyDomain = defineDomain({
 - 客户端取数走 `fetch('/proxy-api/state')`（同源 cookie，`auth: 'required'`），不引 typert 代码生成；状态轮询 2s，页面隐藏时暂停。
 - **按钮**：所有操作按钮统一黑底白字（主操作 / 危险 / 图标形态只保留语义与尺寸差异），悬停提亮、禁用半透明；页签是导航，仍用下划线选中样式。
 - **实现**：`src/client.tsx` 只做注册，`src/ui/Panel.tsx` 摆骨架、五个页签各自成文件，规则/节点的数据与副作用收在 `src/ui/use-proxy-panel.ts`，「连接」页签在 `src/ui/use-traffic.ts`，「流量统计」在 `src/ui/use-usage.ts`；样式写在 `.module.css`（构建期换哈希类名、物化时自注入，见 `docs/dsh-css-architecture/02-build-time-css-pipeline.md`），文案走 `ctx.locale` 并由 `locale-context.tsx` 接成 React 上下文。控件按插件规范自写（不 import `dsh-client-ui-primitives`）：颜色取 `--dsw-alias-*` 令牌跟随主题，按钮固定黑底白字。
-- **显示名**：规则行的出口列固定显示策略（代理 / 直连 / 拦截，由浏览器侧 `verdictOf()` 归一化，与宿主 `classifyOut()` 同口径），具体节点名放在规则名之后的徽标里；默认出口下拉仍直接列节点名字，内置出口显示为代理 / 直连 / 拦截。`out` / `<option value>` 仍是出口名；两套兜底（宿主 `nodeLabel()`、浏览器 `src/ui/labels.ts`）保证半部不同批更新时也不渲染成空白。
+- **显示名**：有效规则行的出口列固定显示策略（代理 / 直连 / 拦截，由浏览器侧 `verdictOf()` 归一化，与宿主 `classifyOut()` 同口径），具体节点名放在规则名之后的徽标里；失效行单独显示失效态与原出口，不按 `verdictOf()` 归一化。默认出口下拉仍直接列节点名字，内置出口显示为代理 / 直连 / 拦截。`out` / `<option value>` 仍是出口名；两套兜底（宿主 `nodeLabel()`、浏览器 `src/ui/labels.ts`）保证半部不同批更新时也不渲染成空白。
 - **旗帜**：订阅的节点名带 🇹🇼 时，展示层（`src/ui/labels.ts` 的 `withChinaFlag()`）换成 🇨🇳；节点名、`out` 与内核 outbound tag 都不变，替换只发生在浏览器侧渲染时。
 
 ## 11. 安全与权限

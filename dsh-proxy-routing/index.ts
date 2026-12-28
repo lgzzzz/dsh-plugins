@@ -43,6 +43,12 @@ export async function apply(ctx: Context, config: unknown): Promise<void> {
 
   const store = await ProxyStore.open(ctx)
   const service = new ProxyService(ctx, resolved, store, log)
+  // 先归一化历史数据，再暴露工具/面板并自动启动内核；boot() 内会再次幂等执行。
+  try {
+    await service.normalizeState()
+  } catch (error) {
+    log.push('error', `启动归一化失败：${(error as Error).message}`)
+  }
 
   // 技能先注册：`proxy-routing` 是改写类工具的解锁条件。
   ctx.effect(() => ctx.skills.register(routingSkill), 'dsh-proxy-routing: routing skill')

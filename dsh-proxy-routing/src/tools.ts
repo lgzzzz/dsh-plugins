@@ -100,6 +100,10 @@ function ruleSchema(): JsonSchemaNode {
       },
       name: { type: 'string', description: '人类可读的名字，UI 与 explain 会显示它。' },
       enabled: { type: 'boolean', description: 'false 表示保留但禁用；省略等于启用。' },
+      invalid: {
+        type: 'boolean',
+        description: '服务端维护的失效标记：失效规则为 true，不参与编译与仿真，普通规则省略。修复时把 out 改到当前可用出口并显式传 invalid: false；只改 enabled/name/out 或省略 invalid 不会解除失效。',
+      },
       match: matchSchema(),
       out: { type: 'string', description: '出口名：proxy / direct / block，或某个节点 tag（以 proxy_routing_read 的 exits 为准）。节点出口在界面上显示为节点名字，见 exitLabels。' },
     },
@@ -177,6 +181,7 @@ export function registerTools(ctx: Context, service: ProxyService, gate?: SkillG
     name: 'proxy_status',
     description:
       '代理内核与规则库的当前状态：内核是否在跑、端口、生效规则数（ruleCount / enabledRuleCount，含当前临时规则）、'
+      + '失效规则数（invalidRuleCount，与 enabled 独立）、'
       + '当前临时规则 temporaryRule（没有时为 null）、节点数、选中的出口、geo 数据是否就位、'
       + '当前上下行速率（traffic.up / traffic.down，字节/秒）、今日累计流量（usage.today.up / down，字节）、'
       + '最后一条错误。只读。',
@@ -193,7 +198,7 @@ export function registerTools(ctx: Context, service: ProxyService, gate?: SkillG
     name: 'proxy_routing_read',
     description:
       '读当前分流规则：{ default, rules }（只有永久规则）、当前临时规则 temporaryRule（没有时为 null；生效时排在永久规则之前）、'
-      + '可用出口名、编译后的规则条数（含临时规则），以及语义检查的诊断。改规则前先读它。只读。',
+      + '可用出口名、编译后的规则条数（含临时规则），以及语义检查的诊断。失效规则带 invalid: true，保留原 out 且不参与编译；修复须改 out 到当前可用出口并显式传 invalid: false。改规则前先读它。只读。',
     parameters: { type: 'object', additionalProperties: false, properties: {} },
     output,
     timeoutMs: TOOL_TIMEOUT_MS,
@@ -206,7 +211,8 @@ export function registerTools(ctx: Context, service: ProxyService, gate?: SkillG
   const check: ToolDefinition = {
     name: 'proxy_routing_check',
     description:
-      '只校验、不落盘：检查一份候选规则（形状、语义、能否编译），返回带 JSON 路径的诊断。参数与 proxy_routing_write 完全一致，所以把同样的参数先喂给这里、再喂给 write 即可。'
+      '只校验、不落盘：检查一份候选规则（形状、语义、能否编译），返回带 JSON 路径的诊断与归一化后的 rules（带 invalid）。参数与 proxy_routing_write 完全一致，所以把同样的参数先喂给这里、再喂给 write 即可。'
+      + '已有失效规则只有显式传 invalid:false 且 out 是当前可用出口才会修复；正常/新规则的 invalid:true 会被忽略。'
       + '校验按生效顺序进行：当前临时规则排在候选永久规则之前，并在 temporaryRule 里返回。只读。',
     parameters: writeParameters({}),
     output,
@@ -220,6 +226,7 @@ export function registerTools(ctx: Context, service: ProxyService, gate?: SkillG
           diagnostics: [candidate.error],
           exits: service.exits(),
           exitLabels: service.exitLabels(),
+          rules: [],
           compiled: null,
           changes: null,
         }
@@ -231,7 +238,7 @@ export function registerTools(ctx: Context, service: ProxyService, gate?: SkillG
   const explain: ToolDefinition = {
     name: 'proxy_route_explain',
     description:
-      '仿真一条流量会命中哪条规则、前面的规则为什么被跳过，以及结论依赖哪些前提。按当前生效规则仿真：临时规则排在永久规则之前。判断不了时返回 indeterminate 而不是猜。只读。',
+      '仿真一条流量会命中哪条规则、前面的规则为什么被跳过，以及结论依赖哪些前提。按当前生效规则仿真：临时规则排在永久规则之前；失效规则不参与仿真并给出 warning。判断不了时返回 indeterminate 而不是猜。只读。',
     parameters: {
       type: 'object',
       additionalProperties: false,
@@ -255,7 +262,8 @@ export function registerTools(ctx: Context, service: ProxyService, gate?: SkillG
   const write: ToolDefinition = {
     name: 'proxy_routing_write',
     description:
-      '保存规则并（默认）应用到内核：先校验，再生成配置、`xray -test`、重启内核；重启失败会回滚到上一份规则。没有 xray 二进制或没选节点时只保存并说明原因。只改永久规则，当前临时规则保持不动。写操作。',
+      '保存规则并（默认）应用到内核：先校验，再生成配置、`xray -test`、重启内核；重启失败会回滚到上一份规则。没有 xray 二进制或没选节点时只保存并说明原因。只改永久规则，当前临时规则保持不动。'
+      + '修复失效规则必须把 out 改到当前可用出口并显式传 invalid:false；只改 enabled/name/out 或省略 invalid 不会解除失效。写操作。',
     parameters: writeParameters({
       apply: { type: 'boolean', description: '默认 true；false 只保存不重启内核。' },
       reason: { type: 'string', description: '一句话说明这次改动的意图，会写进日志。' },
@@ -304,7 +312,7 @@ export function registerTools(ctx: Context, service: ProxyService, gate?: SkillG
   const nodes: ToolDefinition = {
     name: 'proxy_nodes_list',
     description:
-      '列出已导入的出口节点（凭据已脱敏）、订阅来源和当前选中的节点。规则里的 out 只能写这里出现过的出口名。只读。',
+      '列出已导入的出口节点（凭据已脱敏）、当前订阅来源和当前选中的节点。同时只保留一个订阅；规则里的 out 只能写这里出现过的出口名。只读。',
     parameters: { type: 'object', additionalProperties: false, properties: {} },
     output,
     timeoutMs: TOOL_TIMEOUT_MS,
@@ -322,7 +330,9 @@ export function registerTools(ctx: Context, service: ProxyService, gate?: SkillG
   const subscription: ToolDefinition = {
     name: 'proxy_subscription_add',
     description:
-      '导入订阅：给 url 就取一次（http/https），或直接把内容贴进 text。支持 ss / vmess / vless / trojan 的 base64 订阅或逐行链接；订阅 URL 用完即弃，只记录脱敏后的来源。写操作。',
+      '导入订阅并替换现有订阅：给 url 就取一次（http/https），或直接把内容贴进 text。支持 ss / vmess / vless / trojan 的 base64 订阅或逐行链接；订阅 URL 用完即弃，只记录脱敏后的来源。'
+      + '解析出至少 1 个节点后，会删除全部旧订阅与全部旧节点（含独立节点），新节点以空库存分配 id/tag 并选中第一个；引用旧节点 tag 的规则保留原 out/enabled 并标记 invalid:true，default 兜底到 proxy/direct，受影响的临时规则会被清除。'
+      + '取回/解析失败或没有节点时不改动旧状态；不自动重启内核，重启后生效。写操作。',
     parameters: {
       type: 'object',
       additionalProperties: false,
@@ -343,7 +353,7 @@ export function registerTools(ctx: Context, service: ProxyService, gate?: SkillG
     name: 'proxy_subscription_remove',
     description:
       '移除一份订阅：默认连同它导入的节点一起删除；keepNodes 只删订阅记录、节点保留为独立节点。'
-      + '删除的节点若仍被规则、当前临时规则或 default 引用，需要显式 force: true —— 受影响的规则会被禁用并改到 proxy / direct，default 也会改写，临时规则会被清除。'
+      + '删除的节点若仍被规则、当前临时规则或 default 引用，需要显式 force: true —— 受影响的规则保留原出口并标记 invalid:true（不再改写出口或禁用），default 也会改写，临时规则会被清除。'
       + '不重启内核，重启后生效。写操作。',
     parameters: {
       type: 'object',
@@ -357,7 +367,7 @@ export function registerTools(ctx: Context, service: ProxyService, gate?: SkillG
         },
         force: {
           type: 'boolean',
-          description: '有规则、临时规则或 default 指向将被删除的出口时必须为 true；受影响的规则会被禁用并改到 proxy / direct，临时规则会被清除。',
+          description: '有规则、临时规则或 default 指向将被删除的出口时必须为 true；受影响的规则会保留原出口并标记为失效，临时规则会被清除。',
         },
       },
     },

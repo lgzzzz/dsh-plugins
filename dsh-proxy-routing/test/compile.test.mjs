@@ -97,6 +97,110 @@ check(!matchCovers({ port: ['80'] }, { port: ['80', '443'] }), '更宽的条件�
 check(!matchCovers({ domain: ['geosite:cn'] }, { domain: ['domain:baidu.com'] }), 'geosite 不被判为覆盖具体域名')
 check(!matchCovers({}, { port: ['80'] }), '空条件不声明覆盖')
 
+console.log('compile: 失效规则')
+
+const invalidRouting = {
+  default: 'proxy',
+  rules: [
+    { id: 'stale-on', enabled: true, invalid: true, match: { domain: ['domain:stale.example'] }, out: 'gone-node' },
+    { id: 'stale-off', enabled: false, invalid: true, match: { domain: ['domain:stale2.example'] }, out: 'gone-node-2' },
+  ],
+}
+
+const invalidDiagnostics = checkSemantics(invalidRouting, { exits: ['proxy', 'direct', 'block', 'us'], geo: geoReady })
+checkNoError(invalidDiagnostics, '失效规则的原 out 不存在也不报 error')
+checkEqual(
+  invalidDiagnostics.filter((entry) => entry.code === 'rule/exit-unknown').length,
+  0,
+  '失效规则不报 rule/exit-unknown',
+)
+const invalidWarnings = invalidDiagnostics.filter((entry) => entry.code === 'rule/invalid')
+checkEqual(invalidWarnings.length, 2, '每条失效规则各给一条 rule/invalid warning')
+check(
+  invalidWarnings.every((entry) => entry.severity === 'warning' && entry.ruleId !== undefined),
+  '失效诊断是带 ruleId 的 warning',
+)
+check(
+  invalidWarnings[0].path === 'routing.rules[0].out'
+    && invalidWarnings[0].message.includes('gone-node')
+    && invalidWarnings[0].message.includes('已失效'),
+  '失效 warning 指向原 out 并说明出口不可用',
+)
+checkHasCode(
+  checkSemantics(
+    { default: 'proxy', rules: [{ id: 'new-bad', match: { domain: ['domain:x.example'] }, out: 'missing-node' }] },
+    { exits: ['proxy', 'direct', 'block', 'us'], geo: geoReady },
+  ),
+  'rule/exit-unknown',
+  '非失效规则的新未知出口仍报错',
+)
+checkHasCode(
+  checkSemantics({ default: 'missing-node', rules: [] }, { exits: ['proxy', 'direct', 'block', 'us'], geo: geoReady }),
+  'routing/exit-unknown',
+  'default 指向不存在出口仍报错',
+)
+
+const coveredByValid = {
+  default: 'proxy',
+  rules: [
+    { id: 'wide', match: { domain: ['domain:ads.example'] }, out: 'block' },
+    { id: 'stale-covered', invalid: true, enabled: true, match: { domain: ['domain:ads.example'], port: ['443'] }, out: 'gone' },
+  ],
+}
+check(
+  !checkSemantics(coveredByValid, { exits: ['proxy', 'direct', 'block', 'us'], geo: geoReady })
+    .some((entry) => entry.code === 'rule/unreachable'),
+  '失效规则不参与被覆盖判断',
+)
+
+const invalidCoversLater = {
+  default: 'proxy',
+  rules: [
+    { id: 'stale-wide', invalid: true, enabled: true, match: { domain: ['domain:ads.example'] }, out: 'gone' },
+    { id: 'later', match: { domain: ['domain:ads.example'], port: ['443'] }, out: 'block' },
+  ],
+}
+check(
+  !checkSemantics(invalidCoversLater, { exits: ['proxy', 'direct', 'block', 'us'], geo: geoReady })
+    .some((entry) => entry.code === 'rule/unreachable'),
+  '失效规则不遮蔽后续有效规则',
+)
+
+const invalidCompiled = compileRouting({
+  default: 'proxy',
+  rules: [
+    { id: 'live', match: { domain: ['domain:live.example'] }, out: 'direct' },
+    { id: 'stale-on', enabled: true, invalid: true, match: { domain: ['domain:stale.example'] }, out: 'gone-node' },
+    { id: 'stale-off', enabled: false, invalid: true, match: { domain: ['domain:stale2.example'] }, out: 'gone-node-2' },
+    { id: 'off', enabled: false, match: { domain: ['domain:off.example'] }, out: 'block' },
+  ],
+})
+check(
+  !invalidCompiled.rules.some((rule) => rule.outboundTag === 'gone-node' || rule.outboundTag === 'gone-node-2'),
+  '失效规则即使 enabled:true 也不进编译产物',
+)
+check(
+  invalidCompiled.rules.some((rule) => Array.isArray(rule.domain) && rule.domain.includes('domain:live.example')),
+  '有效规则仍参与编译',
+)
+checkEqual(invalidCompiled.skipped.map((entry) => entry.id), ['stale-on', 'stale-off', 'off'], 'skipped 记录失效与禁用规则')
+check(invalidCompiled.skipped[0].reason.includes('invalid'), 'skipped 原因说明 invalid:true')
+checkEqual(invalidCompiled.stats.invalid, 2, 'stats.invalid 统计失效规则（含停用的失效规则）')
+checkEqual(invalidCompiled.stats.enabled, 1, 'stats.enabled 只统计真正参与编译的规则')
+checkEqual(invalidCompiled.stats.disabled, 1, 'stats.disabled 不把失效规则重复计入')
+
+const invalidConfig = buildXrayConfig({
+  routing: invalidRouting,
+  nodes: [],
+  selectedNode: null,
+  socksPort: 10808,
+  httpPort: 10809,
+})
+check(
+  !invalidConfig.config.routing.rules.some((rule) => rule.outboundTag === 'gone-node'),
+  '整份内核配置同样跳过失效规则',
+)
+
 console.log('compile: xray 字段映射')
 
 const compiled = compileRouting(

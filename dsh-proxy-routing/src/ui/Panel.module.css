@@ -159,6 +159,33 @@
   opacity: .55;
 }
 
+/* 失效规则：独立于禁用态的警示边和标识，不降低整行透明度；选择器随行换行，不挤压匹配条件。 */
+.row[data-invalid='true'] {
+  flex-wrap: wrap;
+  border-left: 3px solid var(--dsw-alias-state-warn-primary);
+}
+
+.invalidBadge {
+  flex: none;
+  padding: 1px 7px;
+  border: .5px solid var(--dsw-alias-state-warn-primary);
+  border-radius: 999px;
+  color: var(--dsw-alias-state-warn-primary);
+  font-size: 14px;
+}
+
+.invalidNote {
+  color: var(--dsw-alias-label-secondary);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
+.invalidSelect {
+  flex: 0 1 180px;
+  min-width: 140px;
+  max-width: 100%;
+}
+
 .ruleMain {
   display: flex;
   /* 宽度跟内容走：其后的代理节点名紧跟规则名，而不是被推到行末。 */
@@ -181,6 +208,19 @@
   font-size: 14px;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* 节点页的替换导入提示：在破坏性导入前说明旧订阅、节点与规则的影响。 */
+.replaceNotice {
+  margin: 12px 0;
+  padding: 10px 12px;
+  border: .5px solid var(--dsw-alias-border-l1);
+  border-left: 3px solid var(--dsw-alias-state-warn-primary);
+  border-radius: 8px;
+  background: var(--dsw-alias-bg-layer-1);
+  color: var(--dsw-alias-label-secondary);
+  font-size: 14px;
+  overflow-wrap: anywhere;
 }
 
 .logs {

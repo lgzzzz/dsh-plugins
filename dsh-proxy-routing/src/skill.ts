@@ -14,8 +14,9 @@ export const MatchKeysHint =
 
 /** 一条规则的结构，工具参数描述直接引用。 */
 export const RuleSchemaHint =
-  '每条规则是 { id, name?, enabled?, match: {…}, out }：id 只允许 [a-z0-9_-]（≤32 字符）且必须唯一，'
+  '每条规则是 { id, name?, enabled?, invalid?, match: {…}, out }：id 只允许 [a-z0-9_-]（≤32 字符）且必须唯一，'
   + 'match 至少一个条件，out 必须是可用出口名（proxy / direct / block 或某个节点 tag）。'
+  + 'invalid 是服务端失效标记（正常省略）；修复失效规则须把 out 改到当前可用出口并显式传 invalid:false。'
 
 /** 整份规则集的结构，工具参数描述直接引用。 */
 export const RoutingWriteSchemaHint =
@@ -55,6 +56,10 @@ const CONTENT = `# 分流路由规则
   同一次返回里的 \`exitLabels\` 给出每个出口的展示名（节点出口显示节点名字），界面上看到的就是它。
   出口名与展示名不是一回事：写进 \`out\` 的必须是出口名。
 - \`enabled: false\` 的规则留在库里但不参与编译与仿真。
+- \`invalid: true\` 是独立于 \`enabled\` 的失效状态：引用的出口已随订阅替换/移除消失，规则保留原
+  \`out\` 与 \`enabled\` 但不参与编译与仿真。改 \`out\` / \`enabled\` / \`name\` / 顺序或省略 \`invalid\`
+  都不会解除失效；只有把 \`out\` 改成当前可用出口并显式传 \`invalid: false\` 才会修复。修复后
+  仍按原 \`enabled\` 决定是否启用（原为 \`false\` 则继续禁用）。正常/新规则传 \`invalid:true\` 会被忽略。
 - \`default\` 是默认出口，必须存在。
 
 ## 值的写法（沿用 xray 的约定）
@@ -118,12 +123,18 @@ const CONTENT = `# 分流路由规则
 
 ## 订阅与节点
 
-- 导入用 \`proxy_subscription_add\`：给 \`url\` 取一次，或把内容贴进 \`text\`。订阅 URL 用完即弃，只记录脱敏后的来源。
+- 同时只保留一个订阅。导入用 \`proxy_subscription_add\`：给 \`url\` 取一次，或把内容贴进 \`text\`。
+  订阅 URL 用完即弃，只记录脱敏后的来源。
+- 导入成功会替换现有订阅：删除全部旧订阅与全部旧节点（含独立节点），新节点以空库存分配
+  id/tag，并选中新订阅第一个节点。引用旧节点 tag 的规则保留原 \`out\`/\`enabled\` 并标记
+  \`invalid: true\`；\`default\` 兜底到 \`proxy\`（无节点时 \`direct\`）；指向被删出口的临时规则会被清除
+  并取消到期定时器。取回/解析失败或没有节点时旧状态保持不变。
 - 移除用 \`proxy_subscription_remove\`：\`id\` 写订阅 id 或名字（\`proxy_nodes_list\` 的 \`subscriptions\`）。
   默认连节点一起删；\`keepNodes: true\` 只删订阅记录，节点留作独立节点。
 - 删节点会让规则里的 \`out\` 失效：还有规则、当前临时规则或 \`default\` 指向这些出口时，工具会拒绝并列出受影响的规则。
-  先改出口，或传 \`force: true\` —— 受影响的规则会被禁用、出口改到 \`proxy\`（没有节点时 \`direct\`），
-  \`default\` 也会改写，当前临时规则会被清除。改好之后再逐条启用。
+  先改出口，或传 \`force: true\` —— 受影响的规则保留原出口并标记 \`invalid: true\`（不改写出口、不改
+  \`enabled\`），\`default\` 会改写为 \`proxy\`（没有节点时 \`direct\`），当前临时规则会被清除。
+  之后把规则改到可用出口并显式传 \`invalid: false\` 修复。
 - 删除只改库，不重启内核；重启后才生效。
 - 测延迟用 \`proxy_latency_test\`：所有目标并发探测，单节点 3 秒内未完成 TCP 握手即判失败（\`ok: false\`，\`error\` 说明超时）；
   只验证 TCP 可达，不验证节点能否出网。

@@ -124,6 +124,7 @@ export function registerApi(ctx: Context, service: ProxyService, log: RingLog): 
             diagnostics: [candidate.error],
             exits: service.exits(),
             exitLabels: service.exitLabels(),
+            rules: [],
             compiled: null,
             changes: null,
           })

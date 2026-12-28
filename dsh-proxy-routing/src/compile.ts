@@ -35,7 +35,7 @@ export interface CompiledRouting {
   /** 交给 xray 的 `routing.rules[]`，已含注入规则与默认出口规则。 */
   rules: XrayFieldRule[]
   skipped: SkippedRule[]
-  stats: { enabled: number; disabled: number; injected: number }
+  stats: { enabled: number; disabled: number; invalid: number; injected: number }
 }
 
 /** 编译选项。 */
@@ -82,7 +82,13 @@ export function compileRouting(routing: Routing, options: CompileOptions = {}): 
   const rules: XrayFieldRule[] = [...injected]
   let enabled = 0
   let disabled = 0
+  let invalid = 0
   for (const rule of routing.rules) {
+    if (rule.invalid === true) {
+      skipped.push({ id: rule.id, reason: 'invalid: true，引用已失效的出口，规则保留但不参与编译' })
+      invalid += 1
+      continue
+    }
     if (rule.enabled === false) {
       skipped.push({ id: rule.id, reason: 'enabled: false，规则保留但不参与编译' })
       disabled += 1
@@ -106,7 +112,7 @@ export function compileRouting(routing: Routing, options: CompileOptions = {}): 
   // fields" 拒绝只有 outboundTag 的 field 规则。`network: tcp,udp` 匹配所有流量。
   rules.push({ type: 'field', network: 'tcp,udp', outboundTag: routing.default })
 
-  return { rules, skipped, stats: { enabled, disabled, injected: injected.length } }
+  return { rules, skipped, stats: { enabled, disabled, invalid, injected: injected.length } }
 }
 
 /** 生成内核配置的输入。 */

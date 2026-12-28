@@ -20,6 +20,18 @@ Xray-core binary executes them. One temporary rule set with
 - Stores rules, nodes, and the selected exit in the storage domain `dsh_proxy`
   (rules and selection in the domain's global record; nodes and subscriptions
   in tables), so nothing is written into the workspace.
+- Keeps one subscription at a time. A successful import replaces every existing
+  subscription and node — standalone nodes included — with the nodes of the
+  new subscription; a failed or rejected import (download, parse, empty result,
+  cancel, or a replacement that fails validation) leaves the old inventory
+  untouched. Importing and removing never restart the
+  kernel, so the new inventory takes effect after the next restart.
+- Tracks a rule whose `out` pointed at a removed node tag as `invalid: true`.
+  Invalid is independent of `enabled`: the rule keeps its original `out` and
+  `enabled` state, but is skipped by compilation and simulation. It is repaired
+  only by writing an available exit as `out` and passing `invalid: false`
+  explicitly; the repair keeps `enabled` as it was. A new node with the same
+  tag does not revive the rule.
 - Compiles rules into Xray `routing.rules[]` and validates the whole config
   with `xray -test` before restarting the core. A rejected config rolls the
   rules and the running core back to the previous good version.
@@ -69,6 +81,16 @@ SOCKS / HTTP ports already in use — is written to the log, and the panel's
 start button remains the retry path. Rules and simulation do not depend on the
 kernel either way.
 
+Before auto-start, startup normalizes saved state idempotently: it removes nodes
+whose `subscriptionId` points at a missing subscription, keeps standalone nodes
+without a subscription, recalculates the subscription's `nodeCount`, and
+repairs a dangling selected node (the first remaining node, or none). If the
+store holds several subscriptions, only the most recently updated one is kept
+(ties by `addedAt`, then id); the other subscriptions and their nodes are
+removed. Rules that pointed at any removed node tag become invalid, an affected
+`default` falls back to `proxy` or `direct`, and an affected temporary rule is
+cleared together with its timer.
+
 ## Watchdog
 
 Once booted, the plugin checks the kernel every `watchdogIntervalMs`
@@ -103,22 +125,24 @@ temporary rules, and subscriptions appear only after the `proxy-routing` skill
 loads. Those six carry most of the tool schema — roughly 2.4k tokens between
 `check` and `write` alone — and their results (the difference between
 `uncertain`, `opaque`, and `missing`, what `patch` means, when a write rolls
-back, how temporary rules expire, what removing a subscription does to rules)
-only make sense once the skill's instructions are in context.
+back, how temporary rules expire, what invalidates a rule and how it is
+repaired, what a subscription import replaces, what removing a subscription
+with `force` does) only make sense once the skill's instructions are in
+context.
 
 | Tool | Available | Effect |
 |---|---|---|
-| `proxy_status` | always | Core state, ports, effective rule counts (temporary rule included), current temporary rule, current throughput, today's traffic, last error |
+| `proxy_status` | always | Core state, ports, effective rule counts (`ruleCount`, `enabledRuleCount`, `invalidRuleCount`; temporary rule included), current temporary rule, current throughput, today's traffic, last error |
 | `proxy_nodes_list` | always | Configured exits (redacted) and subscriptions |
 | `proxy_latency_test` | always | Concurrent TCP handshake latency to one node or all exits; each node times out after 3 seconds |
-| `proxy_routing_read` | always | Current permanent rule set, active temporary rule, compiled preview, available exits |
+| `proxy_routing_read` | always | Current permanent rule set (rules carry `invalid` when failed), active temporary rule, compiled preview, available exits |
 | `proxy_traffic_read` | always | Recent connections: which exit each host or IP actually used |
-| `proxy_routing_check` | after `proxy-routing` | Validate a candidate permanent rule set without saving; the active temporary rule is included in front |
-| `proxy_route_explain` | after `proxy-routing` | Simulate one flow against the effective rules; the temporary rule comes first |
-| `proxy_routing_write` | after `proxy-routing` | Save a permanent rule change; applies it with rollback; leaves the temporary rule in place |
+| `proxy_routing_check` | after `proxy-routing` | Validate a candidate permanent rule set without saving; the active temporary rule is included in front; an invalid rule warns (`rule/invalid`) instead of failing on its old exit |
+| `proxy_route_explain` | after `proxy-routing` | Simulate one flow against the effective rules; the temporary rule comes first; invalid rules are skipped with a warning |
+| `proxy_routing_write` | after `proxy-routing` | Save a permanent rule change; applies it with rollback; leaves the temporary rule in place; repairing an invalid rule needs an available exit plus explicit `invalid: false` |
 | `proxy_routing_temp` | after `proxy-routing` | Set or clear the single temporary rule; applies immediately to a running core and expires after `ttlSeconds` |
-| `proxy_subscription_add` | after `proxy-routing` | Import a subscription URI list, once or updated |
-| `proxy_subscription_remove` | after `proxy-routing` | Remove a subscription and its nodes; `force` when rules, the temporary rule, or `default` still use them; `force` clears an affected temporary rule |
+| `proxy_subscription_add` | after `proxy-routing` | Replace the inventory with the nodes of one subscription URI list; failure keeps the old subscription and nodes; never restarts the kernel |
+| `proxy_subscription_remove` | after `proxy-routing` | Remove the subscription and its nodes; `force` when rules, the temporary rule, or `default` still use them; `force` invalidates affected rules, rewrites `default`, and clears an affected temporary rule; `keepNodes` keeps nodes as standalone; never restarts the kernel |
 
 Every tool declares a 5-second cooperative timeout. When it expires, DSH
 aborts the tool's signal and the plugin stops the in-flight work — subscription
@@ -134,12 +158,81 @@ ports, reveals no HTTPS path, and records only an IP when the client resolves
 DNS itself — sniffing may still have routed on the SNI, but the log cannot show
 that domain.
 
+`proxy_status` reports `ruleCount` as every effective rule (the temporary rule
+included), `enabledRuleCount` as valid rules that are not disabled, and
+`invalidRuleCount` as invalid rules. A valid disabled rule contributes only to
+`ruleCount`; an invalid rule contributes to `invalidRuleCount` and `ruleCount`,
+never to `enabledRuleCount`, even when `enabled` is true.
+
 Activation comes from either entry point: a model `skill` call, or the user's
 own `/proxy-routing` message. A native-mode session keeps the declarations in
 its request header, so resume and fork stay unlocked; a PTC session records
 only `run_code`, and the skill says to load it again when the tools are
 missing. Set `toolExposure: 'always'` in the plugin config to expose all eleven
 tools unconditionally.
+
+## Subscriptions and invalid rules
+
+The plugin keeps one subscription. `proxy_subscription_add` downloads or parses
+the new subscription before touching saved state, and only a result with at
+least one node enters the replacement. On success it deletes every existing
+subscription and every existing node, including standalone nodes kept by
+`keepNodes`, so only the new subscription's nodes remain. The selected node
+becomes the first node of the new subscription, and new ids and tags are
+allocated against an empty inventory. A failed download, parse, empty result,
+or cancellation — or a replacement whose resulting rules fail validation —
+leaves the old subscription and nodes as they were. Import and removal
+serialize with rule writes under the same rule mutation lock, and a failure
+while writing rolls back to the saved snapshot as far as possible. Importing
+never restarts the kernel: the result says the change takes effect after a
+restart.
+
+Rules whose `out` was a removed node tag become `invalid: true`. Their `out` and
+`enabled` are preserved; rules targeting `proxy`, `direct`, or `block` are
+unaffected. An invalid rule may therefore carry an exit that no longer exists,
+and it does not take part in compilation, semantic coverage, or flow simulation
+even when `enabled` is true. `proxy_routing_read` and `proxy_routing_check`
+return the rules with `invalid: true`; `proxy_routing_check` reports
+`rule/invalid` warnings without failing (`valid` stays true), and
+`proxy_route_explain` skips invalid rules with a warning. `enabled: false` stays
+a deliberate pause: both states are skipped, but `invalid` is a separate flag,
+and clearing invalid does not enable a disabled rule.
+
+An invalid rule is repaired only by writing an `out` that is available now and
+explicitly passing `invalid: false`. Omitting `invalid`, or changing `out`,
+`enabled`, `name`, or position without that explicit repair, leaves the rule
+invalid. The repair request is rejected when the new `out` is not an available
+exit; when accepted, `enabled` is kept as it was, so a rule disabled before the
+repair stays disabled. Writing `invalid: true` on a normal or new rule is
+ignored, and `invalid: false` on a normal rule is normalized away; only invalid
+rules persist `invalid: true`. A replacement import that recreates a node with
+the same tag does not clear the flag — the rule still needs an explicit repair.
+
+When a removed tag was the `default`, it falls back to `proxy` or `direct`.
+When an active temporary rule targeted a removed tag, removing the subscription
+without `force` is refused; `force: true` or a replacement import clears the
+temporary rule and cancels its timer.
+
+`proxy_subscription_remove` keeps its `id`, `keepNodes`, and `force` options.
+Without `force`, it refuses while rules, the temporary rule, or `default` still
+reference the removed exits and lists the affected rule ids. With `force`, the
+affected rules become invalid in the same way — keeping their `out` and
+`enabled` — instead of being disabled and rewritten. The result reports
+`invalidatedRules`, `previousDefault`,
+`temporaryRuleAffected`, `temporaryRuleCleared`, `selectedNode`, and
+`diagnostics`; invalidated rules carry the `subscription/rule-invalidated`
+diagnostic. `keepNodes: true` deletes only the subscription record and keeps
+its nodes as standalone nodes, so no rules are invalidated. Removal never
+restarts the kernel.
+
+`proxy_subscription_add` reports the outcome fields alongside the kept
+`added`, `updated`, `skipped`, `errors`, `subscription`, `sample`, and
+`message`: `removedSubscriptions`, `removedNodeCount`, `invalidatedRules`,
+`previousDefault`, `temporaryRuleAffected`, `temporaryRuleCleared`,
+`selectedNode`, and `diagnostics`. `updated` is always `0` because every import
+replaces the inventory; rules it invalidates also carry the
+`subscription/rule-invalidated` diagnostic, and a cleared temporary rule carries
+`subscription/temporary-rule-cleared`.
 
 ## Temporary rules
 
@@ -184,16 +277,20 @@ rules. Set and clear it with `proxy_routing_temp`; permanent rules and
   view with `id`, `name`, `match`, `out`, `outLabel`, `createdAt`, `expiresAt`,
   and `expiresInSeconds`; its `compiled` summary and diagnostics cover the
   effective rule set. `proxy_status` returns the active temporary rule in
-  `temporaryRule` and counts it in `ruleCount` / `enabledRuleCount`.
+  `temporaryRule`, counts it in `ruleCount`, and counts it in
+  `enabledRuleCount` when enabled (temporary rules are always enabled and never
+  invalid).
   `proxy_routing_check` validates a candidate permanent rule set
   with the active temporary rule in front, and `proxy_route_explain`
   simulates against the effective routing: temporary rule first, then the
   permanent rules.
 - **Subscriptions.** Removing a subscription whose node the active temporary
   rule targets is refused — the result flags the affected temporary rule —
-  unless `force: true` is passed; with `force: true` the temporary rule is
-  cleared together with the other affected rules, so no record or timer is
-  left pointing at a missing exit.
+  unless `force: true` is passed. Both `force: true` and a successful
+  replacement import clear the affected temporary rule and cancel its timer, so
+  no record or timer is left pointing at a missing exit. Permanent rules
+  invalidated by the inventory change are skipped during compilation and
+  simulation.
 
 ## Skills
 
@@ -201,7 +298,9 @@ The plugin ships one skill.
 
 - `proxy-routing` is model-invocable and user-invocable (`/proxy-routing`). It
   carries the rule semantics, templates, and traps, and is the condition that
-  unlocks the six rule-changing, temporary-rule, and subscription tools.
+  unlocks the six rule-changing, temporary-rule, and subscription tools. Its
+  text also covers the invalid state and repair flow, single-subscription
+  replacement, and `force` removal invalidating rules.
 
 ## Panel
 
@@ -224,6 +323,24 @@ the controls: its name, match summary, target, and the local time it expires
 with the remaining time, together with the reminder that it takes precedence
 over permanent rules and is removed automatically at expiry. The notice has no
 clear button; clear the rule with `proxy_routing_temp`.
+
+An invalid rule row is rendered separately from the disabled state: it carries
+a `失效` badge and style, shows its old exit as a hint instead of the `代理`
+policy badge, and offers a 「选择可用出口」 dropdown listing the current exits.
+Picking an exit sets the new `out` and sets `invalid` to `false` in the local
+draft without touching `enabled`; a rule that was disabled stays disabled after
+the repair. The enable checkbox stays independent and only changes `enabled`,
+never clearing `invalid`.
+
+The Nodes tab holds the single subscription. When one exists, the import
+controls show a warning before replacing it: the current subscription and all
+nodes are deleted, rules referencing old nodes become invalid and need an
+available exit to recover, and the change takes effect after the kernel
+restarts. The submit button reads 「导入并替换」 and performs the replacement
+directly. A successful import refreshes the panel from `/state` even when a
+rule draft was dirty, resetting the draft, dirty flag, and diagnostics to the
+server snapshot while keeping the returned message; a failed import leaves the
+draft untouched.
 
 The Connections tab reads `GET /proxy-api/traffic` and lists one row per
 access-log line: time, inbound, destination and verdict (proxied / direct /
@@ -275,8 +392,11 @@ Each node carries two strings. The **tag** is the exit name: an ASCII slug
 derived from the node name, unique across the inventory, and the value rules
 store in `out` (and the value compiled into the Xray outbound tag). The **name**
 is what the subscription called the node, in whatever script and emoji it used.
-Nodes are matched by `protocol + server + port + credential`, so re-importing a
-subscription keeps both.
+A replacement import assigns ids from `protocol + server + port + credential`
+against an empty inventory and builds tags from node names, uniquified within
+the new inventory; it does not update nodes in place. A recreated node can end
+up with the same tag, but rules pointing at that tag were invalidated by the
+replacement and stay invalid until repaired explicitly.
 
 Everything that a person reads shows a friendly label: the rule row's exit
 column shows the policy (代理 / 直连 / 拦截) and the node name comes after the
