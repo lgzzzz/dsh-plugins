@@ -56,6 +56,8 @@ export const PALETTE_CSS = `
   display: flex;
   flex-direction: column;
   width: min(520px, 100%);
+  /* 固定面板高度，不随候选数量或字体度量变化；视口不足时由 max-height 收住。 */
+  height: 594px;
   max-height: 100%;
   overflow: hidden;
   border-radius: var(--dsw-radius-lg, 16px);
@@ -67,19 +69,28 @@ export const PALETTE_CSS = `
 }
 .dsh-workspace-quick-switch-head {
   flex: none;
+  box-sizing: border-box;
+  height: 48px;
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 16px 18px 10px;
+  padding: 0 18px;
 }
 .dsh-workspace-quick-switch-title {
   font-size: 14px;
+  line-height: 20px;
   font-weight: 500;
   color: var(--dsw-alias-label-primary);
 }
 .dsh-workspace-quick-switch-count {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
   font-size: 12px;
+  line-height: 16px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
   color: var(--dsw-alias-label-tertiary);
 }
 .dsh-workspace-quick-switch-list {
@@ -94,12 +105,15 @@ export const PALETTE_CSS = `
   overflow-y: auto;
 }
 .dsh-workspace-quick-switch-option {
+  flex: none;
   display: flex;
   align-items: center;
   gap: 10px;
   width: 100%;
   box-sizing: border-box;
-  padding: 8px 10px;
+  /* 每个可选行固定 48px；字体行高只影响字形排布，不能把行撑高或压扁。 */
+  height: 48px;
+  padding: 5px 10px;
   border: none;
   border-radius: var(--dsw-radius-sm, 8px);
   background: transparent;
@@ -121,6 +135,7 @@ export const PALETTE_CSS = `
   flex: none;
   width: 20px;
   font-size: 12px;
+  line-height: 16px;
   font-variant-numeric: tabular-nums;
   color: var(--dsw-alias-label-tertiary);
 }
@@ -137,6 +152,7 @@ export const PALETTE_CSS = `
   gap: 6px;
   min-width: 0;
   font-size: 14px;
+  line-height: 20px;
 }
 .dsh-workspace-quick-switch-name {
   overflow: hidden;
@@ -166,53 +182,39 @@ export const PALETTE_CSS = `
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: 12px;
+  line-height: 16px;
   color: var(--dsw-alias-label-tertiary);
 }
 .dsh-workspace-quick-switch-enter {
   flex: none;
   font-size: 11px;
+  line-height: 16px;
   color: var(--dsw-alias-label-tertiary);
 }
 .dsh-workspace-quick-switch-empty {
+  flex: 1 1 auto;
+  min-height: 0;
+  box-sizing: border-box;
+  overflow-y: auto;
   padding: 8px 18px 18px;
   font-size: 13px;
+  line-height: 20px;
   color: var(--dsw-alias-label-tertiary);
 }
 .dsh-workspace-quick-switch-foot {
   flex: none;
+  box-sizing: border-box;
+  height: 40px;
   display: flex;
+  align-items: center;
   gap: 14px;
-  padding: 10px 18px 14px;
+  overflow: hidden;
+  padding: 0 18px;
   border-top: 0.5px solid var(--dsw-alias-border-l2);
   font-size: 11px;
+  line-height: 16px;
+  white-space: nowrap;
   color: var(--dsw-alias-label-tertiary);
-}
-/*
- * 视口高度不足 860px 时收紧内部留白与行高,保证一屏 10 行在常见笔记本窗口(视口 ≥ 800px)
- * 里一次看全;更矮的窗口仍由列表内部滚动兜底。
- *
- * 行高要显式写死:候选行是「名称 + 路径」两行文字,默认值 line-height: normal 会按字体
- * 给不同高度(中文 / 日文字体比拉丁字体高 2~3px/行,10 行累计差 20~30px,足以让第 10 行
- * 掉出视口)。写死之后一屏高度与标题语言无关。
- *
- * 只改内部间距,不动浮层根节点的顶部内边距 —— 那个值要让开 macOS 红绿灯 / Windows 标题栏。
- */
-@media (max-height: 860px) {
-  .dsh-workspace-quick-switch-head {
-    padding: 12px 18px 8px;
-  }
-  .dsh-workspace-quick-switch-option {
-    padding: 5px 10px;
-  }
-  .dsh-workspace-quick-switch-name {
-    line-height: 18px;
-  }
-  .dsh-workspace-quick-switch-path {
-    line-height: 15px;
-  }
-  .dsh-workspace-quick-switch-foot {
-    padding: 8px 18px 10px;
-  }
 }
 `
 

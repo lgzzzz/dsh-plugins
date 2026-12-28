@@ -127,7 +127,7 @@ console.log('--- D② 产物装配后固定行与浮层生效 ---')
   check('产物认 ←', plugin.paletteAction({ key: 'ArrowLeft' }), 'page-previous')
 }
 
-console.log('--- D②ᵇ 产物里一屏 10 行、窗口连续滑动 ---')
+console.log('--- D②ᵇ 产物里固定分页、页内循环与翻页位置保留 ---')
 {
   const many = Array.from({ length: 23 }, (_, index) => workspace(`ws-${index + 1}`, `W${index + 1}`))
   const slots = fakeSlots()
@@ -146,15 +146,18 @@ console.log('--- D②ᵇ 产物里一屏 10 行、窗口连续滑动 ---')
   check('第一页 10 行', parseRows(slots).length, 10)
   check('第一页首个是 W1', parseRows(slots)[0].title, 'W1')
 
-  // 直接驱动产物里的 store 滑动(按键通路已在 C⑤ᵇ 端到端覆盖)。
-  store.slide(1)
-  check('滚一行:第二个工作区起头(2–11)', parseRows(slots)[0].title, 'W2')
+  // 直接驱动产物里的 store(按键通路已在 C⑤ᵇ 端到端覆盖)。
+  store.select(4)
   store.turn(1)
-  check('→ 滑一整屏到 W12 起头', parseRows(slots)[0].title, 'W12')
+  check('第 1 页第 5 项 → 到第 2 页 W11 起头', parseRows(slots)[0].title, 'W11')
+  check('保留页内第 5 项位置', parseRows(slots)[4], { selected: 'true', title: 'W15' })
   store.turn(1)
-  check('再 → 到末尾贴底(10 行)', parseRows(slots).map((row) => row.title), [
-    'W14', 'W15', 'W16', 'W17', 'W18', 'W19', 'W20', 'W21', 'W22', 'W23',
-  ])
+  check('末页只剩余下的 21–23', parseRows(slots).map((row) => row.title), ['W21', 'W22', 'W23'])
+  check('目标页不足 5 项,夹到 W23', parseRows(slots)[2], { selected: 'true', title: 'W23' })
+  store.turn(1)
+  check('末页再 → 停住', parseRows(slots).map((row) => row.title), ['W21', 'W22', 'W23'])
+  store.turn(-1)
+  check('从夹后的第 3 项 ← 回第 2 页第 3 项', parseRows(slots)[2], { selected: 'true', title: 'W13' })
   ctx.dispose()
 }
 

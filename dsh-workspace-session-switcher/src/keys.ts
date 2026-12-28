@@ -2,7 +2,7 @@
  * 浮层的键盘与滚轮通道：纯 DOM 行为，不依赖 React。
  *
  * 两条通路各挂一份：`installPaletteKeys` 在捕获阶段接管浮层内六个键（两张浮层只认自己那个
- * store 是否打开），`installPaletteWheel` 把滚轮折算成窗口滑动（一格一行）。选中行的确认与
+ * store 是否打开），`installPaletteWheel` 把滚轮折算成翻页（一格一页）。选中行的确认与
  * 点击共用 {@link activate}。
  */
 import type { PaletteStore } from './palette.ts'
@@ -10,8 +10,8 @@ import type { PaletteStore } from './palette.ts'
 /**
  * 把选中行滚进可见区（`nearest`：已经可见的行不动）。
  *
- * 窗口够高时 10 行全部可见，这里什么都不做；窗口矮到列表内部滚动时，键盘把选中行移出
- * 视口就等于「看不见」，所以每次选中行变化后都要补一次。
+ * 窗口够高时 10 行全部可见，这里什么都不做；窗口矮到列表内部滚动时，翻页或移动把选中行
+ * 移出视口就等于「看不见」，所以每次选中行变化后都要补一次。
  * @param option - 选中行元素；缺席（浮层未开、空候选、测试替身）时静默跳过。
  */
 export function keepOptionVisible(option: Element | null | undefined): void {
@@ -55,11 +55,11 @@ export function wheelPixels(event: PaletteWheelEventLike): number {
 }
 
 /**
- * 一次滚轮折算成滑几行：**一格就是一行，与幅度无关**。
+ * 一次滚轮折算成翻页方向：**一格就是一个方向，与幅度无关**。
  *
  * 有的鼠标一格只报十几像素、有的报到一百多，按像素折算会让前者「滚了没反应」、后者
- * 「一格跳两三行」。这里不读幅度，只看方向：非零位移一律算一行（向上为 -1）。
- * 触控板的连续事件也因此每个事件走一行 —— 手感由滚轮 / 触控板自己的节奏决定。
+ * 「一格跳两三页」。这里不读幅度，只看方向：非零位移一律算一个方向（向上为 -1）。
+ * 消费者再把方向翻成整页，不与滚轮幅度相乘。
  * @param pixels - 这一格折算出的像素（向上为负）。
  * @returns -1 / 0 / 1。
  */
@@ -69,33 +69,30 @@ export function wheelStep(pixels: number): -1 | 0 | 1 {
 }
 
 /**
- * 让滚轮滑动浮层窗口（一格一行），不是滚选中行，也不整屏跳。
+ * 让滚轮翻页（一格一页），不逐行滑窗口。
  *
  * 监听挂在**浮层根节点**上、`passive: false`：指针落在浮层任何位置（面板、遮罩留白）滚轮都归
  * 浮层 —— 只挂在面板上的话，指针偏到遮罩那片留白里，滚轮就会穿到背后正文上；每次都
  * `preventDefault()`，浮层是模态的，背后的正文被遮罩盖着，不该跟着滚。触控板捏合在 Chrome 里
- * 报成 `ctrlKey + wheel`，那是浏览器缩放手势，原样放行。每一格按 {@link wheelStep} 折成一行，
- * 窗口因此是**连续**的：显示 1–10 时滚一格变成 2–11，而不是整屏跳到 11–20。
- *
- * 选中行不跟着滚轮走：高亮只由键盘与点击改；滑动把选中行带出窗口时，store 会把它贴到
- * 最近的可见边上。
+ * 报成 `ctrlKey + wheel`，那是浏览器缩放手势，原样放行。每一格按 {@link wheelStep} 折成一个
+ * 方向（±1），store 翻一整页并保留选中行的页内相对位置。
  * @param root - 浮层根节点；缺席（浮层未挂载）时不装。
- * @param slide - 滑动动作，参数是行数（正数往下）。
+ * @param turn - 翻页动作，参数是方向（正数往后翻一页）。
  * @returns 卸载函数。
  */
 export function installPaletteWheel(
   root: PaletteWheelTarget | null | undefined,
-  slide: (rows: number) => void,
+  turn: (direction: -1 | 1) => void,
 ): () => void {
   if (root === null || root === undefined) return () => {}
   const onWheel = (event: WheelEvent): void => {
     // 捏合缩放在 Chrome 里报成 ctrlKey + wheel：那是浏览器缩放手势，不归浮层。
     if (event.ctrlKey === true) return
-    const rows = wheelStep(wheelPixels(event))
-    if (rows === 0) return
-    // 浮层是模态的：滚轮一律归它，哪怕已经滑到头 —— 否则会漏到背后那层正文上。
+    const direction = wheelStep(wheelPixels(event))
+    if (direction === 0) return
+    // 浮层是模态的：滚轮一律归它，哪怕已经翻到头 —— 否则会漏到背后那层正文上。
     event.preventDefault()
-    slide(rows)
+    turn(direction)
   }
   root.addEventListener('wheel', onWheel, { passive: false })
   // 卸载只按 capture 匹配：`passive` 不参与「是不是同一个监听」的判定。

@@ -1,9 +1,9 @@
 /**
  * 浮层与设置页的 React 组件。
  *
- * 浮层与 `dsh-workspace-session-switcher` 同一套交互（一屏 10 行、窗口连续滑动、滚轮一格一行、
- * `Esc` / `Enter` / `↑` / `↓` / `←` / `→`），只是候选来自模型列表与快捷操作；设置页把同一份
- * 列表按提供方分组增删。可见文案全部由 `t` 取，组件不写死中文。
+ * 浮层与 `dsh-workspace-session-switcher` 同一套交互（固定每页 10 项、`↑` / `↓` 页内循环、
+ * `←` / `→` 与滚轮整页翻页并保留页内位置，`Esc` / `Enter`），只是候选来自模型列表与快捷操作；
+ * 设置页把同一份列表按提供方分组增删。可见文案全部由 `t` 取，组件不写死中文。
  */
 import {
   useEffect,
@@ -279,10 +279,10 @@ export function ModelOverlay({
     [store, stage, onBack, query],
   )
 
-  // 滚轮按行滑动窗口（一格一行），不改选中行；挂在整个浮层上，指针偏到遮罩留白也归浮层。
+  // 滚轮一格翻一页，保留页内位置；挂在整个浮层上，指针偏到遮罩留白也归浮层。
   useEffect(() => {
     if (!open) return
-    return installPaletteWheel(rootRef.current, rows => store.slide(rows))
+    return installPaletteWheel(rootRef.current, direction => store.turn(direction))
   }, [open, store])
 
   if (!open) return null

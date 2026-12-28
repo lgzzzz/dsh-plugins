@@ -205,7 +205,7 @@ console.log('--- C④ 没有当前会话时默认选第一行 ---')
   check('第一行被选中', peek().rows.map((row) => row.selected), ['true', 'false'])
 }
 
-console.log('--- C⑤ 工作区超过 10 个:一屏 10 行,← / → 滑一整屏 ---')
+console.log('--- C⑤ 工作区超过 10 个:每页 10 行,← / → 翻整页,末页只剩余数 ---')
 {
   const many = Array.from({ length: 25 }, (_, index) => workspace(`ws-${index + 1}`, `W${index + 1}`))
   const { shortcuts, peek, store } = setup({ workspaces: many, current: undefined })
@@ -213,28 +213,28 @@ console.log('--- C⑤ 工作区超过 10 个:一屏 10 行,← / → 滑一整�
 
   openViaShortcut(shortcuts)
   const rows = peek().rows
-  check('一屏 10 行', rows.length, 10)
+  check('一页 10 行', rows.length, 10)
   check('顺序照抄', rows.map((row) => row.title), ['W1', 'W2', 'W3', 'W4', 'W5', 'W6', 'W7', 'W8', 'W9', 'W10'])
 
-  // → 滑一整屏:后面的工作区也能看到、也能选。
+  // → 翻一整页:后面的工作区也能看到、也能选。
   dom.pressKey('ArrowRight')
-  check('→ 滑到第二屏', peek().rows.map((row) => row.title), [
+  check('→ 到第 2 页', peek().rows.map((row) => row.title), [
     'W11', 'W12', 'W13', 'W14', 'W15', 'W16', 'W17', 'W18', 'W19', 'W20',
   ])
-  check('滑完选中新窗口第一行', peek().rows.map((row) => row.selected).indexOf('true'), 0)
+  check('翻页后保留页内第 1 项位置', peek().rows.map((row) => row.selected).indexOf('true'), 0)
   dom.pressKey('ArrowRight')
-  check('→ 到末尾贴底', peek().rows.map((row) => row.title), [
-    'W16', 'W17', 'W18', 'W19', 'W20', 'W21', 'W22', 'W23', 'W24', 'W25',
+  check('→ 到第 3 页,只剩余下的 21–25', peek().rows.map((row) => row.title), [
+    'W21', 'W22', 'W23', 'W24', 'W25',
   ])
   dom.pressKey('ArrowRight')
-  check('末尾再 → 停住', peek().rows.map((row) => row.title)[0], 'W16')
+  check('末页再 → 停住', peek().rows.map((row) => row.title)[0], 'W21')
   dom.pressKey('ArrowLeft')
-  check('← 回退一整屏', peek().rows.map((row) => row.title)[0], 'W6')
+  check('← 回到第 2 页', peek().rows.map((row) => row.title)[0], 'W11')
 
   uninstall()
 }
 
-console.log('--- C⑤ᵃ ↑/↓ 连续移动:到窗口边就滑一行,到两端停住 ---')
+console.log('--- C⑤ᵃ ↑/↓ 页内循环,翻页保留页内位置 ---')
 {
   const many = Array.from({ length: 12 }, (_, index) => workspace(`ws-${index + 1}`, `W${index + 1}`))
   const { shortcuts, peek, store } = setup({ workspaces: many, current: undefined })
@@ -243,32 +243,36 @@ console.log('--- C⑤ᵃ ↑/↓ 连续移动:到窗口边就滑一行,到两端
   const titles = () => peek().rows.map((row) => row.title)
 
   openViaShortcut(shortcuts)
-  check('起点在窗口顶部', [offset(), store.getSnapshot().activeIndex], [0, 0])
-  check('第一屏是 1–10', titles(), ['W1', 'W2', 'W3', 'W4', 'W5', 'W6', 'W7', 'W8', 'W9', 'W10'])
+  check('起点在第 1 页第 1 项', [offset(), store.getSnapshot().activeIndex], [0, 0])
+  check('第 1 页是 1–10', titles(), ['W1', 'W2', 'W3', 'W4', 'W5', 'W6', 'W7', 'W8', 'W9', 'W10'])
 
-  // 连按 ↓ 走到底:选中行一路往下,窗口在它越过底边时跟着滑。
+  // 连按 ↓ 绕页内一圈:第 10 项再 ↓ 回到第 1 项,不跨到第 2 页。
   for (let step = 0; step < 10; step += 1) dom.pressKey('ArrowDown')
-  check('↓ 到底后选中第 11 行', store.getSnapshot().activeIndex, 10)
-  check('窗口滑了一行(2–11)', offset(), 1)
-  check('窗口内容跟着走', titles(), ['W2', 'W3', 'W4', 'W5', 'W6', 'W7', 'W8', 'W9', 'W10', 'W11'])
+  check('第 1 页第 10 项再 ↓ 绕回第 1 项', [offset(), store.getSnapshot().activeIndex], [0, 0])
+  check('仍在第 1 页', titles(), ['W1', 'W2', 'W3', 'W4', 'W5', 'W6', 'W7', 'W8', 'W9', 'W10'])
+  dom.pressKey('ArrowUp')
+  check('第 1 项再 ↑ 到第 10 项', [offset(), store.getSnapshot().activeIndex], [0, 9])
   dom.pressKey('ArrowDown')
-  check('最后一行再 ↓ 停住(不环状)', store.getSnapshot().activeIndex, 11)
-  check('窗口贴底', offset(), 2)
+  check('第 10 项再 ↓ 回到第 1 项', [offset(), store.getSnapshot().activeIndex], [0, 0])
 
-  // ↑ 一路回到顶部,窗口跟着滑到顶。
-  for (let step = 0; step < 12; step += 1) dom.pressKey('ArrowUp')
-  check('↑ 到第一行停住', store.getSnapshot().activeIndex, 0)
-  check('窗口回到顶部', offset(), 0)
-  check('第一屏又变回 1–10', titles(), ['W1', 'W2', 'W3', 'W4', 'W5', 'W6', 'W7', 'W8', 'W9', 'W10'])
+  // 第 2 页只有 11、12 两项,↑/↓ 也只在 11 与 12 之间循环。
+  dom.pressKey('ArrowRight')
+  check('→ 到第 2 页第 1 项', [offset(), store.getSnapshot().activeIndex], [10, 10])
+  check('第 2 页只有 11–12', titles(), ['W11', 'W12'])
+  dom.pressKey('ArrowDown')
+  check('↓ 到页内第 2 项', store.getSnapshot().activeIndex, 11)
+  dom.pressKey('ArrowDown')
+  check('第 2 项再 ↓ 绕回第 1 项', store.getSnapshot().activeIndex, 10)
+  dom.pressKey('ArrowUp')
+  check('第 1 项再 ↑ 绕回第 2 项', store.getSnapshot().activeIndex, 11)
 
-  // ←/→ 仍是一整屏;12 个候选时只能滑到贴底(起点 2)。
-  dom.pressKey('ArrowRight')
-  check('→ 滑到贴底', [offset(), store.getSnapshot().activeIndex], [2, 2])
-  check('贴底后显示 3–12', titles(), ['W3', 'W4', 'W5', 'W6', 'W7', 'W8', 'W9', 'W10', 'W11', 'W12'])
-  dom.pressKey('ArrowRight')
-  check('贴底再 → 停住', offset(), 2)
+  // 从第 2 页第 2 项 ← 回第 1 页第 2 项,→ 再回到第 2 页第 2 项。
   dom.pressKey('ArrowLeft')
-  check('← 回退一整屏', offset(), 0)
+  check('← 回第 1 页并保留第 2 项位置', [offset(), store.getSnapshot().activeIndex], [0, 1])
+  dom.pressKey('ArrowRight')
+  check('→ 回第 2 页第 2 项', [offset(), store.getSnapshot().activeIndex], [10, 11])
+  dom.pressKey('ArrowRight')
+  check('末页再 → 停住', [offset(), store.getSnapshot().activeIndex], [10, 11])
 
   uninstall()
 }
@@ -280,22 +284,22 @@ console.log('--- C⑤ᵇ 第二屏上 Enter 命中的是第 11 个工作区 ---'
   const uninstall = installPaletteKeys(store, dom.document)
   openViaShortcut(shortcuts)
   dom.pressKey('ArrowRight')
-  check('落在第二屏', peek().rows.map((row) => row.title).slice(0, 2), ['W11', 'W12'])
+  check('落在第 2 页', peek().rows.map((row) => row.title).slice(0, 2), ['W11', 'W12'])
   dom.pressKey('Enter')
-  check('Enter 在第二屏选中的工作区新建会话', startCalls, ['ws-11'])
+  check('Enter 在第 2 页选中的工作区新建会话', startCalls, ['ws-11'])
   check('浮层关闭', peek().open, false)
 
   // 重新打开回到顶部:窗口不跨次留存。
   openViaShortcut(shortcuts)
-  check('重新打开回到第一屏', peek().rows[0].title, 'W1')
+  check('重新打开回到第 1 页', peek().rows[0].title, 'W1')
 
-  // 连续按 → 到末尾贴底后停住。
+  // 连续按 → 到末页后停住。
   dom.pressKey('ArrowRight')
-  check('一次 → 到第二屏', peek().rows[0].title, 'W11')
+  check('一次 → 到第 2 页', peek().rows[0].title, 'W11')
   dom.pressKey('ArrowRight')
-  check('再按 → 贴底', peek().rows[0].title, 'W16')
+  check('再按 → 到第 3 页', peek().rows[0].title, 'W21')
   dom.pressKey('ArrowRight')
-  check('贴底后停住', peek().rows[0].title, 'W16')
+  check('末页后停住', peek().rows[0].title, 'W21')
   uninstall()
 }
 
@@ -709,7 +713,7 @@ console.log('--- C⑬ 会话浮层:Ctrl+Alt+I 打开,候选与左侧栏「单列
   ctx.dispose()
 }
 
-console.log('--- C⑭ 会话浮层的窗口滑动与按键归属 ---')
+console.log('--- C⑭ 会话浮层的分页与按键归属 ---')
 {
   const byId = {}
   for (let index = 1; index <= 25; index += 1) {
@@ -722,14 +726,14 @@ console.log('--- C⑭ 会话浮层的窗口滑动与按键归属 ---')
   })
   const uninstall = installPaletteKeys(sessionStore, sessionDom.document)
   openSessionsViaShortcut(shortcuts)
-  check('一屏 10 行', peekSessions().rows.length, 10)
+  check('一页 10 行', peekSessions().rows.length, 10)
   check('按最近更新倒序', peekSessions().rows.map((row) => row.title), [
     'S1', 'S2', 'S3', 'S4', 'S5', 'S6', 'S7', 'S8', 'S9', 'S10',
   ])
   sessionDom.pressKey('ArrowRight')
-  check('→ 滑到第二屏', peekSessions().rows.map((row) => row.title).slice(0, 2), ['S11', 'S12'])
+  check('→ 到第 2 页', peekSessions().rows.map((row) => row.title).slice(0, 2), ['S11', 'S12'])
   sessionDom.pressKey('Enter')
-  check('第二屏上 Enter 打开的是第 11 个', openCalls, ['s-11'])
+  check('第 2 页上 Enter 打开的是第 11 个', openCalls, ['s-11'])
   uninstall()
 }
 

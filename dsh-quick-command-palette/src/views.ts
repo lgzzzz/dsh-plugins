@@ -74,10 +74,10 @@ export const MODEL_VIEW = modelView()
 export const EFFORT_VIEW = effortView()
 
 /**
- * 标题右侧的计数文案：一屏装得下时报总数，否则报当前看到的行范围。
+ * 标题右侧的计数文案：一页装得下时报总数，否则报当前页的行号范围。
  * @param view - 浮层文案。
  * @param total - 候选总数。
- * @param offset - 窗口起点。
+ * @param offset - 当前页的起始下标（页首）。
  * @param t - 本插件字典的翻译函数。
  * @returns 一行计数文案。
  */
@@ -96,12 +96,12 @@ export function countLabel(
 /**
  * 快捷命令面板标题右侧的计数：把模型、操作与左侧栏入口分开报。
  *
- * 没有操作行也没有入口行时保持原行为（含「显示 a–b」的窗口提示）；有其中任何一种时只报
+ * 没有操作行也没有入口行时保持原行为（含「显示 a–b」的当前页提示）；有其中任何一种时只报
  * 「n 个模型 · m 个操作 · k 个入口」，不把操作与入口算进模型数。某一类为 0 时整段缺席
  * （只有操作时不会写成「0 个模型 · 2 个操作」）。
  * @param view - 浮层文案。
  * @param entries - 全部候选。
- * @param offset - 窗口起点。
+ * @param offset - 当前页的起始下标（页首）。
  * @param t - 本插件字典的翻译函数。
  * @returns 一行计数文案。
  */

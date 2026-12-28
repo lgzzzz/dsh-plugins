@@ -35,7 +35,7 @@ export const zh = {
   effortSearchLabel: '筛选思考等级',
   effortEnterHint: 'Enter 切换模型',
   footerMove: '↑ ↓ 选择',
-  footerPage: '← → 翻一屏',
+  footerPage: '← → 翻页',
   footerType: '输入筛选',
   footerEnter: 'Enter',
   footerEscClose: 'Esc 关闭',

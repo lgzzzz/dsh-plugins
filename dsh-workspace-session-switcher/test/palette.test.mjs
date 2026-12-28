@@ -1,5 +1,5 @@
 /**
- * 纯状态层:候选投影(前 10 个、顺序、当前标记)、下标收敛与环状步进,以及 store 的
+ * 纯状态层:候选投影(全量、顺序、当前标记)、固定分页、页内循环,以及 store 的
  * 写入/通知行为。不碰 React、不碰 DOM。
  *
  * 运行:`node test/palette.test.mjs`(或 pnpm test 跑全部)。
@@ -11,11 +11,11 @@ import {
   inRange,
   maxOffset,
   PAGE_SIZE,
+  pageCount,
+  pageOffset,
   paletteEntries,
   QUICK_SWITCH_ID,
-  revealOffset,
   SESSION_SWITCH_ID,
-  slideOffset,
   stepIndex,
   windowSlice,
 } from '../src/palette.ts'
@@ -63,52 +63,65 @@ console.log('--- A③ 下标收敛 ---')
   check('非整数收敛到 0', clampIndex(1.5, 3), 0)
 }
 
-console.log('--- A④ 选中行步进:到两端停住 ---')
+console.log('--- A④ 选中行步进:页内首尾循环,不跨页 ---')
 {
   check('空候选不动', stepIndex(0, 1, 0), -1)
   check('单成员原地', stepIndex(0, 1, 1), 0)
   check('前进', stepIndex(0, 1, 3), 1)
-  check('末尾前进停住(不环状)', stepIndex(2, 1, 3), 2)
-  check('开头后退停住(不环状)', stepIndex(0, -1, 3), 0)
-  check('越界下标先收敛', stepIndex(9, 1, 3), 2)
+  check('第 1 页第 3 项(pageLength 3)前进绕回第 1 项', stepIndex(2, 1, 3), 0)
+  check('第 1 页第 1 项后退绕回本页最后一项', stepIndex(0, -1, 3), 2)
+  check('第 1 页第 10 项前进回到本页第 1 项', stepIndex(9, 1, 25), 0)
+  check('第 1 页第 1 项后退回到本页第 10 项', stepIndex(0, -1, 25), 9)
+  check('第 2 页第 11 项后退绕回第 20 项', stepIndex(10, -1, 25), 19)
+  check('第 2 页第 20 项前进绕回第 11 项', stepIndex(19, 1, 25), 10)
+  check('末页只有 3 项时在 21–23 之间循环', [stepIndex(22, 1, 23), stepIndex(20, -1, 23)], [20, 22])
+  check('越界下标先收敛到页尾,再在本页循环', stepIndex(9, 1, 3), 0)
   check('一次走多步', stepIndex(0, 3, 10), 3)
+  check('多步也只绕本页', stepIndex(8, 3, 25), 1)
+  check('后退多步也只绕本页', stepIndex(10, -3, 25), 17)
 }
 
-console.log('--- A④ᵃ 窗口:最大起点、收敛、按行滑动 ---')
+console.log('--- A④ᵃ 分页:页数、页首、最大页首与末页切片 ---')
 {
-  // 25 个候选、一屏 10 行:起点可以停在 0~15(最后一行贴底)。
-  check('比一屏多 15 个,最大起点 15', maxOffset(25), 15)
-  check('正好一屏时起点只有 0', maxOffset(10), 0)
-  check('不足一屏时起点只有 0', maxOffset(4), 0)
-  check('11 个候选最大起点 1(显示 2–11)', maxOffset(11), 1)
+  // 25 个候选、每页 10 项:三页,页首只能是 0 / 10 / 20。
+  check('25 个候选分 3 页', pageCount(25), 3)
+  check('20 个候选分 2 页', pageCount(20), 2)
+  check('11 个候选分 2 页', pageCount(11), 2)
+  check('正好一页只算 1 页', pageCount(10), 1)
+  check('不足一页也算 1 页', pageCount(4), 1)
+  check('空候选没有页', pageCount(0), 0)
+  check('25 个候选最大起点 20(第 3 页从 21 起)', maxOffset(25), 20)
+  check('20 个候选最大起点 10', maxOffset(20), 10)
+  check('23 个候选最大起点 20(末页只剩 21–23)', maxOffset(23), 20)
+  check('11 个候选最大起点 10(显示 11)', maxOffset(11), 10)
+  check('正好一页时起点只有 0', maxOffset(10), 0)
+  check('不足一页时起点只有 0', maxOffset(4), 0)
   check('没有候选时最大起点 0', maxOffset(0), 0)
   check('页大小为 0 时最大起点 0', maxOffset(25, 0), 0)
 
+  check('第 1 项在第 1 页页首', pageOffset(0, 25), 0)
+  check('第 10 项仍在第 1 页', pageOffset(9, 25), 0)
+  check('第 11 项在第 2 页页首', pageOffset(10, 25), 10)
+  check('第 20 项仍在第 2 页', pageOffset(19, 25), 10)
+  check('第 21 项在第 3 页页首', pageOffset(20, 25), 20)
+  check('第 25 项仍在第 3 页', pageOffset(24, 25), 20)
+  check('无效下标回退 0', pageOffset(-1, 25), 0)
+
   check('非整数起点归 0', clampOffset(1.5, 25), 0)
   check('负起点归 0', clampOffset(-3, 25), 0)
-  check('越界起点收到最大值', clampOffset(99, 25), 15)
+  check('越界起点收到最后一页页首', clampOffset(99, 25), 20)
+  check('任意窗口起点对齐到所在页页首', clampOffset(15, 25), 10)
+  check('页首原样保留', clampOffset(20, 25), 20)
   check('没有候选时起点固定 0', clampOffset(3, 0), 0)
 
-  check('往下滑一行', slideOffset(0, 1, 25), 1)
-  check('1–10 → 2–11 就是滑一行', slideOffset(0, 1, 11), 1)
-  check('滑到尽头停住', slideOffset(15, 5, 25), 15)
-  check('往上滑一行', slideOffset(3, -1, 25), 2)
-  check('滑到顶停住', slideOffset(0, -2, 25), 0)
-  check('滑一整屏(←/→ 用)', slideOffset(0, PAGE_SIZE, 25), 10)
-  check('滑一整屏到尽头贴底', slideOffset(10, PAGE_SIZE, 25), 15)
-
-  check('已可见就不动', revealOffset(0, 5, 25), 0)
-  check('选中行在上方:滑到它贴顶', revealOffset(10, 4, 25), 4)
-  check('选中行在下方:滑到它贴底', revealOffset(0, 12, 25), 3)
-  check('窗口末尾不足一屏时贴底', revealOffset(13, 24, 25), 15)
-  check('没有选中行时不动', revealOffset(5, -1, 25), 5)
-
   const rows = Array.from({ length: 25 }, (_, index) => `r${index}`)
-  check('一屏 10 行', windowSlice(rows, 0).length, 10)
-  check('起点 1 时显示 r1..r10(即 2–11)', windowSlice(rows, 1).slice(0, 2), ['r1', 'r2'])
-  check('末尾切片只剩余数', windowSlice(rows, 15), rows.slice(15))
-  check('越界起点按最大起点切片', windowSlice(rows, 99)[0], 'r15')
+  check('一页 10 行', windowSlice(rows, 0), rows.slice(0, 10))
+  check('第二页是 r10..r19(即 11–20)', windowSlice(rows, 10), rows.slice(10, 20))
+  check('未对齐的起点按所在页切片', windowSlice(rows, 15), rows.slice(10, 20))
+  check('末页只剩余下的 5 项', windowSlice(rows, 20), rows.slice(20))
+  check('越界起点按最后一页切片', windowSlice(rows, 99), rows.slice(20))
   check('没有候选时切片为空', windowSlice([], 0), [])
+  check('页大小为 0 时切片为空', windowSlice(rows, 0, 0), [])
 }
 
 console.log('--- A⑤ store:写入、收敛与批量通知 ---')
@@ -163,7 +176,7 @@ console.log('--- A⑥ store.open 可以指定初始行 ---')
   check('不指定则回到第一行', store.getSnapshot().activeIndex, 0)
 }
 
-console.log('--- A⑦ store 窗口:连续滑动、两端停住、↑/↓ 不整屏跳 ---')
+console.log('--- A⑦ store 分页:页内循环、翻页保留位置、两端停住 ---')
 {
   const many = Array.from({ length: 25 }, (_, index) => ({ key: `ws-${index + 1}`, title: `W${index + 1}`, subtitle: `/w${index + 1}` }))
   const store = createPaletteStore()
@@ -171,63 +184,81 @@ console.log('--- A⑦ store 窗口:连续滑动、两端停住、↑/↓ 不整�
   check('候选全量进 store', store.getSnapshot().entries.length, 25)
 
   store.open(() => {})
-  check('打开落在窗口第一行', [store.getSnapshot().offset, store.getSnapshot().activeIndex], [0, 0])
+  check('打开落在第一页第一行', [store.getSnapshot().offset, store.getSnapshot().activeIndex], [0, 0])
 
-  // 滚轮:按行滑,窗口是连续的。
-  store.slide(1)
-  check('滚一行:1–10 → 2–11', [store.getSnapshot().offset, store.getSnapshot().activeIndex], [1, 1])
-  check('被滑出去的第一行不再选中:选中贴到可见边', store.getSnapshot().activeIndex, store.getSnapshot().offset)
-  store.slide(1)
-  check('再滚一行:3–12', [store.getSnapshot().offset, store.getSnapshot().activeIndex], [2, 2])
-
-  // ←/→:滑一整屏。
-  store.turn(1)
-  check('→ 滑一整屏', store.getSnapshot().offset, 12)
-  check('滑完选中新窗口第一行', store.getSnapshot().activeIndex, 12)
-  store.turn(1)
-  check('→ 到尽头贴底', [store.getSnapshot().offset, store.getSnapshot().activeIndex], [15, 15])
-  store.turn(1)
-  check('最后一屏再 → 停住(不环状)', [store.getSnapshot().offset, store.getSnapshot().activeIndex], [15, 15])
-  store.turn(-1)
-  check('← 回退一整屏', store.getSnapshot().offset, 5)
-  store.turn(-1)
-  check('← 再到顶停住', store.getSnapshot().offset, 0)
-
-  // ↑/↓:到两端停住;选中行滑出窗口时窗口只滑到它贴边。
+  // ↑/↓:只在当前页内循环。
+  store.move(-1)
+  check('第一页第一项再 ↑ 绕回第 10 项', [store.getSnapshot().offset, store.getSnapshot().activeIndex], [0, 9])
   store.move(1)
-  check('↓ 选中下一行', [store.getSnapshot().offset, store.getSnapshot().activeIndex], [0, 1])
-  store.select(9)
-  check('选中最后一行仍在窗口内', [store.getSnapshot().offset, store.getSnapshot().activeIndex], [0, 9])
+  check('第一页第 10 项再 ↓ 绕回第 1 项', [store.getSnapshot().offset, store.getSnapshot().activeIndex], [0, 0])
+  store.select(10)
+  store.move(-1)
+  check('第二页第 11 项再 ↑ 绕回第 20 项', [store.getSnapshot().offset, store.getSnapshot().activeIndex], [10, 19])
   store.move(1)
-  check('↓ 越过窗口底边:窗口滑一行,选中行贴底', [store.getSnapshot().offset, store.getSnapshot().activeIndex], [1, 10])
-  store.select(0)
-  check('选中第一行时窗口滑回顶部(贴边)', [store.getSnapshot().offset, store.getSnapshot().activeIndex], [0, 0])
+  check('第二页第 20 项再 ↓ 绕回第 11 项', [store.getSnapshot().offset, store.getSnapshot().activeIndex], [10, 10])
+
+  // ←/→:翻整页,保留页内相对位置。
+  store.select(3)
+  store.turn(1)
+  check('第 1 页第 4 项 → 到第 2 页第 4 项', [store.getSnapshot().offset, store.getSnapshot().activeIndex], [10, 13])
+  store.turn(-1)
+  check('第 2 页第 4 项 ← 回到第 1 页第 4 项', [store.getSnapshot().offset, store.getSnapshot().activeIndex], [0, 3])
+  store.select(19)
+  store.turn(1)
+  check('第 2 页第 10 项 → 到末页第 5 项', [store.getSnapshot().offset, store.getSnapshot().activeIndex], [20, 24])
+  store.turn(-1)
+  check('末页第 5 项 ← 回到第 2 页第 5 项(沿用夹后的新位置)', [store.getSnapshot().offset, store.getSnapshot().activeIndex], [10, 14])
+  store.turn(-1)
+  check('第 2 页第 5 项 ← 回到第 1 页第 5 项', [store.getSnapshot().offset, store.getSnapshot().activeIndex], [0, 4])
+  store.turn(1)
+  check('第 1 页 → 回到第 2 页第 5 项', [store.getSnapshot().offset, store.getSnapshot().activeIndex], [10, 14])
+  store.turn(-1)
+  check('第 1 页页首再 ← 停住', [store.getSnapshot().offset, store.getSnapshot().activeIndex], [0, 4])
   store.select(24)
-  check('选中末尾:窗口贴底,选中行在最后', [store.getSnapshot().offset, store.getSnapshot().activeIndex], [15, 24])
-  store.move(1)
-  check('末尾再 ↓ 停住(不环状)', [store.getSnapshot().offset, store.getSnapshot().activeIndex], [15, 24])
-
-  // 打开时指定后面的行:窗口对齐到包含它的那一屏,选中行看得见。
-  store.open(() => {}, 13)
-  check('打开在第 14 行 → 窗口从第 11 行起', [store.getSnapshot().offset, store.getSnapshot().activeIndex], [10, 13])
-  store.open(() => {}, 24)
-  check('打开在末尾 → 窗口贴底', [store.getSnapshot().offset, store.getSnapshot().activeIndex], [15, 24])
-
-  // 候选变短到装不下当前行:窗口收敛,选中行回到第一行。
-  store.sync(many.slice(0, 3))
-  check('候选变短后回到第一行', [store.getSnapshot().offset, store.getSnapshot().activeIndex], [0, 0])
-
-  // 装不满一屏时滑不动。
+  check('选中末项 → 最后一页', [store.getSnapshot().offset, store.getSnapshot().activeIndex], [20, 24])
   store.turn(1)
-  check('不足一屏时 → 不动', [store.getSnapshot().offset, store.getSnapshot().activeIndex], [0, 0])
-  store.slide(3)
-  check('不足一屏时滚轮不动', store.getSnapshot().offset, 0)
+  check('末页再 → 停住', [store.getSnapshot().offset, store.getSnapshot().activeIndex], [20, 24])
+
+  // 末页不足目标位置时夹到末项,后续翻页从夹后的新位置继续。
+  const short = createPaletteStore()
+  short.sync(many.slice(0, 23))
+  short.open(() => {}, 14)
+  check('23 项打开在第 15 项 → 第 2 页', [short.getSnapshot().offset, short.getSnapshot().activeIndex], [10, 14])
+  short.turn(1)
+  check('第 2 页第 5 项 → 仅 3 项的末页,夹到第 23 项', [short.getSnapshot().offset, short.getSnapshot().activeIndex], [20, 22])
+  short.turn(-1)
+  check('从夹后的第 3 项 ← 回第 2 页第 3 项', [short.getSnapshot().offset, short.getSnapshot().activeIndex], [10, 12])
+  short.select(20)
+  short.move(-1)
+  check('末页 21–23 内 ↑ 从第 21 项绕到第 23 项', [short.getSnapshot().offset, short.getSnapshot().activeIndex], [20, 22])
+  short.move(1)
+  check('末页 21–23 内 ↓ 从第 23 项绕到第 21 项', [short.getSnapshot().offset, short.getSnapshot().activeIndex], [20, 20])
+
+  // 打开时直接对齐到选中行所在页,末页不回填。
+  store.open(() => {}, 13)
+  check('打开在第 14 项 → 第 2 页 11–20', [store.getSnapshot().offset, store.getSnapshot().activeIndex], [10, 13])
+  store.open(() => {}, 24)
+  check('打开在末项 → 第 3 页 21–25(不回填)', [store.getSnapshot().offset, store.getSnapshot().activeIndex], [20, 24])
+  store.open(() => {}, 10)
+  check('打开在第 11 项 → 第 2 页页首', [store.getSnapshot().offset, store.getSnapshot().activeIndex], [10, 10])
+
+  // 候选同步:下标仍有效就留在原下标并重新对齐所在页,失效则回到第一项。
+  store.sync(many)
+  store.open(() => {}, 13)
+  store.sync(many.slice(0, 15))
+  check('候选变短但选中下标仍有效:留在第 2 页原下标', [store.getSnapshot().offset, store.getSnapshot().activeIndex], [10, 13])
+  store.sync(many.slice(0, 3))
+  check('候选变短到下标失效:回到第一页第一项', [store.getSnapshot().offset, store.getSnapshot().activeIndex], [0, 0])
+
+  // 不足两页时翻页不动。
+  store.turn(1)
+  check('不足两页时 → 不动', [store.getSnapshot().offset, store.getSnapshot().activeIndex], [0, 0])
 
   // 空候选。
   store.sync([])
   store.turn(1)
-  store.slide(1)
-  check('没有候选时滑动不动', [store.getSnapshot().offset, store.getSnapshot().activeIndex], [0, -1])
+  store.move(1)
+  check('没有候选时移动与翻页都不动', [store.getSnapshot().offset, store.getSnapshot().activeIndex], [0, -1])
 }
 
 check('工作区固定行 id 是插件命名空间下的', QUICK_SWITCH_ID.startsWith('dsh-workspace-quick-switch.'), true)

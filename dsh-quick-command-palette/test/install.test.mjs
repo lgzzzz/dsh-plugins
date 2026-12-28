@@ -1234,6 +1234,43 @@ console.log('--- C㉑ 输入筛选:中英文都能过滤,选中回到第一行,�
   check('重开后候选完整', fixture.store.getSnapshot().entries.length, 9)
 }
 
+console.log('--- C㉑b 分页:打开对齐当前所在页,筛选重分页,清空回当前页 ---')
+{
+  const modelCount = 23
+  const catalog = catalogOf(Array.from({ length: modelCount }, (_, index) => ({
+    provider: 'deepseek',
+    model: `m-${index + 1}`,
+    name: `模型 ${index + 1}`,
+  })))
+  const choices = Array.from({ length: modelCount }, (_, index) => ({ provider: 'deepseek', model: `m-${index + 1}` }))
+  const current = { provider: 'deepseek', model: 'm-15' }
+  const sessions = fakeSessions({
+    current: 's1',
+    byId: { s1: { id: 's1', title: '会话 1', updatedAt: 1 } },
+    modelSelection: { lastUsed: current, next: current },
+  })
+  const fixture = setup({ choices, catalog, sessions })
+  await fixture.open()
+  const opened = fixture.store.getSnapshot()
+  check('当前模型在前置行之后:打开直接对齐第 2 页并选中它', [opened.offset, opened.activeIndex], [10, 16])
+  check('打开时选中的是第 15 个模型', opened.entries[opened.activeIndex].title, '模型 15')
+  check('打开时窗口从第 11 项起共 10 项', opened.entries.slice(opened.offset, opened.offset + 10).length, 10)
+
+  const { query } = fixture.overlayProps
+  query.set('m-23')
+  await tick()
+  const filtered = fixture.store.getSnapshot()
+  check('筛选后只剩第 23 个模型并重新从第 1 页分页', [filtered.entries.length, filtered.offset, filtered.activeIndex], [1, 0, 0])
+  check('筛选结果渲染的是命中的模型', fixture.html().includes('模型 23'), true)
+
+  query.set('')
+  await tick()
+  const cleared = fixture.store.getSnapshot()
+  check('清空筛选回到当前模型所在页并选中它', [cleared.offset, cleared.activeIndex], [10, 16])
+  check('清空后选中的仍是当前模型', cleared.entries[cleared.activeIndex].title, '模型 15')
+  check('清空后没有残留筛选行数', cleared.entries.length, 25)
+}
+
 console.log('--- C⑪ 设置页:添加与删除都写回 models 字段 ---')
 {
   const fixture = setup()

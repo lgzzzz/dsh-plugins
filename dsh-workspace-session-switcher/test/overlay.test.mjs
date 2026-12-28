@@ -214,14 +214,16 @@ console.log('--- E④ installPaletteKeys:只接管浮层开着时的那四个键
   checkTrue('Enter 被消费', enter.defaultPrevented === true && enter.stopped === true)
   check('动作被调用一次', confirmed, 1)
 
-  // ↑/↓ 移动选中行;到两端停住(不环状回头,与窗口滑动一致)。
+  // ↑/↓ 在整张列表这一页内首尾循环。
   store.open(() => {}, 0)
   dom.pressKey('ArrowDown')
   check('↓ 移动选中行', store.getSnapshot().activeIndex, 1)
   dom.pressKey('ArrowUp')
   check('↑ 回到第一行', store.getSnapshot().activeIndex, 0)
   dom.pressKey('ArrowUp')
-  check('↑ 在第一行停住', store.getSnapshot().activeIndex, 0)
+  check('↑ 在第一行绕回本页最后一行', store.getSnapshot().activeIndex, 2)
+  dom.pressKey('ArrowDown')
+  check('↓ 在最后一行绕回本页第一行', store.getSnapshot().activeIndex, 0)
 
   // 带修饰键、输入法组合中、长按确认键都不归浮层。
   const modified = dom.pressKey('ArrowDown', { ctrlKey: true })
@@ -254,16 +256,35 @@ console.log('--- E⑤ Enter 用的是当下的选中行 ---')
   checkTrue('浮层关闭', store.getSnapshot().open === false)
 }
 
-console.log('--- E⑥ 高度策略:面板不再被固定上限截断 ---')
+console.log('--- E⑥ 高度策略:面板与每个可选行都固定高度 ---')
 {
-  // `max-height: min(70vh, 560px)` 会在任何窗口里把面板截到 560px,而 10 行 × 50px 需要
-  // 526px 的列表,第 10 行就永远在滚动区外。面板只受浮层层高度约束。
   const css = PALETTE_CSS
-  checkTrue('面板不设固定像素上限', !/^\s*max-height:\s*(?:min\(|\d+px)/m.test(css))
-  checkTrue('面板吃满浮层留给它的高度', css.includes('max-height: 100%;'))
-  checkTrue('矮窗口靠媒体查询收紧内边距(而不是截断高度)', /@media \(max-height: \d+px\)/.test(css))
-  checkTrue('列表自己滚动、不再撑破面板', /\.dsh-workspace-quick-switch-list \{[^}]*flex: 1 1 auto;[^}]*min-height: 0;[^}]*overflow-y: auto;/s.test(css))
+  const ruleOf = (className) => new RegExp(`\\.${className} \\{([^}]*)\\}`).exec(css)?.[1] ?? ''
+  const panel = ruleOf('dsh-workspace-quick-switch-panel')
+  const head = ruleOf('dsh-workspace-quick-switch-head')
+  const list = ruleOf('dsh-workspace-quick-switch-list')
+  const option = ruleOf('dsh-workspace-quick-switch-option')
+  const label = ruleOf('dsh-workspace-quick-switch-label')
+  const path = ruleOf('dsh-workspace-quick-switch-path')
+  const empty = ruleOf('dsh-workspace-quick-switch-empty')
+  const foot = ruleOf('dsh-workspace-quick-switch-foot')
+
+  checkTrue('面板有固定设计高度', /height:\s*594px;/.test(panel))
+  checkTrue('面板保留视口安全上限', /max-height:\s*100%;/.test(panel))
+  checkTrue('面板按 border-box 计算固定高度', /box-sizing:\s*border-box;/.test(panel))
+  checkTrue('头部固定 48px', /height:\s*48px;/.test(head))
+  checkTrue('底栏固定 40px', /height:\s*40px;/.test(foot))
+  checkTrue('每个可选行固定 48px 且不被压缩', /height:\s*48px;/.test(option) && /flex:\s*none;/.test(option))
+  checkTrue('标签用显式像素行高', /line-height:\s*20px;/.test(label))
+  checkTrue('副标题用显式像素行高', /line-height:\s*16px;/.test(path))
+  checkTrue('列表自己滚动、不再撑破面板', /flex:\s*1 1 auto;/.test(list) && /min-height:\s*0;/.test(list) && /overflow-y:\s*auto;/.test(list))
+  checkTrue('空态也占满剩余高度', /flex:\s*1 1 auto;/.test(empty) && /min-height:\s*0;/.test(empty))
+  checkTrue('不再按视口高度切换另一套压缩布局', /@media\s*\(max-height:/.test(css) === false)
   checkTrue('顶部内边距仍给 macOS 红绿灯 / Windows 标题栏让位', css.includes('var(--dsh-frame-overlay-top, 24px)'))
+
+  // 高度预算：头部 48 + 10 行 × 48 + 9 个间距 × 2 + 列表底边距 8 + 底栏 40。
+  const listBudget = 10 * 48 + 9 * 2 + 8
+  check('完整 10 行加固定区域正好占满设计高度', [48 + listBudget + 40, listBudget], [594, 506])
 }
 
 console.log('--- E⑥b 指针:面板吃指针事件,点击一行就是 Enter ---')
@@ -291,24 +312,24 @@ console.log('--- E⑥b 指针:面板吃指针事件,点击一行就是 Enter ---
   check('点第 3 行:先选中它再执行', [picked, store.getSnapshot().activeIndex, store.getSnapshot().open], [['ws-3'], 2, false])
 }
 
-console.log('--- E⑥c 滚轮:一格就是一行,不足一行也算一行 ---')
+console.log('--- E⑥c 滚轮:一格就是一个翻页方向,与幅度无关 ---')
 {
   // 位移单位:像素原样,行 / 页模式换算。
   check('像素模式原样', wheelPixels({ deltaY: 42 }), 42)
   check('行模式按行高换算', wheelPixels({ deltaY: -3, deltaMode: 1 }), -48)
   check('页模式按一屏换算', wheelPixels({ deltaY: 1, deltaMode: 2 }), 400)
 
-  // 一格 → 一行:只看方向,不看幅度。
-  check('一格 1px 也算一行', wheelStep(1), 1)
-  check('一格 20px 也算一行', wheelStep(20), 1)
-  check('一格 120px 还是一行', wheelStep(120), 1)
-  check('一格 300px 也只算一行', wheelStep(300), 1)
+  // 一格 → 一个方向:只看方向,不看幅度。
+  check('一格 1px 也算一个方向', wheelStep(1), 1)
+  check('一格 20px 也算一个方向', wheelStep(20), 1)
+  check('一格 120px 仍是一个方向', wheelStep(120), 1)
+  check('一格 300px 也只是一个方向', wheelStep(300), 1)
   check('往上滚是 -1', wheelStep(-1), -1)
   check('往上滚 300px 也是 -1', wheelStep(-300), -1)
-  check('零位移不滑', wheelStep(0), 0)
-  check('非法数值不滑', wheelStep(Number.NaN), 0)
+  check('零位移不动', wheelStep(0), 0)
+  check('非法数值不动', wheelStep(Number.NaN), 0)
 
-  // 监听挂在浮层根节点上:`passive: false`;每一格交给 slide。
+  // 监听挂在浮层根节点上:`passive: false`;每一格交给 turn。
   const makeRoot = () => {
     const calls = []
     const listeners = new Set()
@@ -332,24 +353,24 @@ console.log('--- E⑥c 滚轮:一格就是一行,不足一行也算一行 ---')
 
   {
     const { calls, listeners, root } = makeRoot()
-    const slides = []
-    const off = installPaletteWheel(root, (rows) => slides.push(rows))
+    const turns = []
+    const off = installPaletteWheel(root, (direction) => turns.push(direction))
     check('挂的是 wheel 监听且非被动', calls.map((call) => [call.kind, call.type, call.options]), [
       ['add', 'wheel', { passive: false }],
     ])
     check('滚轮被浮层吃下', wheelOn(listeners, 46).defaultPrevented, true)
-    check('一格一行', slides, [1])
+    check('一格一个方向', turns, [1])
     wheelOn(listeners, 1)
-    check('不足一行的一格也滑一行', slides, [1, 1])
+    check('不足一格的位移也算一个方向', turns, [1, 1])
     wheelOn(listeners, 120)
-    check('120px 仍是一行', slides, [1, 1, 1])
+    check('120px 仍是一个方向', turns, [1, 1, 1])
     wheelOn(listeners, -1)
-    check('向上滚一格回退一行', slides, [1, 1, 1, -1])
+    check('向上滚一格方向为 -1', turns, [1, 1, 1, -1])
 
     // 捏合缩放(Chrome 报成 ctrlKey + wheel)不是滚动,原样放行。
-    const beforeCtrl = slides.length
+    const beforeCtrl = turns.length
     check('捏合缩放放行', wheelOn(listeners, 50, { ctrlKey: true }).defaultPrevented, false)
-    check('捏合缩放不滑动', slides.length, beforeCtrl)
+    check('捏合缩放不翻页', turns.length, beforeCtrl)
     check('零位移不动作', wheelOn(listeners, 0).defaultPrevented, false)
     off()
     check('卸载撤掉监听(按 capture 匹配,不带 passive)', calls.slice(-1).map((call) => [call.kind, call.type, call.options]), [
@@ -358,81 +379,99 @@ console.log('--- E⑥c 滚轮:一格就是一行,不足一行也算一行 ---')
     check('卸载后不再有监听', listeners.size, 0)
   }
 
-  // 行 / 页模式的滚轮同样一格一行(先折算成像素,再只看方向)。
+  // 行 / 页模式的滚轮同样一格一个方向(先折算成像素,再只看方向)。
   {
     const { listeners, root } = makeRoot()
-    const slides = []
-    const off = installPaletteWheel(root, (rows) => slides.push(rows))
+    const turns = []
+    const off = installPaletteWheel(root, (direction) => turns.push(direction))
     wheelOn(listeners, 1, { deltaMode: 1 })
-    check('行模式一格一行', slides, [1])
+    check('行模式一格一个方向', turns, [1])
     wheelOn(listeners, -1, { deltaMode: 2 })
-    check('页模式一格也是 -1', slides, [1, -1])
+    check('页模式一格也是 -1', turns, [1, -1])
     off()
   }
 
   check('根节点缺席时不装', typeof installPaletteWheel(null, () => {}), 'function')
 }
 
-console.log('--- E⑦ 一屏 10 行、窗口连续滑动、可见范围跟着走 ---')
+console.log('--- E⑦ 固定每页 10 行、翻页保留页内位置、末页只剩余数 ---')
 {
   const many = Array.from({ length: 25 }, (_, index) => workspace(`ws-${index + 1}`, `W${index + 1}`))
   const store = createPaletteStore()
   store.sync(paletteEntries(many, 'ws-13'))
   store.open(() => {}, 12)
 
-  // 打开时「当前」在第 13 行:窗口对齐到包含它的那一屏,而不是停在第一行让人自己滑。
+  // 打开时「当前」在第 13 行:直接开在它所在的第 2 页。
   const second = render(store)
-  check('开在当前行所在的那一屏', second.rows.map((row) => row.title), [
+  check('开在当前行所在的第 2 页', second.rows.map((row) => row.title), [
     'W11', 'W12', 'W13', 'W14', 'W15', 'W16', 'W17', 'W18', 'W19', 'W20',
   ])
-  check('序号是全局序号(不是窗口内序号)', second.rows.map((row) => row.index), [
+  check('序号是全局序号(不是页内序号)', second.rows.map((row) => row.index), [
     '11', '12', '13', '14', '15', '16', '17', '18', '19', '20',
   ])
   check('选中当前工作区那一行', second.rows.map((row) => row.selected).indexOf('true'), 2)
-  check('计数文案报可见范围', countText(second.html), '25 个工作区 · 显示 11–20')
-  check('多于一屏时底栏提示整屏滑动', footHints(second.html), ['↑ ↓ 选择', '← → 翻一屏', 'Enter 打开第一个会话', 'Esc 关闭'])
+  check('计数文案报当前页范围', countText(second.html), '25 个工作区 · 显示 11–20')
+  check('多于一页时底栏提示翻页', footHints(second.html), ['↑ ↓ 选择', '← → 翻页', 'Enter 打开第一个会话', 'Esc 关闭'])
 
-  // 滚一行:窗口连续滑动(这就是「1–10 → 2–11」)。
-  store.slide(1)
-  const slid = render(store)
-  check('滑一行后窗口是 12–21', slid.rows.map((row) => row.title)[0], 'W12')
-  check('滑一行后可见范围正确', countText(slid.html), '25 个工作区 · 显示 12–21')
-
-  // → 滑一整屏;到尽头贴底,不再整屏跳空。
-  store.turn(1)
-  const bottom = render(store)
-  check('→ 滑一整屏到末尾贴底', bottom.rows.map((row) => row.title), [
-    'W16', 'W17', 'W18', 'W19', 'W20', 'W21', 'W22', 'W23', 'W24', 'W25',
-  ])
-  check('末尾仍是 10 行(贴底而不是只剩余数)', bottom.rows.length, 10)
-  check('末尾可见范围', countText(bottom.html), '25 个工作区 · 显示 16–25')
-  check('滑完选中新窗口第一行', bottom.rows.map((row) => row.selected).indexOf('true'), 0)
-  store.turn(1)
-  check('末尾再 → 停住', countText(render(store).html), '25 个工作区 · 显示 16–25')
-
+  // ← 翻到第 1 页,保留页内第 3 项的位置(第 13 行 → 第 3 行);→ 再回到第 2 页第 3 项。
   store.turn(-1)
-  check('← 回退一整屏', render(store).rows.map((row) => row.title)[0], 'W6')
+  const first = render(store)
+  check('第 2 页第 3 项 ← 到第 1 页第 3 项', first.rows.map((row) => row.title), [
+    'W1', 'W2', 'W3', 'W4', 'W5', 'W6', 'W7', 'W8', 'W9', 'W10',
+  ])
+  check('第 1 页仍选中页内第 3 项', first.rows.map((row) => row.selected).indexOf('true'), 2)
+  check('第 1 页可见范围', countText(first.html), '25 个工作区 · 显示 1–10')
+  store.turn(1)
+  check('→ 回到第 2 页第 3 项', render(store).rows.map((row) => row.selected).indexOf('true'), 2)
 
-  // 用户的例子:11 个候选,滚一格就是 1–10 → 2–11。
+  // → 到末页:目标页只有 21–25,页内第 3 项仍存在,选中第 23 项。
+  store.turn(1)
+  const last = render(store)
+  check('第 3 页只渲染 21–25', last.rows.map((row) => row.title), [
+    'W21', 'W22', 'W23', 'W24', 'W25',
+  ])
+  check('末页行号仍是 21–25', last.rows.map((row) => row.index), ['21', '22', '23', '24', '25'])
+  check('末页可见范围', countText(last.html), '25 个工作区 · 显示 21–25')
+  check('末页选中页内第 3 项', last.rows.map((row) => row.selected).indexOf('true'), 2)
+  store.turn(1)
+  check('末页再 → 停住', countText(render(store).html), '25 个工作区 · 显示 21–25')
+  store.turn(-1)
+  check('末页 ← 回第 2 页第 3 项', render(store).rows.map((row) => row.selected).indexOf('true'), 2)
+
+  // 11 个候选:第 2 页只有第 11 项,不跨页显示 2–11。
   const eleven = createPaletteStore()
   eleven.sync(paletteEntries(many.slice(0, 11), undefined))
   eleven.open(() => {})
-  check('11 个候选第一屏是 1–10', countText(render(eleven).html), '11 个工作区 · 显示 1–10')
-  eleven.slide(1)
+  check('11 个候选第 1 页是 1–10', countText(render(eleven).html), '11 个工作区 · 显示 1–10')
+  eleven.turn(1)
   const secondWindow = render(eleven)
-  check('滚一格变成 2–11', countText(secondWindow.html), '11 个工作区 · 显示 2–11')
-  check('窗口里是 W2..W11', secondWindow.rows.map((row) => row.title), [
-    'W2', 'W3', 'W4', 'W5', 'W6', 'W7', 'W8', 'W9', 'W10', 'W11',
-  ])
-  eleven.slide(1)
-  check('到底再滚停住', countText(render(eleven).html), '11 个工作区 · 显示 2–11')
+  check('11 个候选第 2 页只剩第 11 项', secondWindow.rows.map((row) => row.title), ['W11'])
+  check('第 11 项的全局行号', secondWindow.rows.map((row) => row.index), ['11'])
+  check('第 2 页可见范围', countText(secondWindow.html), '11 个工作区 · 显示 11–11')
+  check('翻页后选中第 11 项', secondWindow.rows.map((row) => row.selected), ['true'])
+  eleven.turn(1)
+  check('末页再 → 停住', countText(render(eleven).html), '11 个工作区 · 显示 11–11')
 
-  // 一屏装得下:只报总数,也没有整屏滑动的提示。
+  // 23 个候选:末页只有 21–23;从第 2 页第 5 项翻过去时夹到第 23 项,之后沿用夹后的第 3 项。
+  const short = createPaletteStore()
+  short.sync(paletteEntries(many.slice(0, 23), undefined))
+  short.open(() => {}, 14)
+  check('23 个候选打开第 15 项 → 第 2 页', countText(render(short).html), '23 个工作区 · 显示 11–20')
+  check('第 15 项是页内第 5 项', render(short).rows.map((row) => row.selected).indexOf('true'), 4)
+  short.turn(1)
+  const shortLast = render(short)
+  check('23 个候选末页只有 21–23', shortLast.rows.map((row) => row.title), ['W21', 'W22', 'W23'])
+  check('目标页没有第 5 项:夹到末项 W23', shortLast.rows.map((row) => row.selected), ['false', 'false', 'true'])
+  check('末页可见范围', countText(shortLast.html), '23 个工作区 · 显示 21–23')
+  short.turn(-1)
+  check('← 从夹后的第 3 项回第 2 页第 3 项', render(short).rows.map((row) => row.selected).indexOf('true'), 2)
+
+  // 一页装得下:只报总数,也没有翻页提示。
   const few = createPaletteStore()
   few.sync(paletteEntries(many.slice(0, 4), undefined))
   few.open(() => {})
-  check('一屏装得下时报总数', countText(render(few).html), '4 个工作区')
-  check('一屏装得下时没有滑动提示', footHints(render(few).html), ['↑ ↓ 选择', 'Enter 打开第一个会话', 'Esc 关闭'])
+  check('一页装得下时报总数', countText(render(few).html), '4 个工作区')
+  check('一页装得下时没有翻页提示', footHints(render(few).html), ['↑ ↓ 选择', 'Enter 打开第一个会话', 'Esc 关闭'])
 }
 
 console.log('--- E⑧ 选中行滚进可见区 ---')

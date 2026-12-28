@@ -28,7 +28,7 @@ export const zh = {
   sessionListLabel: '会话',
   sessionEnterHint: 'Enter 打开会话',
   footerMove: '↑ ↓ 选择',
-  footerPage: '← → 翻一屏',
+  footerPage: '← → 翻页',
   footerEnter: 'Enter',
   footerEsc: 'Esc 关闭',
   currentBadge: '当前',

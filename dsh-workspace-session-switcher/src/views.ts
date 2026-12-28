@@ -72,11 +72,11 @@ export const WORKSPACE_VIEW = workspaceView()
 export const SESSION_VIEW = sessionView()
 
 /**
- * 标题右侧的计数文案：一屏装得下时报总数，否则报当前看到的行范围。
+ * 标题右侧的计数文案：一页装得下时报总数，否则报当前页的行范围。
  *
  * @param view - 这张浮层的文案（决定计数单位）。
  * @param total - 候选总数。
- * @param offset - 窗口第一行的下标（0 起）。
+ * @param offset - 当前页第一行的下标（0 起）。
  * @param t - 本插件字典的翻译函数。
  * @returns 「3 个工作区」或「30 个工作区 · 显示 1–10」。
  */

@@ -9,9 +9,10 @@
  * 写入走 `ctx.configForms.get('dsh-quick-command-palette')` 的 `mutate({ op: 'set', path: ['models'] })`
  * 整份原子替换。
  *
- * 浮层交互与 `dsh-workspace-session-switcher` 同一套（一屏 10 行、窗口连续滑动、滚轮一格一行、
- * `←` / `→` 滑一整屏、两端绕回），状态规则在 `palette.ts`、候选投影在 `model.ts`、快捷操作事实
- * 在 `actions.ts`；关掉浮层后把键盘交还当前会话的输入框，否则焦点落在 `body` 上。
+ * 浮层交互与 `dsh-workspace-session-switcher` 同一套（固定每页 10 项、`↑` / `↓` 页内循环、
+ * `←` / `→` 与滚轮翻页并保留页内位置、首尾页绕回），状态规则在 `palette.ts`、候选投影在
+ * `model.ts`、快捷操作事实在 `actions.ts`；关掉浮层后把键盘交还当前会话的输入框，否则焦点落在
+ * `body` 上。
  *
  * 固定行注册在快捷键服务里（group `application`）占住组合键，按键经 `observeFixedInput` 的固定
  * 通道送达、命中时立刻 `consume()`（就是 `preventDefault`）—— 固定行只占住组合键，上游不会替它

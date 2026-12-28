@@ -1,8 +1,12 @@
 /**
- * 快速切换浮层的纯状态层:候选切片、选中项的移动规则,以及浮层自己那份可变状态。
+ * 快速切换浮层的纯状态层:固定分页、页内循环、翻页时的页内位置保留,以及浮层自己那份可变状态。
  *
  * 两条浮层(工作区 / 会话)共用这一份:状态只关心「候选数组 + 选中下标 + 页号」,候选元素的形状由
  * 渲染方决定(本插件里两张浮层都用 {@link PaletteRow}),`createPaletteStore` 的泛型参数就是它。
+ *
+ * 一页固定列出 {@link PAGE_SIZE} 行:第 1 页是 1–10,第 2 页是 11–20,末页只显示余下的项。
+ * `↑` / `↓` 只在当前页内首尾循环;`←` / `→` 翻一整页并保留页内相对位置,目标页不足时夹到末项。
+ * 到首页 / 末页继续翻页时停住(不环状回头)。
  *
  * 这里不碰 React(连类型也不 import)、不碰 DOM、也不读任何上游服务 —— `client.ts` 把上游快照
  * 喂进来、把动作接出去,所以这一层可以在没有任何前端依赖的 Node 里被直接加载,测试直接驱动规则。
@@ -157,8 +161,8 @@ export interface PaletteView {
  *
  * `entries` 由渲染方从上游快照投影而来(工作区见 `paletteEntries`,会话见 `sessions.ts`),
  * **是全部候选**、不截断;`activeIndex` 是选中行在 `entries` 里的下标(`entries` 为空时固定为
- * -1);`offset` 是窗口第一行在 `entries` 里的下标 —— 窗口连续滑动,一屏 {@link PAGE_SIZE}
- * 行,不按页对齐(第 2 行起头时显示的是 2–11 这样的跨页窗口)。
+ * -1);`offset` 是当前页第一行在 `entries` 里的下标 —— 始终是 {@link PAGE_SIZE} 的整数倍,
+ * 末页不足一页时只显示余下的项(第 11 项起头时显示 11–20,而不是 2–11 这样的跨页窗口)。
  * `binding` 是本次打开时的动作:Enter / 点击都执行它(工作区是「打开该工作区顺序第一的
  * 会话」,会话是「打开选中的会话」)。
  *
@@ -182,26 +186,27 @@ export interface PaletteStore<T = PaletteRow> {
   open(binding: () => void, index?: number): void
   /** 关闭浮层并清掉动作。 */
   close(): void
-  /** 选中某一行;越界时不做动作。 */
+  /** 选中某一行并开在它所在的页;越界时收敛到最近的边界。 */
   select(index: number): void
   /**
-   * 相对位移选中行(`delta` 为 ±1),到两端停住(不环状);选中行移出窗口时窗口跟着滑,
-   * 但只滑到它刚好可见。没有候选时不动。
+   * 在当前页内移动选中行(`delta` 为 ±1),到页首 / 页尾时绕回本页另一端,不跨页。
+   * 没有候选时不动。
    */
   move(delta: number): void
-  /** 窗口滑动一整屏(`delta` 为 ±1),到两端停住;滑完选中行落在新窗口第一行。 */
+  /**
+   * 翻页(`delta` 为 ±1),到首页 / 末页停住;新页选中与当前行相同页内位置的那一项,
+   * 目标页不足该位置时夹到末项。
+   */
   turn(delta: number): void
-  /** 窗口滑动若干行(滚轮用,正数往下);到两端停住,选中行留在窗口内。 */
-  slide(rows: number): void
-  /** 同步渲染方投影出来的候选;选中下标越出候选范围时退回第一行,窗口跟着收敛。 */
+  /** 同步渲染方投影出来的候选;选中下标越出候选范围时退回第一行,当前页跟着重新对齐。 */
   sync(entries: readonly T[]): void
 }
 
 /**
  * 投影浮层候选:整份工作区按给定顺序排出(不截断),并把「当前工作区」标出来。
  *
- * 一屏放 {@link PAGE_SIZE} 行,窗口切片由 {@link windowSlice} 在渲染时做 —— 候选本身保留
- * 完整长度,滚轮与 ← / → 才能滑到后面的工作区。
+ * 一页放 {@link PAGE_SIZE} 行,当前页切片由 {@link windowSlice} 在渲染时做 —— 候选本身保留
+ * 完整长度,滚轮与 ← / → 才能翻到后面的工作区。
  * @param workspaces - 上游工作区,已经是左侧栏显示顺序。
  * @param activeId - 当前会话所属的工作区 id;没有则为 undefined。
  * @returns 浮层候选行。
@@ -254,101 +259,96 @@ export function clampIndex(index: number, length: number): number {
   return index
 }
 
+/** 把页大小收成非负整数;0 表示没有可分页的窗口。 */
+function pageSpan(size: number): number {
+  return Number.isFinite(size) ? Math.max(0, Math.trunc(size)) : 0
+}
+
 /**
- * 步进后的下标:从 `activeIndex` 走 `delta` 步,到两端停住(不环状回头)。
- *
- * 浮层的 ↑/↓ 用它:到第一行再 ↑、到最后一行再 ↓ 都停住,与窗口「滑到两端就停」一致。
+ * 候选一共分几页;空候选或页大小非正时为 0。
+ * @param length - 候选数量。
+ * @param size - 一页几行。
+ * @returns 页数。
+ */
+export function pageCount(length: number, size: number = PAGE_SIZE): number {
+  if (!Number.isFinite(length) || length <= 0) return 0
+  const span = pageSpan(size)
+  if (span === 0) return 0
+  return Math.ceil(Math.trunc(length) / span)
+}
+
+/**
+ * 某个下标所在页的页首下标;下标无效或页大小为 0 时回退 0。
+ * @param index - 候选下标(0 起)。
+ * @param length - 候选数量。
+ * @param size - 一页几行。
+ * @returns 页首下标,始终是页大小的整数倍。
+ */
+export function pageOffset(index: number, length: number, size: number = PAGE_SIZE): number {
+  const span = pageSpan(size)
+  if (!inRange(index, length) || span === 0) return 0
+  return Math.floor(index / span) * span
+}
+
+/**
+ * 页内步进:从 `activeIndex` 走 `delta` 步,只在它所在的那一页里首尾绕回,不跨页。
  * @param activeIndex - 当前下标(可以是 -1/越界,按 `clampIndex` 收敛)。
  * @param delta - 位移,通常为 ±1。
  * @param length - 候选数量。
+ * @param size - 一页几行。
  * @returns 新下标;没有候选时为 -1。
  */
-export function stepIndex(activeIndex: number, delta: number, length: number): number {
-  if (length <= 0) return -1
-  const current = clampIndex(activeIndex, length)
-  const steps = Number.isFinite(delta) ? Math.trunc(delta) : 1
-  return clampIndex(current + steps, length)
-}
-
-/**
- * 窗口能滑到的最大起点(最后一行贴底)。
- *
- * 候选比一屏还少时固定为 0 —— 没有可滑的余地。
- * @param length - 候选数量。
- * @param size - 一屏几行。
- * @returns 最大起点下标。
- */
-export function maxOffset(length: number, size: number = PAGE_SIZE): number {
-  const span = Math.max(0, Math.trunc(size))
-  if (!Number.isFinite(length) || length <= 0 || span === 0) return 0
-  return Math.max(0, length - span)
-}
-
-/**
- * 把窗口起点收进合法范围:非整数取 0,越界取最近的边界;候选不足一屏固定为 0。
- * @param offset - 待收敛的起点。
- * @param length - 候选数量。
- * @param size - 一屏几行。
- * @returns 合法起点。
- */
-export function clampOffset(offset: number, length: number, size: number = PAGE_SIZE): number {
-  const max = maxOffset(length, size)
-  if (!Number.isInteger(offset)) return 0
-  if (offset < 0) return 0
-  if (offset > max) return max
-  return offset
-}
-
-/**
- * 窗口滑动若干行后的起点(夹在两端之间,不环状)。
- * @param offset - 当前起点(可以是越界值,按 `clampOffset` 收敛)。
- * @param rows - 位移行数,正数往下。
- * @param length - 候选数量。
- * @param size - 一屏几行。
- * @returns 新起点。
- */
-export function slideOffset(offset: number, rows: number, length: number, size: number = PAGE_SIZE): number {
-  const current = clampOffset(offset, length, size)
-  const steps = Number.isFinite(rows) ? Math.trunc(rows) : 0
-  return clampOffset(current + steps, length, size)
-}
-
-/**
- * 让某个下标落进窗口所需的最小滑动:已经可见就不动,否则只滑到它贴边为止。
- *
- * 打开浮层时不用它(那里对齐到一屏的整数倍,见 `createPaletteStore` 的 `open`);
- * 它管的是点击 / ↑↓ / 候选变短之后「选中行必须看得见」。
- * @param offset - 当前起点(越界按 `clampOffset` 收敛)。
- * @param index - 必须可见的下标。
- * @param length - 候选数量。
- * @param size - 一屏几行。
- * @returns 新起点。
- */
-export function revealOffset(
-  offset: number,
-  index: number,
+export function stepIndex(
+  activeIndex: number,
+  delta: number,
   length: number,
   size: number = PAGE_SIZE,
 ): number {
-  const span = Math.max(1, Math.trunc(size))
-  const current = clampOffset(offset, length, size)
-  // 没有选中行(-1 / 越界)时窗口不动:那不是「要看见某一行」的请求。
-  if (!inRange(index, length)) return current
-  const target = index
-  if (target < current) return clampOffset(target, length, size)
-  if (target >= current + span) return clampOffset(target - span + 1, length, size)
-  return current
+  if (length <= 0) return -1
+  const span = pageSpan(size)
+  if (span === 0) return clampIndex(activeIndex, length)
+  const current = clampIndex(activeIndex, length)
+  const start = Math.floor(current / span) * span
+  const pageLength = Math.min(span, length - start)
+  const steps = Number.isFinite(delta) ? Math.trunc(delta) : 1
+  return start + ((current - start + steps) % pageLength + pageLength) % pageLength
 }
 
 /**
- * 窗口在候选里的那一段(渲染一屏用它)。
+ * 窗口能到的最大页首下标(最后一页的起点;末页不足一页也不回退凑满)。
+ *
+ * 候选不足一页或为空时固定为 0。
+ * @param length - 候选数量。
+ * @param size - 一页几行。
+ * @returns 最大页首下标。
+ */
+export function maxOffset(length: number, size: number = PAGE_SIZE): number {
+  const count = pageCount(length, size)
+  if (count === 0) return 0
+  return (count - 1) * pageSpan(size)
+}
+
+/**
+ * 把窗口起点收进合法范围并对齐到页首:非整数 / 负数取 0,越界收到最后一页的页首。
+ * @param offset - 待收敛的起点。
+ * @param length - 候选数量。
+ * @param size - 一页几行。
+ * @returns 合法页首下标。
+ */
+export function clampOffset(offset: number, length: number, size: number = PAGE_SIZE): number {
+  return pageOffset(clampIndex(offset, length), length, size)
+}
+
+/**
+ * 当前页在候选里的那一段(渲染一页用它)。
  * @param entries - 全部候选。
- * @param offset - 窗口起点(越界按 `clampOffset` 收敛)。
- * @param size - 一屏几行。
- * @returns 这一屏的候选;末尾不足一屏时自然短一些。
+ * @param offset - 页首下标(越界按 `clampOffset` 收敛)。
+ * @param size - 一页几行。
+ * @returns 这一页的候选;末页不足一页时只剩余下的项。
  */
 export function windowSlice<T>(entries: readonly T[], offset: number, size: number = PAGE_SIZE): T[] {
-  const span = Math.max(0, Math.trunc(size))
+  const span = pageSpan(size)
+  if (span === 0) return []
   const start = clampOffset(offset, entries.length, size)
   return entries.slice(start, start + span)
 }
@@ -395,52 +395,50 @@ export function createPaletteStore<T = PaletteRow>(): PaletteStore<T> {
     open(binding, index) {
       const wanted = index === undefined ? 0 : index
       const activeIndex = clampIndex(wanted, state.entries.length)
-      // 打开时选中行可能落在后面(当前会话是第 90 个):窗口对齐到包含它的那一屏,
-      // 与「开在当前那一页」同感;末尾不足一屏时贴底,选中行照样看得见。
-      const aligned = Math.floor(activeIndex / PAGE_SIZE) * PAGE_SIZE
-      const offset = clampOffset(aligned, state.entries.length)
+      // 打开时选中行可能落在后面(当前会话是第 90 个):直接开在它所在的那一页。
+      const offset = pageOffset(activeIndex, state.entries.length)
       commit({ ...state, open: true, binding, activeIndex, offset })
     },
     close() {
       commit({ ...state, open: false, binding: null })
     },
     select(index) {
-      if (index === state.activeIndex) return
       const activeIndex = clampIndex(index, state.entries.length)
-      const offset = revealOffset(state.offset, activeIndex, state.entries.length)
+      const offset = pageOffset(activeIndex, state.entries.length)
+      if (activeIndex === state.activeIndex && offset === state.offset) return
       commit({ ...state, activeIndex, offset })
     },
     move(delta) {
       if (state.entries.length === 0) return
-      // 到两端停住(不环状);选中行滑出窗口时只滑到它贴边,不整屏跳。
+      // 只在当前页内首尾绕回,不换页。
       const activeIndex = stepIndex(state.activeIndex, delta, state.entries.length)
-      if (activeIndex === state.activeIndex) return
-      const offset = revealOffset(state.offset, activeIndex, state.entries.length)
+      const offset = pageOffset(activeIndex, state.entries.length)
+      if (activeIndex === state.activeIndex && offset === state.offset) return
       commit({ ...state, activeIndex, offset })
     },
     turn(delta) {
-      if (state.entries.length === 0) return
-      const offset = slideOffset(state.offset, (Number.isFinite(delta) ? Math.trunc(delta) : 1) * PAGE_SIZE, state.entries.length)
-      if (offset === state.offset) return
-      // 滑完一整屏后选中行落在新窗口第一行:↑/↓ 与 Enter 都接着新的一屏走。
-      commit({ ...state, offset, activeIndex: clampIndex(offset, state.entries.length) })
-    },
-    slide(rows) {
-      if (state.entries.length === 0) return
-      const offset = slideOffset(state.offset, rows, state.entries.length)
-      if (offset === state.offset) return
-      // 选中行尽量留在窗口里;滑出去之后贴到最近的边(不整屏跳,滚轮只负责「看到哪一段」)。
-      const active = clampIndex(state.activeIndex, state.entries.length)
-      const first = offset
-      const last = Math.min(offset + PAGE_SIZE, state.entries.length) - 1
-      const activeIndex = active < first ? first : active > last ? last : active
+      const length = state.entries.length
+      if (length === 0) return
+      const count = pageCount(length)
+      if (count <= 1) return
+      const steps = Number.isFinite(delta) ? Math.trunc(delta) : 1
+      if (steps === 0) return
+      const current = clampIndex(state.activeIndex, length)
+      const currentPage = Math.floor(current / PAGE_SIZE)
+      const targetPage = Math.min(count - 1, Math.max(0, currentPage + steps))
+      if (targetPage === currentPage) return
+      const offset = targetPage * PAGE_SIZE
+      // 保留页内相对位置(第几项);目标页不足时夹到它的最后一项,后续翻页从新位置继续。
+      const local = current - currentPage * PAGE_SIZE
+      const targetLength = Math.min(PAGE_SIZE, length - offset)
+      const activeIndex = offset + Math.min(local, targetLength - 1)
       commit({ ...state, offset, activeIndex })
     },
     sync(entries) {
       const keep = inRange(state.activeIndex, entries.length)
       const activeIndex = keep ? state.activeIndex : entries.length > 0 ? 0 : -1
-      // 窗口不整屏跳:候选变短后只把起点收到合法范围,选中行仍然露在窗口里。
-      const offset = clampOffset(revealOffset(state.offset, activeIndex, entries.length), entries.length)
+      // 选中下标保留时落在它现在所在的页;下标失效时回到第一页第一项。
+      const offset = pageOffset(activeIndex, entries.length)
       commit({ ...state, entries, activeIndex, offset })
     },
   }

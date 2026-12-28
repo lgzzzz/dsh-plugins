@@ -2,7 +2,7 @@
  * 浮层本体：两张浮层共用同一个组件，只在文案（`view`）与候选来源上不同。
  *
  * 只在 `open` 为真时渲染；打开时面板拿到焦点，键盘动作由 `installPaletteKeys` 在捕获阶段
- * 接管，滚轮由 `installPaletteWheel` 挂到根节点上滑窗口。行按钮带 `role="option"` 与
+ * 接管，滚轮由 `installPaletteWheel` 挂到根节点上翻页。行按钮带 `role="option"` 与
  * `aria-selected`，列表是 `role="listbox"`，选中行用 `aria-activedescendant` 指向。
  */
 import { useEffect, useRef, useSyncExternalStore, type ReactElement } from 'react'
@@ -95,8 +95,8 @@ export function PaletteOverlay({ store, view, t = translateZh }: OverlayProps): 
   const open = state.open
   const entries = state.entries
   const activeIndex = clampIndex(state.activeIndex, entries.length)
-  // 一屏只渲染 PAGE_SIZE 行；窗口起点越界（候选变短）按当前候选收敛，渲染与按键读的是同一个值。
-  // 窗口是连续滑动的：起点可以是任意行，所以滚一下就是 1–10 → 2–11，而不是整屏跳。
+  // 一页只渲染 PAGE_SIZE 行；页首越界（候选变短）时按当前候选收敛到所在页，渲染与按键读的是同一个值。
+  // 页首始终是 10 的整数倍，所以第二页显示 11–20，末页只剩余下的项。
   const offset = clampOffset(state.offset, entries.length)
   const visible = windowSlice(entries, offset)
 
@@ -105,8 +105,8 @@ export function PaletteOverlay({ store, view, t = translateZh }: OverlayProps): 
     panelRef.current?.focus()
   }, [open])
 
-  // 选中行必须留在可见范围：窗口不够高时列表只在内部滚动，键盘把选中行移出视口等于「看不见」。
-  // 打开时（初始选中行可能就是第 10 行）与每次 ↑/↓ 之后都把它滚进来。
+  // 选中行必须留在可见范围：窗口不够高时列表只在内部滚动，翻页或移动把选中行移出视口等于「看不见」。
+  // 打开时（初始选中行可能就是第 10 行）与每次选中行变化后都把它滚进来。
   useEffect(() => {
     if (!open) return
     const list = listRef.current
@@ -115,12 +115,12 @@ export function PaletteOverlay({ store, view, t = translateZh }: OverlayProps): 
 
   useEffect(() => installPaletteKeys(store, document), [store])
 
-  // 滚轮按行滑动窗口（一格一行，1–10 → 2–11），不改选中行（选中行只由键盘与点击改）。
+  // 滚轮翻页（一格一页），由 store 保留页内相对位置；选中行只由键盘、滚轮与点击改。
   // 挂在整个浮层上而不是面板上：指针偏到遮罩那片留白里时，滚轮也该归浮层，不该穿到背后
   // 正文。浮层只在打开时才渲染，所以跟着 `open` 走。
   useEffect(() => {
     if (!open) return
-    return installPaletteWheel(rootRef.current, rows => store.slide(rows))
+    return installPaletteWheel(rootRef.current, direction => store.turn(direction))
   }, [open, store])
 
   if (!open) return null
