@@ -357,6 +357,10 @@ export const CARD_CSS = `
   font-size: 14px;
   line-height: 22px;
 }
+/* 工具审批卡的说明行用主标签色提高可读性；sudo / root 与 approval-intent question 卡仍用次级标签色。 */
+.dsh-root-password-card[data-root-password-source="approval"][data-root-password-kind="tool-approval"] .dsh-root-password-intro {
+  color: var(--dsw-alias-label-primary);
+}
 @media (pointer: coarse) {
   .dsh-root-password-input {
     font-size: 16px;

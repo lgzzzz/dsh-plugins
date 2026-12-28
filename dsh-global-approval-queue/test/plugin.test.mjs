@@ -211,6 +211,27 @@ test('审批卡样式：只对 approval 分支统一 14px，sudo 卡片保持原
   assert.match(CARD_CSS, /\.dsh-root-password-meta\s*\{[^}]*font-size: 12px;/)
 })
 
+test('工具审批卡说明行：仅 tool-approval 卡用主标签色，sudo / question 卡保持次级色', () => {
+  const css = CARD_CSS.replace(/\/\*[\s\S]*?\*\//g, '')
+  const introColorRules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)]
+    .map(match => ({ selector: match[1].trim(), body: match[2].trim() }))
+    .filter(rule => rule.selector.includes('.dsh-root-password-intro') && /(?:^|[;\s])color\s*:/.test(rule.body))
+  assert.equal(introColorRules.length, 2, '说明行只应有基础色与工具审批卡覆写两条颜色规则')
+  const base = introColorRules.find(rule => rule.selector === '.dsh-root-password-intro')
+  assert.ok(base, '应有通用 .dsh-root-password-intro 颜色规则')
+  assert.ok(base.body.includes('color: var(--dsw-alias-label-secondary);'), 'sudo / question 卡沿用次级标签色')
+  const toolRule = introColorRules.find(rule => rule !== base)
+  assert.equal(
+    toolRule.selector,
+    '.dsh-root-password-card[data-root-password-source="approval"][data-root-password-kind="tool-approval"] .dsh-root-password-intro',
+    '亮度覆写必须同时限定 approval 来源与 tool-approval 类型',
+  )
+  assert.equal(toolRule.body, 'color: var(--dsw-alias-label-primary);', '只改颜色，字号 / 行高 / 间距 / 布局不变')
+  assert.ok(!/#[0-9a-f]{3,8}\b|rgba?\(|hsla?\(/i.test(toolRule.body), '颜色只能使用宿主主题令牌')
+  const bundle = readFileSync(resolve(root, 'lib/client.js'), 'utf8')
+  assert.ok(bundle.includes(`${toolRule.selector} {\n  ${toolRule.body}\n}`), 'lib/client.js 应包含已构建的说明行样式')
+})
+
 /**
  * 在无 DOM 环境下加载客户端 bundle，返回 ModuleLoader 工厂装配出的 clientExports。
  * @param {Record<string, unknown>} [sandbox] - 额外注入 vm 上下文的全局（例如最小 document）。
@@ -396,6 +417,7 @@ test('客户端 apply：注册全局等待卡片注入与 composer 审批占位�
   assert.ok(markup.includes('role="dialog"'))
   assert.ok(markup.includes('aria-modal="true"'))
   assert.ok(markup.includes('data-root-password-source="approval"'))
+  assert.ok(markup.includes('data-root-password-kind="tool-approval"'), '工具审批卡应标记 tool-approval 供样式精确定位')
   assert.ok(markup.includes('确认工具调用'))
   assert.ok(markup.includes('bash'))
   assert.ok(markup.includes('列出目录'))
@@ -814,6 +836,7 @@ test('sudo 卡：不显示「请求来源」标题，保留主 / 子智能体行
     resolveText: text => text.zh ?? text.en,
   }))
   assert.ok(markup.includes('data-root-password-source="sudo"'))
+  assert.ok(!markup.includes('data-root-password-kind='), 'sudo 卡不带 approval kind 标记，说明样式不受工具审批卡覆写影响')
   assert.ok(markup.includes('以 root 权限运行命令'))
   assert.ok(markup.includes('apt-get install -y nginx'))
   assert.ok(!markup.includes('请求来源'))
