@@ -1,5 +1,5 @@
 /**
- * dsh-job-output-reveal 测试的共享装置：断言、失败计数、最小 DOM 替身。
+ * dsh-activity-detail-reveal 测试的共享装置：断言、失败计数、最小 DOM 替身。
  *
  * 跑全部请用 `node test/run-all.mjs`（或 pnpm test）。依赖 Node 22+ 的 Type Stripping
  * 直接 import `.ts`。

@@ -1,5 +1,5 @@
 /**
- * `src/reveal.ts` 的时序测试：点击 → 等状态 → 等详情 → 逐帧校正「详情整块可见」→ 收手。
+ * `src/reveal.ts` 的时序测试：点击 → 等状态 → 等详情 → 逐帧校正（详情可见且标题行不被顶出）→ 收手。
  *
  * `window` 用替身：只实现插件真正调用的那几个成员（监听、rAF、计算样式）。DOM 结构与
  * `anchors.test.mjs` 一致，含 HoverCard 那层 `<span>`；面板的滚动口行为（`scrollTop` 夹逼、
@@ -210,16 +210,60 @@ function click(win, target) {
   dispose()
 }
 
-// 详情比可视区还高（745px）：没得选，只把顶边对齐上沿。
+// 详情比可视区还高（900px）：所有活动行都先把标题行顶到可视区上沿，详情从行下方开始。
 {
   const win = fakeWindow()
-  const dom = buildDom({ detailTop: 300, detailHeight: 900 })
+  const dom = buildDom({ rowTop: 300, detailHeight: 900 })
   const dispose = installJobDetailReveal(win)
   click(win, dom.toggle)
   dom.open()
   win.runFrames(6)
-  check('装不下时对齐详情顶边', dom.panel.scrollTop, 300 - 94)
-  check('详情顶边落在可视区上沿', Math.round(dom.detail.getBoundingClientRect().top), 94)
+  check('装不下时把标题行顶到可视区上沿', dom.panel.scrollTop, 300 - 94)
+  check('标题行顶边落在可视区上沿', Math.round(dom.row.getBoundingClientRect().top), 94)
+  check('详情从标题行下方开始', Math.round(dom.detail.getBoundingClientRect().top), 124)
+  check('校正完成就收手', win.pendingFrames(), 0)
+  dispose()
+}
+
+// 标题行已经在可视区上沿：高详情也不再继续往下顶。
+{
+  const win = fakeWindow()
+  const dom = buildDom({ rowTop: 300, detailHeight: 900 })
+  dom.panel.scrollTop = 300 - 94
+  const dispose = installJobDetailReveal(win)
+  click(win, dom.toggle)
+  dom.open()
+  win.runFrames(6)
+  check('标题行已在上沿时不继续下滚', dom.panel.scrollTop, 300 - 94)
+  check('标题行仍停在可视区上沿', Math.round(dom.row.getBoundingClientRect().top), 94)
+  dispose()
+}
+
+// 标题行已经被人工滚到可视区上沿之上：展开时把它收回上沿。
+{
+  const win = fakeWindow()
+  const dom = buildDom({ rowTop: 300, detailHeight: 900 })
+  dom.panel.scrollTop = 250
+  const dispose = installJobDetailReveal(win)
+  click(win, dom.toggle)
+  dom.open()
+  win.runFrames(6)
+  check('标题行被收回可视区上沿', dom.panel.scrollTop, 300 - 94)
+  check('收回后标题行顶边落在上沿', Math.round(dom.row.getBoundingClientRect().top), 94)
+  dispose()
+}
+
+// 详情装得下，但把下一条任务带进来会推走标题行：宁可少滚，也要留住标题行。
+{
+  const win = fakeWindow()
+  const dom = buildDom({ rowTop: 94, detailHeight: 700 })
+  const dispose = installJobDetailReveal(win)
+  click(win, dom.toggle)
+  dom.open()
+  win.runFrames(6)
+  check('装得下但会推走标题行时不滚', dom.panel.scrollTop, 0)
+  check('标题行仍在可视区上沿', Math.round(dom.row.getBoundingClientRect().top), 94)
+  check('详情顶在标题行下方', Math.round(dom.detail.getBoundingClientRect().top), 124)
   dispose()
 }
 

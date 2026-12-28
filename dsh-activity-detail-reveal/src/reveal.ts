@@ -1,13 +1,14 @@
 /**
- * 浏览器半部的全部行为：点开某一行的命令输出后，把这块输出整块滚进会话面板的可视范围。
+ * 浏览器半部的全部行为：点开任一活动行后，把详情滚进会话面板的可视范围，并保护被点击的标题行。
  *
  * 会话面板是个 `max-height` + `overflow-y: auto` 的浮层（上游 `SessionPanel.module.css`）。详情
  * 插在行下面把内容撑高，但上游点开时只改 `expanded` 状态、**不碰面板的滚动位置**，行又停在靠下
  * 位置时详情就落在可视区外，得自己滚。
  *
- * 对齐按「最少滚动」：详情已经整块在里面就不动；下沿露不出来就只滚露不出来的那一段；上沿被盖住
- * 就往下滚回来；详情比可视区还高时只把顶边对齐上沿，先让开头露出来。装得下时多留**一个任务行的
- * 高度**：还有下一条任务就连它的整行一起带进来，最后一条则当留白，但不把输出顶出去。
+ * 对齐先保证**标题行不被顶出可视区**：所有活动行都成立，标题行最多被顶到面板内容区顶部。详情比
+ * 可视区还高时直接沿用旧版标题行定位（`rowScrollTop`），把行顶到上沿、详情从下方开始；详情装得下
+ * 时按「最少滚动」对齐（已经整块在里面就不动；下沿露不出来只滚那一段；上沿被盖住就滚回来），并
+ * 多留**一个任务行的高度**：还有下一条任务就连它的整行一起带进来，最后一条则当留白。
  *
  * 一次点击的时序：先按帧等 `aria-expanded` 落定（前几帧读到 `false` 是正常的，也可能这一下是
  * 收起），再等详情挂载（`[data-activity-content]` 要等这次提交渲染，上游 `isExpand && expanded`），
@@ -122,7 +123,8 @@ export function installJobDetailReveal(win: RevealWindow = window): () => void {
     // 多让出一个任务行：详情下沿不压在面板底边上，下一条任务的状态跟着露出来。
     // 下面还有任务行时按它的整行算（那一行连同详情块自己的下边距一起露出来）；
     // 已经是最后一条时就让一个行高当留白。详情本来就快占满可视区时不多让，免得把输出顶出去。
-    const rowHeight = row.getBoundingClientRect().height
+    const rowRect = row.getBoundingClientRect()
+    const rowHeight = rowRect.height
     const next = detail.parentElement?.nextElementSibling ?? null
     const nextBottom = next === null ? detailRect.bottom : next.getBoundingClientRect().bottom
     const withNextRow = Math.max(detailRect.bottom + rowHeight, nextBottom)
@@ -134,6 +136,7 @@ export function installJobDetailReveal(win: RevealWindow = window): () => void {
       paddingBottom,
       clientHeight: panel.clientHeight,
       scrollTop: panel.scrollTop,
+      rowTop: rowRect.top,
       targetTop: detailRect.top,
       targetBottom,
     })

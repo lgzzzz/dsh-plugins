@@ -85,8 +85,8 @@
       "from": "profiles/web/package.json",
       "tokenized": true,
       "mode": 384,
-      "bytes": 6282,
-      "sha256": "84713132ed9b8d450778b42577b34e0b736ebbf6595d1913dfa40bf9352e97ba"
+      "bytes": 6297,
+      "sha256": "d72739f3022fb157da1e6d21d16934839f436c371dcc60c6157cbf78328a480a"
     },
     {
       "path": "home/profiles/web/cordis.patch.yml",
@@ -209,10 +209,10 @@
       "workspaceRelative": "dsh-git-approval-guard"
     },
     {
-      "name": "dsh-job-output-reveal",
+      "name": "dsh-activity-detail-reveal",
       "version": "1.2.0",
-      "path": "/home/lgzzz/dsh-plugins/dsh-job-output-reveal",
-      "workspaceRelative": "dsh-job-output-reveal"
+      "path": "/home/lgzzz/dsh-plugins/dsh-activity-detail-reveal",
+      "workspaceRelative": "dsh-activity-detail-reveal"
     },
     {
       "name": "dsh-job-sections",

@@ -1,8 +1,9 @@
-# dsh-job-output-reveal
+# dsh-activity-detail-reveal
 
-点开「后台任务」里某条命令的输出后，**会话面板自动把这块命令输出整块滚进可视区**：输出的开头
-和结尾都在面板的可视范围里，并且**再多让一个任务行**——输出的下沿不压在面板底边上，下面那条
-任务（状态点、名称、时长）整行露出来，一眼就能看出这块已经结束。纯客户端插件：只改面板元素的
+点开后台任务等任意活动行的展开按钮后，**会话面板自动把详情滚进可视区，并保证被点击的标题行不被
+顶出可视区**：详情装得下时整块滚入，并**再多让一个任务行**——输出的下沿不压在面板底边上，下面
+那条任务（状态点、名称、时长）整行露出来，一眼就能看出这块已经结束；详情比面板还高时，改用旧版
+标题行定位把被点击的行顶到面板内容区顶部，详情从其下方开始。纯客户端插件：只改面板元素的
 `scrollTop`——不改上游产物、不换类名、不写内联样式、不碰 React 状态，从 profile 移除即恢复
 原样。
 
@@ -12,23 +13,38 @@
 
 | | 行为 |
 |---|---|
-| 位置 | 会话面板（`[data-session-panel]`）的活动分栏，活动行（`[data-activity-row]`；后台任务一行就是它）的展开按钮 |
+| 位置 | 会话面板（`[data-session-panel]`）的任意活动分栏，任意活动行（`[data-activity-row]`：后台/前台任务、团队共享任务、子智能体等）的展开按钮 |
 | 触发 | 点某条任务行**展开**命令输出（`aria-expanded` 从 `false` 变成 `true`）；点收起、点停止按钮、点聊天流里的工具卡片都不触发 |
 | 对齐 | 输出**整块**落在面板内容区的可视范围里：已经整块在里面就一动不动；下沿露不出来只滚露不出来的那一段；上沿被盖住就滚回来 |
 | 多让一行 | 输出下沿再往上让出一个任务行的高度：同一条列表里还有下一条任务时连它整行带进来（状态一眼可见），已经是最后一条时就让一个行高当留白 |
-| 装不下 | 输出本身比可视区还高时没得选，只把顶边对齐上沿，先让开头露出来 |
+| 装不下 | 输出本身比可视区还高时，不再对齐详情顶边；改用旧版 `rowScrollTop` 把**被点击的标题行**顶到可视区上沿，标题行完整可见，详情从行下方开始 |
+| 标题行保护 | 所有活动行都适用：任何展开后的自动滚动都不能把被点击的标题行顶出可视区上沿；行原本在上沿之上时也会被收回上沿 |
 | 运行中 | 详情挂载后再校正若干帧，跟着流式变高的输出把下沿留在可视区里 |
 | 不碰的东西 | 上游的类名、样式表、内联样式、React 状态、展开状态、任务观察流；聊天流里工具卡片自己的终端区块也不碰 |
 | 收手 | 读者自己滚（滚轮 / 触摸 / 按键）就立刻停手，不把镜头拽回来 |
 
-「把行顶到面板顶部」不是目标：读者要的是输出整块看得见，行停在哪儿无所谓，所以这里按**最少
-滚动**对齐，不做多余的滚动；只多让出一个任务行，用来把「输出到这儿就结束了」画出来。
+**标题行是硬边界，详情尽量看全**：输出装得下时仍按**最少滚动**对齐，不做多余的滚动，并多让出
+一个任务行，用来把「输出到这儿就结束了」画出来；输出比可视区还高时，优先保住被点击的标题行——
+把行顶到面板内容区上沿，而不是把详情顶边对上沿。团队共享任务、后台任务、前台任务、子智能体等
+所有活动行走同一规则。
 
 页面上实测的几条量（`JobsSection.module.css`）：任务行高 **28px**（`min-height: 28px`，上下
 `padding: 4px` + 20px 行高），**行与行之间没有间距**（`<li>` 无 margin / padding，`<ul>` 也没有
 gap）；详情块自己带 `margin: 2px 6px 6px`，所以输出下沿到下一条任务行还有 **6px** 下边距。
 合起来就是输出下沿往上让 **34px**（6px 详情块下边距 + 28px 一个行高），下一条任务行刚好整行
 落在可视区里。
+
+-----
+
+## 标题行定位（从旧版提取）
+
+更早的版本（插件尚名 `dsh-jobs-detail-reveal`）用 `rowScrollTop` 把展开后的任务行顶到面板顶部；
+`cab2907` 重构后只保留这一件事，`52229f0` 又换成现在的「输出整块进视口 + 多让一个任务行」，标题行
+定位随之消失。本次把 `rowScrollTop` 的纯计算、单元测试与文档口径提取回来，和当前逻辑合并：
+
+- 详情装不下 → 直接使用 `rowScrollTop`，把被点击的标题行顶到内容区上沿；
+- 详情装得下 → 保留最少滚动，再用 `rowScrollTop` 给结果设上限，任何情况下都不把标题行顶出上沿；
+- 不恢复 `35ed326` 中后来被 `cab2907` 去掉的面板 `max-height` 加高逻辑。
 
 -----
 
@@ -60,30 +76,35 @@ gap）；详情块自己带 `margin: 2px 6px 6px`，所以输出下沿到下一�
 
 ## 怎么算的
 
-一个纯函数（[`src/plan.ts`](../dsh-job-output-reveal/src/plan.ts)）：
+两个纯函数（[`src/plan.ts`](../dsh-activity-detail-reveal/src/plan.ts)）：
 
 ```text
 可视范围（视口坐标）：
   上沿 = 面板顶 + 上边框 + 上内边距
   下沿 = 面板顶 + 上边框 + clientHeight − 下内边距
 
+标题行定位（旧版口径）：
+  标题行上限 = 行顶 − 面板顶 + 当前 scrollTop − 上边框 − 上内边距   （不小于 0）
+  装不下时 scrollTop = 标题行上限
+
 目标块（视口坐标）：
   顶边 = 详情顶边
   底边 = max(详情底边 + 一个任务行行高, 下一条任务行的底边)
 
-偏移：
-  目标块比可视范围还高，或上沿被盖住 → 目标块顶边 − 上沿
-  下沿露不出来                        → 目标块底边 − 下沿
-  其它                                → 0
+装得下时的偏移：
+  上沿被盖住       → 目标块顶边 − 上沿
+  下沿露不出来     → 目标块底边 − 下沿
+  其它             → 0
 
-scrollTop = max(0, 当前 scrollTop + 偏移)
+scrollTop = min(max(0, 当前 scrollTop + 偏移), 标题行上限)
 ```
 
 - 目标块已经整块在可视范围里时偏移是 0：读者滚到哪儿就停在哪儿，不会被拽回去；
 - 只滚「露不出来」的那一段，不做多余的滚动；
 - 目标块底边取「详情底边 + 一个行高」和「下一条任务行底边」的较大者：下一条任务整行可见，
-  没有下一条时就多让一个行高；详情比可视区还高时只对齐顶边——结尾本来就不可能在眼里，先让
-  开头露出来；
+  没有下一条时就多让一个行高；
+- 详情比可视区还高时直接采用标题行上限——标题行停在内容区上沿，详情从行下方开始；装得下的情况
+  同样不能超过这个上限，行原本已在上沿之上时会被收回上沿；
 - `clientHeight` 已经把面板自己的上下内边距算在内，所以上沿要加上内边距、下沿要减下内边距，
   详情不会压在面板顶边的圆角或底边上；
 - 目标可能算出负数（详情上方已经没有内容），取 0；浏览器自己还会再按
@@ -95,12 +116,12 @@ scrollTop = max(0, 当前 scrollTop + 偏移)
 
 | 文件 | 职责 |
 |---|---|
-| [`src/client.ts`](../dsh-job-output-reveal/src/client.ts) | 浏览器入口：`ctx.effect` 里装 / 卸行为 |
-| [`src/anchors.ts`](../dsh-job-output-reveal/src/anchors.ts) | 锚点与定位：面板、任务行、行内展开按钮、详情容器（含「详情不是行的 nextElementSibling」这条结构事实） |
-| [`src/plan.ts`](../dsh-job-output-reveal/src/plan.ts) | 纯计算：让详情整块可见的目标 `scrollTop` |
-| [`src/reveal.ts`](../dsh-job-output-reveal/src/reveal.ts) | 时序与副作用：点击捕获、按帧等待与校正、写 `scrollTop`、读者一滚就收手 |
-| [`index.ts`](../dsh-job-output-reveal/index.ts) | 宿主半部空实现 |
-| [`check-css.mjs`](../scripts/check-css.mjs) + [`css-contract.json`](../dsh-job-output-reveal/css-contract.json) | 面板滚动口 / 行 / 行内展开按钮结构 / 终端卡片的静态契约（7 条） |
+| [`src/client.ts`](../dsh-activity-detail-reveal/src/client.ts) | 浏览器入口：`ctx.effect` 里装 / 卸行为 |
+| [`src/anchors.ts`](../dsh-activity-detail-reveal/src/anchors.ts) | 锚点与定位：面板、任务行、行内展开按钮、详情容器（含「详情不是行的 nextElementSibling」这条结构事实） |
+| [`src/plan.ts`](../dsh-activity-detail-reveal/src/plan.ts) | 纯计算：旧版标题行定位 `rowScrollTop` + 带标题行上限的详情滚动 `revealScrollTop` |
+| [`src/reveal.ts`](../dsh-activity-detail-reveal/src/reveal.ts) | 时序与副作用：点击捕获、按帧等待与校正、同时传入行顶与详情的几何、写 `scrollTop`、读者一滚就收手 |
+| [`index.ts`](../dsh-activity-detail-reveal/index.ts) | 宿主半部空实现 |
+| [`check-css.mjs`](../scripts/check-css.mjs) + [`css-contract.json`](../dsh-activity-detail-reveal/css-contract.json) | 面板滚动口 / 行 / 行内展开按钮结构 / 终端卡片的静态契约（6 条） |
 
 `dsh.client.platform = web`、`immediately: true`：页面加载即挂，早于任何会话面板挂载；监听挂在
 `window` 上，会话切换导致面板重挂也不丢。
@@ -109,7 +130,7 @@ scrollTop = max(0, 当前 scrollTop + 偏移)
 
 ## 契约与静默失败
 
-`pnpm --filter dsh-job-output-reveal check:css` 在上游改名时显式失败，而不是让行为在页面上静默
+`pnpm --filter dsh-activity-detail-reveal check:css` 在上游改名时显式失败，而不是让行为在页面上静默
 失效：
 
 | 失效的上游事实 | 页面上的表现 |
@@ -126,10 +147,10 @@ scrollTop = max(0, 当前 scrollTop + 偏移)
 ## 挂载与验证
 
 ```powershell
-pnpm --filter dsh-job-output-reveal build
-pnpm --filter dsh-job-output-reveal typecheck
-pnpm --filter dsh-job-output-reveal test        # 纯计算 / 锚点识别 / 完整时序（替身 window）
-pnpm --filter dsh-job-output-reveal check:css   # 上游契约（7 条）
+pnpm --filter dsh-activity-detail-reveal build
+pnpm --filter dsh-activity-detail-reveal typecheck
+pnpm --filter dsh-activity-detail-reveal test        # 纯计算 / 锚点识别 / 完整时序（替身 window）
+pnpm --filter dsh-activity-detail-reveal check:css   # 上游契约（6 条）
 ```
 
 仓库存放与挂载：
@@ -141,12 +162,14 @@ pnpm --filter dsh-job-output-reveal check:css   # 上游契约（7 条）
 挂载后不需要重启 `dsh web`：profile 开着 HMR，已打开的页面会收到客户端插件图更新。要确认行为，
 在会话面板里点开一条**已有输出**的后台任务行：
 
-1. 命令输出的开头和结尾都落在面板可视范围里；本来就整块可见的话，滚动位置不动；
+1. 详情装得下时，命令输出的开头和结尾都落在面板可视范围里；本来就整块可见的话，滚动位置不动；
 2. 行停在面板靠下、输出被面板底边切掉时，面板会往下滚：输出下沿停在离面板底边一个任务行
    （28px）+ 详情块下边距（6px）的位置，下一条任务行整行露在可视区里；
-3. 运行中的任务继续出输出、详情长高时，下沿会继续留在可视区里；
-4. 校正那一小段时间里自己滚一下（滚轮），插件应立刻停手，不再动滚动位置；
-5. 再点一次那条行：详情收起，滚动位置不动。
+3. 输出比可视区还高时，被点击的标题行停在面板内容区顶部，详情从其下方开始——团队共享任务、
+   后台任务、子智能体等任意活动行都一样；
+4. 运行中的任务继续出输出、详情长高时，下沿会继续留在可视区里；
+5. 校正那一小段时间里自己滚一下（滚轮），插件应立刻停手，不再动滚动位置；
+6. 再点一次那条行：详情收起，滚动位置不动。
 
 -----
 

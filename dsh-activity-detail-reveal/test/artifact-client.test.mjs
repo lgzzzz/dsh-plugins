@@ -92,8 +92,8 @@ function buildDom({ rowTop = 500 } = {}) {
 
 console.log('--- A：bundle 注册与插件声明 ---')
 const plugin = loadPlugin()
-check('模块 id', plugin.id ?? plugin.name, 'dsh-job-output-reveal')
-check('插件名', plugin.name, 'dsh-job-output-reveal')
+check('模块 id', plugin.id ?? plugin.name, 'dsh-activity-detail-reveal')
+check('插件名', plugin.name, 'dsh-activity-detail-reveal')
 check('apply 是函数', typeof plugin.apply, 'function')
 check('不声明额外 inject', plugin.inject, undefined)
 
@@ -110,7 +110,7 @@ try {
       cleanup = callback()
     },
   })
-  check('effect 标签带插件名', effectLabel, 'dsh-job-output-reveal: reveal job detail')
+  check('effect 标签带插件名', effectLabel, 'dsh-activity-detail-reveal: reveal activity details')
   check('装上点击监听', typeof win.listener('click'), 'function')
 
   win.listener('click')({ target: dom.toggle })

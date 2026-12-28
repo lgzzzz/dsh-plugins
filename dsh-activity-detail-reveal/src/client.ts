@@ -1,7 +1,7 @@
 /**
- * 浏览器半部：挂上「打开命令详情就把它露出来」的行为。
+ * 浏览器半部：挂上「展开活动行就把详情露出来并保住标题行」的行为。
  *
- * 不注册槽位、不注入服务：行为只依赖页面上游已经渲染出来的会话面板与后台任务行，所以
+ * 不注册槽位、不注入服务：行为只依赖页面上游已经渲染出来的会话面板与活动行，所以
  * `dsh.client.immediately` 让它在页面装载时就挂上，早于任何会话面板挂载（面板随会话切换
  * 重挂也不会丢监听——监听挂在 window 上）。
  *
@@ -11,7 +11,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { installJobDetailReveal } from './reveal.ts'
 
-export const name = 'dsh-job-output-reveal'
+export const name = 'dsh-activity-detail-reveal'
 
 /**
  * 挂行为。
@@ -22,5 +22,5 @@ export function apply(ctx: Context): void {
     // 只有浏览器页面有会话面板；测试 / SSR 里没有 window 时安静跳过。
     if (typeof window === 'undefined') return () => {}
     return installJobDetailReveal(window)
-  }, `${name}: reveal job detail`)
+  }, `${name}: reveal activity details`)
 }

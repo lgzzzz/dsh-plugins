@@ -610,7 +610,7 @@ importers:
         specifier: ^5.9.3
         version: 5.9.3
 
-  dsh-job-output-reveal:
+  dsh-activity-detail-reveal:
     devDependencies:
       '@deepseek-ai/cordis':
         specifier: ~4.2.2-alpha.3

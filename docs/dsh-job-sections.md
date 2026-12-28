@@ -203,9 +203,9 @@ pnpm --filter dsh-job-sections check:css   # 上游契约（29 条）
 
 -----
 
-## 与 `dsh-job-output-reveal` 同开
+## 与 `dsh-activity-detail-reveal` 同开
 
-两个插件都写 `[data-session-panel]` 的 `scrollTop`，但职责不同：detail-reveal 只在点开后的校正窗口里把详情滚进可视区，本插件只在结构变化时把展开的输出钉在屏幕原处。用假 DOM 实测（面板 757px、详情 340px，行搬家分别发生在校正窗口内与 reveal 收手后）：
+两个插件都写 `[data-session-panel]` 的 `scrollTop`，但职责不同：detail-reveal 只在点开后的校正窗口里把详情滚进可视区并保护被点击的标题行，本插件只在结构变化时把展开的输出钉在屏幕原处。用假 DOM 实测（面板 757px、详情 340px，行搬家分别发生在校正窗口内与 reveal 收手后）：
 
 - reveal 收手后再行搬家：本插件按「输出块屏幕位置不动」补偿，屏幕上的详情停在 reveal 当时的位置；只装 reveal 时详情会随行搬家整体下移、下沿被面板切掉；
 - reveal 仍在校正时行搬家：两份写入同帧叠加，最多让到位时间延后一帧，最终位置与只装 reveal 时相同；
@@ -215,6 +215,6 @@ pnpm --filter dsh-job-sections check:css   # 上游契约（29 条）
 
 ## 进一步探索
 
-- [dsh-job-output-reveal](dsh-job-output-reveal.md) —— 点开命令详情时把输出整块滚进可视区（同一个滚动口的另一种用法）。
+- [dsh-activity-detail-reveal](dsh-activity-detail-reveal.md) —— 点开任意活动详情时滚动定位并保护标题行（同一个滚动口的另一种用法）。
 - [DSH 插件需求族与作用边界](plugin-scope.md) —— 为什么「分栏 + 门槛 + 输出锚定」算一个需求族。
 - [DSH 组件 CSS 架构](dsh-css-architecture.md) —— `data-*` 锚点为什么比哈希类名可靠。
