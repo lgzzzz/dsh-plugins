@@ -77,6 +77,9 @@ export interface LatencyResult {
   error?: string
 }
 
+/** 单个节点的 TCP 握手超时（毫秒）：3 秒内未连通即判定失败。 */
+export const LATENCY_TIMEOUT_MS = 3_000
+
 /**
  * 节点的展示名：订阅里写的名字，没有名字时退回出口名。
  *
@@ -478,36 +481,44 @@ export function redactNode(node: ProxyNode): {
 /**
  * 对一个节点做 TCP 握手测延迟。只测「连得上、多久」，不验证代理是否真的能出网。
  * @param node - 目标节点。
- * @param timeoutMs - 超时；默认 5 秒。
+ * @param timeoutMs - 从探测开始计时的总时限；默认 3 秒。
  * @param signal - 外部取消信号；中止时立刻销毁连接并以取消原因拒绝。
  */
-export function measureLatency(node: ProxyNode, timeoutMs = 5000, signal?: AbortSignal): Promise<LatencyResult> {
+export function measureLatency(node: ProxyNode, timeoutMs = LATENCY_TIMEOUT_MS, signal?: AbortSignal): Promise<LatencyResult> {
   if (signal?.aborted === true) return Promise.reject(abortError(signal))
   return new Promise((resolve, reject) => {
     const startedAt = Date.now()
+    const name = nodeLabel(node)
     const socket = connect({ host: node.server, port: node.port })
     let settled = false
-    const onAbort = () => {
-      if (settled) return
-      settled = true
-      socket.destroy()
-      reject(abortError(signal!))
-    }
-    const finish = (result: LatencyResult) => {
-      if (settled) return
-      settled = true
+    let timer: ReturnType<typeof setTimeout> | undefined
+    function cleanup(): void {
+      if (timer !== undefined) {
+        clearTimeout(timer)
+        timer = undefined
+      }
       signal?.removeEventListener('abort', onAbort)
+    }
+    function finish(result: LatencyResult): void {
+      if (settled) return
+      settled = true
+      cleanup()
       socket.destroy()
       resolve(result)
     }
+    function onAbort(): void {
+      if (settled) return
+      settled = true
+      cleanup()
+      socket.destroy()
+      reject(abortError(signal!))
+    }
     signal?.addEventListener('abort', onAbort, { once: true })
-    const name = nodeLabel(node)
-    socket.setTimeout(timeoutMs)
+    timer = setTimeout(() => {
+      finish({ nodeId: node.id, tag: node.tag, name, ok: false, error: `连接超时（${timeoutMs}ms）` })
+    }, timeoutMs)
     socket.once('connect', () => {
       finish({ nodeId: node.id, tag: node.tag, name, ok: true, ms: Date.now() - startedAt })
-    })
-    socket.once('timeout', () => {
-      finish({ nodeId: node.id, tag: node.tag, name, ok: false, error: `连接超时（${timeoutMs}ms）` })
     })
     socket.once('error', (error: Error) => {
       finish({ nodeId: node.id, tag: node.tag, name, ok: false, error: error.message })

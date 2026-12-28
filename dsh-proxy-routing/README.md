@@ -110,7 +110,7 @@ only make sense once the skill's instructions are in context.
 |---|---|---|
 | `proxy_status` | always | Core state, ports, effective rule counts (temporary rule included), current temporary rule, current throughput, today's traffic, last error |
 | `proxy_nodes_list` | always | Configured exits (redacted) and subscriptions |
-| `proxy_latency_test` | always | TCP handshake latency to one node or all exits |
+| `proxy_latency_test` | always | Concurrent TCP handshake latency to one node or all exits; each node times out after 3 seconds |
 | `proxy_routing_read` | always | Current permanent rule set, active temporary rule, compiled preview, available exits |
 | `proxy_traffic_read` | always | Recent connections: which exit each host or IP actually used |
 | `proxy_routing_check` | after `proxy-routing` | Validate a candidate permanent rule set without saving; the active temporary rule is included in front |
@@ -120,11 +120,13 @@ only make sense once the skill's instructions are in context.
 | `proxy_subscription_add` | after `proxy-routing` | Import a subscription URI list, once or updated |
 | `proxy_subscription_remove` | after `proxy-routing` | Remove a subscription and its nodes; `force` when rules, the temporary rule, or `default` still use them; `force` clears an affected temporary rule |
 
-Every tool declares a 30-second cooperative timeout. When it expires, DSH
+Every tool declares a 5-second cooperative timeout. When it expires, DSH
 aborts the tool's signal and the plugin stops the in-flight work — subscription
 downloads, TCP latency probes, `xray -test`, or a kernel restart — so the call
 returns a timeout instead of waiting indefinitely. A rule write cancelled while
-applying rolls the saved rules back to the previous set.
+applying rolls the saved rules back to the previous set. `proxy_latency_test`
+probes all selected nodes concurrently and limits each node to 3 seconds, so
+per-node results are returned before the outer 5-second tool timeout.
 
 `proxy_route_explain` predicts; `proxy_traffic_read` reports what the kernel
 did. The access log only covers connections through the plugin's SOCKS/HTTP

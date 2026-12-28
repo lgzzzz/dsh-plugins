@@ -9,6 +9,7 @@ import { chmodSync, copyFileSync, mkdtempSync, rmSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { LATENCY_TIMEOUT_MS } from '../src/nodes.ts'
 import { TOOL_TIMEOUT_MS } from '../src/tools.ts'
 import { createFakeHost } from './fake-host.mjs'
 import { check, checkEqual, finish } from './helpers.mjs'
@@ -48,7 +49,9 @@ let abortedFetch = false
 try {
   console.log('tool-timeout: 声明')
 
-  checkEqual(TOOL_TIMEOUT_MS, 30_000, '协作式超时预算为 30 秒')
+  checkEqual(TOOL_TIMEOUT_MS, 5_000, '协作式超时预算为 5 秒')
+  checkEqual(LATENCY_TIMEOUT_MS, 3_000, '单节点延迟测试时限为 3 秒')
+  check(LATENCY_TIMEOUT_MS < TOOL_TIMEOUT_MS, '单节点时限小于工具级时限，逐节点结果能在外层超时前返回')
   checkEqual([...host.tools.values()].length, 11, '十一个工具全部注册')
   check([...host.tools.values()].every((tool) => tool.timeoutMs === TOOL_TIMEOUT_MS), '每个工具都带 timeoutMs')
 

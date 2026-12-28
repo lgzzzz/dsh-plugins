@@ -28,6 +28,7 @@ import {
 import type { RingLog } from './log.ts'
 import {
   assignIdentities,
+  LATENCY_TIMEOUT_MS,
   measureLatency,
   nodeLabel,
   parseSubscription,
@@ -1531,23 +1532,23 @@ export class ProxyService {
   }
 
   /**
-   * 测延迟；不给 id 就测全部节点。`ids` 里可以写节点 id、出口名或名字。
+   * 并发测延迟；不给 id 就测全部节点。`ids` 里可以写节点 id、出口名或名字。
+   * 每个节点 3 秒内未完成 TCP 握手即判失败，所有目标同时探测，结果保持库存顺序。
    * @param ids - 只测这些节点；省略或为空表示全部。
-   * @param signal - 取消信号；中止时立刻销毁在途的 TCP 探测。
+   * @param signal - 取消信号；中止时立刻销毁所有在途的 TCP 探测。
    */
   async latency(ids?: string[], signal?: AbortSignal): Promise<{ results: LatencyResult[]; message: string }> {
     throwIfAborted(signal)
     const nodes = this.store.nodes()
-    const targets =
+    const matched =
       ids === undefined || ids.length === 0
         ? nodes
         : nodes.filter((node) => ids.includes(node.id) || ids.includes(node.tag) || ids.includes(nodeLabel(node)))
-    if (targets.length === 0) return { results: [], message: nodes.length === 0 ? '还没有节点' : '没有匹配的节点' }
-    const results: LatencyResult[] = []
-    for (const node of targets.slice(0, 50)) {
-      throwIfAborted(signal)
-      results.push(await measureLatency(node, undefined, signal))
-    }
+    if (matched.length === 0) return { results: [], message: nodes.length === 0 ? '还没有节点' : '没有匹配的节点' }
+    // 所有目标同时探测；单节点 3 秒上限小于工具 5 秒超时，确保逐节点结果能完整返回。
+    const results = await Promise.all(
+      matched.slice(0, 50).map((node) => measureLatency(node, LATENCY_TIMEOUT_MS, signal)),
+    )
     const ok = results.filter((result) => result.ok).length
     return { results, message: `${results.length} 个节点：${ok} 个 TCP 握手成功` }
   }

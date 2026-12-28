@@ -283,7 +283,7 @@ type Match = {
 | `proxy_nodes_list` | 读 | 分组、节点、协议、延迟、订阅状态 | 脱敏后的节点列表 |
 | `proxy_subscription_add` | 写 | 添加/更新订阅并同步 | `{added, updated, skipped, errors}` |
 | `proxy_subscription_remove` | 写 | 移除订阅及其节点；规则仍引用被删出口时默认拒绝，`force` 才继续 | `{removed, nodeCount, affectedRules, disabledRules, previousDefault}` |
-| `proxy_latency_test` | 读 | 测指定节点/全部节点 TCP 握手 | `{nodeId, ms, ok}` |
+| `proxy_latency_test` | 读 | 并发测指定节点/全部节点 TCP 握手（单节点 3 秒超时） | `{nodeId, ms, ok}` |
 | `proxy_routing_read` | 读 | 当前永久 IR + 当前临时规则 + 编译摘要 + 可用出口名 | `{default, rules, temporaryRule, exits, compiled, diagnostics}` |
 | `proxy_traffic_read` | 读 | 内核访问日志：某域名/IP 实际走了哪个出口 | `{live, entries, summary}` |
 | `proxy_routing_check` | 读 | 只校验不落盘：schema、语义、编译、拟生成配置 | 诊断数组（带 ruleId）+ 出口名 |
@@ -300,7 +300,7 @@ type Match = {
 - **订阅增删对称**：`add` 与 `remove` 都只改库、不重启内核，重启后生效。`remove` 先查规则：还有规则、临时规则或 `default` 指向将被删除的出口时不静默丢出口 —— 默认拒绝并报出受影响的规则，`force: true` 才把这些规则禁用、出口改到 `proxy`（没有节点时 `direct`），`default` 同样改写，临时规则会被清除。
 - 工具名统一 `proxy_` 前缀，避免和未来内置工具撞名。
 - `proxy_routing_check` 与 `proxy_routing_write` 参数同构（`routing` 或 `upsert`/`delete`），只是不落盘；这样"先校验再写"两次调用的输入完全一致，模型不用换形状。
-- **工具超时**：每个工具声明 `timeoutMs: 30000`，由 DSH 的超时策略在超时后中止 `exec.signal`；订阅下载、TCP 延迟探测、`xray -test` 与内核启动都把信号传到底层并尽早收尾。规则写入若在应用阶段被取消，回滚已保存的规则并停掉/回滚内核操作。
+- **工具超时**：每个工具声明 `timeoutMs: 5000`，由 DSH 的超时策略在超时后中止 `exec.signal`；订阅下载、TCP 延迟探测、`xray -test` 与内核启动都把信号传到底层并尽早收尾。规则写入若在应用阶段被取消，回滚已保存的规则并停掉/回滚内核操作。延迟测试并发执行且单节点 3 秒超时，逐节点结果在外层 5 秒超时前返回。
 
 ### 7.2 `proxy_routing_write` 的参数
 
