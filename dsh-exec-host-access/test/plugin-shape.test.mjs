@@ -51,8 +51,28 @@ for (const [locale, name] of [[en, 'en'], [zh, 'zh']]) {
 
 const readme = readFileSync(join(root, 'README.md'), 'utf8')
 assert.ok(readme.length > 200, 'README 说明使用方式与边界')
-for (const needle of ['list_host', 'change_host', 'ssh-lgz', '/home/lgz', 'plugin:exec-host-policy/allowed-hosts']) {
+for (const needle of [
+  'list_host', 'change_host', 'ssh-lgz', '/home/lgz', 'plugin:exec-host-policy/allowed-hosts',
+  'danger-full-access', 'tools/pre-execute', 'tools/execute', 'approval/request', 'prepend',
+  'sandbox_permissions', 'justification', 'sandboxPolicy', 'remote-command.ts',
+  '工作目录', '后台执行', 'fail-closed', 'prefix', 'tools/result',
+]) {
   assert.ok(readme.includes(needle), `README 应说明 ${needle}`)
+}
+
+const contract = JSON.parse(readFileSync(join(root, 'contract.json'), 'utf8'))
+for (const id of [
+  'pre-execute-event', 'execute-event', 'ask-decision-shape', 'display-reason-field',
+  'sandbox-policy-service', 'register-execution-mode', 'escalation-reason-prefix',
+  'full-access-mode-literal', 'bash-escalation-sandbox-permissions', 'bash-escalation-justification',
+  'approval-request-event', 'allowed-once-outcome', 'resolve-host-wiring',
+]) {
+  assert.ok(Array.isArray(contract.checks) && contract.checks.some(check => check.id === id), `contract.json 应包含 ${id}`)
+}
+assert.equal(contract.checks.length, 21, 'contract.json 共 21 条检查')
+for (const locale of [en, zh]) {
+  assert.match(locale.meta.description, /danger-full-access/, 'locale 描述说明自动提权')
+  assert.match(locale.meta.description, /bash/, 'locale 描述说明远程 bash 审批')
 }
 
 const iconPath = join(root, 'icon.svg')

@@ -2,7 +2,7 @@
   "name": "dsh-exec-host-access",
   "version": "0.1.0",
   "private": true,
-  "description": "让本机工作区的顶层会话可列出并切换到远程执行主机。",
+  "description": "授予本机工作区会话远程执行主机，每次远程 bash 逐次审批、允许后单次全权限执行。",
   "type": "module",
   "main": "index.ts",
   "engines": {
@@ -43,7 +43,11 @@
     "@deepseek-ai/cordis": "~4.2.2-alpha.3",
     "@deepseek-ai/dsh-agent": "^0.4.0-alpha.1",
     "@deepseek-ai/dsh-exec-host-policy": "0.4.0-alpha.1",
+    "@deepseek-ai/dsh-sandbox": "^0.4.0-alpha.1",
+    "@deepseek-ai/dsh-sandbox-policy": "^0.4.0-alpha.1",
     "@deepseek-ai/dsh-session": "^0.4.0-alpha.1",
+    "@deepseek-ai/dsh-tools": "^0.4.0-alpha.1",
+    "@deepseek-ai/dsh-user-approval": "^0.4.0-alpha.1",
     "@types/node": "^24.19.2",
     "typescript": "^5.9.3"
   }

@@ -2,6 +2,8 @@
 # 纯 Host：装配时扫描已在运行的会话，并监听此后每个顶层会话的创建，
 # 只给 allowed hosts 恰只含本机的顶层、非 seeded 会话追加已注册的远程执行主机
 # （默认 ssh-lgz，目录 /home/lgz）。不改会话当前执行主机。
+# 远程 bash：每次调用先经本插件的审批卡逐次审批；允许后仅该次调用以 danger-full-access
+# 执行（根调用合成重派发，PTC 嵌套临时覆盖 parent.token），不改会话沙箱模式、不持久授权。
 # 主机列表用 config.hosts 覆盖（见 README）；包名 / patch id / patch name / 导出 name
 # 四者写成同一个字符串，约定见 docs/plugin-naming.md。
 - insert:

@@ -25,8 +25,14 @@ export function createHarness({
   setAllowedError = new Error('setAllowedHosts failed'),
   allowedError = new Error('allowedHosts failed'),
   listError,
+  sandboxPolicy,
+  approval,
+  toolsService,
 } = {}) {
   const handlers = new Map()
+  /** tools 子上下文上的监听器：event → [{ callback, options }]（按注册顺序）。 */
+  const toolListeners = new Map()
+  const toolDisposers = []
   const warnings = []
   const infos = []
   const records = []
@@ -54,9 +60,13 @@ export function createHarness({
       warn: (...args) => warnings.push(args.map(String).join(' ')),
     },
     get(service) {
-      if (service !== 'agents') return undefined
-      if (listError !== undefined) return { list() { throw listError } }
-      return { list: () => agents.map(entry => entry.agent ?? entry) }
+      if (service === 'agents') {
+        if (listError !== undefined) return { list() { throw listError } }
+        return { list: () => agents.map(entry => entry.agent ?? entry) }
+      }
+      if (service === 'sandboxPolicy') return sandboxPolicy
+      if (service === 'approval') return approval
+      return undefined
     },
     on(event, listener) {
       const list = handlers.get(event) ?? []
@@ -66,9 +76,46 @@ export function createHarness({
         handlers.set(event, (handlers.get(event) ?? []).filter(item => item !== listener))
       }
     },
+    inject(deps, callback) {
+      if (!deps.includes('tools')) return undefined
+      const scope = {
+        get: (service) => ctx.get(service),
+        tools: toolsService ?? {
+          async execute() { throw new Error('tools.execute is not configured in this harness') },
+        },
+        on(event, listener, options = {}) {
+          const list = toolListeners.get(event) ?? []
+          const entry = { callback: listener, options }
+          if (options.prepend === true) list.unshift(entry)
+          else list.push(entry)
+          toolListeners.set(event, list)
+          const dispose = () => {
+            const current = toolListeners.get(event)
+            if (current === undefined) return
+            const index = current.indexOf(entry)
+            if (index >= 0) current.splice(index, 1)
+          }
+          toolDisposers.push(dispose)
+          return dispose
+        },
+      }
+      callback(scope)
+      return undefined
+    },
   }
   const emit = (event, payload) => {
     for (const listener of handlers.get(event) ?? []) listener(payload)
   }
-  return { ctx, policy, warnings, infos, records, handlers, emit, setCurrentHostCalls, allowedBySession }
+  /** 模拟插件卸载：移除 tools 子上下文注册的全部监听器。 */
+  const disposeHooks = () => {
+    for (const dispose of toolDisposers.splice(0)) dispose()
+  }
+  /** 取某个 tools 事件的监听器（按注册顺序）；缺失返回 undefined。 */
+  const toolListener = event => toolListeners.get(event)?.[0]?.callback
+  /** 取某个 tools 事件的全部条目。 */
+  const toolEntries = event => toolListeners.get(event) ?? []
+  return {
+    ctx, policy, warnings, infos, records, handlers, emit, setCurrentHostCalls, allowedBySession,
+    toolListeners, toolListener, toolEntries, disposeHooks,
+  }
 }

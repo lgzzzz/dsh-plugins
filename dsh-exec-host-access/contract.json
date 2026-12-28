@@ -1,5 +1,5 @@
 {
-  "description": "dsh-exec-host-access 的构建后契约：官方 execHostPolicy 服务与 allowed hosts / 本地主机别名，allowed-hosts 记录名，agent/created 事件、agents 列表与会话父级字段。",
+  "description": "dsh-exec-host-access 的构建后契约：官方 execHostPolicy 服务与 allowed hosts / 本地主机别名，allowed-hosts 记录名，agent/created 事件、agents 列表与会话父级字段；tools/pre-execute / tools/execute 与 ask 决定；sandboxPolicy / registerExecutionMode；官方 danger-full-access 升级 reason 前缀与 bash 提权参数；approval/request 与 allowed-once。",
   "checks": [
     {
       "id": "exec-host-policy-service",
@@ -56,6 +56,97 @@
       "token": "parentSession",
       "paths": ["dsh-session/lib"],
       "hint": "会话头的 parentSession 改名或移除：子代理 / 派生会话可能被错误授予远程执行主机"
+    },
+    {
+      "id": "resolve-host-wiring",
+      "plugin": "dsh-exec-host-access",
+      "token": "resolveHost",
+      "paths": ["dsh-exec-host-policy/lib"],
+      "hint": "exec-host-policy 不再给绑定工具写入 resolveHost：exec.host 拿不到，远程 bash 审批与自动提权全部失效（仍按原策略执行）"
+    },
+    {
+      "id": "pre-execute-event",
+      "plugin": "dsh-exec-host-access",
+      "token": "tools/pre-execute",
+      "paths": ["dsh-tools/lib"],
+      "hint": "tools/pre-execute 事件改名或移除：远程 bash 不再经本插件 ask 审批"
+    },
+    {
+      "id": "execute-event",
+      "plugin": "dsh-exec-host-access",
+      "token": "tools/execute",
+      "paths": ["dsh-tools/lib"],
+      "hint": "tools/execute 事件改名或移除：远程 bash 无法合成提权重派发或覆盖 PTC 嵌套模式"
+    },
+    {
+      "id": "ask-decision-shape",
+      "plugin": "dsh-exec-host-access",
+      "pattern": "kind: 'ask'",
+      "paths": ["dsh-tools/lib"],
+      "hint": "PreToolDecision 的 ask 形状变了：本插件返回的审批决定不被调度器识别，远程 bash 退化为无提示执行"
+    },
+    {
+      "id": "display-reason-field",
+      "plugin": "dsh-exec-host-access",
+      "token": "displayReason",
+      "paths": ["dsh-tools/lib"],
+      "hint": "PreToolDecision.ask 不再支持 displayReason：远程 bash 的本地化审批文案无法传给授权卡"
+    },
+    {
+      "id": "sandbox-policy-service",
+      "plugin": "dsh-exec-host-access",
+      "token": "sandboxPolicy",
+      "paths": ["dsh-sandbox-policy/lib"],
+      "hint": "sandboxPolicy 服务改名：读不到沙箱策略，远程 bash 的 PTC 嵌套提权与能力检查失效"
+    },
+    {
+      "id": "register-execution-mode",
+      "plugin": "dsh-exec-host-access",
+      "token": "registerExecutionMode",
+      "paths": ["dsh-sandbox-policy/lib"],
+      "hint": "registerExecutionMode 改名或移除：PTC 嵌套远程 bash 无法临时提升 parent.token 模式"
+    },
+    {
+      "id": "escalation-reason-prefix",
+      "plugin": "dsh-exec-host-access",
+      "token": "escalate sandbox to ",
+      "paths": ["dsh-sandbox/lib"],
+      "hint": "官方沙箱升级 reason 前缀变了：本插件的 approval/request 认不出合成调用的内部升级，会多弹一张官方卡（或无法自动放行）"
+    },
+    {
+      "id": "full-access-mode-literal",
+      "plugin": "dsh-exec-host-access",
+      "token": "danger-full-access",
+      "paths": ["dsh-sandbox/lib"],
+      "hint": "沙箱模式字面量改名：自动提权参数与父令牌覆盖写入的值不被识别"
+    },
+    {
+      "id": "bash-escalation-sandbox-permissions",
+      "plugin": "dsh-exec-host-access",
+      "token": "sandbox_permissions",
+      "paths": ["dsh-tool-bash/lib"],
+      "hint": "bash 不再声明 sandbox_permissions 提权参数：本插件会明确失败（不执行），自动提权失效"
+    },
+    {
+      "id": "bash-escalation-justification",
+      "plugin": "dsh-exec-host-access",
+      "token": "justification",
+      "paths": ["dsh-tool-bash/lib"],
+      "hint": "bash 不再声明 justification 提权参数：本插件会明确失败（不执行），自动提权失效"
+    },
+    {
+      "id": "approval-request-event",
+      "plugin": "dsh-exec-host-access",
+      "token": "approval/request",
+      "paths": ["dsh-user-approval/lib"],
+      "hint": "approval/request 瀑布事件改名或移除：本插件无法自动放行合成调用内部的官方升级，且无法清理被拒 gate 记录"
+    },
+    {
+      "id": "allowed-once-outcome",
+      "plugin": "dsh-exec-host-access",
+      "token": "allowed-once",
+      "paths": ["dsh-user-approval/lib"],
+      "hint": "审批结果字面量改名：本插件自动放行返回值不被接受，或手动补审批的判断失效"
     }
   ]
 }
