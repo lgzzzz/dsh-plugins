@@ -428,9 +428,9 @@ test('客户端 apply：注册全局等待卡片注入与 composer 审批占位�
   assert.ok(markup.includes('主会话工作区'), '工作区应取主智能体（父）会话所属工作区')
   assert.ok(!markup.includes('子会话工作区'), '子智能体请求不取子会话自己的工作区')
   assert.ok(markup.indexOf('>工具</span>') >= 0, '审批卡应显示工具标签')
-  assert.ok(markup.indexOf('>工作区</span>') < markup.indexOf('>主智能体</span>'), '工作区应在主智能体上方')
   assert.ok(markup.indexOf('>主智能体</span>') < markup.indexOf('>子智能体</span>'), '主智能体应排在子智能体前面')
-  assert.ok(markup.indexOf('>子智能体</span>') < markup.indexOf('>工具</span>'), '工具应排在子智能体之后')
+  assert.ok(markup.indexOf('>子智能体</span>') < markup.indexOf('>工作区</span>'), '工作区应排在子智能体后面')
+  assert.ok(markup.indexOf('>工作区</span>') < markup.indexOf('>工具</span>'), '工作区应紧邻工具上方')
 
   // 创建标签缺失时退回旧的子会话标题（不显示 name / 短 id）。
   const listedNoLabel = {
@@ -498,7 +498,7 @@ test('客户端 apply：注册全局等待卡片注入与 composer 审批占位�
   assert.ok(!orphanMarkup.includes('>子智能体</span>'))
 
   // 审批卡的命令来自订阅 effect；SSR 不跑 effect，因此把第 11 个 useState（toolCall）直接种子化，
-  // 验证整张卡的阅读顺序：工作区 → 主智能体 → 子智能体 → 工具 → 说明 → 命令，且命令块没有标题。
+  // 验证整张卡的阅读顺序：主智能体 → 子智能体 → 工作区 → 工具 → 说明 → 命令，且命令块没有标题。
   let stateCalls = 0
   const seededApprovalReact = {
     ...react,
@@ -527,9 +527,9 @@ test('客户端 apply：注册全局等待卡片注入与 composer 审批占位�
     resolveText: text => text.zh ?? text.en,
   }))
   const order = [
-    ['工作区', seededMarkup.indexOf('>工作区</span>')],
     ['主智能体', seededMarkup.indexOf('>主智能体</span>')],
     ['子智能体', seededMarkup.indexOf('>子智能体</span>')],
+    ['工作区', seededMarkup.indexOf('>工作区</span>')],
     ['工具', seededMarkup.indexOf('>工具</span>')],
     ['说明', seededMarkup.indexOf('class="dsh-root-password-intro">列出目录')],
     ['命令', seededMarkup.indexOf('echo approval-order')],

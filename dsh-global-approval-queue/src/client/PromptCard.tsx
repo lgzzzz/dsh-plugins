@@ -6,15 +6,16 @@
  *
  * — sudo 提示：显示目标、目录、模型用途、工作区、主智能体 / 子智能体行与**完整命令**；用户确认或输入
  *   sudo 密码。密码只存在于本地 React 状态和一次 POST 请求体里，不写 storage、不写草稿、不打印日志。
- * — 工具审批：固定标题「确认工具调用」，依次显示工作区、主智能体 / 子智能体行、工具名、本地化原因与
+ * — 工具审批：固定标题「确认工具调用」，依次显示主智能体 / 子智能体行、工作区、工具名、本地化原因与
  *   从关联 `tool/call` 读到的完整命令 / 参数（命令块不设标题，参数区不显示「工具参数」标题）；调用
  *   `PendingApproval.answer('allowed-once' | 'rejected')` 作答，不复制也不改写宿主审批。
  * — approval-intent question：按上游共享审批卡字段渲染标题 / 描述 / subject / warning / remember /
  *   倒计时，并显示主智能体 / 子智能体行；通过 `PendingQuestion.answer({ answers: [{ id, selected }] })` 作答。
  *
- * 所有卡片都不显示「请求来源」标题：主智能体行正上方是「工作区」行（主智能体会话所属的
- * DSH Workspace 标题，取不到时不显示）；其下是主智能体 / 子智能体两行，主智能体行是主智能体
- * 会话的标题，子智能体行是创建子智能体时生成的标签（缺失时退回会话标题）。
+ * 所有卡片都不显示「请求来源」标题：主智能体行是主智能体会话的标题，子智能体行是创建子智能体时
+ * 生成的标签（缺失时退回会话标题）；「工作区」行是主智能体会话所属的 DSH Workspace 标题，取不到时
+ * 不显示。sudo 与 approval-intent question 卡的顺序为工作区 → 主智能体 → 子智能体；工具审批卡
+ * 依次为主智能体 → 子智能体 → 工作区 → 工具，工作区紧邻工具行上方。
  *
  * 没有候选时返回 `null`。卡片通过 `useDocumentPortal` 挂到 document.body。每张卡成为队首时先进入
  * 2 秒只读冷却（首帧无截止点即锁定，截止点在提交后的 effect 里起算；鼠标和键盘都不作答）；
@@ -808,7 +809,7 @@ export function PromptCard({
   const requesterWorkspaceTitle = requesterWorkspace === null ? null : requesterWorkspace.title
   const requesterMainText = requesterInfo === null ? null : mainAgentText(requesterInfo)
   const requesterSubagentText = requesterInfo === null ? null : subAgentText(requesterInfo)
-  /** 「工作区」一行：与主智能体行同样的 meta 样式；没有归属时不渲染。 */
+  /** 「工作区」一行：与主智能体行同样的 meta 样式；没有归属时不渲染。工具审批卡中紧邻工具行上方。 */
   const requesterWorkspaceRow = requesterWorkspaceTitle === null ? null : (
     <>
       <span className="dsh-root-password-meta-label">{t('requesterWorkspace')}</span>
@@ -1020,7 +1021,6 @@ export function PromptCard({
               <div className="dsh-root-password-meta">
                 {requesterInfo !== null ? (
                   <>
-                    {requesterWorkspaceRow}
                     {requesterMainText !== null ? (
                       <>
                         <span className="dsh-root-password-meta-label">{t('requesterMain')}</span>
@@ -1037,6 +1037,7 @@ export function PromptCard({
                         </span>
                       </>
                     ) : null}
+                    {requesterWorkspaceRow}
                   </>
                 ) : null}
                 <span className="dsh-root-password-meta-label">{t('approvalToolLabel')}</span>
