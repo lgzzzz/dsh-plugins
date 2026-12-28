@@ -1,0 +1,50 @@
+{
+  "name": "dsh-exec-host-access",
+  "version": "0.1.0",
+  "private": true,
+  "description": "让本机工作区的顶层会话可列出并切换到远程执行主机。",
+  "type": "module",
+  "main": "index.ts",
+  "engines": {
+    "dsh": ">=0.4.0-alpha.1 <0.4.1-0"
+  },
+  "exports": {
+    ".": {
+      "default": "./index.ts"
+    },
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.ts",
+    "src",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg",
+    "README.md",
+    "contract.json"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "check": "node --check index.ts && node --check test/run-all.mjs",
+    "test": "node test/run-all.mjs",
+    "check:css": "node ../scripts/check-css.mjs"
+  },
+  "dependencies": {
+    "@deepseek-ai/schemastery": "~3.20.2-alpha.3"
+  },
+  "devDependencies": {
+    "@deepseek-ai/cordis": "~4.2.2-alpha.3",
+    "@deepseek-ai/dsh-agent": "^0.4.0-alpha.1",
+    "@deepseek-ai/dsh-exec-host-policy": "0.4.0-alpha.1",
+    "@deepseek-ai/dsh-session": "^0.4.0-alpha.1",
+    "@types/node": "^24.19.2",
+    "typescript": "^5.9.3"
+  }
+}

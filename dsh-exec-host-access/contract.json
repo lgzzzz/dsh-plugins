@@ -1,0 +1,61 @@
+{
+  "description": "dsh-exec-host-access 的构建后契约：官方 execHostPolicy 服务与 allowed hosts / 本地主机别名，allowed-hosts 记录名，agent/created 事件、agents 列表与会话父级字段。",
+  "checks": [
+    {
+      "id": "exec-host-policy-service",
+      "plugin": "dsh-exec-host-access",
+      "token": "execHostPolicy",
+      "paths": ["dsh-exec-host-policy/lib"],
+      "hint": "execHostPolicy 服务改名或移除：插件 inject 拿不到服务，不激活，会话不会获得远程执行主机"
+    },
+    {
+      "id": "allowed-hosts-read",
+      "plugin": "dsh-exec-host-access",
+      "token": "allowedHosts",
+      "paths": ["dsh-exec-host-policy/lib"],
+      "hint": "allowedHosts 方法改名或移除：无法判断会话是否仍只允许本机，插件不生效"
+    },
+    {
+      "id": "allowed-hosts-write",
+      "plugin": "dsh-exec-host-access",
+      "token": "setAllowedHosts",
+      "paths": ["dsh-exec-host-policy/lib"],
+      "hint": "setAllowedHosts 方法改名或移除：无法写入本机 + 远程执行主机列表"
+    },
+    {
+      "id": "local-alias",
+      "plugin": "dsh-exec-host-access",
+      "token": "localAlias",
+      "paths": ["dsh-exec-host-policy/lib"],
+      "hint": "localAlias 改名或移除：配置校验读不到本地主机别名，主机 id 冲突检测失效"
+    },
+    {
+      "id": "allowed-hosts-record",
+      "plugin": "dsh-exec-host-access",
+      "token": "plugin:exec-host-policy/allowed-hosts",
+      "paths": ["dsh-exec-host-policy/lib"],
+      "hint": "allowed-hosts 记录名改了：持久化在会话日志里的记录不再与文档 / 排查口径对应"
+    },
+    {
+      "id": "agent-created-event",
+      "plugin": "dsh-exec-host-access",
+      "token": "agent/created",
+      "paths": ["dsh-agent/lib"],
+      "hint": "agent/created 事件改名或移除：新会话、恢复与 fork 的会话不再补写执行主机访问列表"
+    },
+    {
+      "id": "agent-list",
+      "plugin": "dsh-exec-host-access",
+      "token": "list(): Agent[]",
+      "paths": ["dsh-agent/lib"],
+      "hint": "ctx.agents.list() 改名或改签名：插件装配时无法为已在运行的会话补写"
+    },
+    {
+      "id": "session-parent",
+      "plugin": "dsh-exec-host-access",
+      "token": "parentSession",
+      "paths": ["dsh-session/lib"],
+      "hint": "会话头的 parentSession 改名或移除：子代理 / 派生会话可能被错误授予远程执行主机"
+    }
+  ]
+}

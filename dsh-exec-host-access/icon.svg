@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 36 36" fill="none">
+  <defs>
+    <linearGradient id="dsh-exec-host-access-remote" x1="21" y1="7" x2="31.5" y2="19" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#6FB2EE"/>
+      <stop offset="1" stop-color="#3F77D8"/>
+    </linearGradient>
+  </defs>
+  <rect x="4.5" y="7" width="12" height="10" rx="2.6" stroke="#4D7CFE" stroke-width="2.2"/>
+  <path d="M8 12.2h5M8 15h3.2" stroke="#4D7CFE" stroke-width="1.8" stroke-linecap="round"/>
+  <rect x="21" y="6.6" width="10.5" height="5" rx="1.7" fill="url(#dsh-exec-host-access-remote)"/>
+  <rect x="21" y="13.4" width="10.5" height="5" rx="1.7" fill="url(#dsh-exec-host-access-remote)"/>
+  <circle cx="24" cy="9.1" r="1.05" fill="#fff"/>
+  <circle cx="24" cy="15.9" r="1.05" fill="#fff"/>
+  <path d="M7 24.2h19.2" stroke="#4D7CFE" stroke-width="2.2" stroke-linecap="round"/>
+  <path d="M23.2 20.6l3.6 3.6-3.6 3.6" stroke="#4D7CFE" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="7" cy="24.2" r="1.8" fill="#4D7CFE"/>
+</svg>

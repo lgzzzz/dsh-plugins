@@ -62,6 +62,7 @@
 | `dsh-global-approval-queue` | 全局等待队列（审批 + Root 密码）：`sudo_bash` 先只读探测是否 root / 免密，再在 `shell.overlay` 模态卡片里显示目标、目录与**完整命令**；同一张卡也承载所有会话的 DSH 工具审批（`kind: 'approval'`，主会话与子智能体）与 `kind: 'question'` 且 `intent.kind === 'approval'` 的授权问题（CUA app access / system input 等，保留上游字段、remember、倒计时并额外显示来源），按页面首次发现顺序一次一项；工具审批卡固定标题，显示工具、原因、完整命令（订阅关联 `tool/call`，真实异步追加也能显示）与其余参数（参数区不显示「工具参数」标题，直接显示全部参数，但隐藏顶层 `description` / `sandbox_permissions` / `justification`，过滤后无剩余参数时不渲染参数区；结构化值格式化、超长值截断），文字统一 14px，不显示黄色警告与按键说明；所有卡片都不显示「请求来源」标题，只保留主智能体会话标题、子智能体创建标签行（按「主智能体 → 子智能体」顺序，标签取 `subagent` identity 投影，缺失时退回 `subagentCatalog` 条目 label / 会话标题，不显示代理名）。审批允许一次 / 拒绝（Enter / Esc 快捷键仍可用）；sudo 密码只走 `sudo -S` 标准输入，不进模型上下文 / 日志 / 参数 / 浏览器存储，密码错误最多重试 3 次，取消 / 超时 / 中止不执行。`conversation.composer` 的 priority -2 占位替换原会话内审批 / approval-intent 卡片，避免重复 | [说明](../dsh-global-approval-queue/README.md) |
 | `dsh-subagent-approval-routing` | 让 in-process 子智能体的审批可授权：父会话为 `ask` 时，把委派时钉为 `never` 的子会话策略恢复为 `ask`（不覆盖用户显式 `never`、不放宽 `never` 父会话，也不自动允许）；改回的子会话提示词说审批会走用户卡片。只有宿主半部，没有页面提示；审批由 `dsh-global-approval-queue` 的全局等待队列呈现（该插件未启用时仍在子会话的审批卡里作答） | [说明](../dsh-subagent-approval-routing/README.md) |
 | `dsh-qq-mail` | 左侧栏「QQ 邮箱」：连接一个 QQ 邮箱的 IMAP/SMTP 邮件客户端——文件夹导航、搜索与分页、未读筛选、阅读经消毒的 HTML / 纯文本正文（HTML 在无脚本沙箱中显示，外部图片默认显示，可手动阻止）、回复 / 全部回复 / 转发 / 写邮件、草稿保存到服务器草稿箱、发送并把副本追加到已发送、附件（最多 10 个 / 合计 20 MiB）、标记已读 / 未读 / 星标 / 删除（移入垃圾箱）与连接测试；授权码只存 DSH 凭据服务记录 `dsh-email/qq`、不回显；12 个 `email_*` 工具（7 个邮件 + 5 个联系人）初始不可见，模型可在可用技能目录发现并自行加载 `email` 技能（用户也可输入 `/email`），加载成功后对该 Agent 解锁，与同源 owner-only 的 `/email-api` 共用同一套服务 | [说明](../dsh-qq-mail/README.md) |
+| `dsh-exec-host-access` | 让本机工作区中新建或 resume 的顶层、非 seeded 会话可列出并切换到远程执行主机：插件装配时扫描已在运行的会话，并在此后每次会话创建时，若会话带 `cwd`、没有 `parentSession`、不是 seeded fork、且 allowed hosts 恰只含本机，则补写为本机 + 已配置远程主机（默认 `ssh-lgz`、目录 `/home/lgz`）；不改当前执行主机、不覆盖远程工作区 / 子代理 / 自定义列表；seeded fork 不补写，依赖父会话已有的 allowed-hosts 记录；多主机记录在默认 switch 风格且 preset / 工具策略未排除时提供官方 `list_host` / `change_host`；停用或卸载后新会话不再新增授权，已写入会话日志的允许列表保留 | [说明](../dsh-exec-host-access/README.md) |
 
 > `dsh-jobs-optimize` 已退役并从仓库移除：0.2.2-rc.2 起上游后台任务控件原生实现悬停 150ms 展开、离开 120ms 折叠与点击钉住，插件不再必要。
 
@@ -131,12 +132,13 @@
 | `dsh-proxy-routing` | [`css-contract.json`](../dsh-proxy-routing/css-contract.json) | `sidebar.panellist` / `main` / `conversation.session.panel.section` 三个槽的声明与渲染 + 会话面板行标记 `data-session-panel-row` 与六个 `data-row-part` 取值 + 12 个 `--dsw-alias-*` 令牌（共 25 条） |
 | `dsh-lan-proxy` | [`css-contract.json`](../dsh-lan-proxy/css-contract.json) | `sidebar.panellist` / `main` 两个槽的声明与渲染 + 12 个 `--dsw-alias-*` 令牌（共 16 条） |
 | `dsh-database-workbench` | [`css-contract.json`](../dsh-database-workbench/css-contract.json) | 侧栏入口 `sidebar.panellist`（list 槽）与主面板 `main`（keyed 槽）的声明 / 渲染 + 面板使用的 22 个 `--dsw-alias-*` 主题令牌与 `--dsw-radius-md` / `--dsw-radius-lg` / `--dsw-font-family`（共 29 条） |
+| `dsh-exec-host-access` | [`contract.json`](../dsh-exec-host-access/contract.json) | `execHostPolicy` 服务与 `allowedHosts` / `setAllowedHosts` / `localAlias` + allowed-hosts 记录名 + `agent/created` 事件 + `agents.list()` + 会话头 `parentSession`（共 8 条） |
 
 `dsh-compact-change-cards` 另有 `pnpm check:upstream`：直接对本机 DSH 安装目录里的产物跑
 `patchBundleText()`（已打补丁时用原文备份重放），把锚点漂移纳入校验；对应 `test/upstream.test.mjs`，
 找不到 DSH 安装目录时跳过。
 
-根目录 `pnpm check` 跑各插件产物的 lib 语法检查，`pnpm check:css` 跑上面 43 份契约清单
+根目录 `pnpm check` 跑各插件产物的 lib 语法检查，`pnpm check:css` 跑上面 44 份契约清单
 （`pnpm -r --no-bail`：某个插件失败也照样跑完其余插件）。单个插件内也可 `pnpm check:css` 只跑契约。
 `pnpm check:shape` 跑 [`scripts/check-plugin-shape.mjs`](../scripts/check-plugin-shape.mjs)：包名 / patch id /
 导出 name 一致、描述不超过 80 字符、`engines.dsh` 落在仓库统一的补丁内区间、`icon.svg` 与 `locale` 齐全、`docs/README.md` 插件表双向对齐、
