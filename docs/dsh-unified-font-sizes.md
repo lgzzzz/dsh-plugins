@@ -12,10 +12,10 @@
 | 对话卡片 | `[data-chat-flow-kind]`、`[data-tool]`、`[data-sample]`、`[data-changed-files="true"]`、`[data-step-process-content]`、`[data-slot="conversation.chat.commandview"]` |
 | 会话面板 | `[data-session-panel]` 自身与整棵子树、面板行详情 `[data-session-panel-details]` |
 | 其它零散区域 | `[data-session-panel-activities="background-jobs"]`、`[role="tree"][aria-label="子智能体会话"]`、`[data-turn-trigger]`、`[data-approval-key]`、`[class*="_time"]` |
-| 轨迹视图 | `[data-conversation-composer-overlay]` 自身与整棵子树：工具栏、时间轴刻度、轮次 / 分组标题、账本表头与单元格、代码片段、详情标题，以及事件列左侧的「第 N 轮」轮次标签与种类标签，统一 **13px（固定值，不跟随应用字号）**；事件列宽与单元格左内边距同步加宽（见下） |
+| 轨迹视图 | `[data-slot-item][data-plugin="@deepseek-ai/dsh-client-ui-trajectory"]` 自身与整棵子树：工具栏、时间轴刻度、轮次 / 分组标题、账本表头与单元格、代码片段、详情标题，以及事件列左侧的「第 N 轮」轮次标签与种类标签，统一 **13px（固定值，不跟随应用字号）**；事件列宽与单元格左内边距同步加宽（见下） |
 | forge 两页 | `[data-forge-changes]` / `[data-forge-panel]` 自身与整棵子树（`font-14.ts`） |
 
-**边界**：轮次标签与种类标签现在同一条中心线（垂直居中）；水平方向轮次标签在「事件列左缘 ↔ 种类标签左缘」之间左右等距居中（区间宽档 78px、窄档 58px），留白随轮次位数变窄（按「轮次最多 999 轮」算，中文一位 9.25px、两位 5.35px、三位 2px）。字号随主题的 `--dsh-content-font-size` 变化（默认 14px）；侧栏时间戳与轨迹视图固定 13px、不跟随。上游模块样式与插件 `<style>` 的挂载顺序不归插件掌握，因此规则一律带 `!important`，并在契约里用 `forbid` 钉住「上游也开始用 `!important` 钉字号」这类会翻盘的退化——真发生时校验失败，需要重新核对特异性。portal 到 `document.body` 的浮层（右键菜单、tooltip）不在作用域内。轨迹页的时间轴是密集图表：刻度从上游 10px 提到 13px 后会变宽、按上游的截断规则显示；表格行高、行数与滚动不变，长文本照旧省略号截断。
+**边界**：轨迹视图的锚点是 `conversation.view` 槽的列表项行根——`[data-slot-item]` 与提供方包名 `data-plugin="@deepseek-ai/dsh-client-ui-trajectory"` 由槽位渲染器输出，行根与出口都是 `display: contents`，只在轨迹视图为当前选中项时挂载（轨迹包以 id `trajectory` 注册）。0.4.0 起视图根不再输出 `data-conversation-composer-overlay`（该标记已移除），规则不依赖它。轮次标签与种类标签现在同一条中心线（垂直居中）；水平方向轮次标签在「事件列左缘 ↔ 种类标签左缘」之间左右等距居中（区间宽档 78px、窄档 58px），留白随轮次位数变窄（按「轮次最多 999 轮」算，中文一位 9.25px、两位 5.35px、三位 2px）。字号随主题的 `--dsh-content-font-size` 变化（默认 14px）；侧栏时间戳与轨迹视图固定 13px、不跟随。上游模块样式与插件 `<style>` 的挂载顺序不归插件掌握，因此规则一律带 `!important`，并在契约里用 `forbid` 钉住「上游也开始用 `!important` 钉字号」这类会翻盘的退化——真发生时校验失败，需要重新核对特异性。portal 到 `document.body` 的浮层（右键菜单、tooltip）不在作用域内。轨迹页的时间轴是密集图表：刻度从上游 10px 提到 13px 后会变宽、按上游的截断规则显示；表格行高、行数与滚动不变，长文本照旧省略号截断。
 
 **轨迹页的两个徽标与事件列**：「第 N 轮」是压在事件列左上角的覆盖层小标签（上游 8px/10px、`max-width: 64px`），种类标签「用户 / 助手 / 工具」是贴右缘的窄徽标（上游 10px、`max-width: 72px`），两者共用同一条事件列。13px 后最宽分别到 74px（64 + 左右 padding 5）与 84px（72 + 左右 padding 5 + 1px 边框），上游按 8px/10px 留的 84px（中文）/ 122px 事件列装不下，必然互相压盖；轮次标签的 13px 字形也会顶出原本 12px 的底色。插件因此同时改这几处：
 
@@ -32,17 +32,17 @@
 
 | 文件 | 职责 |
 |---|---|
-| `src/css-typography.ts` | 全部字号规则（根 + 全部后代、`!important`），以及轨迹页事件列宽 / 左内边距 / 轮次标签行高三处轨道改动 |
+| `src/css-typography.ts` | 全部字号规则（根 + 全部后代、`!important`），轨迹页公共锚点 `TRAJECTORY_VIEW_ANCHOR`，以及轨迹页事件列宽 / 左内边距 / 轮次标签行高三处轨道改动 |
 | `src/font-14.ts` | forge「本地变更」「变更请求」两页的 14px 覆盖与生效标记 |
 | `src/client.ts` | 浏览器入口：两条样式表都挂上，卸载时各自移除 |
 
 ## 上游契约与校验
 
-清单在 [`css-contract.json`](../dsh-unified-font-sizes/css-contract.json)（58 条）：锚点属性、`role` / `aria-label` 的中英文文案、CSS 令牌、槽位键、反向 `!important` 契约，以及轨迹页轨道算式依赖的容器断点、两个宽度上限与三个类名片段。构建后由 `pnpm check:css` 逐条校验。
+清单在 [`css-contract.json`](../dsh-unified-font-sizes/css-contract.json)（59 条）：锚点属性、`role` / `aria-label` 的中英文文案、CSS 令牌、槽位键、轨迹视图列表项行根与视图注册、反向 `!important` 契约，以及轨迹页轨道算式依赖的容器断点、两个宽度上限与三个类名片段。构建后由 `pnpm check:css` 逐条校验。
 
 ## 验证
 
-- 单元：`css-typography.test.mjs` 断言覆盖锚点齐全、轨迹页两个徽标不再被排除在 13px 之外、两档轨道数值（82 / 58、166 / 135、`width: auto`、78）与轮次标签行高 / 区间居中（left 0 + right calc + 左右 auto margin）都在，且不越界改其它布局；`font-14` 的安装 / 卸载标记由旧包测试沿用（随本包迁移）。
+- 单元：`css-typography.test.mjs` 断言覆盖锚点齐全、轨迹页锚点为槽位行根 `[data-slot-item][data-plugin="@deepseek-ai/dsh-client-ui-trajectory"]` 且不再依赖已移除的 `data-conversation-composer-overlay`、轨迹页两个徽标不再被排除在 13px 之外、两档轨道数值（82 / 58、166 / 135、`width: auto`、78）与轮次标签行高 / 区间居中（left 0 + right calc + 左右 auto margin）都在，且不越界改其它布局；`font-14` 的安装 / 卸载标记由旧包测试沿用（随本包迁移）。
 - 浏览器级联：`dsh-lock-layout/test/cascade.test.mjs` 会把四包样式合成一份，用上游真实 Markdown / 工具行 / 轨道 / 右栏 / 面板规则验证 14px、KB 后缀隐藏等计算值。
 - 手工：右栏预览、计划卡片、后台任务、会话面板、授权卡、命令结果行、变更两页均为 14px；轨迹页（工具栏 / 时间轴刻度 / 轮次与分组标题 / 账本表头与单元格 / 代码片段 / 详情标题 / 「第 N 轮」与种类标签）统一 13px，轮次标签底色高 18px、字形不溢出、与种类标签同一条中心线，两个徽标在宽档与窄档都不重叠，表格不出现横向滚动；改动文件卡片的 KB 后缀消失而 +/− 统计保留。
 

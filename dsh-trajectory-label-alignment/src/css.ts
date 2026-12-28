@@ -6,15 +6,19 @@
  * 拉满整列（`left: 0; right: 0`）再让内容居中，列的宽度、三行的纵向位置（7 / 21 / 35px）、
  * 字号、颜色与右侧分隔线都不动。
  *
- * 选择器只认轨迹视图根上的 `data-conversation-composer-overlay`（目前只有轨迹视图输出它）
- * 加标签列的 CSS Module 局部类名 `_labels`：切到对话或别的视图时整条规则不命中；上游其它
- * 视图里的 `_labels` 类（会话包、forge 包里也有）被根锚点挡在外面。
+ * 选择器只认 `conversation.view` 槽里轨迹视图的 list 行根：`[data-slot-item]` 是槽位渲染器
+ * 给列表项行根写的标记，`data-plugin="@deepseek-ai/dsh-client-ui-trajectory"` 是该行胜出注册项
+ * 的提供方包名（轨迹包以 id `trajectory` 注册；切换视图时只挂载当前视图的行根）。切到对话或
+ * 别的视图时整条规则不命中；上游其它视图里的 `_labels` 类（会话包、forge 包里也有）被行根
+ * 锚点挡在外面。0.4.0 起视图根不再输出 `data-conversation-composer-overlay`。
  *
- * 特异性 (0,2,1) 高于上游 `.…_labels span` 的 (0,1,1)，不依赖样式注入顺序，因此不带
+ * 特异性 (0,3,1) 高于上游 `.…_labels span` 的 (0,1,1)，不依赖样式注入顺序，因此不带
  * `!important`；上游若改成 `!important`，`contract.json` 的 forbid 条目会在构建后报失效。
  */
+export const TRAJECTORY_VIEW_ANCHOR = '[data-slot-item][data-plugin="@deepseek-ai/dsh-client-ui-trajectory"]'
+
 export const CSS = `
-[data-conversation-composer-overlay] [class*="_labels"] > span {
+${TRAJECTORY_VIEW_ANCHOR} [class*="_labels"] > span {
   left: 0;
   right: 0;
   white-space: nowrap;

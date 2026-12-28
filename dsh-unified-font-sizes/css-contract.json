@@ -395,18 +395,27 @@
       "hint": "审查页开始用 !important 钉字号：本插件的 !important 可能被更高特异性或更晚的压过"
     },
     {
-      "id": "trajectory-overlay-attr",
+      "id": "trajectory-slot-item-anchor",
       "plugin": "dsh-unified-font-sizes",
-      "pattern": "\"data-conversation-composer-overlay\":``",
+      "pattern": "\"data-plugin\":item\\.entry\\.module\\?\\?``,\"data-slot-item\":``,style:ANCHOR_STYLE",
+      "paths": [
+        "dsh-client-ui-renderer/lib"
+      ],
+      "hint": "槽位渲染器不再给 list 行根写 data-plugin=提供方包名 / data-slot-item：[data-slot-item][data-plugin=\"@deepseek-ai/dsh-client-ui-trajectory\"] 与其子树的 13px 规则整条落空，轨迹页回到上游 8–16px 的混合字号"
+    },
+    {
+      "id": "trajectory-view-entry",
+      "plugin": "dsh-unified-font-sizes",
+      "pattern": "name:`conversation\\.view`,id:`trajectory`",
       "paths": [
         "dsh-client-ui-trajectory/lib"
       ],
-      "hint": "轨迹视图根不再输出 data-conversation-composer-overlay：[data-conversation-composer-overlay] 与其子树的 13px 规则整条落空，轨迹页回到上游 8–16px 的混合字号"
+      "hint": "轨迹包不再在 conversation.view 槽注册 id=trajectory 的视图：列表项锚点不再随轨迹视图出现，轨迹页字号回到上游混合字号"
     },
     {
       "id": "trajectory-children",
       "plugin": "dsh-unified-font-sizes",
-      "pattern": "\"data-conversation-composer-overlay\":``,children:\\[",
+      "pattern": "className:views_module_css_default\\.root,children:\\[",
       "paths": [
         "dsh-client-ui-trajectory/lib"
       ],

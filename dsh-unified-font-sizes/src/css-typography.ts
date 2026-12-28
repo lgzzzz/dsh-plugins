@@ -12,6 +12,9 @@
  *
  * 锚点清单见同目录 `css-contract.json`，构建后由 `../scripts/check-css.mjs` 逐条校验。
  */
+/** 轨迹视图在 conversation.view 槽里的 list 行根锚点：仅当前视图是轨迹视图时挂载。 */
+export const TRAJECTORY_VIEW_ANCHOR = '[data-slot-item][data-plugin="@deepseek-ai/dsh-client-ui-trajectory"]'
+
 export const CSS = `
 /* 右栏预览正文跟随应用字号（默认 14px），代码块同样 14px */
 [data-textpreview-body] {
@@ -260,7 +263,7 @@ div[role="tree"]:is([aria-label="子智能体会话"], [aria-label="Subagent ses
   font-size: var(--dsh-content-font-size, 14px) !important;
 }
 
-/* 轨迹视图(data-conversation-composer-overlay 的根)自身与整棵子树固定 13px,
+/* 轨迹视图(conversation.view 槽里的轨迹列表项根)自身与整棵子树固定 13px,
    也包括事件列左侧的两个徽标:「第 N 轮」轮次标签与「用户 / 助手 / 工具」种类标签。
    轨迹页把事件账本渲染成「工具栏 + 时间轴 + 密集表格」:字号散落在 TrajectoryTable /
    TrajectoryTimeline / TrajectoryToolbar / TrajectoryCell / TrajectoryTurnHeader /
@@ -269,11 +272,14 @@ div[role="tree"]:is([aria-label="子智能体会话"], [aria-label="Subagent ses
    又会随上游增删漂移,所以按视图根锚点统一整棵子树。
    13px 是固定值、不引用 --dsh-content-font-size:轨迹页是用户单独指定的档位(与侧栏时间戳
    固定 13px 同一类例外),应用字号设置变化时它不跟随。
-   锚点 data-conversation-composer-overlay 是上游轨迹视图根上的 composer 浮层标记(目前只有
-   轨迹视图输出它),工具栏、时间轴与表格都在这个根的子树里;属性改名时规则整条落空、轨迹页
-   字号回到上游 8–16px,由 css-contract.json 的 trajectory-overlay-attr / trajectory-children
-   两条契约在构建后报失效。上游若开始用 !important 钉字号,本插件的 !important 可能被压过,
-   由 no-important-font-size-trajectory 反向契约报失效。
+   锚点 [data-slot-item][data-plugin="@deepseek-ai/dsh-client-ui-trajectory"] 是槽位渲染器
+   给 conversation.view 列表行根写的提供方包名标记:轨迹包以 id trajectory 注册,切换视图时
+   只挂载当前视图的行根,工具栏、时间轴与表格都在这个根的子树里。0.4.0 起视图根不再输出
+   composer 浮层标记。渲染器不再写行根标记或轨迹视图不再注册时,规则整条
+   落空、轨迹页字号回到上游 8–16px,由 css-contract.json 的 trajectory-slot-item-anchor /
+   trajectory-view-entry / trajectory-children 三条契约在构建后报失效。上游若开始用
+   !important 钉字号,本插件的 !important 可能被压过,由 no-important-font-size-trajectory
+   反向契约报失效。
    portal 到 document.body 的共享浮层(右键菜单、共享 tooltip)不在该子树里,字号不变。
 
    为什么两个徽标要连轨道一起改:上游给它们留的轨道是按 8px/10px 算的 —— 事件列 84px(中文)/
@@ -303,8 +309,8 @@ div[role="tree"]:is([aria-label="子智能体会话"], [aria-label="Subagent ses
    _kindTag / _event / _kindSlot / _eventColumn)时由 turn-label-metrics / kind-tag-metrics /
    event-rail-padding 三条契约报失效。详情面板标题里的种类徽标用的是同一个 _kindTag 类,
    也会一起到 13px —— 那里没有轨道约束,不参与上面的算式。 */
-[data-conversation-composer-overlay],
-[data-conversation-composer-overlay] * {
+${TRAJECTORY_VIEW_ANCHOR},
+${TRAJECTORY_VIEW_ANCHOR} * {
   font-size: 13px !important;
 }
 
@@ -323,7 +329,7 @@ div[role="tree"]:is([aria-label="子智能体会话"], [aria-label="Subagent ses
    选择器限定成事件单元格的直接子元素(td > span):标签内部的 _turnLabelFull / _turnLabelCompact
    两个网格项也带「turnLabel」类名片段,若一并命中,translate 会把文字再往上提自身高度的一半,
    底色居中了、文字却没居中。 */
-[data-conversation-composer-overlay] td[class*="_event"] > [class*="_turnLabel"] {
+${TRAJECTORY_VIEW_ANCHOR} td[class*="_event"] > [class*="_turnLabel"] {
   top: 50% !important;
   left: 0 !important;
   right: calc(100% - 58px) !important;
@@ -336,11 +342,11 @@ div[role="tree"]:is([aria-label="子智能体会话"], [aria-label="Subagent ses
 
 /* 窄档轨道(表格容器 ≤620px,默认):上游此时显示 #N 与 19px 图标,这里只把轨道放宽到
    容得下 13px 的 #N 与图标之间的间距(含 6px 内缩)。宽档在下面的容器查询里覆盖。 */
-[data-conversation-composer-overlay] [class*="_eventColumn"] {
+${TRAJECTORY_VIEW_ANCHOR} [class*="_eventColumn"] {
   width: 82px !important;
 }
 
-[data-conversation-composer-overlay] td[class*="_event"] {
+${TRAJECTORY_VIEW_ANCHOR} td[class*="_event"] {
   padding-left: 58px !important;
 }
 
@@ -349,24 +355,24 @@ div[role="tree"]:is([aria-label="子智能体会话"], [aria-label="Subagent ses
    的留白就是区间减最宽 chip 的一半:78 - 74 = 4px,每侧 2px(典型一位轮次每侧 9.25px)。容器查询不带名字:元素最近的查询容器
    就是上游 tablePane,与上游自己那条 (width<=620px) 的容器一致,不受容器名构建哈希影响。 */
 @container (width > 620px) {
-  [data-conversation-composer-overlay] [class*="_eventColumn"] {
+  ${TRAJECTORY_VIEW_ANCHOR} [class*="_eventColumn"] {
     width: 166px !important;
   }
 
-  [data-conversation-composer-overlay] [class*="_eventColumn"]:lang(zh) {
+  ${TRAJECTORY_VIEW_ANCHOR} [class*="_eventColumn"]:lang(zh) {
     width: 135px !important;
   }
 
-  [data-conversation-composer-overlay] [class*="_kindSlot"] {
+  ${TRAJECTORY_VIEW_ANCHOR} [class*="_kindSlot"] {
     width: auto !important;
   }
 
-  [data-conversation-composer-overlay] td[class*="_event"] {
+  ${TRAJECTORY_VIEW_ANCHOR} td[class*="_event"] {
     padding-left: 78px !important;
   }
 
   /* 宽档的居中区间右端:82px(种类标签左缘 = 左内边距)。 */
-  [data-conversation-composer-overlay] td[class*="_event"] > [class*="_turnLabel"] {
+  ${TRAJECTORY_VIEW_ANCHOR} td[class*="_event"] > [class*="_turnLabel"] {
     right: calc(100% - 78px) !important;
   }
 }

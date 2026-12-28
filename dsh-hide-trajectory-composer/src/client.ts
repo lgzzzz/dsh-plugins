@@ -3,8 +3,9 @@
  *
  * 只装一条样式，不注册槽位、不订阅状态、不碰 DOM：
  *
- *   - 选择器只认上游轨迹视图根上的 `data-conversation-composer-overlay`——轨迹页活跃时它才
- *     存在，切回对话或别的视图时整条规则不命中，输入框与间距跟装前一样；
+ *   - 选择器只认 `conversation.view` 槽里轨迹视图的 list 行根锚点（`data-slot-item` +
+ *     `data-plugin="@deepseek-ai/dsh-client-ui-trajectory"`）——轨迹页活跃时它才存在，切回
+ *     对话或别的视图时整条规则不命中，输入框与间距跟装前一样；
  *   - 隐藏的只是座位（`display: none`，不卸载），草稿、附件、队列状态都留在会话输入状态里，
  *     切回对话时原文照旧；
  *   - 归零 `--dsh-composer-height`，让轨迹视图按该变量让出的下沿空白一起收回。

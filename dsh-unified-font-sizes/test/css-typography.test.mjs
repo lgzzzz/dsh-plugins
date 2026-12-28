@@ -3,7 +3,7 @@
  *
  * 运行：`node test/css-typography.test.mjs`（或 pnpm test）。
  */
-import { CSS } from '../src/css-typography.ts'
+import { CSS, TRAJECTORY_VIEW_ANCHOR } from '../src/css-typography.ts'
 
 let failures = 0
 function check(label, actual, expected) {
@@ -29,11 +29,15 @@ for (const [label, needle] of [
   ['命令结果行', '[data-slot="conversation.chat.commandview"]'],
   ['侧栏时间戳局部类名', '[class*="_time"]'],
   ['会话面板', '[data-session-panel]'],
-  ['轨迹视图', '[data-conversation-composer-overlay]'],
+  ['轨迹视图', '[data-slot-item][data-plugin="@deepseek-ai/dsh-client-ui-trajectory"]'],
 ]) checkTrue(label, CSS.includes(needle))
 
 console.log('--- 轨迹页固定 13px（含两个徽标） ---')
-const trajectoryRule = /\[data-conversation-composer-overlay\],\s*\[data-conversation-composer-overlay\] \*\s*\{([^}]*)\}/.exec(CSS)?.[1] ?? ''
+check('轨迹视图行锚点', TRAJECTORY_VIEW_ANCHOR,
+  '[data-slot-item][data-plugin="@deepseek-ai/dsh-client-ui-trajectory"]')
+checkTrue('不再依赖已移除的 composer 浮层标记', !CSS.replace(/\/\*[\s\S]*?\*\//g, '').includes('data-conversation-composer-overlay'))
+const anchorPattern = TRAJECTORY_VIEW_ANCHOR.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+const trajectoryRule = new RegExp(`${anchorPattern},\\s*${anchorPattern} \\*\\s*\\{([^}]*)\\}`).exec(CSS)?.[1] ?? ''
 checkTrue('轨迹规则存在', trajectoryRule !== '')
 checkTrue('轨迹规则固定 13px', /font-size:\s*13px\s*!important/.test(trajectoryRule))
 checkTrue('轨迹页不跟随应用字号（固定值）', !trajectoryRule.includes('--dsh-content-font-size'))

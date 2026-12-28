@@ -1,14 +1,18 @@
 /**
- * 级联测试：把上游会话外壳「输入框座位」与「轨迹视图浮层标记」的真实模块规则，连同本插件的样式表，
- * 按真实挂载结构放进同一个无头 Chrome 页面，用 `getComputedStyle` 断言：
+ * 级联测试：把上游会话外壳「输入框座位 / 视图区」与「轨迹视图根」的真实模块规则，连同本插件的
+ * 样式表，按 0.4.0-rc.1 的真实挂载结构放进同一个无头 Chrome 页面，用 `getComputedStyle` 断言：
  *
- *   - 上游单独作用时，对话页与轨迹页的座位都是 `display: flex`（轨迹页只是被绝对定位到滚动口下沿）；
- *   - 本插件只让轨迹页的座位 `display: none`，对话页保持 `flex`；
- *   - 轨迹页的 `--dsh-composer-height` 归零（轨迹视图按它让出的下沿空白随之收回），对话页保持 152px 初值；
- *   - 插件样式放在上游样式之前时结论不变（两条声明都带 `!important`，与注入顺序无关）。
+ *   - `conversation.view` 槽的列表行根带 `[data-slot-item]` 与提供方 `data-plugin`：轨迹页是
+ *     `@deepseek-ai/dsh-client-ui-trajectory`，对话页是 `@deepseek-ai/dsh-client-ui-chat`；
+ *   - 上游单独作用时，两页座位都是 `display: flex` 且 sticky 贴在滚动口底部，轨迹视图根以
+ *     `margin-bottom: -152px` 的负下边距延伸到座位下方；
+ *   - 本插件只让轨迹页的座位 `display: none`、滚动口的 `--dsh-composer-height` 归零（并压过外壳
+ *     写在滚动口上的行内样式）、轨迹视图根的负下边距随之归零；对话页保持 `flex` / sticky / 152px；
+ *   - 插件样式放在上游样式之前时结论不变（两条声明都带 `!important`）。
  *
  * 为什么需要它：`check:css` 只能证明锚点还在，证明不了这条 `:has()` 选择器在真实结构上命中、
- * 也证明不了 `display: none !important` 压得过上游 `.composerSeat { display: flex }`。
+ * 也证明不了 `display: none !important` 压得过上游 `.composerSeat { display: flex }`、更证明不了
+ * 归零的 `--dsh-composer-height` 会取消轨迹视图根的负下边距。
  *
  * 依赖本机安装的 DSH（与 check-css 同一套解析）与 Chrome/Chromium（可用 $CHROME_PATH 指定）。
  * 任一缺失时跳过并以 0 退出；设置 DSH_CSS_STRICT=1 可让跳过也报失败。
@@ -55,7 +59,7 @@ function dshRootArg(argv) {
 }
 
 /**
- * 从安装的会话外壳产物里抽出座位与滚动口的真实规则。
+ * 从安装的会话外壳产物里抽出座位、滚动口与视图区的真实规则。
  * 类名带构建哈希（如 `.wSkVaW_composerSeat`），每次构建都会变，所以不能写死；
  * 结构变了（找不到任一规则）时返回 null，由调用方报跳过 / 失败。
  */
@@ -76,13 +80,33 @@ function readConversationRules(dshRoot) {
       seat: pick(new RegExp(`\\.${hash}_composerSeat\\{[^}]*\\}`)),
       stickySeat: pick(new RegExp(`\\.${hash}_root\\[data-phase=active\\][^{]*${hash}_composerSeat[^{]*\\{[^}]*\\}`)),
       scroll: pick(new RegExp(`\\.${hash}_scrollBody\\{[^}]*\\}`)),
-      overlayScroll: pick(new RegExp(`\\.${hash}_scrollBody:has\\(\\[data-conversation-composer-overlay\\]\\)\\{[^}]*\\}`)),
-      overlaySeat: pick(new RegExp(`\\.${hash}_scrollBody:has\\(\\[data-conversation-composer-overlay\\]\\)>\\.${hash}_composerSeat\\{[^}]*\\}`)),
       viewArea: pick(new RegExp(`\\.${hash}_viewArea\\{[^}]*\\}`)),
+      viewAreaActive: pick(new RegExp(`\\.${hash}_root\\[data-phase=active\\][^{]*${hash}_viewArea[^{]*\\{[^}]*\\}`)),
       heightProperty: pick(/@property --dsh-composer-height\{[^}]*\}/),
     }
     if (Object.values(rules).some(rule => rule === null)) return null
     return { hash, rules, file }
+  }
+  return null
+}
+
+/**
+ * 从安装的轨迹视图产物里抽出根容器与账本的模块规则。
+ * 0.4.0 起视图根用负下边距延伸到输入框下方，不再有 composer 浮层标记。
+ */
+function readTrajectoryRules(dshRoot) {
+  const dir = join(dshRoot, 'node_modules', '@deepseek-ai', 'dsh-client-ui-trajectory', 'lib')
+  if (!existsSync(dir)) return null
+  for (const name of readdirSync(dir)) {
+    if (!name.endsWith('.js')) continue
+    const file = join(dir, name)
+    const text = readFileSync(file, 'utf8')
+    const rootMatch = /\.([A-Za-z0-9_-]+)_root\{--dsh-trajectory-toolbar-height:32px;[^}]*\}/.exec(text)
+    if (rootMatch === null) continue
+    const hash = rootMatch[1]
+    const ledger = new RegExp(`\\.${hash}_ledger\\{[^}]*\\}`).exec(text)?.[0] ?? null
+    if (ledger === null) return null
+    return { hash, rules: { root: rootMatch[0], ledger }, file }
   }
   return null
 }
@@ -214,7 +238,7 @@ async function launchChrome(chromePath) {
   return { send, once, close }
 }
 
-/** 量一次两个 fixture 的座位状态。 */
+/** 量一次两个 fixture 的座位、滚动口与轨迹根状态。 */
 const MEASURE = `(() => {
   const read = (seatId, scrollId, viewId) => {
     const seat = document.getElementById(seatId)
@@ -226,11 +250,21 @@ const MEASURE = `(() => {
       seatPosition: getComputedStyle(seat).position,
       composerHeight: getComputedStyle(scroll).getPropertyValue('--dsh-composer-height').trim(),
       viewDisplay: getComputedStyle(view).display,
+      hasTrajectoryItem: scroll.matches(':has([data-slot-item][data-plugin="@deepseek-ai/dsh-client-ui-trajectory"])'),
+      viewItemPlugin: scroll.querySelector('[data-slot="conversation.view"] > [data-slot-item]')?.getAttribute('data-plugin') ?? null,
     }
   }
+  const trajRoot = document.getElementById('traj-root')
+  const rootStyle = getComputedStyle(trajRoot)
   return {
     chat: read('chat-seat', 'chat-scroll', 'chat-view'),
     traj: read('traj-seat', 'traj-scroll', 'traj-view'),
+    trajRoot: {
+      marginTop: rootStyle.marginTop,
+      marginBottom: rootStyle.marginBottom,
+      zIndex: rootStyle.zIndex,
+      overflow: rootStyle.overflow,
+    },
   }
 })()`
 
@@ -248,35 +282,46 @@ const PREPEND_PLUGIN_CSS = `(() => {
   document.head.insertBefore(style, document.head.firstChild)
 })()`
 
-/** 搭一份最小 DOM：滚动口 > 会话槽 > 视图区 > 视图，座位是滚动口的第二个子节点。 */
-function fixture(rules) {
-  const h = rules.hash
-  const area = (id, viewId, overlay) => `
-      <div class="${h}_scrollBody" id="${id}-scroll" data-conversation-scroll>
-        <div data-slot="conversation.session">
+/**
+ * 搭一份最小 DOM：按真实结构放好滚动口 > 会话槽包装 > 视图区 > conversation.view 槽 >
+ * 列表行根（data-slot-item + data-plugin）> 视图，座位是滚动口的第二个子节点；
+ * 滚动口带外壳写入的行内 --dsh-composer-height，验插件能压过它。
+ */
+function fixture(conversation, trajectory) {
+  const h = conversation.hash
+  const t = trajectory.hash
+  const area = (id, plugin, content) => `
+      <div class="${h}_scrollBody" id="${id}-scroll" data-conversation-scroll style="--dsh-composer-height: 152px">
+        <div data-plugin="@deepseek-ai/dsh-client-ui-conversation" data-slot="conversation.session" style="display: contents">
           <div class="${h}_viewArea" id="${id}-view">
-            <div data-slot="conversation.view">
-              <div${overlay ? ' data-conversation-composer-overlay' : ''}>${id}</div>
+            <div data-slot="conversation.view" style="display: contents">
+              <div data-plugin="${plugin}" data-slot-item="" style="display: contents">
+                ${content}
+              </div>
             </div>
           </div>
         </div>
         <div class="${h}_composerSeat" id="${id}-seat" data-composer-seat data-conversation-region="composer">输入框</div>
       </div>`
+  const css = [
+    ...Object.values(conversation.rules),
+    ...Object.values(trajectory.rules),
+  ].join('\n')
   return `<!doctype html>
 <html>
 <head>
 <meta charset="utf-8">
-<style>${Object.values(rules.rules).join('\n')}</style>
+<style>${css}</style>
 </head>
 <body>
 <div class="${h}_root" data-phase="active">
-  <div class="${h}_body">
-    ${area('chat', 'chat-view', false)}
+  <div class="${h}_body" data-content-phase="active">
+    ${area('chat', '@deepseek-ai/dsh-client-ui-chat', '对话')}
   </div>
 </div>
 <div class="${h}_root" data-phase="active">
-  <div class="${h}_body">
-    ${area('traj', 'traj-view', true)}
+  <div class="${h}_body" data-content-phase="active">
+    ${area('traj', '@deepseek-ai/dsh-client-ui-trajectory', `<div class="${t}_root" id="traj-root"><div class="${t}_ledger" id="traj-ledger">轨迹</div></div>`)}
   </div>
 </div>
 </body>
@@ -287,15 +332,17 @@ async function main() {
   const dshRoot = resolveDshRoot(dshRootArg(process.argv.slice(2)))
   if (!dshRoot) return skip('无法定位 DSH 根目录（可用 --dsh-root 或 $DSH_ROOT 指定）')
 
-  const rules = readConversationRules(dshRoot)
-  if (rules === null) return skip('安装产物里找不到座位 / 滚动口的模块规则（上游结构变了？）')
+  const conversation = readConversationRules(dshRoot)
+  if (conversation === null) return skip('安装产物里找不到座位 / 滚动口 / 视图区的模块规则（上游结构变了？）')
+  const trajectory = readTrajectoryRules(dshRoot)
+  if (trajectory === null) return skip('安装产物里找不到轨迹视图根 / 账本的模块规则（上游结构变了？）')
 
   const chromePath = findChrome()
   if (!chromePath) return skip('未找到 Chrome/Chromium（可用 $CHROME_PATH 指定）')
 
   const dir = mkdtempSync(join(tmpdir(), 'dsh-composer-off-fixture-'))
   const fixturePath = join(dir, 'index.html')
-  writeFileSync(fixturePath, fixture(rules))
+  writeFileSync(fixturePath, fixture(conversation, trajectory))
 
   let chrome
   try {
@@ -315,22 +362,30 @@ async function main() {
       return outcome.result.value
     }
 
-    console.log(`fixture:${rules.hash}_composerSeat / ${rules.hash}_scrollBody（来源 ${rules.file}）`)
+    console.log(`fixture:${conversation.hash}_scrollBody / ${trajectory.hash}_root（来源 ${conversation.file}、${trajectory.file}）`)
 
-    // 对照组：先证明这棵树真的命中上游规则，否则「隐藏成功」可能只是选择器本来就没命中。
+    // 对照组：先证明这棵树真的命中上游规则，且行根锚点确实是 0.4.0 的 [data-slot-item][data-plugin]。
     const upstreamOnly = await evaluate(MEASURE)
+    check('行根锚点：对话页 data-plugin 是 ui-chat', upstreamOnly.chat.viewItemPlugin, '@deepseek-ai/dsh-client-ui-chat')
+    check('行根锚点：轨迹页 data-plugin 是轨迹包', upstreamOnly.traj.viewItemPlugin, '@deepseek-ai/dsh-client-ui-trajectory')
+    check('行根锚点：对话页滚动口 :has 不命中', upstreamOnly.chat.hasTrajectoryItem, false)
+    check('行根锚点：轨迹页滚动口 :has 命中', upstreamOnly.traj.hasTrajectoryItem, true)
     check('上游单独作用：对话页座位是文档流里的 flex', upstreamOnly.chat.seatDisplay, 'flex')
-    check('上游单独作用：轨迹页座位仍是 flex（只是被绝对定位）', upstreamOnly.traj.seatDisplay, 'flex')
+    check('上游单独作用：轨迹页座位仍是 flex（sticky 叠在内容上）', upstreamOnly.traj.seatDisplay, 'flex')
     check('上游单独作用：对话页座位 sticky', upstreamOnly.chat.seatPosition, 'sticky')
-    check('上游单独作用：轨迹页座位 absolute', upstreamOnly.traj.seatPosition, 'absolute')
+    check('上游单独作用：轨迹页座位 sticky', upstreamOnly.traj.seatPosition, 'sticky')
     check('上游单独作用：composer 高度初值 152px', upstreamOnly.traj.composerHeight, '152px')
+    check('上游单独作用：轨迹视图根负下边距 -152px', upstreamOnly.trajRoot.marginBottom, '-152px')
+    check('上游单独作用：轨迹视图根 z-index 1', upstreamOnly.trajRoot.zIndex, '1')
+    check('上游单独作用：轨迹视图根 overflow hidden', upstreamOnly.trajRoot.overflow, 'hidden')
 
     // 被测值：插件样式按正常顺序注入。
     await evaluate(APPEND_PLUGIN_CSS)
     const withPlugin = await evaluate(MEASURE)
     check('插件生效：轨迹页座位 display:none', withPlugin.traj.seatDisplay, 'none')
     check('插件生效：轨迹页座位高度归零', withPlugin.traj.seatHeight, 0)
-    check('插件生效：轨迹页 composer 高度归零', withPlugin.traj.composerHeight, '0px')
+    check('插件生效：轨迹页 composer 高度归零（压过行内 152px）', withPlugin.traj.composerHeight, '0px')
+    check('插件生效：轨迹视图根负下边距随高度归零', withPlugin.trajRoot.marginBottom, '0px')
     check('插件生效：轨迹页视图区仍是 flex', withPlugin.traj.viewDisplay, 'flex')
     check('插件生效：对话页座位仍是 flex', withPlugin.chat.seatDisplay, 'flex')
     check('插件生效：对话页座位仍是 sticky', withPlugin.chat.seatPosition, 'sticky')
@@ -340,6 +395,7 @@ async function main() {
     await evaluate(PREPEND_PLUGIN_CSS)
     const orderReversed = await evaluate(MEASURE)
     check('样式先于上游注入：轨迹页座位仍隐藏', orderReversed.traj.seatDisplay, 'none')
+    check('样式先于上游注入：轨迹页 composer 高度仍归零', orderReversed.traj.composerHeight, '0px')
     check('样式先于上游注入：对话页座位仍显示', orderReversed.chat.seatDisplay, 'flex')
   } catch (error) {
     failures += 1

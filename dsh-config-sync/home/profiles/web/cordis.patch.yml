@@ -163,10 +163,6 @@
     protectMutations: true
     grepAncestor: allow
   disabled: false
-- id: ui-sidebar-documentpreview
-  name: "@deepseek-ai/dsh-client-ui-sidebar-documentpreview"
-  config:
-    newFilePreview: true
 
 # 跨会话消息：允许本 profile 的 Agent 按 session id 向另一个普通会话发送文本消息。
 - id: tool-session-control
