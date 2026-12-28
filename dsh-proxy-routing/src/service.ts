@@ -60,6 +60,9 @@ import { CoreWatchdog, type WatchdogStatus } from './watchdog.ts'
 /** Node 的 `setTimeout` 延迟上限（毫秒）；超出的等待分段续排。 */
 const MAX_TIMER_DELAY_MS = 2_147_483_647
 
+/** 订阅 URL 下载超时（毫秒）；小于工具层 30 秒预算，超时返回明确的取订阅失败。 */
+export const SUBSCRIPTION_FETCH_TIMEOUT_MS = 20_000
+
 /** 一次规则写入请求；工具参数与 `/proxy-api/routing` 的请求体同构。 */
 export interface RoutingWriteRequest {
   mode: 'replace' | 'patch'
@@ -1421,7 +1424,7 @@ export class ProxyService {
       source = redactUrl(input.url)
       if (name === '') name = hostOf(input.url)
       try {
-        const timeout = AbortSignal.timeout(20_000)
+        const timeout = AbortSignal.timeout(SUBSCRIPTION_FETCH_TIMEOUT_MS)
         const response = await fetch(input.url, {
           signal: signal === undefined ? timeout : AbortSignal.any([signal, timeout]),
           headers: { 'user-agent': 'dsh-proxy-routing/0.1' },
@@ -1832,7 +1835,7 @@ export class ProxyService {
         ? nodes
         : nodes.filter((node) => ids.includes(node.id) || ids.includes(node.tag) || ids.includes(nodeLabel(node)))
     if (matched.length === 0) return { results: [], message: nodes.length === 0 ? '还没有节点' : '没有匹配的节点' }
-    // 所有目标同时探测；单节点 3 秒上限小于工具 5 秒超时，确保逐节点结果能完整返回。
+    // 所有目标同时探测；单节点 3 秒上限小于工具 30 秒超时，确保逐节点结果能完整返回。
     const results = await Promise.all(
       matched.slice(0, 50).map((node) => measureLatency(node, LATENCY_TIMEOUT_MS, signal)),
     )

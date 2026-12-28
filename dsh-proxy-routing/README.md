@@ -144,13 +144,13 @@ context.
 | `proxy_subscription_add` | after `proxy-routing` | Replace the inventory with the nodes of one subscription URI list; failure keeps the old subscription and nodes; never restarts the kernel |
 | `proxy_subscription_remove` | after `proxy-routing` | Remove the subscription and its nodes; `force` when rules, the temporary rule, or `default` still use them; `force` invalidates affected rules, rewrites `default`, and clears an affected temporary rule; `keepNodes` keeps nodes as standalone; never restarts the kernel |
 
-Every tool declares a 5-second cooperative timeout. When it expires, DSH
+Every tool declares a 30-second cooperative timeout. When it expires, DSH
 aborts the tool's signal and the plugin stops the in-flight work — subscription
 downloads, TCP latency probes, `xray -test`, or a kernel restart — so the call
 returns a timeout instead of waiting indefinitely. A rule write cancelled while
 applying rolls the saved rules back to the previous set. `proxy_latency_test`
 probes all selected nodes concurrently and limits each node to 3 seconds, so
-per-node results are returned before the outer 5-second tool timeout.
+per-node results are returned before the outer 30-second tool timeout.
 
 `proxy_route_explain` predicts; `proxy_traffic_read` reports what the kernel
 did. The access log only covers connections through the plugin's SOCKS/HTTP

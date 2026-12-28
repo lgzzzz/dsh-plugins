@@ -27,7 +27,7 @@ import { MatchKeysHint, RuleSchemaHint } from './skill.ts'
 import type { ProxyService } from './service.ts'
 
 /** 工具调用的协作式超时预算（毫秒）；不传给模型，只用于 DSH 的取消策略。 */
-export const TOOL_TIMEOUT_MS = 5_000
+export const TOOL_TIMEOUT_MS = 30_000
 
 /** 一直可用的工具：状态与现状读取，schema 很小，而且最先被问到。 */
 export const ALWAYS_ON_TOOLS = ['proxy_status', 'proxy_routing_read', 'proxy_nodes_list', 'proxy_latency_test', 'proxy_traffic_read'] as const

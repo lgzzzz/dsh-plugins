@@ -1,5 +1,5 @@
 /**
- * 延迟测试：单节点 3 秒超时、并发探测、在途取消，以及 5 秒工具超时前的完整返回。
+ * 延迟测试：单节点 3 秒超时、并发探测、在途取消，以及 30 秒工具超时前的完整返回。
  *
  * 用本机监听器覆盖成功与拒绝连接；用子进程冻结事件的极小 backlog 监听器构造
  * 可重复的握手阻塞，验证 3 秒超时与并发行为，不依赖外网。
@@ -125,7 +125,7 @@ function nodeFor(port, name) {
 console.log('latency: 单节点探测定时与取消')
 
 checkEqual(LATENCY_TIMEOUT_MS, 3_000, '单节点延迟测试时限为 3 秒')
-checkEqual(TOOL_TIMEOUT_MS, 5_000, '工具级超时为 5 秒')
+checkEqual(TOOL_TIMEOUT_MS, 30_000, '工具级超时为 30 秒')
 check(LATENCY_TIMEOUT_MS < TOOL_TIMEOUT_MS, '单节点时限小于工具级时限')
 
 const normalServer = createNetServer((socket) => { socket.end() })
@@ -176,7 +176,7 @@ try {
   checkEqual(abortError?.message, '单节点测延迟已取消', '在途探测按取消原因拒绝')
   check(Date.now() - abortStarted < 800, '取消后立即结束，不等满 3 秒')
 
-  console.log('latency: 工具并发与 5 秒外层余量')
+  console.log('latency: 工具并发与 30 秒外层余量')
 
   const { apply } = await import('../index.ts')
   host = createFakeHost()
@@ -217,7 +217,7 @@ try {
   checkEqual(blockedThird.ok, false, '第三个阻塞节点判失败')
   checkEqual(blockedThird.error, '连接超时（3000ms）', '第三个阻塞节点报告 3 秒超时')
   check(elapsed >= 2700, '等待到单节点 3 秒超时')
-  check(elapsed < TOOL_TIMEOUT_MS, '全部逐节点结果在外层 5 秒工具超时前返回')
+  check(elapsed < TOOL_TIMEOUT_MS, '全部逐节点结果在外层 30 秒工具超时前返回')
 
   const byName = await host.call('POST', '/latency', { nodes: ['本地可达'] })
   checkEqual(byName.json.results.length, 1, 'HTTP 接口按节点名字定位')
