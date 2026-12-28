@@ -154,6 +154,8 @@ test('客户端产物：模块加载格式、必要的 UI 字符串与不使用�
   assert.ok(bundle.includes('子智能体'))
   assert.ok(bundle.includes('requesterWorkspace: "工作区"'))
   assert.ok(bundle.includes('requesterWorkspace: "Workspace"'))
+  assert.ok(bundle.includes('requesterRemoteHost: "远程主机"'))
+  assert.ok(bundle.includes('requesterRemoteHost: "Remote host"'))
   assert.ok(!bundle.includes('来源工作区'))
   assert.ok(!bundle.includes('Source workspace'))
   assert.ok(!bundle.includes('将执行的命令'))
@@ -192,6 +194,8 @@ test('locale 已移除旧标题键，保留参数与来源行文案', () => {
   assert.equal(zh.requesterSubagentLabel, '子智能体')
   assert.equal(zh.requesterWorkspace, '工作区')
   assert.equal(en.requesterWorkspace, 'Workspace')
+  assert.equal(zh.requesterRemoteHost, '远程主机')
+  assert.equal(en.requesterRemoteHost, 'Remote host')
   assert.ok(en.approvalParamsEmpty.length > 0 && en.approvalRawArguments.length > 0)
 })
 
@@ -519,21 +523,30 @@ test('客户端 apply：注册全局等待卡片注入与 composer 审批占位�
   assert.ok(!orphanMarkup.includes('>主智能体</span>'))
   assert.ok(!orphanMarkup.includes('>子智能体</span>'))
 
-  // 审批卡的命令来自订阅 effect；SSR 不跑 effect，因此把第 11 个 useState（toolCall）直接种子化，
-  // 验证整张卡的阅读顺序：主智能体 → 子智能体 → 工作区 → 工具 → 说明 → 命令，且命令块没有标题。
+  // 审批卡的命令与远程主机来自订阅 effect；SSR 不跑 effect，因此把第 11 个 useState（index 10，toolCall）
+  // 与追加在末尾的远程主机 state（index 12）直接种子化，验证整张卡的阅读顺序：
+  // 主智能体 → 子智能体 → 远程主机 → 工作区 → 工具 → 说明 → 命令，且命令块没有标题。
   let stateCalls = 0
   const seededApprovalReact = {
     ...react,
     useState(initial) {
       const index = stateCalls++
-      if (index !== 10) return react.useState(initial)
-      return react.useState({
-        approvalKey: approvalQueueKey('sub-1', 'approval:1'),
-        call: {
-          name: 'bash',
-          arguments: JSON.stringify({ description: '隐藏的审批说明', command: 'echo approval-order' }),
-        },
-      })
+      if (index === 10) {
+        return react.useState({
+          approvalKey: approvalQueueKey('sub-1', 'approval:1'),
+          call: {
+            name: 'bash',
+            arguments: JSON.stringify({ description: '隐藏的审批说明', command: 'echo approval-order' }),
+          },
+        })
+      }
+      if (index === 12) {
+        return react.useState({
+          approvalKey: approvalQueueKey('sub-1', 'approval:1'),
+          host: { id: 'ssh-lgz', cwd: '/home/lgz' },
+        })
+      }
+      return react.useState(initial)
     },
   }
   const seededClient = loadClientExports({ document: fakeDocument }, seededApprovalReact)
@@ -551,6 +564,7 @@ test('客户端 apply：注册全局等待卡片注入与 composer 审批占位�
   const order = [
     ['主智能体', seededMarkup.indexOf('>主智能体</span>')],
     ['子智能体', seededMarkup.indexOf('>子智能体</span>')],
+    ['远程主机', seededMarkup.indexOf('>远程主机</span>')],
     ['工作区', seededMarkup.indexOf('>工作区</span>')],
     ['工具', seededMarkup.indexOf('>工具</span>')],
     ['说明', seededMarkup.indexOf('class="dsh-root-password-intro">列出目录')],
@@ -563,6 +577,12 @@ test('客户端 apply：注册全局等待卡片注入与 composer 审批占位�
       `${order[index - 1][0]}应排在${order[index][0]}之前`,
     )
   }
+  assert.ok(seededMarkup.includes('ssh-lgz'), '远程主机行应显示 host id')
+  assert.ok(
+    seededMarkup.includes('class="dsh-root-password-meta-label">远程主机</span>')
+    && seededMarkup.includes('class="dsh-root-password-meta-value dsh-root-password-description">ssh-lgz</span>'),
+    '远程主机行使用与工作区相同的 meta label / value 样式',
+  )
   assert.ok(!seededMarkup.includes('将执行的命令'), '命令块不应显示「将执行的命令」标题')
   assert.ok(!seededMarkup.includes('Command to run'))
   // aria-describedby 按新 DOM 阅读顺序列出：说明 → 命令（参数区在命令之后）；sudo 见下一测试。
@@ -576,6 +596,110 @@ test('客户端 apply：注册全局等待卡片注入与 composer 审批占位�
     seededDescribedBy.indexOf(seededIntroId) < seededDescribedBy.indexOf(seededCommandId),
     'aria-describedby 应先说明后命令（与 DOM 阅读顺序一致）',
   )
+
+  // 追加的 SSR 场景（SSR 不跑 effect，同样按 index 10 / 12 种子化 toolCall 与 remoteHost）：
+  // 本地 host=null 不显示远程主机行；非绑定工具即使 host 非空也不显示；工作区缺失时远程主机行
+  // 仍紧跟子智能体并在工具行之前；requester 信息缺失但 host 存在时仍显示远程主机行。
+  const renderSeededApproval = ({
+    approvalItem,
+    remoteHostSeed,
+    toolCallSeed,
+    sessionListSnapshot = listedSource,
+    workspaceSnapshot = workspaceList,
+  }) => {
+    let calls = 0
+    const seededReact = {
+      ...react,
+      useState(initial) {
+        const index = calls++
+        if (index === 10) return react.useState(toolCallSeed)
+        if (index === 12) return react.useState(remoteHostSeed)
+        return react.useState(initial)
+      },
+    }
+    const client = loadClientExports({ document: fakeDocument }, seededReact)
+    client.apply(ctx)
+    const entry = registered.filter(item => item.options.name === 'shell.overlay').at(-1)
+    assert.ok(entry, '应注册 shell.overlay')
+    return renderToStaticMarkup(react.createElement(entry.component, {
+      t: translate,
+      pendingInteractions: {
+        getSnapshot: () => new Map([[approvalItem.sessionId ?? 'approval', approvalItem]]),
+        subscribe: () => () => {},
+      },
+      sessionList: sessionListSnapshot,
+      workspaceList: workspaceSnapshot,
+      sessions,
+      resolveText: text => text.zh ?? text.en,
+    }))
+  }
+  const approvalKey = approvalQueueKey('sub-1', 'approval:1')
+  const toolCallSeed = {
+    approvalKey,
+    call: {
+      name: 'bash',
+      arguments: JSON.stringify({ description: '隐藏的审批说明', command: 'echo approval-order' }),
+    },
+  }
+  const remoteHostSeed = { approvalKey, host: { id: 'ssh-lgz', cwd: '/home/lgz' } }
+  const emptyWorkspaces = { getSnapshot: () => ({ items: [] }), subscribe: () => () => {} }
+
+  const localHostMarkup = renderSeededApproval({
+    approvalItem: renderedApproval,
+    remoteHostSeed: null,
+    toolCallSeed,
+  })
+  assert.ok(!localHostMarkup.includes('>远程主机</span>'), '本地 host=null 不显示远程主机行')
+  assert.ok(localHostMarkup.indexOf('>子智能体</span>') < localHostMarkup.indexOf('>工作区</span>'))
+  assert.ok(localHostMarkup.indexOf('>工作区</span>') < localHostMarkup.indexOf('>工具</span>'))
+
+  const pmApproval = { ...renderedApproval, key: 'approval:pm', toolName: 'plugin_manager' }
+  const pmApprovalKey = approvalQueueKey('sub-1', 'approval:pm')
+  const pmMarkup = renderSeededApproval({
+    approvalItem: pmApproval,
+    remoteHostSeed: { approvalKey: pmApprovalKey, host: { id: 'ssh-lgz', cwd: '/home/lgz' } },
+    toolCallSeed: { approvalKey: pmApprovalKey, call: { name: 'plugin_manager', arguments: '{}' } },
+  })
+  assert.ok(pmMarkup.includes('plugin_manager'))
+  assert.ok(!pmMarkup.includes('>远程主机</span>'), '非绑定工具（plugin_manager）即使 host 非空也不显示远程主机行')
+
+  const noWorkspaceHostMarkup = renderSeededApproval({
+    approvalItem: renderedApproval,
+    remoteHostSeed,
+    toolCallSeed,
+    workspaceSnapshot: emptyWorkspaces,
+  })
+  assert.ok(noWorkspaceHostMarkup.includes('>远程主机</span>'), '工作区缺失时仍显示远程主机行')
+  assert.ok(!noWorkspaceHostMarkup.includes('>工作区</span>'))
+  assert.ok(
+    noWorkspaceHostMarkup.indexOf('>子智能体</span>') < noWorkspaceHostMarkup.indexOf('>远程主机</span>'),
+    '无工作区时远程主机行仍紧跟子智能体行',
+  )
+  assert.ok(
+    noWorkspaceHostMarkup.indexOf('>远程主机</span>') < noWorkspaceHostMarkup.indexOf('>工具</span>'),
+    '无工作区时远程主机行仍在工具行之前',
+  )
+
+  const emptySessionList = {
+    getSnapshot: () => ({ ids: [], byId: {}, phase: 'ready', projectionsBySession: {} }),
+    subscribe: () => () => {},
+  }
+  const orphanApprovalKey = approvalQueueKey(undefined, renderedApproval.key)
+  const orphanApprovalItem = { ...renderedApproval, sessionId: undefined }
+  const orphanHostMarkup = renderSeededApproval({
+    approvalItem: orphanApprovalItem,
+    remoteHostSeed: { approvalKey: orphanApprovalKey, host: { id: 'ssh-lgz', cwd: '/home/lgz' } },
+    toolCallSeed: {
+      approvalKey: orphanApprovalKey,
+      call: { name: 'bash', arguments: JSON.stringify({ command: 'echo orphan' }) },
+    },
+    sessionListSnapshot: emptySessionList,
+    workspaceSnapshot: emptyWorkspaces,
+  })
+  assert.ok(orphanHostMarkup.includes('>远程主机</span>') && orphanHostMarkup.includes('ssh-lgz'), 'requester 信息缺失但 host 存在时仍显示远程主机行')
+  assert.ok(!orphanHostMarkup.includes('>主智能体</span>') && !orphanHostMarkup.includes('>子智能体</span>'))
+  assert.ok(!orphanHostMarkup.includes('>工作区</span>'))
+  assert.ok(orphanHostMarkup.indexOf('>远程主机</span>') < orphanHostMarkup.indexOf('>工具</span>'), 'requester 缺失时远程主机行仍在工具行之前')
 
   // composer 占位：只是一条无按钮的短文案，不重复渲染审批卡。
   const placeholder = renderToStaticMarkup(react.createElement(composer.component, { t: translate }))

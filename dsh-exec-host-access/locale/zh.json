@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "远程执行主机访问",
-    "description": "让本机工作区中新建或 resume 的顶层会话在允许列表仍只含本机时获得远程执行主机 ssh-lgz（目录 /home/lgz）；远程工作区、子代理、seeded fork 与其它允许列表不改写。默认 switch 风格下模型可用 list_host 查看主机、change_host 切换；切换后文件、Shell、搜索等支持执行主机的工具在远端运行，不支持的工具会失败。另一方面，任意会话（包括远程工作区、子代理、seeded fork）中绑定到远程执行主机的官方 bash 调用（exec.host !== undefined）每次都会先由本插件请你审批；允许后仅该次调用以 danger-full-access 运行，不改会话沙箱模式、不持久授权。当前只识别字面工具名 bash（覆盖 switch / parameter 风格；prefix 风格、Windows pwsh 与持久 shell 不覆盖）。审批策略为 never（包括默认 danger-full-access 预设）时不弹卡、直接拒绝（fail-closed）。停用插件后不再新增授权与远程 bash 审批；已获授权的会话保留远程能力。"
+    "description": "让本机工作区中新建或 resume 的顶层会话在允许列表仍只含本机时获得远程执行主机 ssh-lgz（目录 /home/lgz）；远程工作区、子代理、seeded fork 与其它允许列表不改写。默认 switch 风格下模型可用 list_host 查看主机、change_host 切换；切换后文件、Shell、搜索等支持执行主机的工具在远端运行，不支持的工具会失败。另一方面，任意会话（包括远程工作区、子代理、seeded fork）中绑定到远程执行主机的官方 bash 调用（exec.host !== undefined）每次都会先由本插件请你审批；允许后仅该次调用以 danger-full-access 运行，不改会话沙箱模式、不持久授权。审批文案以该次 bash 调用的 description 为主描述（原样显示；缺失或空白时用简短兜底），后附实际工作目录、后台标记、仅本次 danger-full-access 说明与会话沙箱模式不变，不再重复主机与命令。当前只识别字面工具名 bash（覆盖 switch / parameter 风格；prefix 风格、Windows pwsh 与持久 shell 不覆盖）。审批策略为 never（包括默认 danger-full-access 预设）时不弹卡、直接拒绝（fail-closed）。停用插件后不再新增授权与远程 bash 审批；已获授权的会话保留远程能力。"
   }
 }

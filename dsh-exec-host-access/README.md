@@ -38,8 +38,9 @@
 
 1. **本插件自己的审批门（`tools/pre-execute`，`{ prepend: true }`）**：先 `await next()` 让其它网关表态；上游 `deny` / `cancel` 原样返回（不执行、不弹本插件的卡）；上游 `allow` 或 `ask` 都转成本插件的一张 `ask`。上游是 `ask` 时，它的理由会合并进本插件的 `reason` 与 en/zh `displayReason`。
    - `reason` 以 `dsh-exec-host-access:` 开头，**绝不以官方 `escalate sandbox to ` 开头**。因此 `dsh-restart-without-approval`、`dsh-auto-approve-plugin-manager` 等审批应答者不会认领这张卡：远程 `ds restart` 也必须先得到用户对本插件审批卡的允许；本地 `ds restart` 不经过本插件，不受影响。
-   - `displayReason`（en / zh）与 `reason` 包含远程主机 id、**实际工作目录**（`workdir` 未给时用 `exec.host.cwd`，`host.cwd` 也缺省时显示“该主机默认目录”；绝对 `workdir` 直接用；相对 `workdir` 用 `posix.join(host.cwd, workdir)`，`host.cwd` 缺省时保留原 `workdir` 并注明“相对目标主机目录”）、**后台标记**（`后台执行：是/否` / `Runs in background: yes/no`）、`danger-full-access` 与命令（超长时截断到 8000 字符并注明原长）。`justification` 同样包含实际工作目录与后台标记。
-   - 根调用的授权卡会按原 `callId` 关联原 `bash` 工具调用并显示其 `command`；完整参数仍记录在原 `tool/call` 中（`displayReason` 内嵌的命令超过 8000 字符时会截断并注明原长，但原 `tool/call` 保留完整参数）。
+   - `displayReason`（en / zh）以模型调用 `bash` 时的 `description` 为主描述，**原样保留**模型文案（含中英文、标点与特殊字符，不改写）；`description` 缺失、空白或非字符串时用简洁兜底（`远程 bash 命令需要你审批` / `Remote bash command requires your approval`）。主描述之后只附非重复的安全信息：**实际工作目录**（`workdir` 未给时用 `exec.host.cwd`，`host.cwd` 也缺省时显示“该主机默认目录”；绝对 `workdir` 直接用；相对 `workdir` 用 `posix.join(host.cwd, workdir)`，`host.cwd` 缺省时保留原 `workdir` 并注明“相对目标主机目录”）、**后台标记**（`后台执行：是/否` / `Runs in background: yes/no`）、**仅本次调用以 `danger-full-access` 运行**与**会话沙箱模式不变**。主机名由 `dsh-global-approval-queue` 全局审批队列的「远程主机」行展示（本 profile 启用该队列；若未启用，官方独立审批卡不另显示主机名，只有说明行、命令块与参数），命令由命令块展示（来自原 `tool/call.arguments.command`），因此 `displayReason` 中**不再重复主机名、`命令：` 前缀或原始命令文本**。例如 `description` 为 `List files on remote host`、默认工作目录、非后台时，中文为 `List files on remote host（工作目录：/home/lgz；后台执行：否；仅本次调用以 danger-full-access 运行，会话沙箱模式不变。）`，英文为 `List files on remote host (Working directory: /home/lgz; Runs in background: no; This call only runs with danger-full-access; the session's sandbox mode stays unchanged.)`。上游是 `ask` 时，其它 gate 的 `reason` / `displayReason` 理由去重后追加在末尾（`其它审批理由：` / `Other gate reason: `），不会丢失，也不会重复拼接同一段文本。
+   - `reason`（审计 / 不支持 `displayReason` 时的兜底）以本插件前缀开头，依次包含同一 description 主描述（或兜底）、远程主机 id、实际工作目录、后台标记、`danger-full-access` 说明与命令；命令超过 8000 字符时在 `reason` 中截断并注明原长。`justification`（内部自动提权写入的官方审计说明）同样包含主机、实际工作目录与后台标记。
+   - 根调用的授权卡会按原 `callId` 关联原 `bash` 工具调用并显示其 `command`；完整参数仍记录在原 `tool/call` 中。
 2. **用户允许后（`tools/execute` 包装）**：
    - **根调用（`exec.parent === undefined`）**：调用 `ctx.tools.execute` 合成重派发一次，同 `callId`、同 `name`（`bash`）、同 `agent` / `toolStep` / `signal`，**不传 `log`**（不重复写会话的 `tool/call`、`tool/result`）。合成参数在原参数基础上覆盖为 `sandbox_permissions: 'danger-full-access'`，并写入中文 `justification`（`dsh-exec-host-access: 经用户逐次批准的远程 bash 调用（主机 …，工作目录 …，后台执行：是/否），以 danger-full-access 执行。`）。合成调用内部的官方沙箱升级审批只对当前活动合成 `callId` 的 `bash` + `escalate sandbox to danger-full-access` 自动返回 `allowed-once`（用户已经批准外层），**不会再弹第二张卡**；本插件的 `approval/request` 监听器使用 `{ prepend: true }` 排在官方 Web 审批转发之前。其它审批请求（本插件自己的 gate ask、本地升级、`plugin_manager` 等）一律 `next()`。
    - **PTC 嵌套调用（`exec.parent !== undefined`）**：不合成重派发；在 `ctx.get('sandboxPolicy')` 存在时，记录父执行令牌的当前模式与已有覆盖，调用 `registerExecutionMode(exec.parent.token, 'danger-full-access')`，`next()`，`finally` 中清理并恢复先前的父级覆盖（若此前父模式与会话模式不同则重新注册旧模式）。`sandboxPolicy` 缺失时，审批后直接 `next()`。
@@ -66,7 +67,7 @@
 2. 新建一个本机工作区会话，或 resume 一个仍只含本机的旧本机会话。
 3. 向模型说：“列出执行主机并切到 `ssh-lgz`，在 `/home/lgz` 下工作。”模型会调用 `list_host` 看到 `local` 与 `ssh-lgz`（显示名 `lgz`），再调用 `change_host` 把支持执行主机的工具切到远端；切回本机时用 `change_host` 选择 `local`。
 4. 确认切换：会话面板的「环境」行会显示主机 `lgz` 与目录 `/home/lgz`；也可以让模型用 `read` 读一个只在远端存在的文件来验证。
-5. 在远程执行主机上运行 `bash`：每次调用都会出现本插件的审批卡，卡片包含主机、实际工作目录、后台执行标记、`danger-full-access` 提示与命令（在官方授权卡或 `dsh-global-approval-queue` 的全局队列里；根调用还会按 `callId` 关联原 `bash` 工具调用显示其 `command`）。点「允许一次 / Allow once」后命令在该远端以 `danger-full-access` 运行；拒绝则命令不执行。本地 bash 不弹本插件的卡；会话审批策略为 `never` 时不弹卡、直接明确拒绝。
+5. 在远程执行主机上运行 `bash`：每次调用都会出现本插件的审批卡（在官方授权卡或 `dsh-global-approval-queue` 的全局队列里）。卡片的说明行以模型调用 `bash` 时写的 `description` 为主描述（原样显示；缺失/空白时用简短兜底），并附实际工作目录、后台执行标记、仅本次以 `danger-full-access` 运行与会话沙箱模式不变；启用 `dsh-global-approval-queue` 时主机由该队列的「远程主机」行显示（官方独立审批卡不另显示主机名），命令由命令块显示（根调用按 `callId` 关联原 `bash` 工具调用显示 `command`，说明行不再重复主机名与命令）。点「允许一次 / Allow once」后命令在该远端以 `danger-full-access` 运行；拒绝则命令不执行。本地 bash 不弹本插件的卡；会话审批策略为 `never` 时不弹卡、直接明确拒绝。
 
 `change_host` 的 `host` 参数用执行主机 handle（本插件默认写入 `ssh-lgz`），不是显示名 `lgz`。切换后的远程默认目录是允许列表条目里的 `cwd`（默认 `/home/lgz`）；`change_host` 的 `cwd` 可以另选远端目录。文件、Shell、搜索等支持执行主机的工具在远端运行，**不支持执行主机的工具会失败**；具体哪些工具支持由官方 `exec-host-policy` 决定。会话初始的当前主机仍是本机，不调用 `change_host` 时支持执行主机的工具仍在本机运行。
 
@@ -143,7 +144,7 @@
 - **授权补写**只处理允许列表恰为 `[{ kind: 'local' }]` 的顶层、非 seeded 本机会话；不更新已有记录，也不合并其它插件设置的列表。seeded fork 不补写，只继承父会话已有的记录。**远程 bash 门禁**则适用于任何会话（远程工作区、子代理、seeded fork、通过其它方式获得远程主机的会话都包括），两者范围不同。
 - 切换后只有支持执行主机的工具在远端运行；不支持的工具会失败。具体工具支持范围以官方 `exec-host-policy` 为准。远程 bash 的自动提权只影响 `bash` 调用本身，不改变 `read` / `write` / `edit` / `grep` / `glob` / `run_code` 等其它工具在远端的沙箱模式。
 - 当前只识别字面工具名 `bash`，覆盖 `exec-host-policy` 默认的 `switch` / `parameter` 风格；切到 `prefix` 风格（工具名带远程前缀）、Windows `pwsh`、持久 shell 等不在覆盖范围。`sudo_bash` 仍是 `dsh-global-approval-queue` 的 root 卡（两者互不改写），`terminal_send` / 持久 shell 不绑定执行主机，在远程主机被选中时会按官方行为失败。
-- 审批卡 `displayReason` 中嵌入的命令超过 8000 字符会截断并注明原长；根调用的原 `tool/call` 仍记录完整参数。
+- `displayReason` 只包含 `description` 主描述与工作目录、后台标记、`danger-full-access`、会话模式说明，不再内嵌主机名或命令；`description` 过长时不截断（原样展示）。`reason`（审计/兜底）中内嵌的命令超过 8000 字符会截断并注明原长；根调用的原 `tool/call` 仍记录完整参数。
 - 会话审批策略为 `never`（包括默认 `danger-full-access` 预设）时，本插件无法弹审批卡，远程 bash 会被明确拒绝且不执行（fail-closed）；`approval` 服务缺席时由官方 pipeline 按 `APPROVAL_UNAVAILABLE` 失败关闭。
 - 根调用的无 `log` 合成重派发会让 `tools/result` 与 `tools/post-execute` 观察者收到两次（同 `callId`，会话日志仍只一对）；依赖重复计数 / 观察者的插件可能受影响，详见上文「已知限制」。
 
@@ -161,7 +162,7 @@
 | `index.ts` | 宿主入口：导出 `name` / `inject` / `Config` / `apply`；校验配置，补写执行主机授权；通过 `ctx.inject(['tools'], …)` 注册 `tools/pre-execute`（本插件审批门；`never` 策略明确拒绝；合成目标校验）、`approval/request`（仅自动放行活动合成 callId 的官方升级）、`tools/execute`（根调用合成重派发 / PTC 嵌套父令牌覆盖 / 目标校验） |
 | `src/config.ts` | 配置 schema、默认主机（`ssh-lgz` + `/home/lgz`）与校验（重复 id、本地别名冲突、绝对路径） |
 | `src/access.ts` | 授权纯逻辑：构造完整允许列表，判断会话是否可授予（跳过子代理、seeded fork、无 cwd、非纯本机列表），并把写入异常收敛为结果 |
-| `src/remote-command.ts` | 远程 bash 纯逻辑：识别远程 bash、解析实际工作目录与后台标记、构造 `danger-full-access` 合成参数与中文 `justification`、生成带主机 / 工作目录 / 后台标记 / 命令 / 合并上游理由的 reason 与 en/zh `displayReason`、合成目标匹配（工具名 / host id / host.cwd）、`never` 策略拒绝文案、识别官方内部升级请求、检查 bash 提权字段与失败结果 |
+| `src/remote-command.ts` | 远程 bash 纯逻辑：识别远程 bash 并取 `description` / 命令 / 工作目录 / 后台标记、解析实际工作目录、构造 `danger-full-access` 合成参数与中文 `justification`、生成以 `description` 为主描述（缺失时简短兜底）并附工作目录 / 后台标记 / 提权说明的 en/zh `displayReason`、带主机 / 工作目录 / 后台标记 / 命令的审计 `reason`（去重合并上游 `ask` 理由）、合成目标匹配（工具名 / host id / host.cwd）、`never` 策略拒绝文案、识别官方内部升级请求、检查 bash 提权字段与失败结果 |
 | `cordis.patch.yml` | 只插入本插件的挂载行 |
 | `contract.json` | 官方契约：`execHostPolicy` 与 allowed hosts / `localAlias`、allowed-hosts 记录名、`agent/created`、`agents.list()`、`parentSession`；`tools/pre-execute` / `tools/execute` / `ask` / `displayReason`；`sandboxPolicy` / `registerExecutionMode`；`escalate sandbox to ` / `danger-full-access`；`sandbox_permissions` / `justification`；`approval/request` / `allowed-once` 的构建后校验 |
 | `locale/en.json`、`locale/zh.json` | 插件管理器的标题与说明 |
@@ -184,7 +185,7 @@ pnpm check:shape
 1. 在 Host 日志确认出现 `[dsh-exec-host-access] 远程执行主机：ssh-lgz（/home/lgz）`，没有配置错误。
 2. 新建一个本机工作区会话，让模型调 `list_host`：应同时列出 `local` 与 `ssh-lgz`（显示名 `lgz`）；或直接查该会话日志，应有一条 `plugin:exec-host-policy/allowed-hosts` 记录，payload 为 `{"hosts":[{"kind":"local"},{"kind":"exec-host","id":"ssh-lgz","cwd":"/home/lgz"}]}`。
 3. 向模型说“列出执行主机并切到 `ssh-lgz`，在 `/home/lgz` 下工作”：会话面板「环境」行应显示主机 `lgz` 与目录 `/home/lgz`；让模型 `read` 一个只在远端存在的文件可进一步确认文件工具在远端运行。
-4. 在远程主机上让模型调用 `bash`（例如 `pwd && hostname`）：应出现**一张**本插件的审批卡，显示主机 `ssh-lgz`（`lgz`）、实际工作目录（默认 `/home/lgz`；相对 `workdir` 会显示拼接后的路径）、后台执行标记、`danger-full-access` 与命令（根调用经原 `callId` 关联原 `bash` 调用显示 `command`）。点「允许一次」后命令在远端执行，且之后不再出现第二张官方升级卡；查看会话日志，`sandbox/mode` 未新增记录、合成调用不写 `tool/call` / `tool/result`（内部官方升级仍按官方写入 `approval/asked` / `approval/decided` 审计）。点拒绝时命令不执行，`dsh-reject-approval-stops-turn` 启用时当前回合停止。
+4. 在远程主机上让模型调用 `bash`（例如 `pwd && hostname`）：应出现**一张**本插件的审批卡；说明行以该次 `bash` 调用的 `description` 为主描述（缺失时显示兜底 `远程 bash 命令需要你审批` / `Remote bash command requires your approval`），后附实际工作目录（默认 `/home/lgz`；相对 `workdir` 会显示拼接后的路径）、后台执行标记、`danger-full-access` 与会话沙箱模式不变，不再重复主机名和命令；启用 `dsh-global-approval-queue` 时主机由该队列的「远程主机」行显示（官方独立审批卡不另显示主机名），命令由命令块显示（根调用经原 `callId` 关联原 `bash` 调用显示 `command`）。点「允许一次」后命令在远端执行，且之后不再出现第二张官方升级卡；查看会话日志，`sandbox/mode` 未新增记录、合成调用不写 `tool/call` / `tool/result`（内部官方升级仍按官方写入 `approval/asked` / `approval/decided` 审计）。点拒绝时命令不执行，`dsh-reject-approval-stops-turn` 启用时当前回合停止。
 5. 本地 bash（未切到远程主机）不出现本插件的审批卡；`sudo_bash` 仍只出现 `dsh-global-approval-queue` 的 root 卡；远程 `ds restart` 也先出现本插件的卡（而不是被 `dsh-restart-without-approval` 自动批准）；本地的 `ds restart` 保持原来的免授权行为。
 6. 带 `run_in_background: true` 的远程 bash 在启动前同样先审批（卡片显示「后台执行：是」）；之后的 `job_output` / `job_kill` 不再弹本插件的卡。
 7. 拒绝审批后，Host 日志无合成调用记录、远端无命令执行；停用插件后新建本机会话不再获得远程主机，旧会话仍保留远程能力，远程 bash 也不再经本插件审批或自动提权。

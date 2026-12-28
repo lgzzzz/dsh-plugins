@@ -26,6 +26,8 @@ export interface RemoteBashInfo {
   readonly callId: string
   readonly hostId: string
   readonly hostCwd: string | undefined
+  /** 模型调用 bash 时传入的 description（非空才保留原样；缺失、空白或非字符串为 undefined）。 */
+  readonly description: string | undefined
   readonly command: string
   readonly workdir: string | undefined
   readonly runInBackground: boolean
@@ -58,6 +60,7 @@ export function remoteBashOf(exec: {
     callId: String(exec.callId),
     hostId: exec.host.id,
     hostCwd: typeof exec.host.cwd === 'string' ? exec.host.cwd : undefined,
+    description: typeof args.description === 'string' && args.description.trim().length > 0 ? args.description : undefined,
     command: typeof args.command === 'string' ? args.command : '',
     workdir: typeof args.workdir === 'string' ? args.workdir : undefined,
     runInBackground: args.run_in_background === true,
@@ -180,9 +183,51 @@ export interface RemoteAskText {
 /** 上游 gate 的允许或问询结果。 */
 type UpstreamDecision = Extract<PreToolDecision, { kind: 'allow' | 'ask' }>
 
+/** displayReason 在 description 缺失 / 空白时的简洁兜底主描述（中英文）。 */
+export const FALLBACK_DESCRIPTION_ZH = '远程 bash 命令需要你审批'
+export const FALLBACK_DESCRIPTION_EN = 'Remote bash command requires your approval'
+
+/** 取一段非空文本（去掉首尾空白）；非字符串或空白返回 undefined。 */
+function nonEmptyText(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined
+  const trimmed = value.trim()
+  return trimmed.length > 0 ? trimmed : undefined
+}
+
+/** 按首次出现顺序保留非空且互不相同的文本。 */
+function uniqueTexts(...values: readonly (string | undefined)[]): string[] {
+  const seen = new Set<string>()
+  const out: string[] = []
+  for (const value of values) {
+    if (value === undefined || seen.has(value)) continue
+    seen.add(value)
+    out.push(value)
+  }
+  return out
+}
+
+/**
+ * 把上游 gate 的其它审批理由追加到 base 末尾：跳过空值、重复值，以及 base 已经包含的同一段文本。
+ * @param base - 已生成的本插件文案。
+ * @param extras - 候选理由（已去空）。
+ * @param prefix - 追加段的连接前缀（含与 base 之间的空格或标点，如 ` 其它审批理由：` / `；其它审批理由：`）。
+ * @param separator - 多条理由之间的分隔符。
+ * @returns 追加后的文案；没有新理由时原样返回 base。
+ */
+function appendGateReasons(base: string, extras: readonly string[], prefix: string, separator: string): string {
+  const fresh = uniqueTexts(...extras).filter(text => !base.includes(text))
+  return fresh.length === 0 ? base : `${base}${prefix}${fresh.join(separator)}`
+}
+
 /**
  * 生成远程 bash 的审批 reason 与 en/zh displayReason。
- * 传入上游 ask 时，把它的 reason / displayReason 合并进本插件的文案，确保用户仍看到其它 gate 的理由。
+ *
+ * 用户看到的 `displayReason` 以模型调用 bash 时的 `description` 开头并原样保留（缺失 / 空白时用简短
+ * 兜底主描述），后缀只保留非重复的安全信息：实际工作目录、后台执行标记、仅本次调用以
+ * `danger-full-access` 运行且会话沙箱模式不变。主机名与命令由审批卡的「远程主机」行与命令块展示，
+ * 不在 `displayReason` 中重复（命令块来自原 `tool/call.arguments.command`）。
+ * `reason` 供审计与兜底：保留本插件前缀、description 主描述、主机 id、工作目录、后台标记与命令。
+ * 上游 gate 返回 ask 时，把它的 reason / displayReason 理由去重后合并进上述文案，避免丢失其它审批理由。
  * @param info - 远程 bash 调用信息。
  * @param upstream - `await next()` 得到的上游决定（allow 或 ask）。
  * @returns reason 与 displayReason。
@@ -192,30 +237,25 @@ export function remoteAskText(info: RemoteBashInfo, upstream: UpstreamDecision |
   const dirEn = executionDirectoryEn(info)
   const backgroundZh = info.runInBackground ? '是' : '否'
   const backgroundEn = info.runInBackground ? 'yes' : 'no'
+  const descriptionZh = info.description ?? FALLBACK_DESCRIPTION_ZH
+  const descriptionEn = info.description ?? FALLBACK_DESCRIPTION_EN
   const cmd = displayCommand(info.command)
-  const whereZh = `远程主机 ${info.hostId}`
-  const whereEn = `remote host "${info.hostId}"`
-  const detailsZh = `工作目录：${dirZh}；后台执行：${backgroundZh}`
-  const detailsEn = `Working directory: ${dirEn}; Runs in background: ${backgroundEn}`
-  let reason = `${ASK_PREFIX} ${whereZh}上的 bash 需要你的审批（${detailsZh}）；允许后仅本次调用以 danger-full-access 运行，会话沙箱模式不变。命令：${cmd.text}`
-  let en = `Approve remote bash on ${whereEn}? ${detailsEn}. Allowing runs this call with danger-full-access once; the session's sandbox mode stays unchanged. Command: ${cmd.text}`
-  let zh = `允许在${whereZh}上执行远程 bash 吗？${detailsZh}。允许后仅本次调用以 danger-full-access 运行，会话沙箱模式不变。命令：${cmd.text}`
+  const actionZh = '仅本次调用以 danger-full-access 运行，会话沙箱模式不变。'
+  const actionEn = 'This call only runs with danger-full-access; the session\'s sandbox mode stays unchanged.'
+  let zh = `${descriptionZh}（工作目录：${dirZh}；后台执行：${backgroundZh}；${actionZh}）`
+  let en = `${descriptionEn} (Working directory: ${dirEn}; Runs in background: ${backgroundEn}; ${actionEn})`
+  // 审计 / 兜底：description 主描述 + 主机 + 实际工作目录 + 后台标记 + 提权说明 + 命令（超长截断）。
+  let reason = `${ASK_PREFIX} ${descriptionZh}（主机 ${info.hostId}；工作目录：${dirZh}；后台执行：${backgroundZh}；${actionZh}命令：${cmd.text}）`
   if (upstream?.kind === 'ask') {
-    const otherReason = typeof upstream.reason === 'string' && upstream.reason.trim().length > 0 ? upstream.reason.trim() : undefined
-    if (otherReason !== undefined) {
-      reason = `${reason}；其它审批理由：${otherReason}`
-      zh = `${zh} 其它审批理由：${otherReason}`
-      en = `${en} Other gate reason: ${otherReason}`
-    }
+    const otherReason = nonEmptyText(upstream.reason)
     const otherDisplay = upstream.displayReason
-    if (otherDisplay !== undefined) {
-      if (typeof otherDisplay.zh === 'string' && otherDisplay.zh.trim().length > 0 && otherDisplay.zh !== otherReason) {
-        zh = `${zh} 其它审批理由：${otherDisplay.zh}`
-      }
-      if (typeof otherDisplay.en === 'string' && otherDisplay.en.trim().length > 0 && otherDisplay.en !== otherReason) {
-        en = `${en} Other gate reason: ${otherDisplay.en}`
-      }
-    }
+    const otherZh = nonEmptyText(otherDisplay?.zh)
+    const otherEn = nonEmptyText(otherDisplay?.en)
+    // 本语言优先用本地化的 displayReason，缺失时退回另一种语言；reason 也是有效理由，去重后并入。
+    zh = appendGateReasons(zh, [otherZh ?? otherEn, otherReason].filter((text): text is string => text !== undefined), ' 其它审批理由：', '；')
+    en = appendGateReasons(en, [otherEn ?? otherZh, otherReason].filter((text): text is string => text !== undefined), ' Other gate reason: ', '; ')
+    // 审计只追加一份主理由（reason 优先，其次本地化的 displayReason，再其次另一种语言），避免同义堆叠。
+    reason = appendGateReasons(reason, [otherReason, otherZh ?? otherEn].filter((text): text is string => text !== undefined), '；其它审批理由：', '；')
   }
   return { reason, displayReason: { en, zh } }
 }

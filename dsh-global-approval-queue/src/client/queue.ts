@@ -623,6 +623,58 @@ export function commandOfToolCall(toolName: string, argsRaw: string): string | n
   }
 }
 
+/** 工具审批所属会话当前选中的远程执行主机（`workingDirectoryHost` 投影的结构子集）。 */
+export interface RemoteHost {
+  readonly id: string
+  readonly cwd?: string
+}
+
+/**
+ * 从 `workingDirectoryHost` 投影快照安全解析远程执行主机。
+ * 本地机器（投影为 null / undefined）、非对象、缺 id 或空 id 返回 null；
+ * cwd 仅在是非空字符串时附带（可选，非字符串不影响 host id）。
+ * @param value - `session.projections.faceOf('workingDirectoryHost').getSnapshot()` 的值。
+ * @returns 主机 id 与可选 cwd；不是远程主机时返回 null。
+ */
+export function remoteHostOf(value: unknown): RemoteHost | null {
+  try {
+    if (typeof value !== 'object' || value === null || Array.isArray(value)) return null
+    const id: unknown = Reflect.get(value, 'id')
+    if (typeof id !== 'string' || id.length === 0) return null
+    const cwd: unknown = Reflect.get(value, 'cwd')
+    return typeof cwd === 'string' && cwd.length > 0 ? { id, cwd } : { id }
+  } catch {
+    return null
+  }
+}
+
+/**
+ * 绑定到执行主机的工具名（字面量）：这些工具在会话选中远程主机时由 `exec.host` 绑定运行。
+ * 不含 `terminal_send`、`bash_persistent` / `pwsh_persistent`、`db_*`、`plugin_manager` 等本地或独立工具。
+ */
+const EXECUTION_HOST_TOOLS: ReadonlySet<string> = new Set([
+  'bash',
+  'pwsh',
+  'run_code',
+  'sudo_bash',
+  'read',
+  'write',
+  'edit',
+  'apply_patch',
+  'grep',
+  'glob',
+  'read_image',
+])
+
+/**
+ * 该工具是否属于绑定执行主机的工具（用于决定工具审批卡是否显示「远程主机」行）。
+ * @param name - 审批的 `toolName`（字面工具名，不含远程前缀）。
+ * @returns 属于绑定工具时为 true。
+ */
+export function isExecutionHostTool(name: string): boolean {
+  return EXECUTION_HOST_TOOLS.has(name)
+}
+
 /** 审批卡上单个参数值最多展示的字符数；命令块不走这个截断，仍显示完整命令。 */
 export const MAX_APPROVAL_ARGUMENT_CHARS = 8000
 

@@ -6,7 +6,7 @@
  *
  * — sudo 提示：显示目标、目录、模型用途、工作区、主智能体 / 子智能体行与**完整命令**；用户确认或输入
  *   sudo 密码。密码只存在于本地 React 状态和一次 POST 请求体里，不写 storage、不写草稿、不打印日志。
- * — 工具审批：固定标题「确认工具调用」，依次显示主智能体 / 子智能体行、工作区、工具名、本地化原因与
+ * — 工具审批：固定标题「确认工具调用」，依次显示主智能体 / 子智能体行、远程主机、工作区、工具名、本地化原因与
  *   从关联 `tool/call` 读到的完整命令 / 参数（命令块不设标题，参数区不显示「工具参数」标题）；调用
  *   `PendingApproval.answer('allowed-once' | 'rejected')` 作答，不复制也不改写宿主审批。
  * — approval-intent question：按上游共享审批卡字段渲染标题 / 描述 / subject / warning / remember /
@@ -15,7 +15,8 @@
  * 所有卡片都不显示「请求来源」标题：主智能体行是主智能体会话的标题，子智能体行是创建子智能体时
  * 生成的标签（缺失时退回会话标题）；「工作区」行是主智能体会话所属的 DSH Workspace 标题，取不到时
  * 不显示。sudo 与 approval-intent question 卡的顺序为工作区 → 主智能体 → 子智能体；工具审批卡
- * 依次为主智能体 → 子智能体 → 工作区 → 工具，工作区紧邻工具行上方。
+ * 依次为主智能体 → 子智能体 → 远程主机 → 工作区 → 工具，工作区紧邻工具行上方；远程主机行只在
+ * 审批所属会话的 `workingDirectoryHost` 投影非空且工具绑定执行主机时显示（值为 host id）。
  *
  * 没有候选时返回 `null`。卡片通过 `useDocumentPortal` 挂到 document.body。每张卡成为队首时先进入
  * 2 秒只读冷却（首帧无截止点即锁定，截止点在提交后的 effect 里起算；鼠标和键盘都不作答）；
@@ -87,7 +88,9 @@ import {
   collectQueue,
   createApprovalAnswerGate,
   EMPTY_QUEUE_ORDER,
+  isExecutionHostTool,
   orderQueue,
+  remoteHostOf,
   requesterDisplay,
   sourceWorkspaceOf,
   watchApprovalToolCall,
@@ -101,6 +104,7 @@ import {
   type ApprovalToolCall,
   type PendingDomainLike,
   type QueueOrderState,
+  type RemoteHost,
   type RequesterDisplay,
   type WorkspaceItemLike,
 } from './queue.ts'
@@ -233,6 +237,8 @@ export function PromptCard({
   const [toolCall, setToolCall] = useState<{ readonly approvalKey: string; readonly call: ApprovalToolCall } | null>(null)
   /** approval-intent question 的持久授权勾选状态（切换队首时清零）。 */
   const [remembered, setRemembered] = useState(false)
+  /** 当前队首工具审批所属会话选中的远程执行主机（带审批键，避免切换队首时短暂显示旧主机）；本地为 null。 */
+  const [remoteHost, setRemoteHost] = useState<{ readonly approvalKey: string; readonly host: RemoteHost } | null>(null)
 
   const cardRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
@@ -522,11 +528,13 @@ export function PromptCard({
   const approvalSessionId = approval?.sessionId ?? null
   useEffect(() => {
     setToolCall(null)
+    setRemoteHost(null)
     if (approvalSessionId === null || currentKey === null) return
     if (approvalCallId === null && approvalToolName === null) return
     let cancelled = false
     let reference: SessionReference | undefined
     let stopWatch: (() => void) | undefined
+    let stopHost: (() => void) | undefined
     try {
       reference = sessions.retain(approvalSessionId as SessionListState['ids'][number], {
         source: 'dsh-global-approval-queue',
@@ -537,6 +545,19 @@ export function PromptCard({
     }
     void reference.ready.then((binding) => {
       if (cancelled) return
+      try {
+        const face = binding.session.projections.faceOf('workingDirectoryHost')
+        const publishHost = (): void => {
+          if (cancelled) return
+          const host = remoteHostOf(face.getSnapshot())
+          setRemoteHost(host === null ? null : { approvalKey: currentKey, host })
+        }
+        const unsubscribe = face.subscribe(publishHost)
+        stopHost = typeof unsubscribe === 'function' ? unsubscribe : undefined
+        publishHost()
+      } catch {
+        // 投影缺失 / 不可读：不显示远程主机行，不影响下面的 tool/call 命令读取与作答。
+      }
       const resolveCall = (entries: readonly unknown[]): ApprovalToolCall | null => approvalCallId !== null
         ? approvalToolCallFromEntries(entries, approvalCallId)
         : approvalToolName === null
@@ -551,6 +572,7 @@ export function PromptCard({
     return () => {
       cancelled = true
       stopWatch?.()
+      stopHost?.()
       reference?.release()
     }
   }, [currentKey, approvalSessionId, approvalCallId, approvalToolName, sessions])
@@ -795,6 +817,9 @@ export function PromptCard({
   const activeToolCall = approval !== null && toolCall !== null && toolCall.approvalKey === currentKey
     ? toolCall.call
     : null
+  const activeRemoteHost = approval !== null && remoteHost !== null && remoteHost.approvalKey === currentKey
+    ? remoteHost.host
+    : null
   const command = activeToolCall === null ? null : commandOfToolCall(activeToolCall.name, activeToolCall.arguments)
   const argumentView = activeToolCall === null ? null : approvalArguments(activeToolCall.arguments)
   const commandParameterKey = activeToolCall === null
@@ -809,6 +834,15 @@ export function PromptCard({
   const requesterWorkspaceTitle = requesterWorkspace === null ? null : requesterWorkspace.title
   const requesterMainText = requesterInfo === null ? null : mainAgentText(requesterInfo)
   const requesterSubagentText = requesterInfo === null ? null : subAgentText(requesterInfo)
+  /** 「远程主机」一行：仅工具审批、绑定执行主机的工具且所属会话选中远程主机时显示；值为 host id。 */
+  const requesterRemoteHostRow = approval !== null && activeRemoteHost !== null && isExecutionHostTool(approval.toolName) ? (
+    <>
+      <span className="dsh-root-password-meta-label">{t('requesterRemoteHost')}</span>
+      <span className="dsh-root-password-meta-value dsh-root-password-description">
+        {activeRemoteHost.id}
+      </span>
+    </>
+  ) : null
   /** 「工作区」一行：与主智能体行同样的 meta 样式；没有归属时不渲染。工具审批卡中紧邻工具行上方。 */
   const requesterWorkspaceRow = requesterWorkspaceTitle === null ? null : (
     <>
@@ -1019,27 +1053,24 @@ export function PromptCard({
           ) : approval !== null ? (
             <>
               <div className="dsh-root-password-meta">
-                {requesterInfo !== null ? (
+                {requesterMainText !== null ? (
                   <>
-                    {requesterMainText !== null ? (
-                      <>
-                        <span className="dsh-root-password-meta-label">{t('requesterMain')}</span>
-                        <span className="dsh-root-password-meta-value dsh-root-password-description">
-                          {requesterMainText}
-                        </span>
-                      </>
-                    ) : null}
-                    {requesterSubagentText !== null ? (
-                      <>
-                        <span className="dsh-root-password-meta-label">{t('requesterSubagentLabel')}</span>
-                        <span className="dsh-root-password-meta-value dsh-root-password-description">
-                          {requesterSubagentText}
-                        </span>
-                      </>
-                    ) : null}
-                    {requesterWorkspaceRow}
+                    <span className="dsh-root-password-meta-label">{t('requesterMain')}</span>
+                    <span className="dsh-root-password-meta-value dsh-root-password-description">
+                      {requesterMainText}
+                    </span>
                   </>
                 ) : null}
+                {requesterSubagentText !== null ? (
+                  <>
+                    <span className="dsh-root-password-meta-label">{t('requesterSubagentLabel')}</span>
+                    <span className="dsh-root-password-meta-value dsh-root-password-description">
+                      {requesterSubagentText}
+                    </span>
+                  </>
+                ) : null}
+                {requesterRemoteHostRow}
+                {requesterWorkspaceRow}
                 <span className="dsh-root-password-meta-label">{t('approvalToolLabel')}</span>
                 <span className="dsh-root-password-meta-value">{approval.toolName}</span>
               </div>

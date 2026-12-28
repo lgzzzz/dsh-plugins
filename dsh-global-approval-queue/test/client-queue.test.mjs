@@ -22,7 +22,9 @@ import {
   commandOfToolCall,
   createApprovalAnswerGate,
   isApprovalIntentQuestion,
+  isExecutionHostTool,
   orderQueue,
+  remoteHostOf,
   requesterDisplay,
   shortSessionId,
   sourceWorkspaceOf,
@@ -872,4 +874,29 @@ test('approvalFallbackToolCallFromEntries：仅在缺少 callId 时取最近未�
     result('old'),
   ], 'bash'), null)
   assert.equal(approvalFallbackToolCallFromEntries([null, {}, { type: 'event' }], 'bash'), null)
+})
+
+test('remoteHostOf：合法投影解析 host id 与可选 cwd；null / 缺 id / 空 id / 坏值返回 null', () => {
+  assert.deepEqual(remoteHostOf({ id: 'ssh-lgz', cwd: '/home/lgz' }), { id: 'ssh-lgz', cwd: '/home/lgz' })
+  assert.deepEqual(remoteHostOf({ id: 'ssh-lgz' }), { id: 'ssh-lgz' })
+  assert.deepEqual(remoteHostOf({ id: 'ssh-lgz', cwd: 42 }), { id: 'ssh-lgz' }, '非字符串 cwd 忽略，仍保留主机')
+  assert.deepEqual(remoteHostOf({ id: 'ssh-lgz', cwd: '' }), { id: 'ssh-lgz' }, '空 cwd 不附带')
+  assert.deepEqual(remoteHostOf({ id: 'ssh-lgz', cwd: null }), { id: 'ssh-lgz' })
+  assert.equal(remoteHostOf(null), null, '本地主机投影为 null')
+  assert.equal(remoteHostOf(undefined), null)
+  assert.equal(remoteHostOf({}), null, '缺 id')
+  assert.equal(remoteHostOf({ id: '' }), null, '空 id')
+  assert.equal(remoteHostOf({ id: '   ' }).id, '   ', '非空字符串（official 判据为 length > 0）')
+  assert.equal(remoteHostOf({ id: 123 }), null, 'id 非字符串')
+  assert.equal(remoteHostOf('ssh-lgz'), null)
+  assert.equal(remoteHostOf(['ssh-lgz']), null)
+})
+
+test('isExecutionHostTool：绑定执行主机的工具为 true，本地 / 独立工具为 false', () => {
+  for (const name of ['bash', 'pwsh', 'run_code', 'sudo_bash', 'read', 'write', 'edit', 'apply_patch', 'grep', 'glob', 'read_image']) {
+    assert.equal(isExecutionHostTool(name), true, `${name} 应显示远程主机行`)
+  }
+  for (const name of ['terminal_send', 'plugin_manager', 'db_query', 'bash_persistent', 'pwsh_persistent', 'job_output', 'change_host']) {
+    assert.equal(isExecutionHostTool(name), false, `${name} 不应显示远程主机行`)
+  }
 })

@@ -171,12 +171,13 @@ function setup({ sandboxPolicy, approval, toolsService } = {}) {
 
 // ---------- 纯逻辑 ----------
 
-test('remoteBashOf：只认远程 bash；本地 / 非 bash / 非对象参数返回 undefined', () => {
+test('remoteBashOf：只认远程 bash；本地 / 非 bash / 非对象参数返回 undefined；description 仅保留非空字符串原文', () => {
   const remote = remoteBashOf(makeExec())
   assert.deepEqual(remote, {
     callId: 'call-remote-1',
     hostId: 'ssh-lgz',
     hostCwd: '/home/lgz',
+    description: 'List home files',
     command: 'pwd && ls -la',
     workdir: '/home/lgz',
     runInBackground: false,
@@ -184,6 +185,14 @@ test('remoteBashOf：只认远程 bash；本地 / 非 bash / 非对象参数返�
   assert.equal(remoteBashOf(makeExec({ host: undefined })), undefined, '本地 bash 不归本插件')
   assert.equal(remoteBashOf(makeExec({ name: 'read' })), undefined, '非 bash 不归本插件')
   assert.equal(remoteBashOf(makeExec({ arguments: 'not-an-object' })), undefined, '参数非对象交给工具校验')
+  assert.equal(remoteBashOf(makeExec({ arguments: { command: 'pwd' } })).description, undefined, '缺失 description')
+  assert.equal(remoteBashOf(makeExec({ arguments: { description: '   ', command: 'pwd' } })).description, undefined, '空白 description')
+  assert.equal(remoteBashOf(makeExec({ arguments: { description: 42, command: 'pwd' } })).description, undefined, '非字符串 description 忽略')
+  assert.equal(
+    remoteBashOf(makeExec({ arguments: { description: '  保留 前后空白、中文与特殊字符 & <tag> "引号"  ', command: 'pwd' } })).description,
+    '  保留 前后空白、中文与特殊字符 & <tag> "引号"  ',
+    'description 原样保留（只做非空判断）',
+  )
   const noCwd = remoteBashOf(makeExec({ host: { id: 'ssh-lgz' } }))
   assert.equal(noCwd.hostCwd, undefined)
   assert.equal(hostDirectoryLabel(noCwd), '该主机默认目录')
@@ -221,30 +230,73 @@ test('displayCommand 截断超长命令并注明原长；escalatedArguments / sy
   assert.equal(syntheticCall({ callId: 'c', name: 'bash', arguments: 5 }, 'J'), undefined)
 })
 
-test('审批 reason 用本插件前缀（不是 escalate 前缀），displayReason 含主机、目录、danger-full-access、命令', () => {
+test('审批 reason 用本插件前缀（不是 escalate 前缀）；displayReason 以 bash description 为主描述且不重复主机/命令', () => {
   const info = remoteBashOf(makeExec())
   const ask = remoteAskDecision(info, { kind: 'allow' })
   assert.equal(ask.kind, 'ask')
   assert.ok(ask.reason.startsWith(ASK_PREFIX), 'reason 以本插件前缀开头')
+  assert.ok(ask.reason.startsWith(`${ASK_PREFIX} List home files`), 'reason 以 description 为主描述')
   assert.equal(ask.reason.startsWith(ESCALATION_PREFIX), false, '绝不能用官方升级前缀')
-  assert.match(ask.reason, /ssh-lgz/)
+  assert.match(ask.reason, /ssh-lgz/, '审计 reason 可保留主机 id')
   assert.match(ask.reason, /\/home\/lgz/)
   assert.match(ask.reason, /danger-full-access/)
   assert.match(ask.reason, /pwd && ls -la/)
   assert.match(ask.reason, /工作目录：\/home\/lgz/)
   assert.match(ask.reason, /后台执行：否/)
-  assert.match(ask.displayReason.en, /ssh-lgz/)
-  assert.match(ask.displayReason.en, /\/home\/lgz/)
-  assert.match(ask.displayReason.en, /danger-full-access/)
-  assert.match(ask.displayReason.en, /pwd && ls -la/)
-  assert.match(ask.displayReason.en, /Working directory: \/home\/lgz/)
-  assert.match(ask.displayReason.en, /Runs in background: no/)
-  assert.match(ask.displayReason.zh, /ssh-lgz/)
-  assert.match(ask.displayReason.zh, /\/home\/lgz/)
-  assert.match(ask.displayReason.zh, /danger-full-access/)
-  assert.match(ask.displayReason.zh, /pwd && ls -la/)
-  assert.match(ask.displayReason.zh, /工作目录：\/home\/lgz/)
-  assert.match(ask.displayReason.zh, /后台执行：否/)
+
+  assert.equal(
+    ask.displayReason.zh,
+    'List home files（工作目录：/home/lgz；后台执行：否；仅本次调用以 danger-full-access 运行，会话沙箱模式不变。）',
+    '中文展示文案：description + 非重复安全信息',
+  )
+  assert.equal(
+    ask.displayReason.en,
+    'List home files (Working directory: /home/lgz; Runs in background: no; This call only runs with danger-full-access; the session\'s sandbox mode stays unchanged.)',
+    '英文展示文案：description + 非重复安全信息',
+  )
+  for (const locale of ['en', 'zh']) {
+    const text = ask.displayReason[locale]
+    assert.ok(text.startsWith('List home files'), '主描述必须是 bash description 原文')
+    assert.match(text, /\/home\/lgz/)
+    assert.match(text, /danger-full-access/)
+    assert.match(text, locale === 'zh' ? /会话沙箱模式不变/ : /session's sandbox mode stays unchanged/)
+    assert.doesNotMatch(text, /ssh-lgz/, '不重复主机名')
+    assert.doesNotMatch(text, /命令：|Command:/, '不重复命令前缀')
+    assert.doesNotMatch(text, /pwd && ls -la/, '不重复原始命令文本')
+  }
+})
+
+test('description 原样作为主描述（中英文/特殊字符）；缺失/空白/非字符串时用简洁兜底', () => {
+  const special = '部署 “测试” & <tag> / $HOME `echo`；含 emoji 🚀'
+  const withSpecial = remoteBashOf(makeExec({ arguments: { description: special, command: 'rm -rf /tmp/x', workdir: '/srv/app', run_in_background: true } }))
+  const ask = remoteAskText(withSpecial, { kind: 'allow' })
+  assert.ok(ask.displayReason.zh.startsWith(`${special}（工作目录：/srv/app；后台执行：是；`))
+  assert.ok(ask.displayReason.en.startsWith(`${special} (Working directory: /srv/app; Runs in background: yes;`))
+  assert.ok(ask.reason.startsWith(`${ASK_PREFIX} ${special}`))
+  assert.doesNotMatch(ask.displayReason.zh, /ssh-lgz|rm -rf|命令：/)
+  assert.doesNotMatch(ask.displayReason.en, /ssh-lgz|rm -rf|Command:/)
+
+  for (const args of [
+    { command: 'pwd && ls' },
+    { description: '', command: 'pwd && ls' },
+    { description: ' \t\n ', command: 'pwd && ls' },
+    { description: ['not', 'string'], command: 'pwd && ls' },
+  ]) {
+    const info = remoteBashOf(makeExec({ arguments: args }))
+    const text = remoteAskText(info, { kind: 'allow' })
+    assert.ok(text.displayReason.zh.startsWith('远程 bash 命令需要你审批（工作目录：/home/lgz；后台执行：否；'))
+    assert.ok(text.displayReason.en.startsWith('Remote bash command requires your approval (Working directory: /home/lgz; Runs in background: no;'))
+    assert.match(text.displayReason.zh, /danger-full-access.*会话沙箱模式不变/)
+    assert.match(text.displayReason.en, /danger-full-access.*session's sandbox mode stays unchanged/)
+    for (const locale of ['en', 'zh']) {
+      assert.doesNotMatch(text.displayReason[locale], /ssh-lgz/, '兜底不回退到主机名长句')
+      assert.doesNotMatch(text.displayReason[locale], /pwd && ls/, '兜底不回退到原始命令')
+      assert.doesNotMatch(text.displayReason[locale], /命令：|Command:/)
+    }
+    assert.ok(text.reason.startsWith(`${ASK_PREFIX} 远程 bash 命令需要你审批`), '审计 reason 使用同一 description / 兜底主描述')
+    assert.match(text.reason, /ssh-lgz/)
+    assert.match(text.reason, /pwd && ls/)
+  }
 })
 
 test('工作目录展示：未给 / 相对 / 绝对 / hostCwd 缺省 / 后台标记都写进审批文案与 justification', () => {
@@ -305,17 +357,37 @@ test('上游 ask 被合并进本插件 reason 与 en/zh displayReason', () => {
     displayReason: { en: 'git push needs your permission.', zh: 'git push 需要你的许可。' },
   })
   assert.ok(merged.reason.startsWith(ASK_PREFIX))
+  assert.match(merged.reason, /List home files/)
   assert.match(merged.reason, /git push 需要你的许可/)
+  assert.equal((merged.reason.match(/git push 需要你的许可/g) ?? []).length, 1, 'reason 与 displayReason.zh 相同时只追加一次')
   for (const locale of ['en', 'zh']) {
-    assert.match(merged.displayReason[locale], /ssh-lgz/)
+    const text = merged.displayReason[locale]
+    assert.ok(text.startsWith('List home files'), '主描述仍是 bash description')
+    assert.doesNotMatch(text, /ssh-lgz/)
     assert.match(merged.displayReason[locale], /danger-full-access/)
-    assert.match(merged.displayReason[locale], /pwd && ls -la/)
+    assert.doesNotMatch(merged.displayReason[locale], /pwd && ls -la/)
     assert.match(merged.displayReason[locale], /git push/)
   }
+  assert.equal((merged.displayReason.zh.match(/git push 需要你的许可/g) ?? []).length, 1, '上游 reason 与 zh 相同，只拼一次')
+  assert.doesNotMatch(merged.displayReason.zh, /git push needs your permission/, '中文展示取上游 zh 文案')
+  assert.equal((merged.displayReason.en.match(/git push needs your permission/g) ?? []).length, 1, '英文 displayReason 不重复')
+  assert.match(merged.displayReason.en, /git push 需要你的许可/, '英文展示仍保留上游中文 reason 的理由，不丢信息')
   // 上游只有 reason 没有 displayReason：两种语言也都带上它。
   const onlyReason = remoteAskText(info, { kind: 'ask', reason: '其它 gate 的理由' })
   assert.match(onlyReason.displayReason.zh, /其它 gate 的理由/)
   assert.match(onlyReason.displayReason.en, /其它 gate 的理由/)
+  assert.equal((onlyReason.displayReason.zh.match(/其它 gate 的理由/g) ?? []).length, 1)
+  assert.equal((onlyReason.displayReason.en.match(/其它 gate 的理由/g) ?? []).length, 1)
+  // 上游只有 displayReason、没有 reason：两种语言与审计 reason 都带上，不缺理由。
+  const onlyDisplay = remoteAskText(info, { kind: 'ask', displayReason: { en: 'upstream display only', zh: '上游仅展示理由' } })
+  assert.match(onlyDisplay.displayReason.zh, /上游仅展示理由/)
+  assert.match(onlyDisplay.displayReason.en, /upstream display only/)
+  assert.match(onlyDisplay.reason, /上游仅展示理由/)
+  assert.ok(onlyDisplay.reason.startsWith(ASK_PREFIX))
+  // 上游理由与本插件 description 相同：不重复拼接同一段内容。
+  const same = remoteAskText(info, { kind: 'ask', reason: 'List home files' })
+  assert.equal((same.displayReason.zh.match(/List home files/g) ?? []).length, 1)
+  assert.equal((same.displayReason.en.match(/List home files/g) ?? []).length, 1)
 })
 
 test('isActiveOfficialEscalation：只对活动合成 callId + bash + danger-full-access 升级前缀为真', () => {
@@ -391,8 +463,10 @@ test('远程 bash：上游 deny / cancel 原样返回；allow / ask 都转成本
   assert.equal(allowAsk.kind, 'ask')
   assert.ok(allowAsk.reason.startsWith(ASK_PREFIX))
   assert.equal(allowAsk.reason.startsWith(ESCALATION_PREFIX), false)
-  assert.match(allowAsk.displayReason.zh, /ssh-lgz/)
-  assert.match(allowAsk.displayReason.zh, /pwd && ls -la/)
+  assert.ok(allowAsk.displayReason.zh.startsWith('List home files（工作目录：/home/lgz；后台执行：否；'), 'displayReason 以 bash description 开头')
+  assert.doesNotMatch(allowAsk.displayReason.zh, /ssh-lgz|pwd && ls -la|命令：/, '展示文案不重复主机名与命令')
+  assert.match(allowAsk.displayReason.zh, /danger-full-access/)
+  assert.match(allowAsk.displayReason.zh, /会话沙箱模式不变/)
 
   const merged = await pre(makeExec(), async () => ({
     kind: 'ask',
@@ -401,10 +475,13 @@ test('远程 bash：上游 deny / cancel 原样返回；allow / ask 都转成本
   }))
   assert.equal(merged.kind, 'ask')
   assert.ok(merged.reason.startsWith(ASK_PREFIX))
-  assert.match(merged.reason, /远程主机 ssh-lgz/)
+  assert.match(merged.reason, /List home files/)
+  assert.match(merged.reason, /ssh-lgz/)
   assert.match(merged.reason, /git push 需要许可/)
   assert.match(merged.displayReason.en, /git push needs approval/)
   assert.match(merged.displayReason.zh, /git push 需要许可/)
+  assert.doesNotMatch(merged.displayReason.zh, /ssh-lgz|pwd && ls -la|命令：/)
+  assert.ok(merged.displayReason.zh.startsWith('List home files（工作目录：/home/lgz；后台执行：否；'))
 })
 
 test('read-only / workspace-write / danger-full-access 会话都先要本插件审批', async () => {
