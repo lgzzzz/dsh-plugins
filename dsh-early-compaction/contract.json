@@ -1,5 +1,5 @@
 {
-  "description": "dsh-early-compaction 的构建后契约：官方 compaction-basic 的 BasicCompactionEngine 在构造时 resolveConfig 且 config 是实例类字段、原生 agent/pre-step 每次以 pressure 调 compactIfNeeded、compactStepPressure/compactPressure 每次动态读取 this.config、resolveCompactSpec 的 thresholdTokens 公式、resolveTargetPolicy 的继承规则与加载期 retainRatio 校验；compaction 服务键与 compactIfNeeded/compactNow 形态；Agent 的 ctx 与 agents.list()、agent/created、agent/status 生命周期；agent-preset-registry 的 serviceFor 隔离域查服务；Loader 的 loader/volatile-update 事件。任一事实变化，提前压缩会静默失效、误改他引擎或恢复/更新逻辑失效。",
+  "description": "dsh-early-compaction 的构建后契约：官方 compaction-basic 的 BasicCompactionEngine 在构造时 resolveConfig 且 config 是实例类字段、原生 agent/pre-step 每次以 pressure 调 compactIfNeeded、compactStepPressure/compactPressure 每次动态读取 this.config、resolveCompactSpec 的 thresholdTokens 公式、resolveTargetPolicy 的继承规则；compaction 服务键与 compactIfNeeded/compactNow 形态；Agent 的 ctx 与 agents.list()、agent/created、agent/status 生命周期；agent-preset-registry 的 serviceFor 隔离域查服务。任一事实变化，固定 0.5 的阈值写入会静默失效、误改他引擎或停用恢复逻辑失效。",
   "checks": [
     {
       "id": "engine-config-class-field",
@@ -17,7 +17,7 @@
       "paths": [
         "dsh-compaction-basic/lib"
       ],
-      "hint": "官方引擎构造时不再把配置解析成 frozen 的 ResolvedConfig：替换后的 config 形态与原始配置不同，阈值重算和原样保留字段的假设失效"
+      "hint": "官方引擎构造时不再把配置解析成 frozen 的 ResolvedConfig：替换后的 config 形态与原始配置不同，阈值写入和原样保留字段的假设失效"
     },
     {
       "id": "native-pre-step-listener",
@@ -35,7 +35,7 @@
       "paths": [
         "dsh-compaction-basic/lib"
       ],
-      "hint": "原生 pre-step 不再以 pressure 调用 compactIfNeeded：提前下调的 thresholdRatio 不会在回合间自动触发压缩"
+      "hint": "原生 pre-step 不再以 pressure 调用 compactIfNeeded：写入的 thresholdRatio 不会在回合间自动触发压缩"
     },
     {
       "id": "compact-step-pressure-reads-config",
@@ -62,7 +62,7 @@
       "paths": [
         "dsh-compaction-basic/lib"
       ],
-      "hint": "thresholdTokens 公式变化：1,000,000 窗口 × 0.5 = 500,000 tokens 以及只下调阈值的文档/行为假设需要重新核对"
+      "hint": "thresholdTokens 公式变化：1,000,000 窗口 × 0.5 = 500,000 tokens 以及运行时阈值写入的文档/行为假设需要重新核对"
     },
     {
       "id": "resolve-target-policy-inherits-threshold",
@@ -71,16 +71,7 @@
       "paths": [
         "dsh-compaction-basic/lib"
       ],
-      "hint": "未显式设置 thresholdRatio 的 modelPolicies 不再继承顶层值：本插件只改顶层会让这些策略失去预期阈值"
-    },
-    {
-      "id": "retain-ratio-load-validation",
-      "plugin": "dsh-early-compaction",
-      "pattern": "if \\(retention\\.retainRatio !== void 0 && retention\\.retainRatio >= thresholdRatio\\) throw new Error",
-      "paths": [
-        "dsh-compaction-basic/lib"
-      ],
-      "hint": "官方加载期 retainRatio 必须小于 thresholdRatio 的校验变化：retainTail 冲突时跳过引擎而不是偷偷改 retainRatio 的保守策略需要重新评估"
+      "hint": "未显式设置 thresholdRatio 的 modelPolicies 不再继承顶层值：本插件不写入未显式设置的策略阈值，它们会失去预期阈值"
     },
     {
       "id": "compaction-service-key",
@@ -116,7 +107,7 @@
       "paths": [
         "dsh-agent-preset-registry/lib"
       ],
-      "hint": "AgentPresetRegistry.serviceFor(agent, name) 改名或消失：无法在 preset 隔离域读取主/子智能体的 compaction 引擎，独立挂载的 preset 引擎不会被下调"
+      "hint": "AgentPresetRegistry.serviceFor(agent, name) 改名或消失：无法在 preset 隔离域读取主/子智能体的 compaction 引擎，独立挂载的 preset 引擎不会被写入目标阈值"
     },
     {
       "id": "preset-service-for-mount-lookup",
@@ -171,24 +162,6 @@
         "dsh-agent/lib/types"
       ],
       "hint": "AgentStatus 不再是 idle | running：只监听 running 的过滤条件失效"
-    },
-    {
-      "id": "loader-volatile-update-event",
-      "plugin": "dsh-early-compaction",
-      "token": "'loader/volatile-update'(paths: readonly (readonly string[])[]): void;",
-      "paths": [
-        "cordis-plugin-loader/lib/types"
-      ],
-      "hint": "Loader 的 loader/volatile-update 事件改名或移除：设置中修改 thresholdRatio 后不会重算已有引擎与恢复 original"
-    },
-    {
-      "id": "loader-volatile-update-dispatch",
-      "plugin": "dsh-early-compaction",
-      "token": "fiber.ctx.emit(self, \"loader/volatile-update\", paths);",
-      "paths": [
-        "cordis-plugin-loader/lib"
-      ],
-      "hint": "Loader 不再在 volatile-only 配置提交后向插件 fiber 发出 loader/volatile-update：设置中修改 thresholdRatio 后不会重算/恢复引擎配置"
     }
   ]
 }

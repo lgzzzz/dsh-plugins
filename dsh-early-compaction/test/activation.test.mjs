@@ -1,12 +1,12 @@
 /**
  * 装配与运行时接线：假 ctx / agents / engine 覆盖已有与后续主/子 Agent、
- * preset 隔离域优先与根服务回退、共享引擎去重、清理恢复、外部替换、
- * volatile 配置更新（0.5 -> 0.7 -> 1 -> 0.3 与非法值）、安全跳过与容错。
+ * preset 隔离域优先与根服务回退、固定 0.5 的上调与下调、共享引擎幂等、清理恢复、
+ * 外部替换、retain 冲突不再跳过、不支持结构安全跳过与日志/异常容错。
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { Config, apply } from '../index.ts'
+import { apply } from '../index.ts'
 
 /** 递归冻结测试输入，模拟官方 resolveConfig 的 deepFreeze。 */
 function deepFreeze(value) {
@@ -87,15 +87,6 @@ function makeAgent(id, {
         return rootEngine
       },
     },
-  }
-}
-
-/** 模拟 Loader 原地更新的 volatile 配置引用。 */
-function makeVolatile(initial) {
-  let value = initial
-  return {
-    config: { thresholdRatio: { get: () => value } },
-    write(next) { value = next },
   }
 }
 
@@ -187,22 +178,24 @@ test('激活时处理已运行主/子 Agent：优先 preset 隔离域，回退 a
   const sub = makeAgent('sub', { rootEngine: fallbackEngine })
   const h = createHarness({ agents: [main, sub] })
 
-  apply(h.ctx, makeVolatile(0.5).config)
+  apply(h.ctx)
 
   assert.equal(presetEngine.config.thresholdRatio, 0.5)
   assert.equal(rootEngine.config.thresholdRatio, 0.9, '主 Agent 有 preset 引擎时不得改根引擎')
   assert.equal(fallbackEngine.config.thresholdRatio, 0.5)
   assert.equal(h.warnings.length, 0)
   assert.ok(h.infos.some(line => line.startsWith('[dsh-early-compaction]') && line.includes('已激活')))
-  assert.ok(h.infos.some(line => line.includes('已应用') && line.includes('Agent main')))
+  assert.ok(h.infos.some(line => line.includes('已激活') && line.includes('thresholdRatio=0.5') && line.includes('固定')))
+  assert.ok(h.infos.some(line => line.includes('已应用') && line.includes('Agent main') && line.includes('thresholdRatio=0.5')))
   assert.ok(h.infos.some(line => line.includes('已应用') && line.includes('Agent sub')))
+  assert.ok(h.infos.every(line => !line.includes('只下调')))
   assert.ok(h.presetCalls.some(([id, service]) => id === 'main' && service === 'compaction'))
   assert.ok(h.presetCalls.some(([id, service]) => id === 'sub' && service === 'compaction'))
 })
 
 test('agent/created 与 agent/status running 处理后续 Agent，idle 不处理', () => {
   const h = createHarness()
-  apply(h.ctx, { thresholdRatio: 0.5 })
+  apply(h.ctx)
 
   const createdEngine = makeEngine(baseConfig())
   const created = makeAgent('created', { rootEngine: createdEngine })
@@ -220,6 +213,42 @@ test('agent/created 与 agent/status running 处理后续 Agent，idle 不处理
   assert.equal(createdHandler({ agent: makeAgent('no-engine', {}), source: 'startup' }), undefined)
 })
 
+test('固定 0.5 允许上调：已有、created 与 running 的 Agent 从 0.3 上调，idle 不处理', () => {
+  const lowConfig = () => baseConfig({
+    thresholdRatio: 0.3,
+    modelPolicies: [
+      { provider: 'p', model: 'm', thresholdRatio: 0.2 },
+      { provider: 'p', model: 'n' },
+    ],
+  })
+  const existingEngine = makeEngine(lowConfig())
+  const createdEngine = makeEngine(lowConfig())
+  const statusEngine = makeEngine(lowConfig())
+  const h = createHarness({ agents: [makeAgent('existing', { rootEngine: existingEngine })] })
+
+  apply(h.ctx)
+  assert.equal(existingEngine.config.thresholdRatio, 0.5)
+  assert.equal(existingEngine.config.modelPolicies[0].thresholdRatio, 0.5)
+  assert.equal('thresholdRatio' in existingEngine.config.modelPolicies[1], false)
+
+  h.emit('agent/created', { agent: makeAgent('created', { rootEngine: createdEngine }), source: 'startup' })
+  assert.equal(createdEngine.config.thresholdRatio, 0.5)
+  assert.equal(createdEngine.config.modelPolicies[0].thresholdRatio, 0.5)
+
+  const statusAgent = makeAgent('status', { rootEngine: statusEngine })
+  h.emit('agent/status', { agent: statusAgent, status: 'idle' })
+  assert.equal(statusEngine.config.thresholdRatio, 0.3)
+  h.emit('agent/status', { agent: statusAgent, status: 'running' })
+  assert.equal(statusEngine.config.thresholdRatio, 0.5)
+  assert.equal(statusEngine.config.modelPolicies[0].thresholdRatio, 0.5)
+  assert.equal(h.warnings.length, 0)
+
+  h.dispose()
+  assert.equal(existingEngine.config.thresholdRatio, 0.3)
+  assert.equal(createdEngine.config.thresholdRatio, 0.3)
+  assert.equal(statusEngine.config.thresholdRatio, 0.3)
+})
+
 test('同一引擎被多个 Agent 共享时只替换一次，清理只恢复一次', () => {
   const original = baseConfig()
   const engine = makeEngine(original, { counted: true })
@@ -227,7 +256,7 @@ test('同一引擎被多个 Agent 共享时只替换一次，清理只恢复一�
   const b = makeAgent('b', { rootEngine: engine })
   const h = createHarness({ agents: [a, b] })
 
-  apply(h.ctx, { thresholdRatio: 0.5 })
+  apply(h.ctx)
   assert.equal(engine.sets.length, 1)
   assert.equal(engine.config.thresholdRatio, 0.5)
   assert.equal(h.infos.filter(line => line.startsWith('[dsh-early-compaction] 已应用')).length, 1)
@@ -247,11 +276,12 @@ test('清理恢复 original 并移除监听；之后新 Agent 不再被改动', 
   const existing = makeAgent('existing', { rootEngine: engine })
   const h = createHarness({ agents: [existing] })
 
-  apply(h.ctx, { thresholdRatio: 0.5 })
+  apply(h.ctx)
+  assert.deepEqual([...h.handlers.keys()].sort(), ['agent/created', 'agent/status'], '只注册生命周期监听')
   assert.equal(engine.config.thresholdRatio, 0.5)
   h.dispose()
   assert.equal(engine.config, original)
-  for (const event of ['agent/created', 'agent/status', 'loader/volatile-update']) {
+  for (const event of ['agent/created', 'agent/status']) {
     assert.equal(h.handlers.get(event)?.length ?? 0, 0, `${event} 监听已移除`)
   }
   const laterEngine = makeEngine(baseConfig())
@@ -265,7 +295,7 @@ test('外部替换 config 后清理不误恢复', () => {
   const engine = makeEngine(original)
   const h = createHarness({ agents: [makeAgent('a', { rootEngine: engine })] })
 
-  apply(h.ctx, { thresholdRatio: 0.5 })
+  apply(h.ctx)
   const external = baseConfig({ thresholdRatio: 0.85, headroomTokens: 1111 })
   engine.config = external
   h.dispose()
@@ -280,7 +310,7 @@ test('外部替换后下次 running 以当前值为新基准重算；清理恢�
   const agent = makeAgent('a', { rootEngine: engine })
   const h = createHarness({ agents: [agent] })
 
-  apply(h.ctx, { thresholdRatio: 0.5 })
+  apply(h.ctx)
   const external = baseConfig({
     thresholdRatio: 0.8,
     headroomTokens: 1234,
@@ -295,24 +325,41 @@ test('外部替换后下次 running 以当前值为新基准重算；清理恢�
   assert.equal(engine.config.modelPolicies[0].maxPressureFailures, 4)
   assert.notEqual(engine.config, external)
   assert.equal(external.thresholdRatio, 0.8, '外部配置对象不被修改')
+  assert.ok(h.infos.some(line => line.includes('已被外部替换')))
 
   h.dispose()
   assert.equal(engine.config, external, '清理恢复到外部基准')
 })
 
-test('外部替换为已低于目标的配置后不再下调，清理保留外部配置对象', () => {
-  const engine = makeEngine(baseConfig())
-  const agent = makeAgent('a', { rootEngine: engine })
+test('外部替换为低于或等于 0.5 的配置仍重新写入 0.5，清理恢复外部基准对象', () => {
+  const original = baseConfig()
+  const engine = makeEngine(original)
+  const agent = makeAgent('lower', { rootEngine: engine })
   const h = createHarness({ agents: [agent] })
 
-  apply(h.ctx, { thresholdRatio: 0.5 })
-  const external = baseConfig({ thresholdRatio: 0.3 })
-  engine.config = external
+  apply(h.ctx)
+  const lower = baseConfig({ thresholdRatio: 0.3 })
+  engine.config = lower
   h.emit('agent/status', { agent, status: 'running' })
-  assert.equal(engine.config, external)
-
+  assert.equal(engine.config.thresholdRatio, 0.5, '外部基准更低时上调到 0.5')
+  assert.notEqual(engine.config, lower)
+  assert.equal(lower.thresholdRatio, 0.3, '外部配置对象不被修改')
   h.dispose()
-  assert.equal(engine.config, external)
+  assert.equal(engine.config, lower)
+
+  const sameEngine = makeEngine(baseConfig())
+  const sameAgent = makeAgent('same', { rootEngine: sameEngine })
+  const sameHarness = createHarness({ agents: [sameAgent] })
+  apply(sameHarness.ctx)
+  const sameTarget = baseConfig({ thresholdRatio: 0.5, headroomTokens: 777 })
+  sameEngine.config = sameTarget
+  sameHarness.emit('agent/status', { agent: sameAgent, status: 'running' })
+  assert.notEqual(sameEngine.config, sameTarget, '目标等于当前也生成并写入新配置')
+  assert.equal(sameEngine.config.thresholdRatio, 0.5)
+  assert.equal(sameEngine.config.headroomTokens, 777)
+  assert.equal(sameTarget.headroomTokens, 777)
+  sameHarness.dispose()
+  assert.equal(sameEngine.config, sameTarget)
 })
 
 test('缺少 compaction 服务、非引擎对象、不支持配置都安全跳过并只告警一次', () => {
@@ -325,22 +372,36 @@ test('缺少 compaction 服务、非引擎对象、不支持配置都安全跳�
       compactNow() {},
     },
   })
+  const badRangeEngine = {
+    config: { thresholdRatio: 0, modelPolicies: [] },
+    compactIfNeeded() {},
+    compactNow() {},
+  }
+  const badPolicyEngine = {
+    config: { thresholdRatio: 0.9, modelPolicies: [{ provider: 'p', model: 'm', thresholdRatio: 0 }] },
+    compactIfNeeded() {},
+    compactNow() {},
+  }
+  const badRange = makeAgent('bad-range', { rootEngine: badRangeEngine })
+  const badPolicy = makeAgent('bad-policy', { rootEngine: badPolicyEngine })
   const goodEngine = makeEngine(baseConfig())
   const good = makeAgent('good', { rootEngine: goodEngine })
-  const h = createHarness({ agents: [missing, notEngine, badShape, good] })
+  const h = createHarness({ agents: [missing, notEngine, badShape, badRange, badPolicy, good] })
 
-  apply(h.ctx, { thresholdRatio: 0.5 })
+  apply(h.ctx)
   assert.equal(goodEngine.config.thresholdRatio, 0.5)
-  assert.equal(h.warnings.length, 3)
+  assert.equal(h.warnings.length, 5)
   for (const line of h.warnings) assert.ok(line.startsWith('[dsh-early-compaction]'))
-  assert.ok(h.warnings.some(line => line.includes('missing')))
-  assert.ok(h.warnings.some(line => line.includes('not-engine')))
-  assert.ok(h.warnings.some(line => line.includes('bad-shape')))
+  for (const id of ['missing', 'not-engine', 'bad-shape', 'bad-range', 'bad-policy']) {
+    assert.ok(h.warnings.some(line => line.includes(id)), `告警包含 ${id}`)
+  }
+  assert.equal(badRangeEngine.config.thresholdRatio, 0)
+  assert.equal(badPolicyEngine.config.thresholdRatio, 0.9)
 
-  h.emit('agent/status', { agent: missing, status: 'running' })
-  h.emit('agent/status', { agent: notEngine, status: 'running' })
-  h.emit('agent/status', { agent: badShape, status: 'running' })
-  assert.equal(h.warnings.length, 3, '重复 running 不重复告警')
+  for (const agent of [missing, notEngine, badShape, badRange, badPolicy]) {
+    h.emit('agent/status', { agent, status: 'running' })
+  }
+  assert.equal(h.warnings.length, 5, '重复 running 不重复告警')
 })
 
 test('preset 隔离域返回非引擎对象时不回退改根引擎', () => {
@@ -348,7 +409,7 @@ test('preset 隔离域返回非引擎对象时不回退改根引擎', () => {
   const agent = makeAgent('a', { presetEngine: { nope: true }, rootEngine })
   const h = createHarness({ agents: [agent] })
 
-  apply(h.ctx, { thresholdRatio: 0.5 })
+  apply(h.ctx)
   assert.equal(rootEngine.config.thresholdRatio, 0.9)
   assert.equal(h.warnings.length, 1)
   assert.ok(h.warnings[0].includes('preset 隔离域'))
@@ -359,91 +420,45 @@ test('preset 服务缺失时回退 agent.ctx 根服务', () => {
   const agent = makeAgent('a', { rootEngine: engine })
   const h = createHarness({ agents: [agent], withPresets: false })
 
-  apply(h.ctx, { thresholdRatio: 0.5 })
+  apply(h.ctx)
   assert.equal(engine.config.thresholdRatio, 0.5)
   assert.equal(h.warnings.length, 0)
 })
 
-test('retainTail 冲突的引擎跳过且只告警一次；其他引擎照常应用', () => {
-  const conflictEngine = makeEngine(baseConfig({ thresholdRatio: 0.9, retainTail: true, retainRatio: 0.6 }))
-  const goodEngine = makeEngine(baseConfig())
-  const conflict = makeAgent('conflict', { rootEngine: conflictEngine })
-  const good = makeAgent('good', { rootEngine: goodEngine })
-  const h = createHarness({ agents: [conflict, good] })
-
-  apply(h.ctx, { thresholdRatio: 0.5 })
-  assert.equal(conflictEngine.config.thresholdRatio, 0.9)
-  assert.equal(goodEngine.config.thresholdRatio, 0.5)
-  assert.equal(h.warnings.length, 1)
-  assert.match(h.warnings[0], /retainRatio/)
-
-  h.emit('agent/status', { agent: conflict, status: 'running' })
-  assert.equal(h.warnings.length, 1)
-  h.dispose()
-  assert.equal(conflictEngine.config.thresholdRatio, 0.9)
-})
-
-test('retainTail + 显式 retainTokens 的引擎保守跳过且只告警一次；不修改 retainTokens', () => {
-  const tokensEngine = makeEngine(baseConfig({
+test('retainTail 与 retainRatio / retainTokens 冲突不再跳过：照常写入 0.5 且无告警，清理恢复 original', () => {
+  const original = baseConfig({
     thresholdRatio: 0.9,
     retainTail: true,
-    retainRatio: undefined,
-    retainTokens: 600000,
-  }))
-  const goodEngine = makeEngine(baseConfig())
-  const tokensAgent = makeAgent('tokens', { rootEngine: tokensEngine })
-  const h = createHarness({
-    agents: [tokensAgent, makeAgent('good', { rootEngine: goodEngine })],
+    retainRatio: 0.6,
+    modelPolicies: [
+      { provider: 'p', model: 'ratio', thresholdRatio: 0.9, retainTail: true, retainRatio: 0.55 },
+      { provider: 'p', model: 'tokens', thresholdRatio: 0.9, retainTail: true, retainTokens: 600000 },
+      { provider: 'p', model: 'inherit' },
+    ],
   })
-
-  apply(h.ctx, { thresholdRatio: 0.5 })
-  assert.equal(tokensEngine.config.thresholdRatio, 0.9)
-  assert.equal(tokensEngine.config.retainTokens, 600000)
-  assert.equal(goodEngine.config.thresholdRatio, 0.5)
-  assert.equal(h.warnings.length, 1)
-  assert.match(h.warnings[0], /retainTokens \(600000\)/)
-
-  h.emit('agent/status', { agent: tokensAgent, status: 'running' })
-  assert.equal(h.warnings.length, 1)
-  h.dispose()
-  assert.equal(tokensEngine.config.thresholdRatio, 0.9)
-})
-
-test('启动时非法 thresholdRatio 抛清晰错误且不注册监听、不改引擎', () => {
-  const engine = makeEngine(baseConfig())
+  const engine = makeEngine(original)
   const agent = makeAgent('a', { rootEngine: engine })
   const h = createHarness({ agents: [agent] })
 
-  for (const bad of [0, 1.5, -0.1, Number.NaN, '0.5']) {
-    assert.throws(() => apply(h.ctx, { thresholdRatio: bad }), /\[dsh-early-compaction\].*thresholdRatio/)
-  }
-  assert.throws(() => Config({ thresholdRatio: 0 }), /thresholdRatio.*0\.000001/)
-  assert.equal(engine.config.thresholdRatio, 0.9)
-  for (const event of ['agent/created', 'agent/status', 'loader/volatile-update']) {
-    assert.equal(h.handlers.get(event)?.length ?? 0, 0)
-  }
-})
+  apply(h.ctx)
+  assert.equal(engine.config.thresholdRatio, 0.5)
+  assert.equal(engine.config.retainTail, true)
+  assert.equal(engine.config.retainRatio, 0.6)
+  assert.equal(engine.config.modelPolicies[0].thresholdRatio, 0.5)
+  assert.equal(engine.config.modelPolicies[0].retainRatio, 0.55)
+  assert.equal(engine.config.modelPolicies[1].thresholdRatio, 0.5)
+  assert.equal(engine.config.modelPolicies[1].retainTokens, 600000)
+  assert.equal('thresholdRatio' in engine.config.modelPolicies[2], false)
+  assert.equal(h.warnings.length, 0)
+  assert.ok(h.infos.some(line => line.includes('已应用')))
 
-test('省略配置默认 0.5；plain number 与 Config() volatile 配置都可直接传入', () => {
-  const e1 = makeEngine(baseConfig())
-  const h1 = createHarness({ agents: [makeAgent('a', { rootEngine: e1 })] })
-  apply(h1.ctx)
-  assert.equal(e1.config.thresholdRatio, 0.5)
-
-  const e2 = makeEngine(baseConfig())
-  const h2 = createHarness({ agents: [makeAgent('b', { rootEngine: e2 })] })
-  apply(h2.ctx, { thresholdRatio: 0.7 })
-  assert.equal(e2.config.thresholdRatio, 0.7)
-
-  const e3 = makeEngine(baseConfig())
-  const h3 = createHarness({ agents: [makeAgent('c', { rootEngine: e3 })] })
-  apply(h3.ctx, Config({ thresholdRatio: 0.4 }))
-  assert.equal(e3.config.thresholdRatio, 0.4)
+  h.dispose()
+  assert.equal(engine.config, original)
 })
 
 test('agents.list() 抛错不阻断激活，后续 created/running 仍同步', () => {
   const h = createHarness({ listError: new Error('list failed') })
-  assert.doesNotThrow(() => apply(h.ctx, { thresholdRatio: 0.5 }))
+  assert.doesNotThrow(() => apply(h.ctx))
   assert.ok(h.warnings.some(line => line.includes('枚举已存在 Agent 失败')))
 
   const engine = makeEngine(baseConfig())
@@ -467,7 +482,7 @@ test('单个引擎写入抛错只告警一次，不影响其他 Agent 与激活'
   const good = makeAgent('good', { rootEngine: goodEngine })
   const h = createHarness({ agents: [bad, good] })
 
-  assert.doesNotThrow(() => apply(h.ctx, { thresholdRatio: 0.5 }))
+  assert.doesNotThrow(() => apply(h.ctx))
   assert.equal(goodEngine.config.thresholdRatio, 0.5)
   assert.equal(h.warnings.length, 1)
   assert.match(h.warnings[0], /readonly config/)
@@ -485,7 +500,7 @@ test('服务读取异常只告警一次且不抛出，不改动任何引擎', ()
   const rootThrows = makeAgent('root-throws', { rootGetThrows: true })
   const h = createHarness({ agents: [presetThrows, rootThrows] })
 
-  assert.doesNotThrow(() => apply(h.ctx, { thresholdRatio: 0.5 }))
+  assert.doesNotThrow(() => apply(h.ctx))
   assert.equal(rootEngine.config.thresholdRatio, 0.9)
   assert.equal(h.warnings.length, 2)
   h.emit('agent/status', { agent: presetThrows, status: 'running' })
@@ -496,157 +511,9 @@ test('服务读取异常只告警一次且不抛出，不改动任何引擎', ()
 test('日志服务抛错不影响激活、应用与会话创建', () => {
   const engine = makeEngine(baseConfig())
   const h = createHarness({ agents: [makeAgent('a', { rootEngine: engine })], loggerThrows: true })
-  assert.doesNotThrow(() => apply(h.ctx, { thresholdRatio: 0.5 }))
+  assert.doesNotThrow(() => apply(h.ctx))
   assert.equal(engine.config.thresholdRatio, 0.5)
   assert.doesNotThrow(() => h.emit('agent/created', { agent: makeAgent('b', { rootEngine: makeEngine(baseConfig()) }) }))
   assert.doesNotThrow(() => h.dispose())
   assert.equal(engine.config.thresholdRatio, 0.9)
-})
-
-test('volatile 更新 0.5 -> 0.7 -> 1 -> 0.3：按保存的 original 重算，1 时恢复 original 对象', () => {
-  const original = baseConfig({
-    thresholdRatio: 0.9,
-    modelPolicies: [
-      { provider: 'p', model: 'm', thresholdRatio: 0.8 },
-      { provider: 'p', model: 'n' },
-    ],
-  })
-  const engine = makeEngine(original)
-  const agent = makeAgent('a', { rootEngine: engine })
-  const h = createHarness({ agents: [agent] })
-  const volatile = makeVolatile(0.5)
-
-  apply(h.ctx, volatile.config)
-  assert.equal(engine.config.thresholdRatio, 0.5)
-  assert.equal(engine.config.modelPolicies[0].thresholdRatio, 0.5)
-  assert.equal('thresholdRatio' in engine.config.modelPolicies[1], false)
-
-  volatile.write(0.7)
-  h.emit('loader/volatile-update', [['thresholdRatio']])
-  assert.equal(engine.config.thresholdRatio, 0.7)
-  assert.equal(engine.config.modelPolicies[0].thresholdRatio, 0.7, '从 original 0.8 下调到 0.7，而非卡在旧 applied 0.5')
-  assert.equal('thresholdRatio' in engine.config.modelPolicies[1], false)
-
-  volatile.write(1)
-  h.emit('loader/volatile-update', [['thresholdRatio']])
-  assert.equal(engine.config, original, '比例 1 不再需要下调时恢复 original 对象')
-  assert.equal(engine.config.thresholdRatio, 0.9)
-  assert.equal(engine.config.modelPolicies[0].thresholdRatio, 0.8)
-
-  volatile.write(0.3)
-  h.emit('loader/volatile-update', [['thresholdRatio']])
-  assert.equal(engine.config.thresholdRatio, 0.3)
-  assert.equal(engine.config.modelPolicies[0].thresholdRatio, 0.3)
-  assert.equal('thresholdRatio' in engine.config.modelPolicies[1], false)
-  assert.notEqual(engine.config, original)
-
-  h.dispose()
-  assert.equal(engine.config, original)
-})
-
-test('运行中非法 volatile 值只告警并保留上一次有效值，不抛', () => {
-  const engine = makeEngine(baseConfig())
-  const agent = makeAgent('a', { rootEngine: engine })
-  const h = createHarness({ agents: [agent] })
-  const volatile = makeVolatile(0.5)
-
-  apply(h.ctx, volatile.config)
-  const warningsBefore = h.warnings.length
-  for (const bad of [0, 1.5, -0.2, Number.NaN, 'bad']) {
-    volatile.write(bad)
-    assert.doesNotThrow(() => h.emit('loader/volatile-update', [['thresholdRatio']]))
-    assert.equal(engine.config.thresholdRatio, 0.5)
-  }
-  assert.equal(h.warnings.length, warningsBefore + 5)
-  assert.ok(h.warnings.slice(warningsBefore).every(line => line.includes('保留上一次有效值 0.5')))
-
-  volatile.write(0.3)
-  h.emit('loader/volatile-update', [['thresholdRatio']])
-  assert.equal(engine.config.thresholdRatio, 0.3)
-})
-
-test('volatile 更新重新扫描 ctx.agents.list()，覆盖新出现的 Agent', () => {
-  const h = createHarness()
-  const volatile = makeVolatile(0.5)
-  apply(h.ctx, volatile.config)
-
-  const engine = makeEngine(baseConfig())
-  h.addAgent(makeAgent('new', { rootEngine: engine }))
-  volatile.write(0.7)
-  h.emit('loader/volatile-update', [['thresholdRatio']])
-  assert.equal(engine.config.thresholdRatio, 0.7)
-})
-
-test('volatile 更新按已保存 original 重算引擎，即使 Agent 暂时不在 list() 中', () => {
-  const engine = makeEngine(baseConfig())
-  const agent = makeAgent('a', { rootEngine: engine })
-  const h = createHarness({ agents: [agent] })
-  const volatile = makeVolatile(0.5)
-  apply(h.ctx, volatile.config)
-
-  h.setAgents([])
-  volatile.write(0.3)
-  h.emit('loader/volatile-update', [['thresholdRatio']])
-  assert.equal(engine.config.thresholdRatio, 0.3)
-})
-
-test('外部替换后再发生 volatile 更新：以当前值为新基准，清理恢复外部基准', () => {
-  const engine = makeEngine(baseConfig())
-  const agent = makeAgent('a', { rootEngine: engine })
-  const h = createHarness({ agents: [agent] })
-  const volatile = makeVolatile(0.5)
-  apply(h.ctx, volatile.config)
-
-  const external = baseConfig({ thresholdRatio: 0.8, headroomTokens: 111 })
-  engine.config = external
-  volatile.write(0.6)
-  h.emit('loader/volatile-update', [['thresholdRatio']])
-  assert.equal(engine.config.thresholdRatio, 0.6)
-  assert.equal(engine.config.headroomTokens, 111)
-  assert.equal(external.thresholdRatio, 0.8, '外部配置对象不被修改')
-
-  volatile.write(0.9)
-  h.emit('loader/volatile-update', [['thresholdRatio']])
-  assert.equal(engine.config, external, '新目标高于外部基准时不再下调，保留外部配置对象')
-  h.dispose()
-  assert.equal(engine.config, external)
-})
-
-test('volatile 更新触发 retainTail 冲突时保留上次有效 applied，不抬回阈值，清理仍恢复 original', () => {
-  const original = baseConfig({ thresholdRatio: 0.9, retainTail: true, retainRatio: 0.6 })
-  const engine = makeEngine(original)
-  const agent = makeAgent('a', { rootEngine: engine })
-  const h = createHarness({ agents: [agent] })
-  const volatile = makeVolatile(0.7)
-
-  apply(h.ctx, volatile.config)
-  assert.equal(engine.config.thresholdRatio, 0.7)
-  const previousApplied = engine.config
-  const warningsBefore = h.warnings.length
-
-  volatile.write(0.5)
-  h.emit('loader/volatile-update', [['thresholdRatio']])
-  assert.equal(engine.config, previousApplied, '冲突时保持上次有效配置')
-  assert.equal(engine.config.thresholdRatio, 0.7)
-  assert.equal(engine.config.retainRatio, 0.6)
-  assert.equal(h.warnings.length, warningsBefore + 1)
-  assert.match(h.warnings.at(-1), /retainRatio/)
-
-  h.dispose()
-  assert.equal(engine.config, original)
-})
-
-test('volatile 更新目标非法时不改动 targetRatio，后续合法更新仍可应用', () => {
-  const engine = makeEngine(baseConfig())
-  const agent = makeAgent('a', { rootEngine: engine })
-  const h = createHarness({ agents: [agent] })
-  const volatile = makeVolatile(0.5)
-  apply(h.ctx, volatile.config)
-
-  volatile.write(0)
-  h.emit('loader/volatile-update', [['thresholdRatio']])
-  assert.equal(engine.config.thresholdRatio, 0.5)
-  volatile.write(0.6)
-  h.emit('loader/volatile-update', [['thresholdRatio']])
-  assert.equal(engine.config.thresholdRatio, 0.6)
 })

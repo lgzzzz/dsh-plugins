@@ -2,7 +2,7 @@
   "name": "dsh-early-compaction",
   "version": "0.1.0",
   "private": true,
-  "description": "让主/子智能体在原生 pressure 语义下更早自动压缩；默认阈值 0.5（1M 窗口为 500K），可在设置中即时调整。",
+  "description": "纯 Host：把主/子智能体运行时 thresholdRatio 固定为 0.5（1M 窗口为 500K），在原生 pressure 语义下自动压缩。",
   "type": "module",
   "main": "index.ts",
   "engines": {
@@ -11,9 +11,6 @@
   "exports": {
     ".": {
       "default": "./index.ts"
-    },
-    "./client": {
-      "default": "./lib/client.js"
     },
     "./package.json": "./package.json",
     "./locale/*.json": "./locale/*.json",
@@ -27,44 +24,24 @@
     "icon.svg",
     "README.md",
     "contract.json",
-    "docs",
-    "lib/client.js",
-    "lib/client.js.map"
+    "docs"
   ],
   "dsh": {
-    "client": {
-      "platform": "web",
-      "immediately": true
-    },
     "bundle": {
       "patch": "./cordis.patch.yml"
     }
   },
   "scripts": {
-    "build": "tsdown",
     "typecheck": "tsc --noEmit",
     "check:css": "node ../scripts/check-css.mjs",
     "test": "node test/run-all.mjs",
     "check": "node --check index.ts && node --check src/threshold.ts && node --check src/engine.ts && node --check test/run-all.mjs"
   },
-  "dependencies": {
-    "@deepseek-ai/schemastery": "~3.20.2-alpha.3"
-  },
   "devDependencies": {
     "@deepseek-ai/cordis": "~4.2.2-alpha.3",
-    "@deepseek-ai/cordis-plugin-loader": "~1.2.2-alpha.3",
     "@deepseek-ai/dsh-agent": "^0.4.0-alpha.1",
     "@deepseek-ai/dsh-agent-preset-registry": "^0.4.0-alpha.1",
-    "@deepseek-ai/dsh-client-locale": "^0.4.0-alpha.1",
-    "@deepseek-ai/dsh-client-ui-renderer": "^0.4.0-alpha.1",
-    "@deepseek-ai/dsh-client-ui-settings": "^0.4.0-alpha.1",
-    "@deepseek-ai/dsh-client-ui-slots": "^0.4.0-alpha.1",
     "@types/node": "^24.19.2",
-    "@types/react": "~19.3",
-    "@types/react-dom": "~19.3",
-    "react": "^19.3.1",
-    "react-dom": "^19.3.1",
-    "tsdown": "^0.23.5",
     "typescript": "^5.9.3"
   }
 }

@@ -1,17 +1,11 @@
 /**
- * 纯阈值转换与校验：默认 0.9 -> 0.5、只下调不上调、策略合并/继承、只读原配置、
- * retainTail 冲突跳过、不支持结构跳过、非法目标报错与 Config 默认值/边界。
+ * 纯阈值写入：固定 0.5 对 0.9 下调、对 0.3 上调、显式 modelPolicies 写 0.5、未显式条目继承、
+ * retainTail 冲突照常写入、其他字段与原配置不变、不支持结构返回 undefined。
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { Config } from '../index.ts'
-import {
-  DEFAULT_THRESHOLD_RATIO,
-  MIN_THRESHOLD_RATIO,
-  lowerCompactionThresholds,
-  resolveTargetRatio,
-} from '../src/threshold.ts'
+import { TARGET_THRESHOLD_RATIO, applyThresholdRatio } from '../src/threshold.ts'
 
 /** 递归冻结测试输入，模拟官方 resolveConfig 的 deepFreeze。 */
 function deepFreeze(value) {
@@ -47,54 +41,16 @@ function baseConfig(overrides = {}) {
   })
 }
 
-test('resolveTargetRatio：默认 0.5、接受 (0,1]、支持 volatile 引用与 plain number', () => {
-  assert.equal(DEFAULT_THRESHOLD_RATIO, 0.5)
-  assert.equal(resolveTargetRatio(undefined), 0.5)
-  assert.equal(resolveTargetRatio({}), 0.5)
-  assert.equal(resolveTargetRatio({ thresholdRatio: 0.5 }), 0.5)
-  assert.equal(resolveTargetRatio({ thresholdRatio: 1 }), 1)
-  assert.equal(resolveTargetRatio({ thresholdRatio: { get: () => 0.7 } }), 0.7)
+test('TARGET_THRESHOLD_RATIO 固定为 0.5', () => {
+  assert.equal(TARGET_THRESHOLD_RATIO, 0.5)
 })
 
-test('resolveTargetRatio：非法比例与配置形态抛出清晰错误', () => {
-  for (const bad of [0, -0.1, 1.01, Number.NaN, Number.POSITIVE_INFINITY, '0.5', null]) {
-    assert.throws(() => resolveTargetRatio({ thresholdRatio: bad }), /\[dsh-early-compaction\].*thresholdRatio/)
-  }
-  assert.throws(() => resolveTargetRatio('bad'), /\[dsh-early-compaction\].*配置必须是对象/)
-  assert.throws(() => resolveTargetRatio([]), /\[dsh-early-compaction\].*配置必须是对象/)
-  assert.throws(
-    () => resolveTargetRatio({ thresholdRatio: { get: () => 0 } }),
-    /\[dsh-early-compaction\].*thresholdRatio/,
-  )
-  assert.throws(
-    () => resolveTargetRatio({ thresholdRatio: { get: () => { throw new Error('get failed') } } }),
-    /\[dsh-early-compaction\].*读取 thresholdRatio 配置失败：get failed/,
-  )
-})
-
-test('Config：默认值 0.5、schema 边界、volatile 元数据', () => {
-  assert.equal(Config({}).thresholdRatio.get(), 0.5)
-  assert.equal(Config({ thresholdRatio: 0.7 }).thresholdRatio.get(), 0.7)
-  assert.equal(MIN_THRESHOLD_RATIO, 0.000001)
-  assert.equal(Config({ thresholdRatio: MIN_THRESHOLD_RATIO }).thresholdRatio.get(), MIN_THRESHOLD_RATIO)
-  assert.throws(() => Config({ thresholdRatio: 0 }), 'schema 拒绝 0，避免持久化后重启激活失败')
-  assert.equal(Config({ thresholdRatio: 1 }).thresholdRatio.get(), 1)
-  assert.throws(() => Config({ thresholdRatio: 1.1 }))
-  assert.throws(() => Config({ thresholdRatio: -0.1 }))
-
-  const schema = Config.toJSON()
-  const volatileRefs = Object.entries(schema.refs).filter(([, node]) => node.meta?.volatile === true)
-  assert.equal(volatileRefs.length, 1, 'thresholdRatio 是唯一的 volatile 字段')
-  assert.equal(schema.refs[schema.refs[schema.uid].dict.thresholdRatio]?.meta?.volatile, true)
-})
-
-test('默认配置 0.9 -> 0.5，其余字段与嵌套对象不变，原配置与嵌套对象不被修改', () => {
+test('固定写入 0.5 对默认 0.9 下调，其余字段与嵌套对象不变，原配置不被修改', () => {
   const original = baseConfig()
   const before = structuredClone(original)
-  const result = lowerCompactionThresholds(original, 0.5)
+  const next = applyThresholdRatio(original)
 
-  assert.equal(result.status, 'applied')
-  const next = result.config
+  assert.ok(next !== undefined)
   assert.equal(next.thresholdRatio, 0.5)
   assert.notEqual(next, original)
   assert.notEqual(next.modelPolicies, original.modelPolicies)
@@ -114,24 +70,27 @@ test('默认配置 0.9 -> 0.5，其余字段与嵌套对象不变，原配置与
   assert.equal(next.summaryToolResultLimits, original.summaryToolResultLimits, '嵌套字段引用保留且未被改写')
 })
 
-test('原配置已经 <= 目标时不替换（0.3 不抬升、0.5 边界、策略全低）', () => {
-  for (const config of [
-    baseConfig({ thresholdRatio: 0.3 }),
-    baseConfig({ thresholdRatio: 0.5 }),
-    baseConfig({
-      thresholdRatio: 0.4,
-      modelPolicies: [
-        { provider: 'p', model: 'a', thresholdRatio: 0.2 },
-        { provider: 'p', model: 'b' },
-      ],
-    }),
-  ]) {
-    const result = lowerCompactionThresholds(config, 0.5)
-    assert.deepEqual(result, { status: 'unchanged' })
-  }
+test('固定写入 0.5 对 0.3 上调生效；原值已是 0.5 也返回新的冻结配置', () => {
+  const original = baseConfig({ thresholdRatio: 0.3 })
+  const before = structuredClone(original)
+  const next = applyThresholdRatio(original)
+  assert.ok(next !== undefined)
+  assert.equal(next.thresholdRatio, 0.5)
+  assert.notEqual(next, original)
+  assert.ok(Object.isFrozen(next))
+  assert.deepEqual(original, before, '上调同样不修改原配置')
+  assert.equal(original.thresholdRatio, 0.3)
+
+  const already = baseConfig({ thresholdRatio: 0.5 })
+  const same = applyThresholdRatio(already)
+  assert.ok(same !== undefined)
+  assert.notEqual(same, already, '目标等于当前也生成新配置，没有 unchanged 分支')
+  assert.equal(same.thresholdRatio, 0.5)
+  assert.ok(Object.isFrozen(same))
+  assert.equal(already.thresholdRatio, 0.5)
 })
 
-test('modelPolicies：显式 0.9 降到 0.5、0.2 保留、未设置继承新顶层、其余字段保留', () => {
+test('modelPolicies：显式条目写入 0.5（上调/下调均生效），未显式条目保持缺省，其他字段保留', () => {
   const original = baseConfig({
     thresholdRatio: 0.9,
     modelPolicies: [
@@ -142,182 +101,96 @@ test('modelPolicies：显式 0.9 降到 0.5、0.2 保留、未设置继承新顶
     ],
   })
   const before = structuredClone(original)
-  const result = lowerCompactionThresholds(original, 0.5)
-  assert.equal(result.status, 'applied')
-  const { config } = result
-  assert.equal(config.thresholdRatio, 0.5)
-  assert.notEqual(config.modelPolicies, original.modelPolicies)
-  assert.ok(Object.isFrozen(config))
-  assert.ok(Object.isFrozen(config.modelPolicies))
-  assert.notEqual(config.modelPolicies[0], original.modelPolicies[0])
+  const next = applyThresholdRatio(original)
 
-  assert.equal(config.modelPolicies[0].thresholdRatio, 0.5)
-  assert.equal(config.modelPolicies[0].maxPressureFailures, 5)
-  assert.equal(config.modelPolicies[0].headroomTokens, 2048)
-  assert.equal(config.modelPolicies[1].thresholdRatio, 0.2)
-  assert.equal(config.modelPolicies[1].quoteTokens, 1024)
-  assert.equal('thresholdRatio' in config.modelPolicies[2], false, '未显式设置的策略不被凭空写入阈值')
-  assert.equal(config.modelPolicies[2].maxSummaryOmissions, 7)
-  assert.equal(config.modelPolicies[3].thresholdRatio, 0.5)
-  for (const policy of config.modelPolicies) assert.ok(Object.isFrozen(policy))
+  assert.ok(next !== undefined)
+  assert.equal(next.thresholdRatio, 0.5)
+  assert.notEqual(next.modelPolicies, original.modelPolicies)
+  assert.ok(Object.isFrozen(next))
+  assert.ok(Object.isFrozen(next.modelPolicies))
+  for (const index of [0, 1, 3]) {
+    assert.notEqual(next.modelPolicies[index], original.modelPolicies[index])
+    assert.equal(next.modelPolicies[index].thresholdRatio, 0.5, `显式策略 ${index} 写入 0.5`)
+    assert.ok(Object.isFrozen(next.modelPolicies[index]))
+  }
+  assert.equal(next.modelPolicies[0].maxPressureFailures, 5)
+  assert.equal(next.modelPolicies[0].headroomTokens, 2048)
+  assert.equal(next.modelPolicies[1].quoteTokens, 1024)
+  assert.equal('thresholdRatio' in next.modelPolicies[2], false, '未显式设置的策略不被凭空写入阈值')
+  assert.equal(next.modelPolicies[2].maxSummaryOmissions, 7)
+  assert.ok(Object.isFrozen(next.modelPolicies[2]))
   assert.deepEqual(original, before, '原策略对象与嵌套值不被修改')
-
-  const again = lowerCompactionThresholds(config, 0.5)
-  assert.deepEqual(again, { status: 'unchanged' }, '对已应用配置再次调用保持幂等')
 })
 
-test('顶层已低于目标但某策略更高：只下调该策略并保持策略继承新顶层', () => {
+test('顶层与显式策略同时按固定 0.5 调整：顶层上调、显式策略下调/上调，未显式条目继承', () => {
   const original = baseConfig({
     thresholdRatio: 0.4,
     modelPolicies: [
       { provider: 'p', model: 'high', thresholdRatio: 0.8 },
+      { provider: 'p', model: 'low', thresholdRatio: 0.2 },
       { provider: 'p', model: 'inherit' },
     ],
   })
-  const result = lowerCompactionThresholds(original, 0.5)
-  assert.equal(result.status, 'applied')
-  assert.equal(result.config.thresholdRatio, 0.4)
-  assert.equal(result.config.modelPolicies[0].thresholdRatio, 0.5)
-  assert.equal('thresholdRatio' in result.config.modelPolicies[1], false)
-})
-
-test('retainTail 冲突：顶层 retainRatio >= 新阈值时跳过整个引擎，不改 retainRatio、不抬阈值', () => {
-  for (const retainRatio of [0.6, 0.5]) {
-    const original = baseConfig({ thresholdRatio: 0.9, retainTail: true, retainRatio })
-    const before = structuredClone(original)
-    const result = lowerCompactionThresholds(original, 0.5)
-    assert.equal(result.status, 'skipped')
-    assert.equal(result.code, 'retain-ratio-conflict')
-    assert.match(result.reason, /retainRatio/)
-    assert.deepEqual(original, before)
-  }
-})
-
-test('retainTail 安全：retainRatio < 新阈值允许下调，retainTail=false 时不检查保留比例', () => {
-  const allowed = baseConfig({ thresholdRatio: 0.9, retainTail: true, retainRatio: 0.4 })
-  const result = lowerCompactionThresholds(allowed, 0.5)
-  assert.equal(result.status, 'applied')
-  assert.equal(result.config.thresholdRatio, 0.5)
-  assert.equal(result.config.retainTail, true)
-  assert.equal(result.config.retainRatio, 0.4)
-
-  const tailOff = baseConfig({ thresholdRatio: 0.9, retainTail: false, retainRatio: 0.6 })
-  assert.equal(lowerCompactionThresholds(tailOff, 0.5).status, 'applied')
-})
-
-test('retainTail 默认 retainRatio=0.16 会随阈值检查：目标 0.1 时跳过', () => {
-  const original = baseConfig({ thresholdRatio: 0.9, retainTail: true, retainRatio: undefined })
-  const result = lowerCompactionThresholds(original, 0.1)
-  assert.equal(result.status, 'skipped')
-  assert.equal(result.code, 'retain-ratio-conflict')
-  assert.match(result.reason, /0\.16/)
-})
-
-test('modelPolicies 的 retainTail/retainRatio 冲突同样跳过整个引擎', () => {
-  const original = baseConfig({
-    thresholdRatio: 0.9,
-    modelPolicies: [
-      { provider: 'p', model: 'safe', thresholdRatio: 0.9 },
-      { provider: 'p', model: 'conflict', thresholdRatio: 0.9, retainTail: true, retainRatio: 0.55 },
-    ],
-  })
   const before = structuredClone(original)
-  const result = lowerCompactionThresholds(original, 0.5)
-  assert.equal(result.status, 'skipped')
-  assert.equal(result.code, 'retain-ratio-conflict')
-  assert.match(result.reason, /modelPolicies\[1\]/)
-  assert.deepEqual(original, before, '顶层策略冲突时不会部分应用')
-
-  const inheritConflict = baseConfig({
-    thresholdRatio: 0.9,
-    retainTail: false,
-    retainRatio: 0.45,
-    modelPolicies: [{ provider: 'p', model: 'tail', thresholdRatio: 0.9, retainTail: true }],
-  })
-  assert.equal(lowerCompactionThresholds(inheritConflict, 0.5).status, 'applied')
-  const lower = lowerCompactionThresholds(inheritConflict, 0.4)
-  assert.equal(lower.status, 'skipped')
-  assert.equal(lower.code, 'retain-ratio-conflict')
+  const next = applyThresholdRatio(original)
+  assert.ok(next !== undefined)
+  assert.equal(next.thresholdRatio, 0.5)
+  assert.equal(next.modelPolicies[0].thresholdRatio, 0.5)
+  assert.equal(next.modelPolicies[1].thresholdRatio, 0.5)
+  assert.equal('thresholdRatio' in next.modelPolicies[2], false)
+  assert.deepEqual(original, before)
 })
 
-test('retainTail + 显式 retainTokens：无法确认阈值时跳过顶层与 modelPolicies，不改 retainTokens', () => {
-  const original = baseConfig({
-    thresholdRatio: 0.9,
-    retainTail: true,
-    retainRatio: undefined,
-    retainTokens: 400000,
-  })
-  const result = lowerCompactionThresholds(original, 0.5)
-  assert.equal(result.status, 'skipped')
-  assert.equal(result.code, 'retain-tokens-unverified')
-  assert.match(result.reason, /retainTokens \(400000\)/)
-  assert.equal(original.thresholdRatio, 0.9)
-  assert.equal(original.retainTokens, 400000)
-
-  const withPolicy = baseConfig({
+test('retainTail 与 retainRatio / retainTokens 冲突不再跳过：阈值照常写入 0.5，retain 字段原样保留', () => {
+  const ratioConflict = baseConfig({
     thresholdRatio: 0.9,
     modelPolicies: [
-      { provider: 'p', model: 'safe', thresholdRatio: 0.9 },
+      { provider: 'p', model: 'ratio', thresholdRatio: 0.9, retainTail: true, retainRatio: 0.55 },
       { provider: 'p', model: 'tokens', thresholdRatio: 0.9, retainTail: true, retainTokens: 600000 },
+      { provider: 'p', model: 'off', retainTail: false, retainTokens: 600000 },
     ],
   })
-  const policyResult = lowerCompactionThresholds(withPolicy, 0.5)
-  assert.equal(policyResult.status, 'skipped')
-  assert.equal(policyResult.code, 'retain-tokens-unverified')
-  assert.match(policyResult.reason, /modelPolicies\[1\].*retainTokens \(600000\)/)
+  const before = structuredClone(ratioConflict)
+  const next = applyThresholdRatio(ratioConflict)
+  assert.ok(next !== undefined)
+  assert.equal(next.thresholdRatio, 0.5)
+  assert.equal(next.modelPolicies[0].thresholdRatio, 0.5)
+  assert.equal(next.modelPolicies[0].retainTail, true)
+  assert.equal(next.modelPolicies[0].retainRatio, 0.55)
+  assert.equal(next.modelPolicies[1].thresholdRatio, 0.5)
+  assert.equal(next.modelPolicies[1].retainTokens, 600000)
+  assert.equal('thresholdRatio' in next.modelPolicies[2], false)
+  assert.equal(next.modelPolicies[2].retainTail, false)
+  assert.equal(next.modelPolicies[2].retainTokens, 600000)
+  assert.deepEqual(ratioConflict, before, '原配置不被修改')
 
-  const inherited = baseConfig({
+  const topConflict = baseConfig({ thresholdRatio: 0.9, retainTail: true, retainRatio: 0.6 })
+  const topNext = applyThresholdRatio(topConflict)
+  assert.ok(topNext !== undefined)
+  assert.equal(topNext.thresholdRatio, 0.5)
+  assert.equal(topNext.retainTail, true)
+  assert.equal(topNext.retainRatio, 0.6)
+
+  const tokensConflict = baseConfig({
     thresholdRatio: 0.9,
-    retainTail: false,
-    retainRatio: undefined,
-    retainTokens: 400000,
-    modelPolicies: [{ provider: 'p', model: 'tail', thresholdRatio: 0.9, retainTail: true }],
-  })
-  const inheritedResult = lowerCompactionThresholds(inherited, 0.5)
-  assert.equal(inheritedResult.status, 'skipped')
-  assert.equal(inheritedResult.code, 'retain-tokens-unverified')
-  assert.match(inheritedResult.reason, /modelPolicies\[0\].*retainTokens \(400000\)/)
-})
-
-test('retainTail=false 时不检查 retainTokens；策略覆盖为 false 时也不检查', () => {
-  const topOff = baseConfig({
-    thresholdRatio: 0.9,
-    retainTail: false,
-    retainRatio: undefined,
-    retainTokens: 400000,
-  })
-  const topResult = lowerCompactionThresholds(topOff, 0.5)
-  assert.equal(topResult.status, 'applied')
-  assert.equal(topResult.config.retainTokens, 400000)
-
-  const policyOff = baseConfig({
-    thresholdRatio: 0.9,
-    retainTail: true,
-    modelPolicies: [
-      { provider: 'p', model: 'off', thresholdRatio: 0.9, retainTail: false, retainTokens: 600000 },
-    ],
-  })
-  const policyResult = lowerCompactionThresholds(policyOff, 0.5)
-  assert.equal(policyResult.status, 'applied')
-  assert.equal(policyResult.config.modelPolicies[0].retainTokens, 600000)
-  assert.equal(policyResult.config.modelPolicies[0].retainTail, false)
-})
-
-test('阈值无需下调时 retainTokens 不触发跳过（先判定 unchanged）', () => {
-  const original = baseConfig({
-    thresholdRatio: 0.5,
     retainTail: true,
     retainRatio: undefined,
     retainTokens: 400000,
   })
-  assert.deepEqual(lowerCompactionThresholds(original, 0.5), { status: 'unchanged' })
-  assert.equal(lowerCompactionThresholds(original, 0.4).code, 'retain-tokens-unverified')
+  const tokensNext = applyThresholdRatio(tokensConflict)
+  assert.ok(tokensNext !== undefined)
+  assert.equal(tokensNext.thresholdRatio, 0.5)
+  assert.equal(tokensNext.retainTail, true)
+  assert.equal(tokensNext.retainTokens, 400000)
+  assert.equal(tokensNext.retainRatio, undefined)
 })
 
-test('不支持的结构安全跳过，不抛错、不改原对象', () => {
+test('不支持的结构安全跳过（返回 undefined），不抛错、不改原对象', () => {
   const cases = [
     null,
     42,
+    'bad',
+    true,
     [],
     {},
     { thresholdRatio: '0.9', modelPolicies: [] },
@@ -327,24 +200,17 @@ test('不支持的结构安全跳过，不抛错、不改原对象', () => {
     { thresholdRatio: 0.9 },
     { thresholdRatio: 0.9, modelPolicies: {} },
     { thresholdRatio: 0.9, modelPolicies: ['bad'] },
+    { thresholdRatio: 0.9, modelPolicies: [null] },
     { thresholdRatio: 0.9, modelPolicies: [{ provider: 'p', model: 'm', thresholdRatio: 0 }] },
-    { thresholdRatio: 0.9, modelPolicies: [{ provider: 'p', model: 'm', retainRatio: 2 }] },
-    { thresholdRatio: 0.9, retainTail: 'yes', modelPolicies: [] },
-    { thresholdRatio: 0.9, retainTokens: 1.5, modelPolicies: [] },
-    { thresholdRatio: 0.9, retainTail: true, retainRatio: 0.2, retainTokens: 1000, modelPolicies: [] },
+    { thresholdRatio: 0.9, modelPolicies: [{ provider: 'p', model: 'm', thresholdRatio: '0.5' }] },
   ]
   for (const config of cases) {
-    if (typeof config === 'object' && config !== null) deepFreeze(config)
-    const before = structuredClone(config)
-    const result = lowerCompactionThresholds(config, 0.5)
-    assert.equal(result.status, 'skipped')
-    assert.equal(result.code, 'unsupported-config')
-    if (typeof config === 'object' && config !== null) assert.deepEqual(config, before)
-  }
-})
-
-test('非法目标比例传入 lowerCompactionThresholds 时抛错', () => {
-  for (const bad of [0, -0.1, 1.1, Number.NaN, '0.5']) {
-    assert.throws(() => lowerCompactionThresholds(baseConfig(), bad), /\[dsh-early-compaction\].*thresholdRatio/)
+    const isObject = typeof config === 'object' && config !== null
+    if (isObject) deepFreeze(config)
+    const before = isObject ? structuredClone(config) : config
+    let result
+    assert.doesNotThrow(() => { result = applyThresholdRatio(config) })
+    assert.equal(result, undefined)
+    if (isObject) assert.deepEqual(config, before)
   }
 })
