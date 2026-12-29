@@ -10,10 +10,11 @@ import {
   isRowExpanded,
   jobRowOf,
   jobTargetsOf,
+  nextActivityRowOf,
   rowToggleOf,
   sessionPanelOf,
 } from '../src/anchors.ts'
-import { check, finish, fakeElement } from './helpers.mjs'
+import { buildPanelScene, check, connect as connectOrdered, finish, fakeElement } from './helpers.mjs'
 
 /** 把 child 挂到 parent 下（只回填 parentElement，不登记选择器表）。 */
 function connect(parent, child) {
@@ -111,5 +112,38 @@ function buildRow({ withDetail = true, expanded = 'true' } = {}) {
 }
 
 check('采集选择器是面板根属性', PANEL_SELECTOR, '[data-session-panel]')
+
+// ---- 目标块：只认真实相邻的下一条任务行 ----------------------------------
+
+{
+  const scene = buildPanelScene({
+    rows: [{ id: 'task-a', detail: { naturalHeight: 10 } }, { id: 'task-b' }],
+  })
+  scene.open(0)
+  const targets = jobTargetsOf(scene.rows[0].row, scene.panel)
+  check('有下一条任务行时定位成功', targets !== null, true)
+  check('带出展开项 li', targets.item === scene.rows[0].item, true)
+  check('目标块是相邻的下一条任务行', targets.nextRow === scene.rows[1].item, true)
+  check('nextActivityRowOf 与 jobTargetsOf 一致', nextActivityRowOf(scene.rows[0].item) === scene.rows[1].item, true)
+}
+
+{
+  const scene = buildPanelScene({ rows: [{ id: 'only', detail: { naturalHeight: 10 } }] })
+  scene.open(0)
+  const targets = jobTargetsOf(scene.rows[0].row, scene.panel)
+  check('最后一行没有下一条任务行', targets.nextRow, null)
+  check('nextActivityRowOf 返回 null', nextActivityRowOf(targets.item), null)
+}
+
+{
+  // 相邻的是别的东西（没有 data-activity-row）：不算目标块。
+  const scene = buildPanelScene({ rows: [{ id: 'only', detail: { naturalHeight: 10 } }] })
+  scene.open(0)
+  const other = fakeElement({ tag: 'li' })
+  connectOrdered(scene.list, other)
+  const targets = jobTargetsOf(scene.rows[0].row, scene.panel)
+  check('相邻非任务元素不设目标块', targets.nextRow, null)
+  check('nextActivityRowOf 对非任务元素返回 null', nextActivityRowOf(scene.rows[0].item), null)
+}
 
 finish()
