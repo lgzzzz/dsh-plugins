@@ -214,20 +214,78 @@ test('locale 已移除 cardTitleApproval 与主 / 子智能体键，允许按钮
   assert.ok(en.approvalParamsEmpty.length > 0 && en.approvalRawArguments.length > 0)
 })
 
-test('审批卡样式：只对 approval 分支统一 14px，sudo 卡片保持原字号', () => {
-  const scope = '.dsh-root-password-card[data-root-password-source="approval"]'
-  for (const className of [
-    'title', 'intro', 'meta', 'label', 'param-value', 'param-empty',
-    'command', 'error', 'offline', 'foot', 'button',
-  ]) {
-    assert.ok(CARD_CSS.includes(`${scope} .dsh-root-password-${className}`), `${className} 应有审批卡作用域字号规则`)
+test('卡片样式：所有卡片文字统一 14px / 22px，不再按来源区分字号', () => {
+  const css = CARD_CSS.replace(/\/\*[\s\S]*?\*\//g, '')
+  const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)]
+    .map(match => ({ selector: match[1].trim(), body: match[2].trim() }))
+    .filter(rule => !rule.selector.includes('.dsh-root-password-composer-placeholder'))
+  assert.ok(rules.length > 0, '应解析出卡片样式规则')
+  // 基础卡片设 14px / 22px；卡片内所有字号 / 行高声明都必须与之一致（12 / 13 / 16px 等例外全部移除）。
+  const baseCard = rules.find(rule => rule.selector === '.dsh-root-password-card')
+  assert.ok(baseCard, '应有基础卡片规则')
+  assert.match(baseCard.body, /(?:^|[;\s])font-size:\s*14px;/)
+  assert.match(baseCard.body, /(?:^|[;\s])line-height:\s*22px;/)
+  for (const rule of rules) {
+    for (const [, value] of rule.body.matchAll(/(?:^|[;\s])font-size:\s*([^;]+);/g)) {
+      assert.equal(value.trim(), '14px', `${rule.selector} 的 font-size 应统一为 14px`)
+    }
+    for (const [, value] of rule.body.matchAll(/(?:^|[;\s])line-height:\s*([^;]+);/g)) {
+      assert.equal(value.trim(), '22px', `${rule.selector} 的 line-height 应统一为 22px`)
+    }
   }
+  // 覆盖卡片内每一类文字：标题、次数、警告 / 错误、元信息、标签、参数、命令、输入框、显示按钮、底部与按钮。
+  for (const className of [
+    'title', 'attempt', 'intro', 'warning', 'insecure', 'last-error', 'offline', 'meta',
+    'label', 'param-value', 'param-empty', 'approval-strip', 'subject', 'intent-warning',
+    'remember', 'command', 'input', 'eye', 'error', 'foot', 'button',
+  ]) {
+    const target = `.dsh-root-password-${className}`
+    assert.ok(
+      rules.some(rule => rule.selector.split(',').some(selector => selector.trim() === target)),
+      `${target} 应有基础样式规则`,
+    )
+  }
+  // approval 作用域只保留说明行颜色覆写，不再有字号 / 行高覆写；粗指针 16px 规则已删除。
+  for (const rule of rules.filter(rule => rule.selector.includes('data-root-password-source="approval"'))) {
+    assert.ok(!/(?:^|[;\s])(?:font-size|line-height)\s*:/.test(rule.body), 'approval 卡不再单设字号 / 行高')
+  }
+  assert.ok(!css.includes('(pointer: coarse)'), '不再有粗指针 16px 输入框规则')
+  assert.ok(!/\.dsh-root-password-title\s*\{[^}]*font-size:\s*16px;/.test(css), '标题不再用 16px')
+  assert.ok(!/\.dsh-root-password-meta\s*\{[^}]*font-size:\s*12px;/.test(css), '元信息不再用 12px')
+  assert.ok(!/\.dsh-root-password-command\s*\{[^}]*font-size:\s*13px;/.test(css), '命令块不再用 13px')
+  // 与字号无关的既有约束保持不变；composer 占位不属于卡片，维持原字号。
   assert.ok(!CARD_CSS.includes('.dsh-root-password-params-title'))
   assert.ok(!CARD_CSS.includes('.dsh-root-password-requester-heading'))
   assert.match(CARD_CSS, /\.dsh-root-password-params\s*\{[^}]*gap:\s*12px;/)
-  assert.match(CARD_CSS, /data-root-password-source="approval"\]\s*\{\s*font-size:\s*14px;\s*line-height:\s*22px;/)
-  assert.match(CARD_CSS, /\.dsh-root-password-title\s*\{\s*margin: 0;\s*font-size: 16px;/)
-  assert.match(CARD_CSS, /\.dsh-root-password-meta\s*\{[^}]*font-size: 12px;/)
+  assert.match(CARD_CSS, /\.dsh-root-password-composer-placeholder\s*\{[^}]*font-size:\s*13px;\s*line-height:\s*20px;/)
+})
+
+test('密码卡：冷却首帧输入框 / 显示按钮不禁用，出现即聚焦输入框；决定按钮仍禁用', () => {
+  const source = readFileSync(resolve(root, 'src/client/PromptCard.tsx'), 'utf8')
+  const inputTag = source.match(/<input\s+ref=\{inputRef\}[\s\S]*?\n\s*\/>/)?.[0]
+  assert.ok(inputTag, '应找到密码输入框 JSX')
+  assert.match(inputTag, /disabled=\{busy \|\| expired\}/)
+  assert.ok(!inputTag.includes('coolingDown'), '密码输入框冷却期间不应禁用')
+  const eyeTag = source.match(/<button\s+type="button"\s+className="dsh-root-password-eye"[\s\S]*?<\/button>/)?.[0]
+  assert.ok(eyeTag, '应找到显示 / 隐藏按钮 JSX')
+  assert.match(eyeTag, /disabled=\{busy \|\| expired\}/)
+  assert.ok(!eyeTag.includes('coolingDown'), '显示 / 隐藏按钮冷却期间不应禁用')
+  const cancelTag = source.match(/<button\s+ref=\{cancelRef\}[\s\S]*?<\/button>/)?.[0]
+  assert.ok(cancelTag, '应找到取消 / 拒绝按钮 JSX')
+  assert.match(cancelTag, /disabled=\{busy\s*\|\|\s*coolingDown/)
+  const confirmTag = source.match(/<button\s+ref=\{confirmRef\}[\s\S]*?<\/button>/)?.[0]
+  assert.ok(confirmTag, '应找到提交 / 允许按钮 JSX')
+  assert.match(confirmTag, /disabled=\{primaryDisabled\}/)
+  assert.match(source, /const primaryDisabled = busy\s*\|\|\s*coolingDown/)
+  // 切换队首的聚焦 effect 在首帧定时器里直接聚焦密码输入框，且不等待冷却结束。
+  const focusEffect = source.match(/\/\/ 切换队首[\s\S]*?\}, \[currentKey, kind\]\)/)?.[0]
+  assert.ok(focusEffect, '应找到切换队首时的聚焦 effect')
+  assert.ok(focusEffect.includes('setTimeout(() => {'), '应在首帧定时器里聚焦主控件')
+  assert.match(focusEffect, /kind === 'password' && inputRef\.current !== null && !inputRef\.current\.disabled/)
+  assert.ok(focusEffect.includes('inputRef.current.focus({ preventScroll: true })'))
+  assert.ok(!focusEffect.includes('coolingDown'), '密码输入框聚焦不等待冷却结束')
+  // 密码卡冷却期间整卡可输入，不应标成 aria-disabled；其它卡仍保持整卡禁用语义。
+  assert.match(source, /aria-disabled=\{coolingDown && kind !== 'password' \? 'true' : undefined\}/)
 })
 
 test('工具审批卡说明行：仅 tool-approval 卡用主标签色，sudo / question 卡保持次级色', () => {
@@ -453,6 +511,7 @@ test('客户端 apply：注册全局等待卡片注入与 composer 审批占位�
   assert.ok(!markup.includes('sudo 密码'))
   // 每张卡首次渲染先进入 2 秒冷却：整卡标出冷却态，两个决定按钮都必须禁用。
   assert.ok(markup.includes('data-root-password-cooling="true"'))
+  assert.ok(markup.includes('aria-disabled="true"'), '非密码卡冷却中整卡应标为不可操作')
   assert.ok((markup.match(/disabled=""/g) ?? []).length >= 2, '冷却中拒绝与允许按钮都应禁用')
   // 不再渲染任何冷却提示，也没有隐藏占位节点。
   assert.ok(!markup.includes('data-root-password-cooling-hint'))
@@ -860,7 +919,8 @@ test('客户端 apply：注册全局等待卡片注入与 composer 审批占位�
 })
 
 test('sudo 卡：不显示「请求来源」标题与主 / 子智能体行，只保留工作区行', () => {
-  // SSR 不执行轮询 effect：替换 React.useState 的首次初始值，把一条 sudo 提示直接交给首屏渲染。
+  // SSR 不执行轮询 effect：替换 React.useState 的前两次初始值（0 = prompts，1 = receivedAt），
+  // 把一条 sudo 提示直接交给「刚收到」的首屏渲染，使其处于冷却首帧而不是过期态。
   const require = createRequire(import.meta.url)
   const react = require('react')
   const { renderToStaticMarkup } = require('react-dom/server')
@@ -883,14 +943,13 @@ test('sudo 卡：不显示「请求来源」标题与主 / 子智能体行，只
       parentSessionId: 'main-1',
     },
   }]
-  let seed = true
+  let stateCalls = 0
   const seededReact = {
     ...react,
     useState(initial) {
-      if (seed) {
-        seed = false
-        return react.useState(sudoPrompts)
-      }
+      const index = stateCalls++
+      if (index === 0) return react.useState(sudoPrompts)
+      if (index === 1) return react.useState(Date.now())
       return react.useState(initial)
     },
   }
@@ -968,6 +1027,20 @@ test('sudo 卡：不显示「请求来源」标题与主 / 子智能体行，只
     resolveText: text => text.zh ?? text.en,
   }))
   assert.ok(markup.includes('data-root-password-source="sudo"'))
+  // 冷却首帧：密码输入框与显示 / 隐藏按钮已经可用，决定按钮仍禁用；整卡不标 aria-disabled。
+  assert.ok(markup.includes('data-root-password-cooling="true"'), '首帧应处于冷却态')
+  const passwordInputTag = markup.match(/<input[^>]*class="dsh-root-password-input"[^>]*>/)?.[0]
+  assert.ok(passwordInputTag !== undefined, 'sudo 卡应渲染密码输入框')
+  assert.ok(!/\sdisabled=""/.test(passwordInputTag), '冷却首帧密码输入框不应禁用，出现即可输入密码')
+  const eyeButtonTag = markup.match(/<button[^>]*class="dsh-root-password-eye"[^>]*>/)?.[0]
+  assert.ok(eyeButtonTag !== undefined, 'sudo 卡应渲染显示 / 隐藏按钮')
+  assert.ok(!/\sdisabled=""/.test(eyeButtonTag), '冷却首帧显示 / 隐藏按钮不应禁用')
+  const decisionButtons = markup.match(/<button[^>]*class="dsh-root-password-button[^"]*"[^>]*>/g) ?? []
+  assert.equal(decisionButtons.length, 2, 'sudo 卡应有取消与提交两个决定按钮')
+  for (const button of decisionButtons) {
+    assert.ok(/\sdisabled=""/.test(button), '冷却期间取消与提交按钮仍应禁用')
+  }
+  assert.ok(!markup.includes('aria-disabled="true"'), '密码输入框可用时整卡不应标为 aria-disabled')
   assert.ok(!markup.includes('data-root-password-kind='), 'sudo 卡不带 approval kind 标记，说明样式不受工具审批卡覆写影响')
   assert.ok(markup.includes('以 root 权限运行命令'))
   const sudoTitleId = markup.match(/<h2 id="([^"]+)" class="dsh-root-password-title">/)?.[1]
@@ -999,7 +1072,7 @@ test('sudo 卡：不显示「请求来源」标题与主 / 子智能体行，只
   assert.deepEqual(sudoDescribedBy, [sudoIntroId, sudoWarningId, sudoCommandId])
 
   // 无工作区时不渲染工作区行，也不补出主 / 子智能体行。
-  seed = true
+  stateCalls = 0
   const noWorkspaceSudoMarkup = renderToStaticMarkup(react.createElement(overlay.component, {
     t: translateZh,
     pendingInteractions,

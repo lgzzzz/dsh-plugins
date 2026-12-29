@@ -1,7 +1,9 @@
 /**
  * 卡片样式：类名统一 `dsh-root-password-*` 前缀，颜色只用宿主主题令牌 `--dsw-alias-*` /
- * `--dsw-*`，深浅色自动跟随。尺寸、圆角、字体与焦点环尽量对齐 DSH 自带的 Modal / 表单控件；
- * 遮罩与卡片通过文档 portal 挂到 body，不再受 `shell.overlay` 所在层 stacking context 限制。
+ * `--dsw-*`，深浅色自动跟随。卡片内所有文字统一 14px / 22px（标题、说明、标签、命令、输入框、
+ * 按钮与底部信息一致），层级只由字重、颜色与等宽字体区分；圆角与焦点环尽量对齐 DSH 自带的
+ * Modal / 表单控件；遮罩与卡片通过文档 portal 挂到 body，不再受 `shell.overlay` 所在层
+ * stacking context 限制。
  */
 
 /** 样式表文本。 */
@@ -37,6 +39,8 @@ export const CARD_CSS = `
   border-radius: var(--dsw-radius-panel, var(--dsw-radius-lg, 12px));
   background: var(--dsw-alias-bg-layer-2);
   color: var(--dsw-alias-label-primary);
+  font-size: 14px;
+  line-height: 22px;
   box-shadow: var(--dsw-elevation-prominent);
 }
 .dsh-root-password-card:focus {
@@ -56,15 +60,15 @@ export const CARD_CSS = `
 }
 .dsh-root-password-title {
   margin: 0;
-  font-size: 16px;
-  line-height: 24px;
+  font-size: 14px;
+  line-height: 22px;
   font-weight: 600;
   color: var(--dsw-alias-label-primary);
 }
 .dsh-root-password-attempt {
   flex: none;
-  font-size: 12px;
-  line-height: 18px;
+  font-size: 14px;
+  line-height: 22px;
   color: var(--dsw-alias-label-secondary);
 }
 .dsh-root-password-intro {
@@ -83,8 +87,8 @@ export const CARD_CSS = `
   padding: 8px 10px;
   border-radius: 8px;
   background: var(--dsw-alias-bg-layer-1);
-  font-size: 12px;
-  line-height: 18px;
+  font-size: 14px;
+  line-height: 22px;
   overflow-wrap: anywhere;
 }
 .dsh-root-password-warning,
@@ -99,8 +103,8 @@ export const CARD_CSS = `
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
   gap: 4px 10px;
-  font-size: 12px;
-  line-height: 18px;
+  font-size: 14px;
+  line-height: 22px;
 }
 .dsh-root-password-meta-label {
   color: var(--dsw-alias-label-secondary);
@@ -121,8 +125,8 @@ export const CARD_CSS = `
   min-width: 0;
 }
 .dsh-root-password-label {
-  font-size: 12px;
-  line-height: 18px;
+  font-size: 14px;
+  line-height: 22px;
   color: var(--dsw-alias-label-secondary);
 }
 .dsh-root-password-params {
@@ -229,8 +233,8 @@ export const CARD_CSS = `
   background: var(--dsw-alias-bg-layer-1);
   color: var(--dsw-alias-label-primary);
   font-family: var(--ds-font-family-code, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace);
-  font-size: 13px;
-  line-height: 20px;
+  font-size: 14px;
+  line-height: 22px;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -269,7 +273,7 @@ export const CARD_CSS = `
   background: transparent;
   color: var(--dsw-alias-label-secondary);
   font: inherit;
-  font-size: 13px;
+  font-size: 14px;
   cursor: pointer;
 }
 .dsh-root-password-eye:hover:not(:disabled) {
@@ -281,8 +285,8 @@ export const CARD_CSS = `
 }
 .dsh-root-password-error {
   margin: 0;
-  font-size: 12px;
-  line-height: 18px;
+  font-size: 14px;
+  line-height: 22px;
   color: var(--dsw-alias-state-error-primary);
 }
 .dsh-root-password-foot {
@@ -291,8 +295,8 @@ export const CARD_CSS = `
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 4px 12px;
-  font-size: 12px;
-  line-height: 18px;
+  font-size: 14px;
+  line-height: 22px;
   color: var(--dsw-alias-label-secondary);
 }
 .dsh-root-password-expired {
@@ -337,35 +341,13 @@ export const CARD_CSS = `
   outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
   outline-offset: 2px;
 }
-/* 工具审批卡：标题、说明、工具标签 / 值、参数、命令、错误与按钮统一 14px / 22px；
-   层级仍由字重、颜色与等宽字体区分。sudo / root 卡片保持原字号。 */
-.dsh-root-password-card[data-root-password-source="approval"] {
-  font-size: 14px;
-  line-height: 22px;
-}
-.dsh-root-password-card[data-root-password-source="approval"] .dsh-root-password-title,
-.dsh-root-password-card[data-root-password-source="approval"] .dsh-root-password-intro,
-.dsh-root-password-card[data-root-password-source="approval"] .dsh-root-password-meta,
-.dsh-root-password-card[data-root-password-source="approval"] .dsh-root-password-label,
-.dsh-root-password-card[data-root-password-source="approval"] .dsh-root-password-param-value,
-.dsh-root-password-card[data-root-password-source="approval"] .dsh-root-password-param-empty,
-.dsh-root-password-card[data-root-password-source="approval"] .dsh-root-password-command,
-.dsh-root-password-card[data-root-password-source="approval"] .dsh-root-password-error,
-.dsh-root-password-card[data-root-password-source="approval"] .dsh-root-password-offline,
-.dsh-root-password-card[data-root-password-source="approval"] .dsh-root-password-foot,
-.dsh-root-password-card[data-root-password-source="approval"] .dsh-root-password-button {
-  font-size: 14px;
-  line-height: 22px;
-}
+/* 所有卡片（sudo / root、工具审批与 approval-intent question）的文字统一 14px / 22px，
+   由卡片基础样式与各元素样式共同保证；层级仍由字重、颜色与等宽字体区分。 */
 /* 工具审批卡的说明行用主标签色提高可读性；sudo / root 与 approval-intent question 卡仍用次级标签色。 */
 .dsh-root-password-card[data-root-password-source="approval"][data-root-password-kind="tool-approval"] .dsh-root-password-intro {
   color: var(--dsw-alias-label-primary);
 }
-@media (pointer: coarse) {
-  .dsh-root-password-input {
-    font-size: 16px;
-  }
-}
+/* 触屏粗指针也不再给输入框单设 16px：卡片内文字统一 14px / 22px。 */
 .dsh-root-password-composer-placeholder {
   box-sizing: border-box;
   margin: 0;

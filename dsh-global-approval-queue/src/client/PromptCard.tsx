@@ -19,9 +19,11 @@
  * `workingDirectoryHost` 投影非空且工具绑定执行主机时显示（值为 host id）。
  *
  * 没有候选时返回 `null`。卡片通过 `useDocumentPortal` 挂到 document.body。每张卡成为队首时先进入
- * 2 秒只读冷却（首帧无截止点即锁定，截止点在提交后的 effect 里起算；鼠标和键盘都不作答）；
- * 冷却结束后 document 捕获阶段只接管 Enter（同意 / 提交）与 Esc（拒绝 / 取消），并在前台卡片上
- * 拦下 Tab（不移动 / 不循环焦点）；Space 只在会激活按钮 / 复选框 / summary 时被拦下。
+ * 2 秒冷却（首帧无截止点即锁定，截止点在提交后的 effect 里起算）：提交 / 取消（拒绝 / 允许）按钮
+ * 禁用、Enter / Esc 作答被拦；密码卡例外，密码输入框与显示 / 隐藏按钮从首帧起就可用，并在卡片
+ * 出现时自动聚焦输入框（可直接输入密码）。冷却结束后 document 捕获阶段只接管 Enter（同意 / 提交）
+ * 与 Esc（拒绝 / 取消），并在前台卡片上拦下 Tab（不移动 / 不循环焦点）；Space 只在会激活按钮 /
+ * 复选框 / summary 时被拦下。
  */
 import {
   useCallback,
@@ -395,6 +397,7 @@ export function PromptCard({
   }, [])
 
   // 切换队首（含 sudo ↔ 审批）时清空敏感状态 / 旧错误 / 旧 busy，并把焦点交给新的主控件。
+  // 密码卡出现时输入框不受冷却禁用，因此首帧定时器就会把它聚焦，用户可直接输入密码。
   useEffect(() => {
     setPassword('')
     setRevealed(false)
@@ -465,7 +468,7 @@ export function PromptCard({
     setCooldown(syncCardCooldown(cooldown, currentKey, monotonicNow()))
   }, [currentKey, cooldown])
 
-  // 冷却结束的瞬间触发一次重渲染（按钮 / 输入框解除禁用、提示消失）；时钟用单调时间，
+  // 冷却结束的瞬间触发一次重渲染（决定按钮解除禁用、提示消失）；时钟用单调时间，
   // 每次到点后若仍未解锁（定时器偶发提前）会凭 cooldownTick 重新排一次。
   useEffect(() => {
     if (!coolingDown || cooldown === null || cooldown.key !== currentKey) return
@@ -474,8 +477,9 @@ export function PromptCard({
     return () => clearTimeout(timer)
   }, [coolingDown, currentKey, cooldown, cooldownTick])
 
-  // 冷却结束后把焦点交回主控件（密码卡片是输入框，其余是确认按钮），用户可立即输入或用
-  // Enter / Esc；若焦点已经在卡片内其它控件上，或另一层模态盖在上面，则不抢焦点。
+  // 冷却结束后若焦点不在卡片内，把它交回主控件（密码卡片是输入框，其余是确认按钮），用户可立即
+  // 输入或用 Enter / Esc；密码卡通常在出现时就已聚焦输入框，这里只兜底。若焦点已经在卡片内其它
+  // 控件上，或另一层模态盖在上面，则不抢焦点。
   // 所有程序化 focus 都带 preventScroll：长内容卡在窄屏下确认按钮可能位于滚动区下方，
   // 普通 focus() 会把卡片内部 scrollTop 拉走造成视觉跳动。
   const wasCoolingRef = useRef(true)
@@ -938,7 +942,7 @@ export function PromptCard({
         aria-label={approval !== null ? `${t('approvalToolLabel')} ${approval.toolName}` : undefined}
         aria-describedby={cardDescribedBy}
         aria-busy={busy}
-        aria-disabled={coolingDown ? 'true' : undefined}
+        aria-disabled={coolingDown && kind !== 'password' ? 'true' : undefined}
         tabIndex={-1}
         data-root-password-card=""
         data-root-password-cooling={coolingDown ? 'true' : undefined}
@@ -1080,7 +1084,7 @@ export function PromptCard({
                       autoCorrect="off"
                       autoCapitalize="off"
                       spellCheck={false}
-                      disabled={busy || coolingDown || expired}
+                      disabled={busy || expired}
                       aria-invalid={error !== null}
                       onChange={(event) => {
                         setPassword(event.target.value)
@@ -1092,7 +1096,7 @@ export function PromptCard({
                       className="dsh-root-password-eye"
                       aria-label={revealed ? t('hidePassword') : t('showPassword')}
                       aria-pressed={revealed}
-                      disabled={busy || coolingDown || expired}
+                      disabled={busy || expired}
                       onClick={() => { setRevealed(value => !value) }}
                     >
                       {revealed ? t('hide') : t('show')}
