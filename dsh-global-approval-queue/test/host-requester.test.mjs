@@ -1,6 +1,7 @@
 /**
- * 宿主装配：index.ts 用 ctx 构造 describeRequester 并交给 sudo_bash，
- * 经 `/root-password-api/pending` 看到的卡片应带上会话标题与代理名。
+ * 宿主装配：index.ts 把 describeRequester 交给 sudo_bash（不再传入 ctx），
+ * 经 `/root-password-api/pending` 看到的卡片只带请求会话 id 与（子会话的）父会话 id，
+ * 不读取 sessionProjections / subagents 服务。
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -87,6 +88,21 @@ function fakeResponse() {
   }
 }
 
+/** 记录 ctx.get 读取了哪些服务；只提供测试显式给出的服务。 */
+function recordingServices(entries = []) {
+  const requested = []
+  const services = new Map(entries)
+  return {
+    requested,
+    services: {
+      get(name) {
+        requested.push(name)
+        return services.get(name)
+      },
+    },
+  }
+}
+
 function pendingPrompts(routes) {
   const route = routes.find(item => item.path === PENDING_PATH)
   assert.ok(route, '应注册 /root-password-api/pending 路由')
@@ -106,25 +122,9 @@ async function waitForPending(routes, timeoutMs = 2000) {
   }
 }
 
-test('index.ts 装配：卡片 requester 经 ctx 的 sessionProjections 与 subagents 读出', async () => {
-  const session = { header: { id: 'sess-wire' } }
-  const agent = { id: 'sess-wire', session }
-  const calls = { projections: [], names: [] }
-  const services = new Map([
-    ['shell', fakeShell()],
-    ['sessionProjections', {
-      getProjections(subject, keys) {
-        calls.projections.push({ subject, keys })
-        return { asOfSeq: 0, values: { title: 'Wiring title' }, meta: {} }
-      },
-    }],
-    ['subagents', {
-      namesOf(subject) {
-        calls.names.push(subject)
-        return { self: 'lead' }
-      },
-    }],
-  ])
+test('index.ts 装配：root 会话的 requester 只有 sessionId，不依赖 sessionProjections / subagents', async () => {
+  const agent = { id: 'sess-wire', session: { header: { id: 'sess-wire' } } }
+  const { requested, services } = recordingServices([['shell', fakeShell()]])
   const fake = fakeContext(services)
   apply(fake.ctx, {})
 
@@ -138,46 +138,22 @@ test('index.ts 装配：卡片 requester 经 ctx 的 sessionProjections 与 suba
 
   const prompt = await waitForPending(fake.routes)
   assert.equal(prompt.kind, 'password')
-  assert.deepEqual(prompt.requester, {
-    sessionId: 'sess-wire',
-    sessionTitle: 'Wiring title',
-    agentName: 'lead',
-    agentKind: 'main',
-  })
-  assert.deepEqual(calls.projections, [{ subject: session, keys: ['title'] }])
-  assert.deepEqual(calls.names, [agent])
+  assert.deepEqual(prompt.requester, { sessionId: 'sess-wire' })
+  assert.ok(!('parentSessionId' in prompt.requester))
+  assert.ok(!requested.includes('sessionProjections'), '不应读取 sessionProjections 服务')
+  assert.ok(!requested.includes('subagents'), '不应读取 subagents 服务')
 
   // 卸载插件：等待中的提示被拒绝，工具调用收尾（未执行命令）。
   for (const dispose of fake.effects) dispose()
   await assert.rejects(done, /no longer available/)
 })
 
-test('index.ts 装配：子智能体 requester 带 subagent identity 投影的创建标签', async () => {
-  const session = { header: { id: 'child-wire', origin: 'subagent', parentSession: 'root-wire' } }
-  const agent = { id: 'child-wire', session }
-  const calls = { projections: [], names: [] }
-  const services = new Map([
-    ['shell', fakeShell()],
-    ['sessionProjections', {
-      getProjections(subject, keys) {
-        calls.projections.push({ subject, keys })
-        if (keys.includes('subagent')) {
-          return {
-            asOfSeq: 0,
-            values: { subagent: { mode: 'continuable', label: '整理日志', seq: 1 } },
-            meta: {},
-          }
-        }
-        return { asOfSeq: 0, values: { title: '子会话标题' }, meta: {} }
-      },
-    }],
-    ['subagents', {
-      namesOf(subject) {
-        calls.names.push(subject)
-        return { self: 'lead/log-reader' }
-      },
-    }],
-  ])
+test('index.ts 装配：子智能体 requester 带 parentSessionId，不读取展示服务', async () => {
+  const agent = {
+    id: 'child-wire',
+    session: { header: { id: 'child-wire', origin: 'subagent', parentSession: 'root-wire' } },
+  }
+  const { requested, services } = recordingServices([['shell', fakeShell()]])
   const fake = fakeContext(services)
   apply(fake.ctx, {})
 
@@ -193,17 +169,10 @@ test('index.ts 装配：子智能体 requester 带 subagent identity 投影的�
   assert.equal(prompt.kind, 'password')
   assert.deepEqual(prompt.requester, {
     sessionId: 'child-wire',
-    sessionTitle: '子会话标题',
-    agentName: 'lead/log-reader',
-    agentKind: 'subagent',
-    subagentLabel: '整理日志',
     parentSessionId: 'root-wire',
   })
-  assert.deepEqual(calls.projections, [
-    { subject: session, keys: ['title'] },
-    { subject: session, keys: ['subagent'] },
-  ])
-  assert.deepEqual(calls.names, [agent])
+  assert.ok(!requested.includes('sessionProjections'), '不应读取 sessionProjections 服务')
+  assert.ok(!requested.includes('subagents'), '不应读取 subagents 服务')
 
   for (const dispose of fake.effects) dispose()
   await assert.rejects(done, /no longer available/)

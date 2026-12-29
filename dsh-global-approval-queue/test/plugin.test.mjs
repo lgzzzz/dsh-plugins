@@ -150,8 +150,12 @@ test('客户端产物：模块加载格式、必要的 UI 字符串与不使用�
   assert.ok(!bundle.includes('dsh-root-password-requester-heading'))
   assert.ok(bundle.includes('原始参数'))
   assert.ok(bundle.includes('（无参数）'))
-  assert.ok(bundle.includes('主智能体'))
-  assert.ok(bundle.includes('子智能体'))
+  assert.ok(!bundle.includes('主智能体'))
+  assert.ok(!bundle.includes('子智能体'))
+  assert.ok(!bundle.includes('requesterMain'))
+  assert.ok(!bundle.includes('requesterSubagentLabel'))
+  assert.ok(!bundle.includes('requesterDisplay'))
+  assert.ok(!bundle.includes('shortSessionId'))
   assert.ok(bundle.includes('requesterWorkspace: "工作区"'))
   assert.ok(bundle.includes('requesterWorkspace: "Workspace"'))
   assert.ok(bundle.includes('requesterRemoteHost: "远程主机"'))
@@ -181,17 +185,17 @@ test('PromptCard 的程序化 focus 全部带 preventScroll（长卡解锁不滚
   }
 })
 
-test('locale 已移除旧标题键，保留参数与来源行文案', () => {
+test('locale 已移除旧标题键与主 / 子智能体键，保留参数与工作区 / 远程主机文案', () => {
   for (const dictionary of [zh, en]) {
     assert.ok(!('approvalParamsLabel' in dictionary))
     assert.ok(!('approvalRequesterLabel' in dictionary))
     assert.ok(!('cooldownHint' in dictionary))
     assert.ok(!('approvalCommandLabel' in dictionary))
+    assert.ok(!('requesterMain' in dictionary))
+    assert.ok(!('requesterSubagentLabel' in dictionary))
   }
   assert.equal(zh.approvalParamsEmpty, '（无参数）')
   assert.equal(zh.approvalRawArguments, '原始参数')
-  assert.equal(zh.requesterMain, '主智能体')
-  assert.equal(zh.requesterSubagentLabel, '子智能体')
   assert.equal(zh.requesterWorkspace, '工作区')
   assert.equal(en.requesterWorkspace, 'Workspace')
   assert.equal(zh.requesterRemoteHost, '远程主机')
@@ -399,7 +403,7 @@ test('客户端 apply：注册全局等待卡片注入与 composer 审批占位�
     },
   }
   // 审批请求来自子会话 sub-1，其父会话 main-1 属于「主会话工作区」；子会话自己被算在另一个工作区，
-  // 用来确认「工作区」取的是父会话（主智能体行）而不是请求会话本身。
+  // 用来确认「工作区」取的是父会话而不是请求会话本身。
   workspaceItems = [
     { workspaceId: 'ws-main', title: '主会话工作区', path: '/Users/lz/main', sessionIds: ['main-1'] },
     { workspaceId: 'ws-sub', title: '子会话工作区', path: '/Users/lz/sub', sessionIds: ['sub-1'] },
@@ -437,50 +441,23 @@ test('客户端 apply：注册全局等待卡片注入与 composer 审批占位�
   assert.ok(!markup.includes('data-root-password-cooldown-state'))
   assert.ok(!markup.includes('dsh-root-password-cooldown'))
   assert.ok(!markup.includes('请稍候，冷却结束后再操作。'))
-  // 审批卡移除按键说明、黄色警告与「请求来源」标题；主智能体会话标题与子智能体创建标签保留。
+  // 审批卡移除按键说明、黄色警告与「请求来源」标题，也不再显示主 / 子智能体、会话标题或创建标签。
   assert.ok(!markup.includes('按 Enter 允许一次'))
   assert.ok(!markup.includes('Esc 拒绝'))
   assert.ok(!markup.includes('批准后该工具调用会继续执行'))
   assert.ok(!markup.includes('dsh-root-password-warning'))
   assert.ok(!markup.includes('请求来源'))
-  assert.ok(markup.includes('主智能体'))
-  assert.ok(markup.includes('子智能体'))
-  assert.ok(markup.includes('主会话'))
-  assert.ok(markup.includes('整理日志'))
-  assert.ok(!markup.includes('子会话标题'), '子智能体行显示创建标签，不显示会话标题')
-  assert.ok(!markup.includes('log-reader'), '请求来源不显示子智能体名')
-  assert.ok(!markup.includes('sub-1）'), '请求来源不显示短会话 id')
+  assert.ok(!markup.includes('主智能体'), '审批卡不再显示主智能体行')
+  assert.ok(!markup.includes('子智能体'), '审批卡不再显示子智能体行')
+  assert.ok(!markup.includes('>主会话</span>'), '审批卡不显示父会话标题')
+  assert.ok(!markup.includes('子会话标题'), '审批卡不显示子会话标题')
+  assert.ok(!markup.includes('整理日志'), '审批卡不显示子智能体创建标签')
+  assert.ok(!markup.includes('log-reader'), '审批卡不显示代理名')
   assert.ok(markup.includes('>工作区</span>'), '审批卡应显示工作区标签')
-  assert.ok(markup.includes('主会话工作区'), '工作区应取主智能体（父）会话所属工作区')
+  assert.ok(markup.includes('主会话工作区'), '工作区应取父会话所属工作区')
   assert.ok(!markup.includes('子会话工作区'), '子智能体请求不取子会话自己的工作区')
   assert.ok(markup.indexOf('>工具</span>') >= 0, '审批卡应显示工具标签')
-  assert.ok(markup.indexOf('>主智能体</span>') < markup.indexOf('>子智能体</span>'), '主智能体应排在子智能体前面')
-  assert.ok(markup.indexOf('>子智能体</span>') < markup.indexOf('>工作区</span>'), '工作区应排在子智能体后面')
   assert.ok(markup.indexOf('>工作区</span>') < markup.indexOf('>工具</span>'), '工作区应紧邻工具上方')
-
-  // 创建标签缺失时退回旧的子会话标题（不显示 name / 短 id）。
-  const listedNoLabel = {
-    ...listed,
-    projectionsBySession: {
-      'main-1': {
-        ...listed.projectionsBySession['main-1'],
-        values: {
-          subagentCatalog: [{ id: 'sub-1', createdAt: 1, mode: 'one-shot', name: 'log-reader' }],
-        },
-      },
-    },
-  }
-  const noLabelMarkup = renderToStaticMarkup(react.createElement(overlay.component, {
-    t: translate,
-    pendingInteractions: pendingSource,
-    sessionList: { getSnapshot: () => listedNoLabel, subscribe: () => () => {} },
-    workspaceList,
-    sessions,
-    resolveText: text => text.zh ?? text.en,
-  }))
-  assert.ok(noLabelMarkup.includes('主智能体') && noLabelMarkup.includes('子智能体'))
-  assert.ok(noLabelMarkup.includes('子会话标题'), '标签缺失时回退子会话的会话标题')
-  assert.ok(!noLabelMarkup.includes('log-reader'), '回退时不显示子智能体名')
 
   // 工作区列表尚未到达（或会话未归组）时不渲染「工作区」行。
   const noWorkspaceMarkup = renderToStaticMarkup(react.createElement(overlay.component, {
@@ -492,15 +469,12 @@ test('客户端 apply：注册全局等待卡片注入与 composer 审批占位�
     resolveText: text => text.zh ?? text.en,
   }))
   assert.ok(!noWorkspaceMarkup.includes('>工作区</span>'))
-  assert.ok(noWorkspaceMarkup.includes('主智能体'))
-  assert.ok(
-    noWorkspaceMarkup.indexOf('>主智能体</span>') < noWorkspaceMarkup.indexOf('>子智能体</span>'),
-    '无工作区时主智能体仍排在子智能体前面',
-  )
-  assert.ok(
-    noWorkspaceMarkup.indexOf('>子智能体</span>') < noWorkspaceMarkup.indexOf('>工具</span>'),
-    '无工作区时工具行仍排在最后',
-  )
+  assert.ok(!noWorkspaceMarkup.includes('>远程主机</span>'))
+  assert.ok(!noWorkspaceMarkup.includes('主智能体'))
+  assert.ok(!noWorkspaceMarkup.includes('子智能体'))
+  const noWorkspaceMeta = noWorkspaceMarkup.match(/<div class="dsh-root-password-meta">([\s\S]*?)<\/div>/)?.[1] ?? ''
+  assert.ok(noWorkspaceMeta.includes('>工具</span>'), '无工作区时工具行仍是 meta 唯一一行')
+  assert.ok(!noWorkspaceMeta.includes('>工作区</span>'))
 
   // 取不到请求会话 / 来源时仍渲染工具行，且它是 meta 唯一一行。
   const orphanApproval = { ...renderedApproval, key: 'approval:orphan', sessionId: undefined }
@@ -520,12 +494,11 @@ test('客户端 apply：注册全局等待卡片注入与 composer 审批占位�
   }))
   assert.ok(orphanMarkup.includes('>工具</span>') && orphanMarkup.includes('bash'), '无来源时仍应显示工具行')
   assert.ok(!orphanMarkup.includes('>工作区</span>'))
-  assert.ok(!orphanMarkup.includes('>主智能体</span>'))
-  assert.ok(!orphanMarkup.includes('>子智能体</span>'))
+  assert.ok(!orphanMarkup.includes('主智能体') && !orphanMarkup.includes('子智能体'))
 
   // 审批卡的命令与远程主机来自订阅 effect；SSR 不跑 effect，因此把第 11 个 useState（index 10，toolCall）
   // 与追加在末尾的远程主机 state（index 12）直接种子化，验证整张卡的阅读顺序：
-  // 主智能体 → 子智能体 → 远程主机 → 工作区 → 工具 → 说明 → 命令，且命令块没有标题。
+  // 远程主机 → 工作区 → 工具 → 说明 → 命令，且命令块没有标题。
   let stateCalls = 0
   const seededApprovalReact = {
     ...react,
@@ -562,8 +535,6 @@ test('客户端 apply：注册全局等待卡片注入与 composer 审批占位�
     resolveText: text => text.zh ?? text.en,
   }))
   const order = [
-    ['主智能体', seededMarkup.indexOf('>主智能体</span>')],
-    ['子智能体', seededMarkup.indexOf('>子智能体</span>')],
     ['远程主机', seededMarkup.indexOf('>远程主机</span>')],
     ['工作区', seededMarkup.indexOf('>工作区</span>')],
     ['工具', seededMarkup.indexOf('>工具</span>')],
@@ -577,6 +548,7 @@ test('客户端 apply：注册全局等待卡片注入与 composer 审批占位�
       `${order[index - 1][0]}应排在${order[index][0]}之前`,
     )
   }
+  assert.ok(!seededMarkup.includes('主智能体') && !seededMarkup.includes('子智能体'))
   assert.ok(seededMarkup.includes('ssh-lgz'), '远程主机行应显示 host id')
   assert.ok(
     seededMarkup.includes('class="dsh-root-password-meta-label">远程主机</span>')
@@ -599,7 +571,7 @@ test('客户端 apply：注册全局等待卡片注入与 composer 审批占位�
 
   // 追加的 SSR 场景（SSR 不跑 effect，同样按 index 10 / 12 种子化 toolCall 与 remoteHost）：
   // 本地 host=null 不显示远程主机行；非绑定工具即使 host 非空也不显示；工作区缺失时远程主机行
-  // 仍紧跟子智能体并在工具行之前；requester 信息缺失但 host 存在时仍显示远程主机行。
+  // 直接紧邻工具行上方；requester 信息缺失但 host 存在时仍显示远程主机行。
   const renderSeededApproval = ({
     approvalItem,
     remoteHostSeed,
@@ -650,8 +622,8 @@ test('客户端 apply：注册全局等待卡片注入与 composer 审批占位�
     toolCallSeed,
   })
   assert.ok(!localHostMarkup.includes('>远程主机</span>'), '本地 host=null 不显示远程主机行')
-  assert.ok(localHostMarkup.indexOf('>子智能体</span>') < localHostMarkup.indexOf('>工作区</span>'))
-  assert.ok(localHostMarkup.indexOf('>工作区</span>') < localHostMarkup.indexOf('>工具</span>'))
+  assert.ok(!localHostMarkup.includes('主智能体') && !localHostMarkup.includes('子智能体'))
+  assert.ok(localHostMarkup.indexOf('>工作区</span>') < localHostMarkup.indexOf('>工具</span>'), '无远程主机时工作区紧邻工具上方')
 
   const pmApproval = { ...renderedApproval, key: 'approval:pm', toolName: 'plugin_manager' }
   const pmApprovalKey = approvalQueueKey('sub-1', 'approval:pm')
@@ -671,10 +643,7 @@ test('客户端 apply：注册全局等待卡片注入与 composer 审批占位�
   })
   assert.ok(noWorkspaceHostMarkup.includes('>远程主机</span>'), '工作区缺失时仍显示远程主机行')
   assert.ok(!noWorkspaceHostMarkup.includes('>工作区</span>'))
-  assert.ok(
-    noWorkspaceHostMarkup.indexOf('>子智能体</span>') < noWorkspaceHostMarkup.indexOf('>远程主机</span>'),
-    '无工作区时远程主机行仍紧跟子智能体行',
-  )
+  assert.ok(!noWorkspaceHostMarkup.includes('主智能体') && !noWorkspaceHostMarkup.includes('子智能体'))
   assert.ok(
     noWorkspaceHostMarkup.indexOf('>远程主机</span>') < noWorkspaceHostMarkup.indexOf('>工具</span>'),
     '无工作区时远程主机行仍在工具行之前',
@@ -697,7 +666,7 @@ test('客户端 apply：注册全局等待卡片注入与 composer 审批占位�
     workspaceSnapshot: emptyWorkspaces,
   })
   assert.ok(orphanHostMarkup.includes('>远程主机</span>') && orphanHostMarkup.includes('ssh-lgz'), 'requester 信息缺失但 host 存在时仍显示远程主机行')
-  assert.ok(!orphanHostMarkup.includes('>主智能体</span>') && !orphanHostMarkup.includes('>子智能体</span>'))
+  assert.ok(!orphanHostMarkup.includes('主智能体') && !orphanHostMarkup.includes('子智能体'))
   assert.ok(!orphanHostMarkup.includes('>工作区</span>'))
   assert.ok(orphanHostMarkup.indexOf('>远程主机</span>') < orphanHostMarkup.indexOf('>工具</span>'), 'requester 缺失时远程主机行仍在工具行之前')
 
@@ -758,17 +727,35 @@ test('客户端 apply：注册全局等待卡片注入与 composer 审批占位�
   assert.ok(appMarkup.includes('记住对此应用的选择'))
   assert.ok(appMarkup.includes('本会话允许'))
   assert.ok(appMarkup.includes('拒绝 (25s)'))
-  assert.ok(appMarkup.includes('主智能体') && appMarkup.includes('子智能体'))
-  assert.ok(appMarkup.includes('主会话') && appMarkup.includes('整理日志'))
+  assert.ok(!appMarkup.includes('主智能体'), 'CUA 卡不再显示主智能体行')
+  assert.ok(!appMarkup.includes('子智能体'), 'CUA 卡不再显示子智能体行')
+  assert.ok(!appMarkup.includes('>主会话</span>'), 'CUA 卡不显示父会话标题')
+  assert.ok(!appMarkup.includes('整理日志'), 'CUA 卡不显示子智能体创建标签')
   assert.ok(appMarkup.includes('>工作区</span>') && appMarkup.includes('主会话工作区'))
-  assert.ok(appMarkup.indexOf('>工作区</span>') < appMarkup.indexOf('>主智能体</span>'), '工作区应在主智能体上方')
-  assert.ok(!appMarkup.includes('子会话工作区'))
-  assert.ok(!appMarkup.includes('子会话标题'), 'CUA 卡显示子智能体创建标签，不显示会话标题')
+  assert.ok(
+    appMarkup.indexOf('允许后，智能体将能够查看并操作此应用') < appMarkup.indexOf('>工作区</span>'),
+    '工作区行仍在描述之后',
+  )
+  assert.ok(!appMarkup.includes('子会话工作区'), 'CUA 卡的工作区取父会话所属工作区')
+  assert.ok(!appMarkup.includes('子会话标题'), 'CUA 卡不显示子会话标题')
   assert.ok(!appMarkup.includes('log-reader'))
   assert.ok(!appMarkup.includes('请求来源'))
   assert.ok(!appMarkup.includes('确认工具调用'))
   assert.ok(!appMarkup.includes('将执行的命令'))
   assert.ok(!appMarkup.includes('工具参数'))
+
+  // 没有工作区归属时 CUA 卡也不渲染工作区行，更不会退回显示主 / 子智能体。
+  const appNoWorkspaceMarkup = renderToStaticMarkup(react.createElement(overlay.component, {
+    t: translate,
+    pendingInteractions: { getSnapshot: () => appMap, subscribe: () => () => {} },
+    sessionList: listedSource,
+    workspaceList: emptyWorkspaces,
+    sessions,
+    resolveText: text => text.zh ?? text.en,
+  }))
+  assert.ok(!appNoWorkspaceMarkup.includes('>工作区</span>'))
+  assert.ok(!appNoWorkspaceMarkup.includes('主智能体') && !appNoWorkspaceMarkup.includes('子智能体'))
+  assert.ok(appNoWorkspaceMarkup.includes('允许智能体自动操作此应用吗？'))
 
   // CUA system input：只有上游实际给出的标题 / 描述 / 允许文案与倒计时，不凭空加 subject / warning / remember。
   const systemQuestion = {
@@ -806,7 +793,8 @@ test('客户端 apply：注册全局等待卡片注入与 composer 审批占位�
   assert.ok(systemMarkup.includes('授权仅在当前会话内有效，关闭会话或重启 DeepSeek Harness 后自动失效。'))
   assert.ok(systemMarkup.includes('本会话允许'))
   assert.ok(systemMarkup.includes('拒绝 (25s)'))
-  assert.ok(systemMarkup.includes('主会话') && systemMarkup.includes('整理日志'))
+  assert.ok(!systemMarkup.includes('主智能体') && !systemMarkup.includes('子智能体'))
+  assert.ok(!systemMarkup.includes('>主会话</span>') && !systemMarkup.includes('整理日志'))
   assert.ok(systemMarkup.includes('>工作区</span>') && systemMarkup.includes('主会话工作区'))
   assert.ok(!systemMarkup.includes('子会话标题'))
   assert.ok(!systemMarkup.includes('log-reader'))
@@ -838,7 +826,8 @@ test('客户端 apply：注册全局等待卡片注入与 composer 审批占位�
   assert.ok(genericMarkup.includes('Vendor detail'))
   assert.ok(genericMarkup.includes('Approve vendor'))
   assert.ok(genericMarkup.includes('拒绝'))
-  assert.ok(genericMarkup.includes('主会话') && genericMarkup.includes('整理日志'))
+  assert.ok(!genericMarkup.includes('主智能体') && !genericMarkup.includes('子智能体'))
+  assert.ok(!genericMarkup.includes('>主会话</span>') && !genericMarkup.includes('整理日志'))
   assert.ok(genericMarkup.includes('>工作区</span>') && genericMarkup.includes('主会话工作区'))
   assert.ok(!genericMarkup.includes('子会话标题'))
   assert.ok(!genericMarkup.includes('log-reader'))
@@ -848,7 +837,7 @@ test('客户端 apply：注册全局等待卡片注入与 composer 审批占位�
   for (const dispose of effects) dispose()
 })
 
-test('sudo 卡：不显示「请求来源」标题，保留主 / 子智能体行', () => {
+test('sudo 卡：不显示「请求来源」标题与主 / 子智能体行，只保留工作区行', () => {
   // SSR 不执行轮询 effect：替换 React.useState 的首次初始值，把一条 sudo 提示直接交给首屏渲染。
   const require = createRequire(import.meta.url)
   const react = require('react')
@@ -869,9 +858,6 @@ test('sudo 卡：不显示「请求来源」标题，保留主 / 子智能体行
     remainingMs: 120_000,
     requester: {
       sessionId: 'sub-1',
-      sessionTitle: '子会话标题',
-      agentKind: 'subagent',
-      agentName: 'log-reader',
       parentSessionId: 'main-1',
     },
   }]
@@ -965,14 +951,20 @@ test('sudo 卡：不显示「请求来源」标题，保留主 / 子智能体行
   assert.ok(markup.includes('apt-get install -y nginx'))
   assert.ok(!markup.includes('请求来源'))
   assert.ok(!markup.includes('dsh-root-password-requester-heading'))
-  assert.ok(markup.includes('主智能体') && markup.includes('主会话'))
-  assert.ok(markup.includes('子智能体') && markup.includes('整理日志'))
+  assert.ok(!markup.includes('主智能体'), 'sudo 卡不再显示主智能体行')
+  assert.ok(!markup.includes('子智能体'), 'sudo 卡不再显示子智能体行')
+  assert.ok(!markup.includes('>主会话</span>'), 'sudo 卡不显示父会话标题')
+  assert.ok(!markup.includes('整理日志'), 'sudo 卡不显示子智能体创建标签')
   assert.ok(markup.includes('>工作区</span>') && markup.includes('主会话工作区'))
   assert.ok(!markup.includes('子会话工作区'), 'sudo 卡的工作区取父会话所属工作区')
-  assert.ok(markup.indexOf('>工作区</span>') < markup.indexOf('>主智能体</span>'), '工作区应在主智能体上方')
-  assert.ok(!markup.includes('子会话标题'), 'sudo 卡显示子智能体创建标签，不显示会话标题')
-  assert.ok(!markup.includes('log-reader'), '请求来源不显示子智能体名')
-  assert.ok(!markup.includes('sub-1'), '请求来源不显示会话 id')
+  assert.ok(
+    markup.indexOf('安装 nginx') < markup.indexOf('>工作区</span>'),
+    '工作区行仍在用途说明之后',
+  )
+  assert.ok(markup.indexOf('>工作区</span>') < markup.indexOf('apt-get install -y nginx'), '工作区行仍在命令之前')
+  assert.ok(!markup.includes('子会话标题'), 'sudo 卡不显示会话标题')
+  assert.ok(!markup.includes('log-reader'), 'sudo 卡不显示代理名')
+  assert.ok(!markup.includes('sub-1'), 'sudo 卡不显示会话 id')
   // 说明位置未变：sudo 的 aria-describedby 仍是 说明 → 警告 → 命令。
   const sudoIntroId = markup.match(/<p id="([^"]+)" class="dsh-root-password-intro"/)?.[1]
   const sudoWarningId = markup.match(/<p id="([^"]+)" class="dsh-root-password-warning"/)?.[1]
@@ -980,6 +972,20 @@ test('sudo 卡：不显示「请求来源」标题，保留主 / 子智能体行
   const sudoDescribedBy = markup.match(/aria-describedby="([^"]*)"/)?.[1]?.split(' ') ?? []
   assert.ok(sudoIntroId !== undefined && sudoWarningId !== undefined && sudoCommandId !== undefined)
   assert.deepEqual(sudoDescribedBy, [sudoIntroId, sudoWarningId, sudoCommandId])
+
+  // 无工作区时不渲染工作区行，也不补出主 / 子智能体行。
+  seed = true
+  const noWorkspaceSudoMarkup = renderToStaticMarkup(react.createElement(overlay.component, {
+    t: translateZh,
+    pendingInteractions,
+    sessionList,
+    workspaceList: { getSnapshot: () => ({ items: [] }), subscribe: () => () => {} },
+    sessions,
+    resolveText: text => text.zh ?? text.en,
+  }))
+  assert.ok(!noWorkspaceSudoMarkup.includes('>工作区</span>'))
+  assert.ok(!noWorkspaceSudoMarkup.includes('主智能体') && !noWorkspaceSudoMarkup.includes('子智能体'))
+  assert.ok(noWorkspaceSudoMarkup.includes('apt-get install -y nginx'))
 })
 
 test('审批卡参数区：全部参数直接显示、命令去重、转义与边界', () => {

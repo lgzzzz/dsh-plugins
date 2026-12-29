@@ -172,9 +172,7 @@ test('pending 带 requester：省略或 null 时为 null，传入时原样出现
   const second = store.ask(request({ requester: null }), new AbortController().signal)
   const requester = {
     sessionId: 'sess-1',
-    sessionTitle: 'Deploy the app',
-    agentName: 'lead',
-    agentKind: 'main',
+    parentSessionId: 'parent-1',
   }
   const third = store.ask(request({ requester }), new AbortController().signal)
   const pending = store.pending()
@@ -183,6 +181,7 @@ test('pending 带 requester：省略或 null 时为 null，传入时原样出现
   assert.equal(pending[1].requester, null)
   assert.deepEqual(pending[2].requester, requester)
   assert.equal(pending[2].requester, requester, '公开视图原样带出请求者对象')
+  assert.deepEqual(Object.keys(pending[2].requester), ['sessionId', 'parentSessionId'])
   store.answer(pending[0].id, 'submit', 'pw-a')
   store.answer(pending[1].id, 'submit', 'pw-b')
   store.answer(pending[2].id, 'submit', 'pw-c')

@@ -19,7 +19,7 @@ export interface SudoToolDependencies {
   readonly prompts: PromptStore
   readonly executor: SudoExecutor
   readonly getWorkingDirectory: () => WorkingDirectoryLike | undefined
-  /** 从 `exec.agent` 读请求会话/代理；不传或读不到时为 null。 */
+  /** 从 `exec.agent` 读请求会话（用于解析工作区）；不传或读不到时为 null。 */
   readonly describeRequester?: (agent: unknown) => PromptRequester | null
 }
 

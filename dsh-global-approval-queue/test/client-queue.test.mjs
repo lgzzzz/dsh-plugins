@@ -25,8 +25,6 @@ import {
   isExecutionHostTool,
   orderQueue,
   remoteHostOf,
-  requesterDisplay,
-  shortSessionId,
   sourceWorkspaceOf,
   sudoQueueKey,
   watchApprovalToolCall,
@@ -324,48 +322,16 @@ test('approvalReasonText：displayReason 优先，其次 reason，最后兜底',
   )
 })
 
-test('shortSessionId 与 requesterDisplay：无标题用短 id，主 / 子代理标签数据', () => {
-  assert.equal(shortSessionId('abc'), 'abc')
-  assert.equal(shortSessionId('123456789012'), '123456789012')
-  assert.equal(shortSessionId('1234567890123'), '12345678…')
-
-  assert.equal(requesterDisplay(null), null)
-  assert.equal(requesterDisplay(undefined), null)
-
-  const main = requesterDisplay({ sessionId: '1234567890abcdef', agentKind: 'main' })
-  assert.equal(main.sessionLabel, '12345678…')
-  assert.equal(main.agentKind, 'main')
-  assert.equal('agentName' in main, false)
-  assert.equal('subagentLabel' in main, false)
-
-  const sub = requesterDisplay({
-    sessionId: 's-1',
-    sessionTitle: '修复登录',
-    agentKind: 'subagent',
-    agentName: 'reviewer',
-  })
-  assert.equal(sub.sessionLabel, '修复登录')
-  assert.equal(sub.agentKind, 'subagent')
-  assert.equal(sub.agentName, 'reviewer')
-  assert.equal(sub.subagentLabel, undefined)
-
-  const labeled = requesterDisplay({
-    sessionId: 's-2',
-    sessionTitle: '旧标题',
-    agentKind: 'subagent',
-    subagentLabel: '整理日志',
-  })
-  assert.equal(labeled.subagentLabel, '整理日志')
-  assert.equal(labeled.sessionLabel, '旧标题')
-})
-
-test('approvalRequester 从会话列表推导标题、主 / 子代理与父会话名称', () => {
+test('approvalRequester：只返回 sessionId 与子会话的 parentSessionId', () => {
   const list = sessionList({
     'main-1': summary('main-1', { title: '主会话', displayTitle: '主会话' }),
     'sub-1': summary('sub-1', {
       title: '子会话标题', displayTitle: '子会话标题', origin: 'subagent', parentId: 'main-1',
     }),
     'sub-2': summary('sub-2', { displayTitle: 'sub-2', origin: 'subagent', parentId: 'main-1' }),
+    'sub-orphan': summary('sub-orphan', { origin: 'subagent' }),
+    'sub-moved': summary('sub-moved', { origin: 'subagent', parentId: 'main-2' }),
+    'side-1': summary('side-1', { origin: 'side', parentId: 'main-1' }),
   }, {
     'main-1': {
       state: 'ready',
@@ -374,173 +340,106 @@ test('approvalRequester 从会话列表推导标题、主 / 子代理与父会�
         subagentCatalog: [
           { id: 'sub-1', createdAt: 1, mode: 'continuable', label: '整理日志', name: 'log-reader' },
           { id: 'sub-2', createdAt: 2, mode: 'one-shot', label: '一次性任务' },
+          { id: 'sub-moved', createdAt: 3, mode: 'one-shot', name: 'log-reader' },
         ],
       },
     },
   })
 
   const mainReq = approvalRequester('main-1', list)
-  assert.equal(mainReq.sessionId, 'main-1')
-  assert.equal(mainReq.sessionTitle, '主会话')
-  assert.equal(mainReq.agentKind, 'main')
-  assert.equal(mainReq.agentName, undefined)
-  assert.equal(mainReq.subagentLabel, undefined)
-  assert.ok(!('subagentLabel' in mainReq))
-  assert.equal(mainReq.parentSessionId, undefined)
+  assert.deepEqual(mainReq, { sessionId: 'main-1' })
+  assert.ok(!('parentSessionId' in mainReq))
+  assert.deepEqual(Object.keys(mainReq), ['sessionId'])
+  for (const legacy of ['sessionTitle', 'agentName', 'agentKind', 'subagentLabel']) {
+    assert.ok(!(legacy in mainReq), `不应携带旧展示字段 ${legacy}`)
+  }
 
-  const subReq = approvalRequester('sub-1', list)
-  assert.equal(subReq.agentKind, 'subagent')
-  assert.equal(subReq.parentSessionId, 'main-1')
-  assert.equal(subReq.agentName, 'log-reader')
-  assert.equal(subReq.sessionTitle, '子会话标题')
-  assert.equal(subReq.subagentLabel, '整理日志')
-  assert.notEqual(subReq.subagentLabel, subReq.sessionTitle)
-  assert.notEqual(subReq.subagentLabel, subReq.agentName)
-  const subDisplay = requesterDisplay(subReq, list)
-  assert.equal(subDisplay.subagentLabel, '整理日志')
-  assert.equal(subDisplay.parentSessionLabel, '主会话')
-
-  // 目录里没有 name 时退回 label；displayTitle 等于 id 时不当作标题。
-  const sub2 = approvalRequester('sub-2', list)
-  assert.equal(sub2.agentName, '一次性任务')
-  assert.equal(sub2.subagentLabel, '一次性任务')
-  assert.equal(sub2.sessionTitle, undefined)
-  assert.equal(requesterDisplay(sub2, list).sessionLabel, shortSessionId('sub-2'))
-
-  // 列表里找不到的会话只剩 sessionId 与默认的主智能体。
-  assert.deepEqual(approvalRequester('ghost', list), { sessionId: 'ghost', agentKind: 'main' })
-  assert.equal(requesterDisplay(approvalRequester('ghost', list)).sessionLabel, shortSessionId('ghost'))
-  assert.deepEqual(approvalRequester('ghost', undefined), { sessionId: 'ghost', agentKind: 'main' })
+  // 子智能体：origin=subagent 时带 parentSessionId。
+  assert.deepEqual(approvalRequester('sub-1', list), { sessionId: 'sub-1', parentSessionId: 'main-1' })
+  assert.deepEqual(approvalRequester('sub-2', list), { sessionId: 'sub-2', parentSessionId: 'main-1' })
+  // summary.parentId 优先于父会话 subagentCatalog 的定位。
+  assert.deepEqual(approvalRequester('sub-moved', list), { sessionId: 'sub-moved', parentSessionId: 'main-2' })
+  // origin=subagent 但没有父会话信息时只有 sessionId。
+  const orphan = approvalRequester('sub-orphan', list)
+  assert.deepEqual(orphan, { sessionId: 'sub-orphan' })
+  assert.ok(!('parentSessionId' in orphan))
+  // origin 不是 subagent 时即使 summary.parentId 存在也不带父会话。
+  const side = approvalRequester('side-1', list)
+  assert.deepEqual(side, { sessionId: 'side-1' })
+  assert.ok(!('parentSessionId' in side))
+  // 列表里找不到的会话与没有列表时只有 sessionId。
+  assert.deepEqual(approvalRequester('ghost', list), { sessionId: 'ghost' })
+  assert.deepEqual(approvalRequester('ghost', undefined), { sessionId: 'ghost' })
 })
 
-test('requesterDisplay 在 prompt requester 缺标题 / 名字时用会话列表补齐', () => {
+test('approvalRequester：summary 缺席时从父会话 subagentCatalog 定位父会话', () => {
   const list = sessionList({
-    'main-1': summary('main-1', { title: '主会话', displayTitle: '主会话' }),
-    'sub-1': summary('sub-1', {
-      title: '子会话标题', displayTitle: '子会话标题', origin: 'subagent', parentId: 'main-1',
-    }),
+    'main-1': summary('main-1', { title: '主会话', origin: 'main' }),
+    'sub-1': summary('sub-1', { origin: 'subagent', parentId: 'main-1' }),
   }, {
     'main-1': {
       state: 'ready',
       error: null,
-      values: { subagentCatalog: [{ id: 'sub-1', createdAt: 1, mode: 'continuable', label: '整理日志', name: 'log-reader' }] },
+      values: {
+        subagentCatalog: [
+          { id: 'sub-1', createdAt: 1, mode: 'continuable', label: '整理日志', name: 'log-reader' },
+          { id: 'sub-missing', createdAt: 2, mode: 'one-shot' },
+        ],
+      },
     },
   })
-  const main = requesterDisplay({ sessionId: 'main-1', agentKind: 'main' }, list)
-  assert.equal(main.sessionLabel, '主会话')
-  const sub = requesterDisplay({ sessionId: 'sub-1', agentKind: 'subagent' }, list)
-  assert.equal(sub.sessionLabel, '子会话标题')
-  assert.equal(sub.agentName, 'log-reader')
-  assert.equal(sub.subagentLabel, '整理日志')
-  // 已有字段优先，不被列表覆盖；但已有标题 / 名字时仍会补缺失的子智能体标签。
-  const explicit = requesterDisplay({ sessionId: 'sub-1', sessionTitle: '已给标题', agentKind: 'subagent', agentName: 'explicit' }, list)
-  assert.equal(explicit.sessionLabel, '已给标题')
-  assert.equal(explicit.agentName, 'explicit')
-  assert.equal(explicit.subagentLabel, '整理日志')
-  assert.equal(requesterDisplay({ sessionId: 'main-1', agentKind: 'main', subagentLabel: '不该出现' }, list).subagentLabel, undefined)
+  // 有 summary 时优先用 summary.parentId。
+  assert.deepEqual(approvalRequester('sub-1', list), { sessionId: 'sub-1', parentSessionId: 'main-1' })
+  // summary 缺席但 catalog 有记录：兜底定位到父会话。
+  assert.deepEqual(approvalRequester('sub-missing', list), {
+    sessionId: 'sub-missing',
+    parentSessionId: 'main-1',
+  })
+  // 没有任何记录时只有 sessionId。
+  assert.deepEqual(approvalRequester('nowhere', list), { sessionId: 'nowhere' })
 })
 
-test('approvalRequester：子智能体标签优先 subagent identity 投影，其次 catalog label', () => {
-  const catalog = [{ id: 'sub-1', createdAt: 1, mode: 'continuable', label: '整理日志', name: 'log-reader' }]
-  const withProjection = sessionList({
-    'main-1': summary('main-1', { title: '主会话', displayTitle: '主会话' }),
-    'sub-1': summary('sub-1', {
-      title: '子会话标题', displayTitle: '子会话标题', origin: 'subagent', parentId: 'main-1',
-      projectionValues: { subagent: { mode: 'continuable', label: '投影标签', seq: 1 } },
-    }),
-  }, {
-    'main-1': { state: 'ready', error: null, values: { subagentCatalog: catalog } },
-  })
-  const projected = approvalRequester('sub-1', withProjection)
-  assert.equal(projected.subagentLabel, '投影标签')
-  assert.equal(projected.sessionTitle, '子会话标题')
-  assert.equal(projected.agentName, 'log-reader')
-  assert.equal(requesterDisplay(projected, withProjection).subagentLabel, '投影标签')
-
-  // 投影缺失 / 为 null / 没有 label 时退回父会话 catalog 条目的 label。
-  for (const projectionValues of [
-    undefined,
-    {},
-    { subagent: null },
-    { subagent: { mode: 'one-shot', seq: 1 } },
-  ]) {
-    const list = sessionList({
-      'main-1': summary('main-1', { title: '主会话', displayTitle: '主会话' }),
-      'sub-1': summary('sub-1', {
-        title: '子会话标题', displayTitle: '子会话标题', origin: 'subagent', parentId: 'main-1',
-        ...(projectionValues === undefined ? {} : { projectionValues }),
-      }),
-    }, {
-      'main-1': { state: 'ready', error: null, values: { subagentCatalog: catalog } },
-    })
-    const req = approvalRequester('sub-1', list)
-    assert.equal(req.subagentLabel, '整理日志')
-    assert.equal(req.sessionTitle, '子会话标题')
-    assert.equal(req.agentName, 'log-reader')
-  }
-
-  // 投影和 catalog 都没有 label 时不用 name / 标题冒充；显示层回退旧 sessionLabel。
-  const noLabelList = sessionList({
-    'main-1': summary('main-1', { title: '主会话', displayTitle: '主会话' }),
-    'sub-1': summary('sub-1', {
-      title: '子会话标题', displayTitle: '子会话标题', origin: 'subagent', parentId: 'main-1',
-      projectionValues: { subagent: { mode: 'one-shot', seq: 1 } },
-    }),
-  }, {
-    'main-1': { state: 'ready', error: null, values: { subagentCatalog: [{ id: 'sub-1', createdAt: 1, mode: 'one-shot', name: 'log-reader' }] } },
-  })
-  const noLabel = approvalRequester('sub-1', noLabelList)
-  assert.equal(noLabel.subagentLabel, undefined)
-  assert.ok(!('subagentLabel' in noLabel))
-  assert.equal(noLabel.agentName, 'log-reader')
-  const noLabelDisplay = requesterDisplay(noLabel, noLabelList)
-  assert.equal(noLabelDisplay.subagentLabel, undefined)
-  assert.equal(noLabelDisplay.sessionLabel, '子会话标题')
-
-  // 主智能体不读取、也不带 subagentLabel。
-  const main = approvalRequester('main-1', withProjection)
-  assert.equal(main.subagentLabel, undefined)
-  assert.ok(!('subagentLabel' in main))
-  assert.equal(requesterDisplay(main, withProjection).subagentLabel, undefined)
-})
-
-test('sourceWorkspaceOf：主智能体取自己的会话，子智能体优先父会话工作区', () => {
+test('sourceWorkspaceOf：带 parentSessionId 时先父会话再请求会话，否则只用请求会话', () => {
   const workspaces = [
     { workspaceId: 'ws-main', title: '主会话工作区', path: '/Users/lz/main', sessionIds: ['main-1'] },
     { workspaceId: 'ws-sub', title: '子会话工作区', path: '/Users/lz/sub', sessionIds: ['sub-1', 'sub-2'] },
     { workspaceId: 'ws-empty', title: '空工作区', path: '/tmp/empty', sessionIds: [] },
   ]
+  // 无 parentSessionId：只取请求会话本身。
   assert.deepEqual(
-    sourceWorkspaceOf({ sessionId: 'main-1', agentKind: 'main' }, workspaces),
+    sourceWorkspaceOf({ sessionId: 'main-1' }, workspaces),
     { workspaceId: 'ws-main', title: '主会话工作区' },
   )
-  // 子智能体的「主智能体」行是父会话：即使请求会话本身归在别的（或同一个）工作区，也取父会话。
   assert.deepEqual(
-    sourceWorkspaceOf({ sessionId: 'sub-1', agentKind: 'subagent', parentSessionId: 'main-1' }, workspaces),
+    sourceWorkspaceOf({ sessionId: 'sub-2' }, workspaces),
+    { workspaceId: 'ws-sub', title: '子会话工作区' },
+  )
+  // 有父会话：即使请求会话本身归在别的工作区，也先取父会话的工作区。
+  assert.deepEqual(
+    sourceWorkspaceOf({ sessionId: 'sub-1', parentSessionId: 'main-1' }, workspaces),
     { workspaceId: 'ws-main', title: '主会话工作区' },
   )
   // 父会话未归组时回退请求会话本身的工作区。
   assert.deepEqual(
-    sourceWorkspaceOf({ sessionId: 'sub-2', agentKind: 'subagent', parentSessionId: 'ghost-main' }, workspaces),
+    sourceWorkspaceOf({ sessionId: 'sub-2', parentSessionId: 'ghost-main' }, workspaces),
     { workspaceId: 'ws-sub', title: '子会话工作区' },
   )
-  // 子智能体缺少 parentSessionId 时只能试请求会话本身。
-  assert.deepEqual(
-    sourceWorkspaceOf({ sessionId: 'sub-1', agentKind: 'subagent' }, workspaces),
-    { workspaceId: 'ws-sub', title: '子会话工作区' },
-  )
-  // 主智能体只用请求会话本身，不读 parentSessionId。
+  // parentSessionId 为空串 / 空白时只试请求会话本身。
+  for (const parentSessionId of ['', '   ', undefined]) {
+    assert.deepEqual(
+      sourceWorkspaceOf({ sessionId: 'sub-1', parentSessionId }, workspaces),
+      { workspaceId: 'ws-sub', title: '子会话工作区' },
+    )
+  }
+  // 候选都找不到归属时返回 null。
+  assert.equal(sourceWorkspaceOf({ sessionId: 'main-unknown' }, workspaces), null)
   assert.equal(
-    sourceWorkspaceOf({ sessionId: 'main-unknown', agentKind: 'main', parentSessionId: 'main-1' }, workspaces),
+    sourceWorkspaceOf({ sessionId: 'main-unknown', parentSessionId: 'main-unknown' }, workspaces),
     null,
-  )
-  assert.deepEqual(
-    sourceWorkspaceOf({ sessionId: 'sub-1', agentKind: 'main', parentSessionId: 'ghost-main' }, workspaces),
-    { workspaceId: 'ws-sub', title: '子会话工作区' },
   )
   // 没有 workspaceId 时只返回标题。
   assert.deepEqual(
-    sourceWorkspaceOf({ sessionId: 's-no-id', agentKind: 'main' }, [
+    sourceWorkspaceOf({ sessionId: 's-no-id' }, [
       { title: '无 id 工作区', sessionIds: ['s-no-id'] },
     ]),
     { title: '无 id 工作区' },
@@ -554,28 +453,33 @@ test('sourceWorkspaceOf：标题为空用 path 末段 / 原 path 兜底，取不
     { workspaceId: 'ws-none', title: '', sessionIds: ['s-none'] },
   ]
   assert.deepEqual(
-    sourceWorkspaceOf({ sessionId: 's-path', agentKind: 'main' }, byPath),
+    sourceWorkspaceOf({ sessionId: 's-path' }, byPath),
     { workspaceId: 'ws-slash', title: 'demo' },
   )
   assert.deepEqual(
-    sourceWorkspaceOf({ sessionId: 's-root', agentKind: 'main' }, byPath),
+    sourceWorkspaceOf({ sessionId: 's-root' }, byPath),
     { workspaceId: 'ws-root', title: '/' },
   )
   assert.deepEqual(
-    sourceWorkspaceOf({ sessionId: 's-win', agentKind: 'main' }, [
+    sourceWorkspaceOf({ sessionId: 's-win' }, [
       { workspaceId: 'ws-win', path: 'C:\\work\\repo', sessionIds: ['s-win'] },
     ]),
     { workspaceId: 'ws-win', title: 'repo' },
   )
-  assert.equal(sourceWorkspaceOf({ sessionId: 's-none', agentKind: 'main' }, byPath), null)
-  assert.equal(sourceWorkspaceOf({ sessionId: 'missing', agentKind: 'main' }, byPath), null)
-  assert.equal(sourceWorkspaceOf({ sessionId: 'main-1', agentKind: 'main' }, []), null)
-  assert.equal(sourceWorkspaceOf({ sessionId: 'main-1', agentKind: 'main' }, null), null)
-  assert.equal(sourceWorkspaceOf({ sessionId: 'main-1', agentKind: 'main' }, [{ workspaceId: 'ws', title: 'x' }]), null)
+  // 父会话的工作区标题同样按 path 兜底。
+  assert.deepEqual(
+    sourceWorkspaceOf({ sessionId: 's-child', parentSessionId: 's-path' }, byPath),
+    { workspaceId: 'ws-slash', title: 'demo' },
+  )
+  assert.equal(sourceWorkspaceOf({ sessionId: 's-none' }, byPath), null)
+  assert.equal(sourceWorkspaceOf({ sessionId: 'missing' }, byPath), null)
+  assert.equal(sourceWorkspaceOf({ sessionId: 'main-1' }, []), null)
+  assert.equal(sourceWorkspaceOf({ sessionId: 'main-1' }, null), null)
+  assert.equal(sourceWorkspaceOf({ sessionId: 'main-1' }, [{ workspaceId: 'ws', title: 'x' }]), null)
   assert.equal(sourceWorkspaceOf(null, byPath), null)
   assert.equal(sourceWorkspaceOf(undefined, byPath), null)
   // 畸形项不应抛错。
-  assert.equal(sourceWorkspaceOf({ sessionId: 's-path', agentKind: 'main' }, [null, { title: '坏项' }]), null)
+  assert.equal(sourceWorkspaceOf({ sessionId: 's-path' }, [null, { title: '坏项' }]), null)
 })
 
 test('commandOfToolCall：bash 取 command，terminal_send 取 text，坏 JSON / 缺失返回 null', () => {

@@ -39,7 +39,7 @@ export interface PromptRequest {
   readonly lastError?: string | undefined
   /** 确认卡片的原因；密码提示省略或为 null。 */
   readonly reason?: PromptReason | null | undefined
-  /** 发起本次 sudo_bash 的会话/代理；无法确定时省略或为 null。 */
+  /** 发起本次 sudo_bash 的会话；无法确定时省略或为 null。 */
   readonly requester?: PromptRequester | null | undefined
 }
 

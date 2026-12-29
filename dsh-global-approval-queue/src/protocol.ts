@@ -25,17 +25,10 @@ export type PromptAction = 'submit' | 'confirm' | 'cancel'
 /** 确认卡片的由来：当前已是 root，或 sudo 无需密码。 */
 export type PromptReason = 'root' | 'passwordless'
 
-/** 请求 `sudo_bash` 的会话与代理；只用于在卡片上标明来源。 */
+/** 请求 `sudo_bash` 的会话；只用于解析卡片上的「工作区」一行。 */
 export interface PromptRequester {
   readonly sessionId: string
-  /** 会话标题投影；取不到时省略，客户端用短 session id。 */
-  readonly sessionTitle?: string | undefined
-  /** 代理名：根为 `lead`，子代理为路径名；取不到时省略。 */
-  readonly agentName?: string | undefined
-  readonly agentKind: 'main' | 'subagent'
-  /** 子智能体创建时生成的标签（subagent 工具的 description）；主智能体或取不到时省略。 */
-  readonly subagentLabel?: string | undefined
-  /** 子代理的直接父会话。 */
+  /** 子会话的直接父会话；仅用于解析工作区（优先取父会话的工作区），不显示。 */
   readonly parentSessionId?: string | undefined
 }
 
@@ -66,7 +59,7 @@ export interface PromptView {
   readonly createdAt: number
   /** 服务器计算时距超时的剩余毫秒数；卡片用它做本地倒计时。 */
   readonly remainingMs: number
-  /** 发起本次 sudo_bash 的会话/代理；无法确定时为 null。 */
+  /** 发起本次 sudo_bash 的会话；无法确定时为 null。 */
   readonly requester: PromptRequester | null
 }
 

@@ -59,7 +59,7 @@ export function apply(ctx: HostContext, config: unknown): void {
     prompts,
     executor,
     getWorkingDirectory: () => ctx.get('workingDirectory') as WorkingDirectoryLike | undefined,
-    describeRequester: agent => describeRequester(agent, ctx),
+    describeRequester,
   })
   ctx.effect(() => ctx.tools.register(tool), `${name}: sudo_bash tool`)
 

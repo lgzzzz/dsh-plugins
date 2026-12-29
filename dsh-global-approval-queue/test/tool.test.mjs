@@ -492,7 +492,7 @@ test('请求者：没有 describeRequester 或没有 agent 时 requester 为 nul
     executor,
     describeRequester: () => {
       calls += 1
-      return { sessionId: 'sess-1', agentKind: 'main' }
+      return { sessionId: 'sess-1' }
     },
   })
   const done = tool.execute(ARGS, execContext())
@@ -506,12 +506,7 @@ test('请求者：没有 describeRequester 或没有 agent 时 requester 为 nul
 })
 
 test('请求者：root 确认、免密确认、密码三类卡片带同一份 requester 与 agent', async () => {
-  const requester = {
-    sessionId: 'sess-42',
-    sessionTitle: 'Deploy the app',
-    agentName: 'lead',
-    agentKind: 'main',
-  }
+  const requester = { sessionId: 'sess-42' }
   const agent = { id: 'sess-42' }
   for (const probe of [
     probeWith({ uid: 0, user: 'root' }),
@@ -544,9 +539,6 @@ test('请求者：root 确认、免密确认、密码三类卡片带同一份 re
 test('请求者：密码重试的新卡片仍带同一份 requester', async () => {
   const requester = {
     sessionId: 'child-7',
-    sessionTitle: 'Sub task',
-    agentName: 'lead/worker',
-    agentKind: 'subagent',
     parentSessionId: 'sess-1',
   }
   const store = createPromptStore({ timeoutMs: 5000 })

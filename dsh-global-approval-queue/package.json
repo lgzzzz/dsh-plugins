@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "把 DSH 工具审批和 sudo_bash 提示放进同一条全局等待队列，并显示请求会话与代理。",
+  "description": "把 DSH 工具审批和 sudo_bash 提示放进同一条全局等待队列。",
   "engines": {
     "dsh": ">=0.4.0-alpha.1 <0.4.1-0"
   },

@@ -4,19 +4,18 @@
  * 应用 / 系统输入授权）跨所有会话合并，并加上 sudo 提示（1 秒轮询 `/root-password-api/pending`），
  * 一次只显示队首。
  *
- * — sudo 提示：显示目标、目录、模型用途、工作区、主智能体 / 子智能体行与**完整命令**；用户确认或输入
+ * — sudo 提示：显示目标、目录、模型用途、工作区与**完整命令**；用户确认或输入
  *   sudo 密码。密码只存在于本地 React 状态和一次 POST 请求体里，不写 storage、不写草稿、不打印日志。
- * — 工具审批：固定标题「确认工具调用」，依次显示主智能体 / 子智能体行、远程主机、工作区、工具名、本地化原因与
+ * — 工具审批：固定标题「确认工具调用」，依次显示远程主机、工作区、工具名、本地化原因与
  *   从关联 `tool/call` 读到的完整命令 / 参数（命令块不设标题，参数区不显示「工具参数」标题）；调用
  *   `PendingApproval.answer('allowed-once' | 'rejected')` 作答，不复制也不改写宿主审批。
  * — approval-intent question：按上游共享审批卡字段渲染标题 / 描述 / subject / warning / remember /
- *   倒计时，并显示主智能体 / 子智能体行；通过 `PendingQuestion.answer({ answers: [{ id, selected }] })` 作答。
+ *   倒计时，并显示工作区行；通过 `PendingQuestion.answer({ answers: [{ id, selected }] })` 作答。
  *
- * 所有卡片都不显示「请求来源」标题：主智能体行是主智能体会话的标题，子智能体行是创建子智能体时
- * 生成的标签（缺失时退回会话标题）；「工作区」行是主智能体会话所属的 DSH Workspace 标题，取不到时
- * 不显示。sudo 与 approval-intent question 卡的顺序为工作区 → 主智能体 → 子智能体；工具审批卡
- * 依次为主智能体 → 子智能体 → 远程主机 → 工作区 → 工具，工作区紧邻工具行上方；远程主机行只在
- * 审批所属会话的 `workingDirectoryHost` 投影非空且工具绑定执行主机时显示（值为 host id）。
+ * 所有卡片都不显示「请求来源」标题：「工作区」行是请求会话（子会话优先父会话）所属的 DSH Workspace
+ * 标题，取不到时不显示。sudo 与 approval-intent question 卡的工作区行在用途 / 描述之后；工具审批卡
+ * 依次为远程主机 → 工作区 → 工具，工作区紧邻工具行上方；远程主机行只在审批所属会话的
+ * `workingDirectoryHost` 投影非空且工具绑定执行主机时显示（值为 host id）。
  *
  * 没有候选时返回 `null`。卡片通过 `useDocumentPortal` 挂到 document.body。每张卡成为队首时先进入
  * 2 秒只读冷却（首帧无截止点即锁定，截止点在提交后的 effect 里起算；鼠标和键盘都不作答）；
@@ -91,7 +90,6 @@ import {
   isExecutionHostTool,
   orderQueue,
   remoteHostOf,
-  requesterDisplay,
   sourceWorkspaceOf,
   watchApprovalToolCall,
   type ApprovalAnswerGate,
@@ -105,7 +103,6 @@ import {
   type PendingDomainLike,
   type QueueOrderState,
   type RemoteHost,
-  type RequesterDisplay,
   type WorkspaceItemLike,
 } from './queue.ts'
 
@@ -131,9 +128,9 @@ export interface PromptCardProps {
   readonly pendingInteractions: SnapshotSource<ReadonlyMap<SessionListState['ids'][number], SessionPendingInteraction>>
   /** `uiSession` 的内部待处理域；用于找回被同会话更高优先级交互遮住的审批。 */
   readonly pendingDomains?: readonly PendingDomainLike[]
-  /** 会话列表快照，用于解析审批的来源会话与代理。 */
+  /** 会话列表快照，用于定位审批所属会话的父会话（解析工作区）。 */
   readonly sessionList: SnapshotSource<SessionListState>
-  /** 工作区列表快照（`ctx.workspaces.list`），用于解析主智能体会话所属的「工作区」。 */
+  /** 工作区列表快照（`ctx.workspaces.list`），用于解析请求会话所属的「工作区」。 */
   readonly workspaceList: SnapshotSource<WorkspaceListSnapshot>
   /** 会话控制服务；只在审批卡显示期间按需 retain 会话读取对应 tool/call 的命令。 */
   readonly sessions: ISessions
@@ -157,26 +154,6 @@ const readEmptyQuestionSnapshot = (): ApprovalQuestionSnapshot => EMPTY_QUESTION
 /** 取当前页面是否经由非本机明文 HTTP 打开。 */
 function pageUsesInsecureTransport(): boolean {
   return isInsecureTransport(window.location.protocol, window.location.hostname)
-}
-
-/**
- * 「主智能体」那一行的值：主智能体对应对话的标题（子代理请求时是其父会话的标题）。
- * @param info - requesterDisplay 的结果。
- * @returns 该行的值；子代理的父会话信息完全缺失时为 null。
- */
-function mainAgentText(info: RequesterDisplay): string | null {
-  if (info.agentKind !== 'subagent') return info.sessionLabel
-  return info.parentSessionLabel ?? null
-}
-
-/**
- * 「子智能体」那一行的值：创建子智能体时生成的标签（subagent 工具的 description）。
- * 标签取不到时退回该子会话的会话标题（或短 id）；不显示代理名。
- * @param info - requesterDisplay 的结果。
- * @returns 该行的值；主智能体请求时为 null。
- */
-function subAgentText(info: RequesterDisplay): string | null {
-  return info.agentKind === 'subagent' ? info.subagentLabel ?? info.sessionLabel : null
 }
 
 /**
@@ -273,7 +250,7 @@ export function PromptCard({
   const paramsId = `${baseId}-params`
   const lastErrorId = `${baseId}-last-error`
 
-  // 订阅：所有会话的待处理交互（跨会话审批）与会话列表（解析请求来源）。
+  // 订阅：所有会话的待处理交互（跨会话审批）与会话列表（定位父会话以解析工作区）。
   const subscribePending = useCallback(
     (listener: () => void) => pendingInteractions.subscribe(listener),
     [pendingInteractions],
@@ -829,11 +806,8 @@ export function PromptCard({
   const requesterSource = requesterSessionId !== null
     ? approvalRequester(requesterSessionId, sessionSnapshot)
     : prompt?.requester ?? null
-  const requesterInfo = requesterDisplay(requesterSource, sessionSnapshot)
-  const requesterWorkspace = sourceWorkspaceOf(requesterInfo, workspaceSnapshot.items)
+  const requesterWorkspace = sourceWorkspaceOf(requesterSource, workspaceSnapshot.items)
   const requesterWorkspaceTitle = requesterWorkspace === null ? null : requesterWorkspace.title
-  const requesterMainText = requesterInfo === null ? null : mainAgentText(requesterInfo)
-  const requesterSubagentText = requesterInfo === null ? null : subAgentText(requesterInfo)
   /** 「远程主机」一行：仅工具审批、绑定执行主机的工具且所属会话选中远程主机时显示；值为 host id。 */
   const requesterRemoteHostRow = approval !== null && activeRemoteHost !== null && isExecutionHostTool(approval.toolName) ? (
     <>
@@ -843,7 +817,7 @@ export function PromptCard({
       </span>
     </>
   ) : null
-  /** 「工作区」一行：与主智能体行同样的 meta 样式；没有归属时不渲染。工具审批卡中紧邻工具行上方。 */
+  /** 「工作区」一行：meta 样式；没有归属时不渲染。工具审批卡中紧邻工具行上方。 */
   const requesterWorkspaceRow = requesterWorkspaceTitle === null ? null : (
     <>
       <span className="dsh-root-password-meta-label">{t('requesterWorkspace')}</span>
@@ -1014,25 +988,9 @@ export function PromptCard({
               {questionDescription !== null ? (
                 <p id={introId} className="dsh-root-password-intro">{questionDescription}</p>
               ) : null}
-              {requesterInfo !== null ? (
+              {requesterWorkspaceRow !== null ? (
                 <div className="dsh-root-password-meta">
                   {requesterWorkspaceRow}
-                  {requesterMainText !== null ? (
-                    <>
-                      <span className="dsh-root-password-meta-label">{t('requesterMain')}</span>
-                      <span className="dsh-root-password-meta-value dsh-root-password-description">
-                        {requesterMainText}
-                      </span>
-                    </>
-                  ) : null}
-                  {requesterSubagentText !== null ? (
-                    <>
-                      <span className="dsh-root-password-meta-label">{t('requesterSubagentLabel')}</span>
-                      <span className="dsh-root-password-meta-value dsh-root-password-description">
-                        {requesterSubagentText}
-                      </span>
-                    </>
-                  ) : null}
                 </div>
               ) : null}
               {questionRemember !== undefined ? (
@@ -1053,22 +1011,6 @@ export function PromptCard({
           ) : approval !== null ? (
             <>
               <div className="dsh-root-password-meta">
-                {requesterMainText !== null ? (
-                  <>
-                    <span className="dsh-root-password-meta-label">{t('requesterMain')}</span>
-                    <span className="dsh-root-password-meta-value dsh-root-password-description">
-                      {requesterMainText}
-                    </span>
-                  </>
-                ) : null}
-                {requesterSubagentText !== null ? (
-                  <>
-                    <span className="dsh-root-password-meta-label">{t('requesterSubagentLabel')}</span>
-                    <span className="dsh-root-password-meta-value dsh-root-password-description">
-                      {requesterSubagentText}
-                    </span>
-                  </>
-                ) : null}
                 {requesterRemoteHostRow}
                 {requesterWorkspaceRow}
                 <span className="dsh-root-password-meta-label">{t('approvalToolLabel')}</span>
@@ -1100,27 +1042,7 @@ export function PromptCard({
                 <span className="dsh-root-password-meta-value">{prompt.cwd}</span>
                 <span className="dsh-root-password-meta-label">{t('descriptionLabel')}</span>
                 <span className="dsh-root-password-meta-value dsh-root-password-description">{prompt.description}</span>
-                {requesterInfo !== null ? (
-                  <>
-                    {requesterWorkspaceRow}
-                    {requesterMainText !== null ? (
-                      <>
-                        <span className="dsh-root-password-meta-label">{t('requesterMain')}</span>
-                        <span className="dsh-root-password-meta-value dsh-root-password-description">
-                          {requesterMainText}
-                        </span>
-                      </>
-                    ) : null}
-                    {requesterSubagentText !== null ? (
-                      <>
-                        <span className="dsh-root-password-meta-label">{t('requesterSubagentLabel')}</span>
-                        <span className="dsh-root-password-meta-value dsh-root-password-description">
-                          {requesterSubagentText}
-                        </span>
-                      </>
-                    ) : null}
-                  </>
-                ) : null}
+                {requesterWorkspaceRow}
               </div>
 
               <div className="dsh-root-password-field">
