@@ -10,7 +10,11 @@ import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
 
 const here = dirname(fileURLToPath(import.meta.url))
-const ORDER = [['css-typography.test.mjs']]
+const ORDER = [
+  'css-typography.test.mjs',
+  'settings-lock.test.mjs',
+  'settings-lock-ui.test.mjs',
+]
 
 const filters = process.argv.slice(2)
 const all = readdirSync(here).filter((name) => name.endsWith('.test.mjs'))

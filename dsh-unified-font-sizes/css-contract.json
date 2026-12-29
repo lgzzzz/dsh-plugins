@@ -1,5 +1,5 @@
 {
-  "description": "dsh-unified-font-sizes 的构建后契约：14px 覆盖依赖的上游 data-* 锚点、CSS 令牌、槽位与反向 !important 契约。",
+  "description": "dsh-unified-font-sizes 的构建后契约：14px 覆盖与设置锁依赖的上游 data-* 锚点、CSS 令牌、槽位、设置字段与事件、反向 !important 契约。",
   "checks": [
     {
       "id": "flow-kind-attr",
@@ -202,7 +202,7 @@
       "paths": [
         "dsh-client-ui-renderer/lib"
       ],
-      "hint": "SlotOutlet 不再输出 data-slot=slotKey，所有 [data-slot=…] 锚点（含 header.actions 字号统一、后台任务区等）一并落空",
+      "hint": "SlotOutlet 不再输出 data-slot=slotKey，所有 [data-slot=…] 锚点（含 header.actions 字号统一、后台任务区、设置页字号锁等）一并落空",
       "plugin": "dsh-unified-font-sizes"
     },
     {
@@ -519,6 +519,168 @@
         "dsh-client-ui-trajectory/lib"
       ],
       "hint": "轨迹表的种类槽类名片段 _kindSlot 消失或改名：width:auto 这条覆盖整条落空，种类标签回到上游的右对齐（宽度跟着槽走），与轮次标签之间的间距会从 2–9px 拉大到 30px 以上"
+    },
+    {
+      "id": "settings-lock-theme-namespace",
+      "plugin": "dsh-unified-font-sizes",
+      "token": "const THEME_SETTINGS_NAMESPACE=`ui-theme`",
+      "paths": [
+        "dsh-client-ui-theme/lib"
+      ],
+      "hint": "主题的 settings 命名空间常量（THEME_SETTINGS_NAMESPACE）不再是 ui-theme：宿主写死的 NS 与主题读取的命名空间对不上，应用字号不再被锁回 14px"
+    },
+    {
+      "id": "settings-lock-font-size-field",
+      "plugin": "dsh-unified-font-sizes",
+      "token": "const FONT_SIZE_FIELD=`fontSize`",
+      "paths": [
+        "dsh-client-ui-theme/lib"
+      ],
+      "hint": "主题的字号字段常量（FONT_SIZE_FIELD）不再是 fontSize：宿主回写落到不存在的字段，新字段可自由修改，字号锁定前提失效"
+    },
+    {
+      "id": "settings-lock-font-size-specs",
+      "plugin": "dsh-unified-font-sizes",
+      "token": "FONT_SIZE_SPECS={text:{field:FONT_SIZE_FIELD,variable:`--dsh-content-font-size`,min:10,max:22,default:14},code:{field:`codeFontSize`,variable:`--dsh-code-font-size`,min:10,max:16,default:11},terminal:{field:`terminalFontSize`,variable:`--dsh-terminal-font-size`,min:10,max:20,default:13}}",
+      "paths": [
+        "dsh-client-ui-theme/lib"
+      ],
+      "hint": "正文（text）字号的字段映射、默认值或范围变了（或 code / terminal 不再是独立字段）：宿主固定写 14 可能不再是上游默认值、被 schema 拒绝 / 归一化，或误伤代码 / 终端字号"
+    },
+    {
+      "id": "settings-lock-font-size-schema",
+      "plugin": "dsh-unified-font-sizes",
+      "pattern": "\\[FONT_SIZE_FIELD\\]:fontSizeSchema\\(FONT_SIZE_SPECS\\.text\\)",
+      "paths": [
+        "dsh-client-ui-theme/lib"
+      ],
+      "hint": "ui-theme schema 不再用 fontSizeSchema(FONT_SIZE_SPECS.text) 校验字号：宿主写 14 可能被拒收 / 归一化，写后验证发现不生效并告警一次"
+    },
+    {
+      "id": "settings-lock-document-updated",
+      "plugin": "dsh-unified-font-sizes",
+      "token": "settings/document-updated",
+      "paths": [
+        "dsh-settings/lib"
+      ],
+      "hint": "settings/document-updated 事件改名：宿主只在启动时回写一次，设置页 / 其它标签页 / 配置重载把字号改成别的值后不再被改回 14px"
+    },
+    {
+      "id": "settings-lock-settings-update",
+      "plugin": "dsh-unified-font-sizes",
+      "pattern": "async update\\(ns, patch, expectedRevision\\)",
+      "paths": [
+        "dsh-settings/lib"
+      ],
+      "hint": "settings.update(ns, patch, expectedRevision) 签名改变：宿主只提交 fontSize 的合并写与 revision 冲突重试需重写"
+    },
+    {
+      "id": "settings-lock-settings-merge",
+      "plugin": "dsh-unified-font-sizes",
+      "pattern": "mergeLayers\\(current, input\\)",
+      "paths": [
+        "dsh-settings/lib"
+      ],
+      "hint": "settings.update 不再是字段级 merge：只提交 fontSize 可能把 ui-theme 的 codeFontSize / terminalFontSize / preference / 字体设置一起清空"
+    },
+    {
+      "id": "settings-lock-settings-conflict",
+      "plugin": "dsh-unified-font-sizes",
+      "token": "SETTINGS_CONFLICT",
+      "paths": [
+        "dsh-settings/lib"
+      ],
+      "hint": "SETTINGS_CONFLICT 错误码消失 / 改名：宿主主要靠它识别 revision 冲突，冲突重试可能退化为只匹配消息文案，字号要等下一次设置事件才写回"
+    },
+    {
+      "id": "settings-lock-general-render",
+      "plugin": "dsh-unified-font-sizes",
+      "pattern": "renderSlot\\(`settings\\.general\\.item`,\\{\\}\\)",
+      "paths": [
+        "dsh-client-ui-settings-general/lib"
+      ],
+      "hint": "通用设置分组不再渲染 settings.general.item 槽：[data-slot=\"settings.general.item\"] 容器落空，字号箭头不再被禁用（宿主回写仍生效，设置页调完立刻弹回 14px）"
+    },
+    {
+      "id": "settings-lock-general-list",
+      "plugin": "dsh-unified-font-sizes",
+      "pattern": "\"settings\\.general\\.item\":\\{kind:`list`,scope:`root`\\}",
+      "paths": [
+        "dsh-client-ui-settings-general/lib"
+      ],
+      "hint": "通用设置槽不再是 list（或槽键改名）：槽项不再包 [data-slot-item]，结构定位找不到字号行，箭头不再被禁用（宿主回写仍生效）"
+    },
+    {
+      "id": "settings-lock-font-size-row",
+      "plugin": "dsh-unified-font-sizes",
+      "pattern": "name:`settings\\.general\\.item`,id:`font-size`",
+      "paths": [
+        "dsh-client-ui-theme/lib"
+      ],
+      "hint": "ui-theme 的 font-size 行注册 id 改名 / 不再注册进通用设置槽：设置页不再有这行，按 ui-theme 项里唯一 button[aria-expanded] 的定位落空（宿主回写仍生效）"
+    },
+    {
+      "id": "settings-lock-theme-module-id",
+      "plugin": "dsh-unified-font-sizes",
+      "token": "@deepseek-ai/dsh-client-ui-theme",
+      "paths": [
+        "dsh-client-ui-theme/lib"
+      ],
+      "hint": "ui-theme 的模块 id / 包名变了：槽项 data-plugin 的匹配值随之改变，浏览器锁筛不到主题项，字号箭头不再被禁用（宿主回写仍生效）"
+    },
+    {
+      "id": "settings-lock-slot-item",
+      "plugin": "dsh-unified-font-sizes",
+      "token": "data-slot-item",
+      "paths": [
+        "dsh-client-ui-renderer/lib"
+      ],
+      "hint": "槽位渲染器不再给列表项锚点写 data-slot-item：[data-slot=\"settings.general.item\"] > [data-slot-item] 定位落空，字号箭头不再被禁用（宿主回写仍生效）"
+    },
+    {
+      "id": "settings-lock-slot-item-plugin",
+      "plugin": "dsh-unified-font-sizes",
+      "pattern": "\"data-plugin\":item\\.entry\\.module",
+      "paths": [
+        "dsh-client-ui-renderer/lib"
+      ],
+      "hint": "槽项不再写 data-plugin=提供方模块名：按 @deepseek-ai/dsh-client-ui-theme 筛字号行的锚点失效，箭头不再被禁用（宿主回写仍生效）"
+    },
+    {
+      "id": "settings-lock-font-size-expander",
+      "plugin": "dsh-unified-font-sizes",
+      "pattern": "\"aria-expanded\":expander\\.open",
+      "paths": [
+        "dsh-client-ui-theme/lib"
+      ],
+      "hint": "字号行的展开按钮不再输出 aria-expanded：浏览器锁靠「ui-theme 项里唯一的 button[aria-expanded]」找到字号行，落空后箭头不再被禁用（宿主回写仍生效）"
+    },
+    {
+      "id": "settings-lock-expander-row",
+      "plugin": "dsh-unified-font-sizes",
+      "pattern": "size\\(`text`,\\{open,controls:regionId",
+      "paths": [
+        "dsh-client-ui-theme/lib"
+      ],
+      "hint": "展开按钮不再挂在正文「字号大小」行（FontSettingsGroup 只给 text 行传 expander）：结构定位可能锁到代码 / 终端字号行，或找不到带展开按钮的项"
+    },
+    {
+      "id": "settings-lock-arrow-buttons",
+      "plugin": "dsh-unified-font-sizes",
+      "pattern": "\"aria-label\":t\\(`fontSize\\.\\$\\{role\\}\\.increase`\\),disabled:fontSize>=max[\\s\\S]{0,600}?\"aria-label\":t\\(`fontSize\\.\\$\\{role\\}\\.decrease`\\),disabled:fontSize<=min",
+      "paths": [
+        "dsh-client-ui-theme/lib"
+      ],
+      "hint": "字号行的增大 / 减小箭头结构变了：锁按「展开按钮所在 control 内恰好 3 个 button（2 箭头 + 展开按钮）」识别箭头，按钮数量或位置变化后整项跳过，箭头不再被禁用（宿主回写仍生效）"
+    },
+    {
+      "id": "settings-lock-appearance-row",
+      "plugin": "dsh-unified-font-sizes",
+      "pattern": "\"aria-pressed\":preference===id",
+      "paths": [
+        "dsh-client-ui-theme/lib"
+      ],
+      "hint": "外观行改用 aria-expanded 控件（不再用 aria-pressed 按钮）：带 button[aria-expanded] 的 ui-theme 项不再唯一，字号锁整项跳过，箭头不再被禁用；此条失败时先复核外观行是否新带展开按钮"
     }
   ]
 }

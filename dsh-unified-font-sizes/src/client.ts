@@ -1,5 +1,6 @@
 /**
- * 浏览器半部：字号统一的样式表，加上「本地变更 / 变更请求」两页的 14px 覆盖。
+ * 浏览器半部：字号统一的样式表，加上「本地变更 / 变更请求」两页的 14px 覆盖，
+ * 以及把设置页「字号大小」行的箭头按钮禁用（宿主半部把字号固定回 14）。
  *
  * 两条样式来源：
  *   - `css-typography.ts`：右栏、对话流、侧栏与面板里的字号规则，覆盖范围见该文件头；
@@ -14,6 +15,7 @@ import { installStyleTag } from 'dsh-dom-anchor-utils/style.ts'
 import type { StyleDocumentLike } from 'dsh-dom-anchor-utils/style.ts'
 import { CSS } from './css-typography.ts'
 import { installFont14 } from './font-14.ts'
+import { installSettingsLockUi } from './settings-lock-ui.ts'
 import { name } from './runtime.ts'
 
 export { name }
@@ -24,6 +26,7 @@ export function apply(ctx?: Context): void {
   const doc = document as unknown as StyleDocumentLike
   effectOrRun(ctx, () => installStyleTag(doc, name, CSS))
   effectOrRun(ctx, () => installFont14(document as unknown as Parameters<typeof installFont14>[0]))
+  effectOrRun(ctx, () => installSettingsLockUi())
 }
 
 /**

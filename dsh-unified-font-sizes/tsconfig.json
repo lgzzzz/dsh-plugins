@@ -21,6 +21,6 @@
     "skipLibCheck": true,
     "forceConsistentCasingInFileNames": true
   },
-  "include": ["index.ts", "src/**/*.ts"],
+  "include": ["index.ts", "settings-lock.ts", "src/**/*.ts"],
   "exclude": ["node_modules", "lib"]
 }
