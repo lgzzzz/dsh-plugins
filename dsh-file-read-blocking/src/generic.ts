@@ -12,12 +12,11 @@
  * 遍历限制深度与节点数，避免异常参数把扫描拖死。
  */
 
-import { statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { AncestorPolicyOptions, ProtectedEntry } from './paths.ts'
-import { ancestorDenial, canonicalize, matchProtectedAll, textMentions } from './paths.ts'
+import { ancestorDenial, canonicalize, matchProtectedAll, statIfExists, textMentions } from './paths.ts'
 import { scanShell } from './shell.ts'
 import type { ToolGuardHit, ToolGuardOptions } from './tools.ts'
 
@@ -162,7 +161,7 @@ function checkResolvedPath(
   if (entry !== undefined) return { kind: 'read', entry, evidence: absolute }
   // 只有目录才按祖先 / 范围判定：`protectedUnderAll` 对 folders 规则是双向的，
   // 规则根内的普通文件不是「祖先」，不能因默认 grepAncestor=deny 被拒。
-  if (statSync(canonical, { throwIfNoEntry: false })?.isDirectory() === true) {
+  if (statIfExists(canonical)?.isDirectory() === true) {
     const denial = ancestorDenial(options.entries, canonical, ancestorPolicy(options))
     if (denial !== undefined) return { kind: 'read', entry: denial, evidence: absolute }
   }

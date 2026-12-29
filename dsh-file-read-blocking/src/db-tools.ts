@@ -12,12 +12,12 @@
  * 缺失 / 解析失败 / 结构异常一律静默跳过，且绝不打印密码等敏感字段。
  */
 
-import { readFileSync, statSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { AncestorPolicyOptions, ProtectedEntry } from './paths.ts'
-import { ancestorDenial, canonicalize, matchProtectedAll, textMentions } from './paths.ts'
+import { ancestorDenial, canonicalize, matchProtectedAll, statIfExists, textMentions } from './paths.ts'
 import type { ToolGuardHit, ToolGuardOptions } from './tools.ts'
 
 /** 新建 / 修改连接的工具：参数里直接带 host / url。 */
@@ -130,7 +130,7 @@ function resolveSqlitePath(value: string): string {
 
 /** 候选路径是否存在且为目录（只有目录才做祖先 / 范围判定）。 */
 function isExistingDirectory(path: string): boolean {
-  return statSync(path, { throwIfNoEntry: false })?.isDirectory() === true
+  return statIfExists(path)?.isDirectory() === true
 }
 
 /**

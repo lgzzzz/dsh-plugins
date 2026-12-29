@@ -9,7 +9,7 @@
  * `cat /x`、`cat "/x"`、`python -c "open('/x')"` 这类写法不经过词元解析也能命中。
  */
 
-import { realpathSync, statSync } from 'node:fs'
+import { realpathSync, statSync, type Stats } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -66,6 +66,20 @@ export function canonicalize(path: string): string {
       tail.unshift(basename(parent))
       parent = next
     }
+  }
+}
+
+/**
+ * 安全 stat：任何文件系统错误（不存在、路径过长 ENAMETOOLONG、无权限 EACCES、
+ * 符号链接成环 ELOOP 等）一律按「目标不存在」返回 `undefined`，不向调用方抛错。
+ * @param path - 任意路径写法。
+ * @returns 目标存在时返回 `Stats`，否则返回 `undefined`。
+ */
+export function statIfExists(path: string): Stats | undefined {
+  try {
+    return statSync(path, { throwIfNoEntry: false })
+  } catch {
+    return undefined
   }
 }
 
@@ -139,7 +153,7 @@ export function resolveProtectedPaths(inputs: readonly string[] | undefined): Pr
     const key = fold(real)
     if (seen.has(key)) continue
     seen.add(key)
-    const info = statSync(real, { throwIfNoEntry: false })
+    const info = statIfExists(real)
     entries.push({
       input,
       absolute,

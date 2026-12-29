@@ -14,7 +14,6 @@
  */
 
 import { AsyncLocalStorage } from 'node:async_hooks'
-import { statSync } from 'node:fs'
 import { resolve } from 'node:path'
 import type { ProtectedEntry } from './paths.ts'
 import {
@@ -22,6 +21,7 @@ import {
   canonicalize,
   expandUserPath,
   matchProtectedAll,
+  statIfExists,
   writeAncestorDenial,
 } from './paths.ts'
 
@@ -163,11 +163,7 @@ function assertDirectMetadata(options: FsGuardOptions, candidate: string): boole
 
 /** 候选路径是否存在且确实是目录（用于 listDir/watch 的祖先判定）。 */
 function isExistingDirectory(candidate: string): boolean {
-  try {
-    return statSync(candidate, { throwIfNoEntry: false })?.isDirectory() === true
-  } catch {
-    return false
-  }
+  return statIfExists(candidate)?.isDirectory() === true
 }
 
 /** `listDir`/`watch`：直接命中不变；直接未命中时只有已存在的目录才按祖先策略拒绝。 */

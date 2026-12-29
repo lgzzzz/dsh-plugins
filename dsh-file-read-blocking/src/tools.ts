@@ -11,12 +11,12 @@
  *   - 未知 / 未来工具：其余工具一律交给 `src/generic.ts` 递归检查参数里的命令与路径。
  */
 
-import { statSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
 import type { ProtectedEntry } from './paths.ts'
 import {
   ancestorDenial,
   matchProtectedAll,
+  statIfExists,
   writeAncestorDenial,
   type AncestorPolicyOptions,
 } from './paths.ts'
@@ -86,7 +86,7 @@ function checkPath(
     return ancestor === undefined ? undefined : { kind: 'write', entry: ancestor, evidence: absolute }
   }
   // 读保护只拦真实存在的目标：指向不存在文件的读本来也拿不到内容，而且能少误报模式串。
-  const info = statSync(absolute, { throwIfNoEntry: false })
+  const info = statIfExists(absolute)
   const exists = info !== undefined
   if (matches.length > 0) {
     return exists ? { kind: 'read', entry: matches[0], evidence: absolute } : undefined
@@ -139,7 +139,7 @@ function checkSearch(
   if (name !== 'grep') return undefined
   // 省略 path 时搜索范围是会话 cwd（目录），照旧按策略判定；显式 path 只有已存在的目录
   // 才是搜索范围，指向单个普通文件时跳过祖先检查（直接命中已在上方处理）。
-  if (explicitPath !== undefined && statSync(root, { throwIfNoEntry: false })?.isDirectory() !== true) return undefined
+  if (explicitPath !== undefined && statIfExists(root)?.isDirectory() !== true) return undefined
   const denied = ancestorDenial(options.entries, root, ancestorOptionsOf(options))
   if (denied === undefined) return undefined
   return { kind: 'read', entry: denied, evidence: root, viaScope: true }

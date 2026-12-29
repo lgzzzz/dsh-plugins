@@ -15,7 +15,7 @@
  * 由索引里的提示词兜底；这里只做「宁可多拦」的静态解析。
  */
 
-import { globSync, readFileSync, statSync } from 'node:fs'
+import { globSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, isAbsolute, join, resolve } from 'node:path'
 import {
@@ -23,6 +23,7 @@ import {
   canonicalize,
   matchProtectedAll,
   normalizeText,
+  statIfExists,
   textMentions,
   writeAncestorDenial,
   type AncestorPolicyOptions,
@@ -484,7 +485,7 @@ function readScript(path: string, cwd: string, state: ScanState): string | undef
   const absolute = isAbsolute(expanded) ? expanded : join(cwd, expanded)
   const canonical = canonicalize(absolute)
   if (state.files.has(canonical)) return undefined
-  const info = statSync(canonical, { throwIfNoEntry: false })
+  const info = statIfExists(canonical)
   if (info?.isFile() !== true || info.size > MAX_SCRIPT_BYTES) return undefined
   if (state.files.size >= MAX_SCRIPT_FILES) return undefined
   state.files.add(canonical)
@@ -527,7 +528,7 @@ function checkPath(
   for (const candidate of candidates) {
     const absolute = isAbsolute(candidate) ? candidate : join(cwd, candidate)
     const canonical = canonicalize(absolute)
-    const info = statSync(canonical, { throwIfNoEntry: false })
+    const info = statIfExists(canonical)
     const exists = info !== undefined
     const matches = matchProtectedAll(options.entries, canonical)
     if (matches.length > 0) {

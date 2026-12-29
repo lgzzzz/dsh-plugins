@@ -22,6 +22,7 @@ const ORDER = [
   'db-tools.test.mjs',
   'fs-guard.test.mjs',
   'session-cwd.test.mjs',
+  'long-input.test.mjs',
 ]
 const filters = process.argv.slice(2)
 const all = readdirSync(here).filter(name => name.endsWith('.test.mjs'))
