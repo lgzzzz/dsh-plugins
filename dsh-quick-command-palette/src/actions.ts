@@ -1,8 +1,8 @@
 /**
- * `Ctrl+Alt+U` 浮层顶部的快捷操作：新建工作树与团队协作。
+ * `Ctrl+Alt+U` 浮层里的快捷操作：新建工作树与团队协作。
  *
- * 两行都作用于**当前主视图会话**，作为普通的 {@link PaletteRow} 投影进来排在模型行前面，因此
- * 沿用浮层同一套交互（`↑` / `↓` 选行、`Enter` 执行、`Esc` 关闭）：工作树读同一次会话 worktree
+ * 两行都作用于**当前主视图会话**，作为普通的 {@link PaletteRow} 投影进来排在模型行之后、
+ * 左侧栏入口之前，因此沿用浮层同一套交互（`↑` / `↓` 选行、`Enter` 执行、`Esc` 关闭）：工作树读同一次会话 worktree
  * UI 流（`remote.worktreeUi.follow`）里的 `worktree.request` / `worktree.created`，把「请求 /
  * 取消」写成 `requestWorktree` / `cancelWorktree`，与空白会话行上的同名勾选框一样在发送首条消息
  * 时才真正创建工作树，会话工作区不是 Git 仓库（`checkout.state` 是 `none`）时整行隐藏；团队协作
@@ -241,7 +241,7 @@ function teamOn(input: QuickActionRowsInput): boolean {
 }
 
 /**
- * 投影出浮层顶部的快捷操作。
+ * 投影出浮层里的快捷操作（排在模型行之后）。
  *
  * 两行的显示规则与排版保持一致：都在「有会话 + 对应服务在」时出现（工作树额外要求目录是
  * Git 仓库，即 `checkout` 不是 `none`），副标题都只报「已开启 / 已关闭」，角标都只有「操作」。

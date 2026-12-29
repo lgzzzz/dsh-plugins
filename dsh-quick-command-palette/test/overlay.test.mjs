@@ -123,17 +123,19 @@ console.log('--- O②b 入口行:角标、当前面板与 Enter 打开提示 ---
   const data = makeData({ choices: [{ provider: 'deepseek', model: 'deepseek-chat' }] })
   const palette = createPaletteStore()
   const rows = [
+    ...choiceRows(data.getSnapshot().choices, data.getSnapshot().catalog, data.getSnapshot().current),
     ...panelRows([
       { id: 'plugins', label: '插件', order: 0 },
       { id: 'proxy', label: '分流路由', order: 30 },
     ], 'proxy'),
-    ...choiceRows(data.getSnapshot().choices, data.getSnapshot().catalog, data.getSnapshot().current),
   ]
   palette.sync(rows)
-  palette.open(() => {}, 0)
+  // 新行序里模型在入口之前；这份手工 rows 只有模型与入口，打开时选中第一行入口（插件），
+  // 底栏才给「Enter 打开」。
+  palette.open(() => {}, 1)
   const html = renderOverlay(palette, data)
-  check('入口行排在最前', rowsOf(html).map((row) => row.title), ['插件', '分流路由', 'DeepSeek Chat'])
-  check('入口行都带「入口」角标', rowsOf(html).slice(0, 2).map((row) => row.badges), [['入口'], ['入口', '当前面板']])
+  check('入口行排在模型之后', rowsOf(html).map((row) => row.title), ['DeepSeek Chat', '插件', '分流路由'])
+  check('入口行都带「入口」角标', rowsOf(html).slice(1, 3).map((row) => row.badges), [['入口'], ['入口', '当前面板']])
   checkTrue('入口行带行类型标记', html.includes('data-kind="panel"'))
   checkTrue('当前面板多一枚角标', html.includes('当前面板'))
   checkTrue('行带面板标记', html.includes('data-panel="plugins"'))

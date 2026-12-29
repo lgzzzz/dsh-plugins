@@ -18,16 +18,19 @@ import {
 } from '../src/search.ts'
 import { check, checkTrue, finish } from './helpers.mjs'
 
-/** 一份覆盖三类行的候选（顺序就是菜单里的顺序）。 */
+/** 一份覆盖三类行的候选（顺序就是菜单里的顺序：模型 → 操作 → 入口）。 */
 const ROWS = [
+  { key: JSON.stringify(['deepseek', 'deepseek-chat', '']), title: 'DeepSeek Chat', subtitle: 'DeepSeek', badges: ['模型'] },
+  { key: JSON.stringify(['opencode-go', 'deepseek-v4.1-flash', 'high']), title: 'DeepSeek V4.1 Flash', subtitle: 'OpenCode Go · High', badges: ['模型'] },
   { key: 'action:worktree', title: '新建工作树', subtitle: '已关闭', badges: ['操作'] },
   { key: 'action:team', title: '团队协作', subtitle: '已开启', badges: ['操作'] },
   { key: 'panel:plugins', title: '插件', subtitle: 'plugins', badges: ['入口'] },
   { key: 'panel:schedules', title: '自动化任务', subtitle: 'schedules', badges: ['入口'] },
   { key: 'panel:proxy', title: '分流路由', subtitle: 'proxy', badges: ['入口'] },
-  { key: JSON.stringify(['deepseek', 'deepseek-chat', '']), title: 'DeepSeek Chat', subtitle: 'DeepSeek', badges: ['模型'] },
-  { key: JSON.stringify(['opencode-go', 'deepseek-v4.1-flash', 'high']), title: 'DeepSeek V4.1 Flash', subtitle: 'OpenCode Go · High', badges: ['模型'] },
 ]
+
+/** 一条入口行（字段里带面板 id 与「入口」角标）。 */
+const PANEL_ROW = ROWS.find((row) => row.key === 'panel:plugins')
 
 /** 过滤后的标题列表。 */
 function titles(query) {
@@ -67,9 +70,9 @@ console.log('--- S③ 一行参与匹配的字段:标题、副标题、key 与�
 {
   check('字段都归一成小写', searchFields({ key: 'panel:Plugins', title: '插件', subtitle: 'plugins', badges: ['入口'] }), ['插件', 'plugins', 'panel:plugins', '入口'])
   check('没有角标时只有三段', searchFields({ key: 'action:team', title: '团队协作', subtitle: '已开启' }).length, 3)
-  check('一个词命中任一字段就算', rowScore(ROWS[2], ['plugins']) > 0, true)
-  check('所有词都要命中', rowScore(ROWS[2], ['插件', 'proxy']), -1)
-  check('空词表得 0', rowScore(ROWS[2], []), 0)
+  check('一个词命中任一字段就算', rowScore(PANEL_ROW, ['plugins']) > 0, true)
+  check('所有词都要命中', rowScore(PANEL_ROW, ['插件', 'proxy']), -1)
+  check('空词表得 0', rowScore(PANEL_ROW, []), 0)
 }
 
 console.log('--- S④ 过滤:中英文、面板 id、模型 id 与角标 ---')

@@ -1,10 +1,10 @@
 /**
  * 浏览器半部：一条固定键 + 一张快捷命令面板 + 注册进设置页的列表编辑器。
  *
- * `primary+alt+U`（macOS `⌘⌥U`，Windows / Linux `Ctrl+Alt+U`）弹出浮层，行序固定为快捷操作
- * （`remote.worktreeUi` / `remote.agentTeams`，成功也不关浮层）→ 左侧栏全部入口
- * （`sidebar.panellist`，`Enter` / 点击走 `layout.selectPanel` 切面板）→ 设置里保存的模型
- * （`session.selectModel` 切换当前会话，成功关浮层、失败把 Host 的错误留在浮层底部）；顶部输入框
+ * `primary+alt+U`（macOS `⌘⌥U`，Windows / Linux `Ctrl+Alt+U`）弹出浮层，行序固定为设置里保存的
+ * 模型（`session.selectModel` 切换当前会话，成功关浮层、失败把 Host 的错误留在浮层底部）→
+ * 快捷操作（`remote.worktreeUi` / `remote.agentTeams`，成功也不关浮层）→ 左侧栏全部入口
+ * （`sidebar.panellist`，`Enter` / 点击走 `layout.selectPanel` 切面板）；顶部输入框
  * 直接打字筛选、候选顺序不变，`Esc` 先清筛选再退回 / 关闭。设置页注册进 `settings.section`，
  * 写入走 `ctx.configForms.get('dsh-quick-command-palette')` 的 `mutate({ op: 'set', path: ['models'] })`
  * 整份原子替换。
@@ -682,8 +682,9 @@ export function apply(ctx: Context): void {
      * 把晚到的数据补成「打开时就想落在当前模型上」。
      *
      * 打开浮层时设置列表 / 模型目录 / 会话投影可能还没到位，那时找不到「当前」模型，选中行只能
-     * 先落在第一行模型（或第一行操作）上。它们到位后，只要用户没动过选中行、也没在筛选，就把
-     * 选中行补到「当前」模型上 —— 「打开后光标停在当前使用的模型上」在数据晚到时也成立。
+     * 先落在第一行模型上（一个模型都没有时才是第一行快捷操作或入口）。它们到位后，只要用户
+     * 没动过选中行、也没在筛选，就把选中行补到「当前」模型上 —— 「打开后光标停在当前使用的
+     * 模型上」在数据晚到时也成立。
      */
     const placeOnCurrentModel = (): void => {
       const placement = initialPlacement
@@ -709,11 +710,11 @@ export function apply(ctx: Context): void {
     }
 
     /**
-     * 把「操作 + 列表 + 目录 + 当前选择」投影成浮层行。
+     * 把「列表 + 操作 + 入口 + 目录 + 当前选择」投影成浮层行。
      *
-     * 两行快捷操作排在模型前面；重投影时按 key 找回原来选中的行，避免前插操作行后选中行
-     * 从某个模型跳到「新建工作树」上。数据晚到时再把选中行补到「当前」模型（见
-     * {@link placeOnCurrentModel}）。
+     * 行序固定为模型 → 快捷操作 → 左侧栏入口；重投影时按 key 找回原来选中的行，避免行集合
+     * 变化（例如模型行晚到前插）后选中行跳到别的行上。数据晚到时再把选中行补到「当前」模型
+     * （见 {@link placeOnCurrentModel}）。
      */
     const syncRows = (): void => {
       const state = data.getSnapshot()
@@ -726,7 +727,7 @@ export function apply(ctx: Context): void {
         team: state.team,
         checkout: state.checkout,
       }, quickActionTexts)
-      // 入口行排在快捷操作之后、模型之前：没有会话时也能用它们导航，选中行仍落在「当前」模型上。
+      // 入口行排在模型与快捷操作之后（菜单末尾）：没有会话时也能用它们导航，选中行仍落在「当前」模型上。
       const panels = layoutRemote === undefined
         ? []
         : panelRows(panelEntries, layoutRemote.panelInfo.getSnapshot().activePanelId ?? null, panelTexts)
@@ -734,8 +735,8 @@ export function apply(ctx: Context): void {
         catalogReady: state.catalogStatus === 'ready',
         texts: modelTexts,
       })
-      // 过滤只改「留下谁」，顺序仍是快捷操作 → 左侧栏入口 → 模型。
-      const rows = filterRows([...actions, ...panels, ...models], query.getSnapshot())
+      // 过滤只改「留下谁」，顺序仍是模型 → 快捷操作 → 左侧栏入口。
+      const rows = filterRows([...models, ...actions, ...panels], query.getSnapshot())
       const before = palette.getSnapshot()
       const activeKey = before.open && inRange(before.activeIndex, before.entries.length)
         ? before.entries[before.activeIndex]?.key
@@ -901,7 +902,7 @@ export function apply(ctx: Context): void {
     }
 
     /**
-     * 执行浮层顶部的一行快捷操作。
+     * 执行浮层里的一行快捷操作（排在模型行之后）。
      *
      * 与模型确认的区别：成功与否都**不关闭浮层** —— 用户可以接着按 `↑` / `↓` 去切另一个开关，
      * 最后按 `Esc` 回到输入框；失败原因留在浮层底部。
@@ -1169,7 +1170,8 @@ export function apply(ctx: Context): void {
       const rows = palette.getSnapshot().entries
       const currentIndex = currentChoiceIndex(rows)
       let index = currentIndex
-      // 没有「当前」模型时落在第一行模型上，不要把选中行停在快捷操作上导致回车误触。
+      // 没有「当前」模型时优先落在第一行模型上，不要把选中行停在快捷操作或入口上导致回车误触；
+      // 一个模型都没有时才退回第一行候选。
       if (index < 0) index = firstModelRowIndex(rows)
       const openIndex = index < 0 ? 0 : index
       // 打开时还找不到「当前」模型（设置列表 / 目录 / 会话投影没到位，或它确实不在列表里），
