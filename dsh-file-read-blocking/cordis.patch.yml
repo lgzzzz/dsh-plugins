@@ -1,19 +1,28 @@
 # dsh-file-read-blocking 的挂载行：随 dsh.profile.bundles 自动挂载。
-# 只有宿主半部 index.ts（Node Type Stripping 直载，挂在 tools/pre-execute 上），
-# 没有客户端半部。受保护路径在 profile 的 cordis.patch.yml 里用 config 配置：
+# 只有宿主半部 index.ts（Node Type Stripping 直载）：在 tools/pre-execute 上检查所有工具
+# 参数，并在模型工具执行期间守卫 ctx.fs 服务（UI / 宿主自身的调用不受影响）。受保护路径
+# 在 profile 的 cordis.patch.yml 里用 config 配置：
 #
 #   - id: dsh-file-read-blocking
 #     name: dsh-file-read-blocking
 #     config:
 #       paths:                      # 精确路径：文件或目录（目录匹配整棵子树）
-#         - '~/secrets/'
-#         - '/Users/lz/work/app/.env'
+#         - /Applications/DBX.app
+#         - '/Users/lz/Library/Application Support/com.dbx.app'
+#         - /Users/lz/Library/Caches/com.dbx.app
+#         - /Users/lz/Library/WebKit/com.dbx.app
+#         - /Users/lz/Library/Logs/com.dbx.app
+#         - /Users/lz/Library/Preferences/com.dbx.app.plist
 #       folders:                    # 目录名规则：root 下任意层级的同名目录
 #         - root: /Users/lz/IdeaProjects/lz-code
 #           names: [tmp, .tmp]
 #           listing: allow          # allow = 可列目录、看文件名，只拦文件内容
+#         - root: /Users/lz/dsh-plugins
+#           names: [dbx]
+#           listing: deny
 #       protectMutations: true
-#       grepAncestor: deny
+#       grepAncestor: allow         # 默认 deny：folders 条目的目录祖先 / 范围命中时拒绝
+#       pathsAncestor: deny         # 默认 inherit：paths 条目的目录祖先沿用 grepAncestor
 #
 # 包名 / patch id / patch name / 导出 name 四者的分工见 docs/plugin-naming.md。
 - insert:

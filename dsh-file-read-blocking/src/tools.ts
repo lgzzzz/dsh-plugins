@@ -7,13 +7,22 @@
  *   - shell 类工具：`bash`、`terminal_send`（交给 `src/shell.ts` 递归解析）；
  *   - 程序类工具：`run_code`（TypeScript 程序里的字面路径；程序里再调 `read` 等工具时
  *     子调用同样会进这条流水线，由前面的文件类分支兜住）。
+ *   - 数据库类工具：`db_*`（交给 `src/db-tools.ts` 判定 sqlite 连接路径与 SQL 文本）；
+ *   - 未知 / 未来工具：其余工具一律交给 `src/generic.ts` 递归检查参数里的命令与路径。
  */
 
 import { statSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
 import type { ProtectedEntry } from './paths.ts'
-import { matchProtected, protectedUnder } from './paths.ts'
+import {
+  ancestorDenial,
+  matchProtectedAll,
+  writeAncestorDenial,
+  type AncestorPolicyOptions,
+} from './paths.ts'
 import { scanShell, scanTextForProtected } from './shell.ts'
+import { inspectGenericToolCall } from './generic.ts'
+import { inspectDbToolCall } from './db-tools.ts'
 
 /** 单次工具调用的命中。 */
 export interface ToolGuardHit {
@@ -31,6 +40,8 @@ export interface ToolGuardOptions {
   readonly protectMutations: boolean
   /** `grep` 的搜索范围包含受保护路径时的处理；默认拒绝。 */
   readonly grepAncestor: 'deny' | 'allow'
+  /** 显式 paths 条目的祖先策略；`inherit` 时继承 `grepAncestor`。 */
+  readonly pathsAncestor: 'allow' | 'deny' | 'inherit'
 }
 
 /** 命令文本放在 `command`（shell 工具）或 `text`（terminal_send）的工具。 */
@@ -50,6 +61,14 @@ function absoluteOf(value: string, cwd: string): string {
   return isAbsolute(value) ? value : join(cwd, value)
 }
 
+/** 把工具门禁选项里的祖先策略补上默认值。 */
+function ancestorOptionsOf(options: ToolGuardOptions): AncestorPolicyOptions {
+  return {
+    grepAncestor: options.grepAncestor ?? 'deny',
+    pathsAncestor: options.pathsAncestor ?? 'inherit',
+  }
+}
+
 /** 检查一个直接给出的文件路径。 */
 function checkPath(
   value: string | undefined,
@@ -60,11 +79,22 @@ function checkPath(
   if (value === undefined || value.trim() === '') return undefined
   if (kind === 'write' && !options.protectMutations) return undefined
   const absolute = absoluteOf(value, cwd)
-  const entry = matchProtected(options.entries, absolute)
-  if (entry === undefined) return undefined
+  const matches = matchProtectedAll(options.entries, absolute)
+  if (kind === 'write') {
+    if (matches.length > 0) return { kind: 'write', entry: matches[0], evidence: absolute }
+    const ancestor = writeAncestorDenial(options.entries, absolute)
+    return ancestor === undefined ? undefined : { kind: 'write', entry: ancestor, evidence: absolute }
+  }
   // 读保护只拦真实存在的目标：指向不存在文件的读本来也拿不到内容，而且能少误报模式串。
-  if (kind === 'read' && statSync(absolute, { throwIfNoEntry: false }) === undefined) return undefined
-  return { kind, entry, evidence: absolute }
+  const info = statSync(absolute, { throwIfNoEntry: false })
+  const exists = info !== undefined
+  if (matches.length > 0) {
+    return exists ? { kind: 'read', entry: matches[0], evidence: absolute } : undefined
+  }
+  // 祖先范围只对已存在的目录生效：普通文件不是包含受保护条目的搜索 / 列目录范围。
+  if (info?.isDirectory() !== true) return undefined
+  const denied = ancestorDenial(options.entries, absolute, ancestorOptionsOf(options))
+  return denied === undefined ? undefined : { kind: 'read', entry: denied, evidence: absolute }
 }
 
 /** `apply_patch` 的补丁头：`*** Update File: path` / `*** Add File: path` 等。 */
@@ -93,17 +123,26 @@ function checkSearch(
   cwd: string,
   options: ToolGuardOptions,
 ): ToolGuardHit | undefined {
-  const root = absoluteOf(field(args, 'path') ?? cwd, cwd)
-  const direct = matchProtected(options.entries, root)
-  if (direct !== undefined) {
-    // 允许「只拦内容」的条目被列目录：glob 只返回文件名，不读内容。
-    if (name === 'glob' && direct.listable === true) return undefined
-    return { kind: 'read', entry: direct, evidence: root }
+  const explicitPath = field(args, 'path')
+  const root = absoluteOf(explicitPath ?? cwd, cwd)
+  const matches = matchProtectedAll(options.entries, root)
+  if (matches.length > 0) {
+    if (name === 'glob') {
+      // 允许「只拦内容」的条目被列目录：glob 只返回文件名，不读内容；所有命中都可列才放行。
+      if (matches.every(entry => entry.listable === true)) return undefined
+      const blocked = matches.find(entry => entry.listable !== true)
+      return { kind: 'read', entry: blocked ?? matches[0], evidence: root }
+    }
+    return { kind: 'read', entry: matches[0], evidence: root }
   }
-  if (name !== 'grep' || options.grepAncestor !== 'deny') return undefined
-  const nested = protectedUnder(options.entries, root)
-  if (nested === undefined) return undefined
-  return { kind: 'read', entry: nested, evidence: root, viaScope: true }
+  // 祖先：glob 保持现有行为放行（只暴露文件名，不算读内容）。
+  if (name !== 'grep') return undefined
+  // 省略 path 时搜索范围是会话 cwd（目录），照旧按策略判定；显式 path 只有已存在的目录
+  // 才是搜索范围，指向单个普通文件时跳过祖先检查（直接命中已在上方处理）。
+  if (explicitPath !== undefined && statSync(root, { throwIfNoEntry: false })?.isDirectory() !== true) return undefined
+  const denied = ancestorDenial(options.entries, root, ancestorOptionsOf(options))
+  if (denied === undefined) return undefined
+  return { kind: 'read', entry: denied, evidence: root, viaScope: true }
 }
 
 /**
@@ -127,9 +166,12 @@ export function inspectToolCall(
       ? field(args, 'text')
       : field(args, 'command') ?? field(args, 'text')
     if (command === undefined) return undefined
+    const ancestorOptions = ancestorOptionsOf(options)
     return scanShell(command, cwd, {
       entries: options.entries,
       protectMutations: options.protectMutations,
+      grepAncestor: ancestorOptions.grepAncestor,
+      pathsAncestor: ancestorOptions.pathsAncestor,
     })
   }
 
@@ -160,5 +202,7 @@ export function inspectToolCall(
     return undefined
   }
 
-  return undefined
+  if (name.startsWith('db_')) return inspectDbToolCall(name, args, cwd, options)
+
+  return inspectGenericToolCall(name, args, cwd, options)
 }

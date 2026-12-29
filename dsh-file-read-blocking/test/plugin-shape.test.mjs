@@ -19,6 +19,13 @@ assert.deepEqual(config.paths, [], 'paths 默认为空')
 assert.deepEqual(config.folders, [], 'folders 默认为空')
 assert.equal(config.protectMutations, true, 'protectMutations 默认开启')
 assert.equal(config.grepAncestor, 'deny', 'grepAncestor 默认 deny')
+assert.equal(config.pathsAncestor, 'inherit', 'pathsAncestor 默认 inherit')
+
+// pathsAncestor 合法值：allow / deny / inherit；非法值拒绝。
+for (const value of ['allow', 'deny', 'inherit']) {
+  assert.equal(Config({ pathsAncestor: value }).pathsAncestor, value, `pathsAncestor 接受 ${value}`)
+}
+assert.throws(() => Config({ pathsAncestor: 'bogus' }), /pathsAncestor/, 'pathsAncestor 拒绝非法值')
 
 const named = Config({ folders: [{ root: '/tmp/example' }] })
 assert.deepEqual(named.folders[0].names, ['tmp'], '目录名默认 tmp')

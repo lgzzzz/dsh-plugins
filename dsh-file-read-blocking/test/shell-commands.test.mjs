@@ -9,9 +9,12 @@ import { resolveFolderRules, resolveProtectedPaths } from '../src/paths.ts'
 import { scanShell } from '../src/shell.ts'
 
 const ws = createWorkspace()
+// 显式 paths 条目的祖先默认继承 grepAncestor（默认 deny）：这里测的是直接命中 / 普通目录，
+// 显式把 pathsAncestor 设为 allow，祖先策略的独立矩阵放在 shell-guard.test.mjs。
 const options = {
   entries: resolveProtectedPaths([ws.secret, ws.secretDir]),
   protectMutations: true,
+  pathsAncestor: 'allow',
 }
 
 const hitOf = (command, cwd = ws.root) => scanShell(command, cwd, options)
@@ -84,6 +87,7 @@ assert.equal(scanShell(`mkdir ${ws.secretDir}/new`, ws.root, readOnly), undefine
 const folderOptions = {
   entries: resolveFolderRules([{ root: ws.repo, names: ['tmp', '.tmp'], listing: 'allow' }]),
   protectMutations: true,
+  grepAncestor: 'allow',
 }
 const folderHit = (command, cwd = ws.root) => scanShell(command, cwd, folderOptions)
 const folderDenied = (command, why, cwd) => {

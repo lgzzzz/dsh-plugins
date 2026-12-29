@@ -7,6 +7,9 @@
  * 受保护条目比对，`cp` / `mv` / `dd` / 重定向这类同时区分读与写；`sh -c '…'`、`eval …`、
  * `source 脚本`、`bash 脚本`、`python -c '…'` 继续向内解析；`$(…)`、反引号、`<(...)` 与
  * `… | sh` 的载荷单独取出来递归。
+ * 命令词本身是路径形态时按受保护路径判定；脚本类命令先检查脚本路径本身（内容为空也拦），
+ * 再扫描脚本内容；直接命中之外的祖先 / 范围命中按 `grepAncestor` / `pathsAncestor` 策略判定，
+ * 写祖先（`writeAncestorDenial`）无条件拒绝。
  *
  * 判不了的部分（heredoc 正文、变量拼出来的命令、非 shell 解释器里动态构造的路径）
  * 由索引里的提示词兜底；这里只做「宁可多拦」的静态解析。
@@ -16,10 +19,13 @@ import { globSync, readFileSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, isAbsolute, join, resolve } from 'node:path'
 import {
+  ancestorDenial,
   canonicalize,
-  matchProtected,
+  matchProtectedAll,
   normalizeText,
   textMentions,
+  writeAncestorDenial,
+  type AncestorPolicyOptions,
   type ProtectedEntry,
 } from './paths.ts'
 
@@ -36,6 +42,10 @@ export interface ShellScanOptions {
   readonly entries: readonly ProtectedEntry[]
   /** 写与读一起保护；`false` 时只看读取。 */
   readonly protectMutations: boolean
+  /** folder 条目的祖先策略；默认 `deny`。 */
+  readonly grepAncestor?: 'allow' | 'deny'
+  /** 显式 paths 条目的祖先策略；默认 `inherit`（继承 `grepAncestor`）。 */
+  readonly pathsAncestor?: 'allow' | 'deny' | 'inherit'
 }
 
 /** 解析深度与规模上限，防止恶意或异常命令把扫描拖死。 */
@@ -363,11 +373,26 @@ function splitPrefix(words: readonly string[]): { command?: string; args: string
   return { args: [] }
 }
 
+/** 命令词本身是否像路径（可执行文件 / 脚本）：绝对路径、含 `/`，或以 `~` / `.` 开头。 */
+function isPathCommand(word: string): boolean {
+  // `.` 是 source 内建，它的脚本参数在下面单独检查，不把 `.` 当成 cwd 路径。
+  if (word === '.') return false
+  return isAbsolute(word) || word.includes('/') || word.startsWith('~') || word.startsWith('.')
+}
+
 /** 路径参数的语义：读内容、只看目录结构、写。 */
 interface PathKinds {
   read: boolean
   list: boolean
   write: boolean
+}
+
+/** 把 shell 扫描选项里的祖先策略补上默认值。 */
+function ancestorOptionsOf(options: ShellScanOptions): AncestorPolicyOptions {
+  return {
+    grepAncestor: options.grepAncestor ?? 'deny',
+    pathsAncestor: options.pathsAncestor ?? 'inherit',
+  }
 }
 
 /** 找出命令同时携带的读内容 / 列目录 / 写语义。 */
@@ -502,13 +527,28 @@ function checkPath(
   for (const candidate of candidates) {
     const absolute = isAbsolute(candidate) ? candidate : join(cwd, candidate)
     const canonical = canonicalize(absolute)
-    const entry = matchProtected(options.entries, canonical)
-    if (entry === undefined) continue
-    const exists = statSync(canonical, { throwIfNoEntry: false }) !== undefined
-    if (needsContent && exists) return { kind: 'read', entry, evidence: absolute }
-    // 列目录 / 看元数据：条目允许「只拦内容」时放行，否则同样算读到结构。
-    if (needsListing && entry.listable !== true && exists) return { kind: 'read', entry, evidence: absolute }
-    if (needsWrite) return { kind: 'write', entry, evidence: absolute }
+    const info = statSync(canonical, { throwIfNoEntry: false })
+    const exists = info !== undefined
+    const matches = matchProtectedAll(options.entries, canonical)
+    if (matches.length > 0) {
+      for (const entry of matches) {
+        if (needsContent && exists) return { kind: 'read', entry, evidence: absolute }
+        // 列目录 / 看元数据：条目允许「只拦内容」时放行，否则同样算读到结构。
+        if (needsListing && entry.listable !== true && exists) return { kind: 'read', entry, evidence: absolute }
+        if (needsWrite) return { kind: 'write', entry, evidence: absolute }
+      }
+      continue
+    }
+    // 直接命中未中时看祖先：只有已存在的目录才可能是包含受保护条目的搜索 / 列目录范围，
+    // 普通文件不可能是范围本身；读内容 / 列目录按条目策略，写祖先无条件拒绝。
+    if ((needsContent || needsListing) && info?.isDirectory() === true) {
+      const denied = ancestorDenial(options.entries, canonical, ancestorOptionsOf(options))
+      if (denied !== undefined) return { kind: 'read', entry: denied, evidence: absolute }
+    }
+    if (needsWrite) {
+      const nested = writeAncestorDenial(options.entries, canonical)
+      if (nested !== undefined) return { kind: 'write', entry: nested, evidence: absolute }
+    }
   }
   return undefined
 }
@@ -563,6 +603,17 @@ function scanSegment(
   if (command === undefined) return {}
   const base = basename(command).toLowerCase()
 
+  // 命令本身是路径形态（可执行文件 / 脚本）：落在受保护路径里就直接拒绝。
+  // 裸命令名（`cat` / `bash`）不按 cwd 解析，避免把普通命令当成路径。
+  if (isPathCommand(command)) {
+    const expandedCommand = expand(command, vars)
+    if (expandedCommand !== undefined) {
+      const absoluteCommand = isAbsolute(expandedCommand) ? expandedCommand : resolve(cwd, expandedCommand)
+      const matched = matchProtectedAll(options.entries, absoluteCommand)
+      if (matched.length > 0) return { hit: { kind: 'read', entry: matched[0], evidence: command } }
+    }
+  }
+
   if (base === 'cd') {
     const target = args[0]
     if (target === undefined || target === '-') return {}
@@ -580,6 +631,9 @@ function scanSegment(
   if (base === '.' || base === 'source') {
     const script = args.find(arg => !arg.startsWith('-'))
     if (script === undefined) return {}
+    // 脚本路径本身在受保护范围内时，即使内容为空 / 读不到也拒绝。
+    const scriptHit = checkPath(script, { read: true, list: false, write: false }, cwd, options, vars)
+    if (scriptHit !== undefined) return { hit: scriptHit }
     const text = readScript(script, cwd, state)
     if (text === undefined) return {}
     const hit = scanText(text, cwd, options, { depth: state.depth + 1, files: state.files })
@@ -587,7 +641,7 @@ function scanSegment(
   }
 
   if (SHELLS.has(base)) {
-    return scanShellInvocation(args, cwd, options, state)
+    return scanShellInvocation(args, cwd, options, state, vars)
   }
 
   if (POWERSHELL.has(base) || CMD.has(base)) {
@@ -604,8 +658,11 @@ function scanSegment(
       const entry = textMentions(code, options.entries)
       if (entry !== undefined) return { hit: { kind: 'read', entry, evidence: code.trim() } }
     }
-    const script = args.find(arg => !arg.startsWith('-'))
+    const script = interpreterScriptArg(args, interpreterFlags)
     if (script !== undefined) {
+      // 脚本路径本身在受保护范围内时，即使内容为空 / 读不到也拒绝。
+      const scriptHit = checkPath(script, { read: true, list: false, write: false }, cwd, options, vars)
+      if (scriptHit !== undefined) return { hit: scriptHit }
       const text = readScript(script, cwd, state)
       const entry = text === undefined ? undefined : textMentions(text, options.entries)
       if (entry !== undefined) return { hit: { kind: 'read', entry, evidence: script } }
@@ -658,12 +715,31 @@ function inlinePayload(
   return undefined
 }
 
+/** 解释器真正执行的脚本参数：跳过内联代码标志（及其取值）与其它选项。 */
+function interpreterScriptArg(
+  args: readonly string[],
+  flags: readonly string[],
+): string | undefined {
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i]
+    if (flags.includes(arg)) {
+      i += 1
+      continue
+    }
+    if (flags.some(flag => arg.startsWith(`${flag}=`))) continue
+    if (arg.startsWith('-')) continue
+    return arg
+  }
+  return undefined
+}
+
 /** `sh [-c 载荷] [脚本]`：有 `-c` 解析载荷，否则读脚本继续解析。 */
 function scanShellInvocation(
   args: readonly string[],
   cwd: string,
   options: ShellScanOptions,
   state: ScanState,
+  vars: ReadonlyMap<string, string>,
 ): SegmentResult {
   const code = inlinePayload(args, ['-c', '--command'])
   if (code !== undefined) {
@@ -682,6 +758,9 @@ function scanShellInvocation(
   }
   const script = args.find(arg => !arg.startsWith('-'))
   if (script === undefined) return {}
+  // 脚本路径本身在受保护范围内时，即使内容为空 / 读不到也拒绝。
+  const scriptHit = checkPath(script, { read: true, list: false, write: false }, cwd, options, vars)
+  if (scriptHit !== undefined) return { hit: scriptHit }
   const text = readScript(script, cwd, state)
   if (text === undefined) return {}
   const hit = scanText(text, cwd, options, { depth: state.depth + 1, files: state.files })

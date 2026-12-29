@@ -12,6 +12,7 @@
 import { realpathSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path'
+import { pathToFileURL } from 'node:url'
 
 /** macOS 与 Windows 的默认文件系统不区分大小写：比较前统一折叠。 */
 export const CASE_INSENSITIVE = process.platform === 'darwin' || process.platform === 'win32'
@@ -96,6 +97,26 @@ function literalsOf(input: string, absolute: string, real: string): readonly str
     set.add(`~/${relative}`)
     set.add(`$HOME/${relative}`)
     set.add(`\${HOME}/${relative}`)
+  }
+  // file:// URL 写法（含百分号编码形式）：`file:///…/Application%20Support/…` 与解码后的形式。
+  for (const value of [absolute, real]) {
+    try {
+      const url = pathToFileURL(value)
+      const href = url.href
+      set.add(href)
+      // 单独的百分号编码路径写法（不带 file:// 前缀）。
+      set.add(url.pathname)
+      const encoded = encodeURI(value)
+      if (encoded !== value) set.add(encoded)
+      try {
+        const decoded = decodeURIComponent(href)
+        if (decoded !== href) set.add(decoded)
+      } catch {
+        // 非法百分号序列：只保留编码形式。
+      }
+    } catch {
+      // 无法构造 file URL（例如非绝对路径）：忽略。
+    }
   }
   return [...set]
 }
@@ -188,24 +209,62 @@ function matchDirectoryName(entry: ProtectedEntry, target: string): string | und
 }
 
 /**
+ * 找出候选路径直接命中的全部受保护条目。
+ * @param entries - 受保护条目。
+ * @param candidate - 任意写法的路径；内部会 realpath。
+ * @returns 按 entries 顺序排列的全部命中条目；未命中返回空数组。
+ */
+export function matchProtectedAll(
+  entries: readonly ProtectedEntry[],
+  candidate: string,
+): ProtectedEntry[] {
+  const target = canonicalize(candidate)
+  const hits: ProtectedEntry[] = []
+  for (const entry of entries) {
+    if (entry.directoryNames !== undefined) {
+      if (matchDirectoryName(entry, target) !== undefined) hits.push(entry)
+      continue
+    }
+    if (entry.directory ? isUnder(entry.real, target) : fold(entry.real) === fold(target)) hits.push(entry)
+  }
+  return hits
+}
+
+/**
  * 判断一个候选路径是否落在受保护条目上。
  * @param entries - 受保护条目。
  * @param candidate - 任意写法的路径；内部会 realpath。
- * @returns 命中的条目，未命中返回 `undefined`。
+ * @returns 第一个命中的条目，未命中返回 `undefined`。
  */
 export function matchProtected(
   entries: readonly ProtectedEntry[],
   candidate: string,
 ): ProtectedEntry | undefined {
-  const target = canonicalize(candidate)
+  return matchProtectedAll(entries, candidate)[0]
+}
+
+/**
+ * 找出所有「候选路径是受保护条目祖先 / 范围」的条目。
+ * @param entries - 受保护条目。
+ * @param ancestor - 要判断的目录。
+ * @returns 按 entries 顺序排列的全部命中条目；没有返回空数组。
+ */
+export function protectedUnderAll(
+  entries: readonly ProtectedEntry[],
+  ancestor: string,
+): ProtectedEntry[] {
+  const root = canonicalize(ancestor)
+  const hits: ProtectedEntry[] = []
   for (const entry of entries) {
+    // 目录名规则：搜索目录在规则根里面（可能扫到同名目录），或者是规则根的祖先（必然包含它）。
     if (entry.directoryNames !== undefined) {
-      if (matchDirectoryName(entry, target) !== undefined) return entry
+      if (isUnder(entry.real, root) || isUnder(root, entry.real)) hits.push(entry)
       continue
     }
-    if (entry.directory ? isUnder(entry.real, target) : fold(entry.real) === fold(target)) return entry
+    const nested = entry.directory ? isUnder(root, entry.real) : fold(dirname(entry.real)) === fold(root) || isUnder(root, entry.real)
+    if (nested) hits.push(entry)
   }
-  return undefined
+  return hits
 }
 
 /**
@@ -218,15 +277,62 @@ export function protectedUnder(
   entries: readonly ProtectedEntry[],
   ancestor: string,
 ): ProtectedEntry | undefined {
-  const root = canonicalize(ancestor)
+  return protectedUnderAll(entries, ancestor)[0]
+}
+
+/** 祖先策略参数：folders 条目用 `grepAncestor`，显式 paths 条目用 `pathsAncestor`（`inherit` 继承前者）。 */
+export interface AncestorPolicyOptions {
+  readonly grepAncestor: 'allow' | 'deny'
+  readonly pathsAncestor: 'allow' | 'deny' | 'inherit'
+}
+
+/**
+ * 条目对应的祖先策略。
+ * @param entry - 命中的受保护条目。
+ * @param options - 祖先策略参数。
+ * @returns `allow` 或 `deny`。
+ */
+export function ancestorPolicyOf(
+  entry: ProtectedEntry,
+  options: AncestorPolicyOptions,
+): 'allow' | 'deny' {
+  // 旧调用方可能未传新字段：按契约默认值兜底（grepAncestor=deny、pathsAncestor=inherit）。
+  const grepAncestor = options.grepAncestor ?? 'deny'
+  if (entry.directoryNames !== undefined) return grepAncestor
+  const pathsAncestor = options.pathsAncestor ?? 'inherit'
+  return pathsAncestor === 'inherit' ? grepAncestor : pathsAncestor
+}
+
+/**
+ * 在候选路径的祖先 / 范围命中里，找出第一个策略为 `deny` 的条目。
+ * @param entries - 受保护条目。
+ * @param ancestor - 要判断的目录。
+ * @param options - 祖先策略参数。
+ * @returns 第一个被策略拒绝的条目；没有返回 `undefined`。
+ */
+export function ancestorDenial(
+  entries: readonly ProtectedEntry[],
+  ancestor: string,
+  options: AncestorPolicyOptions,
+): ProtectedEntry | undefined {
+  for (const entry of protectedUnderAll(entries, ancestor)) {
+    if (ancestorPolicyOf(entry, options) === 'deny') return entry
+  }
+  return undefined
+}
+
+/**
+ * 写祖先：候选路径是受保护目标（显式 paths 的 entry.real，或 folder 规则根 entry.real）
+ * 的祖先或自身（isUnder(canonical(candidate), entry.real)）。写它会波及受保护内容。
+ * 注意：folder 规则下候选位于规则根内部的普通文件/目录不算写祖先（否则 lz-code 普通文件写全挂）。
+ */
+export function writeAncestorDenial(
+  entries: readonly ProtectedEntry[],
+  candidate: string,
+): ProtectedEntry | undefined {
+  const target = canonicalize(candidate)
   for (const entry of entries) {
-    // 目录名规则：搜索目录在规则根里面（可能扫到同名目录），或者是规则根的祖先（必然包含它）。
-    if (entry.directoryNames !== undefined) {
-      if (isUnder(entry.real, root) || isUnder(root, entry.real)) return entry
-      continue
-    }
-    const nested = entry.directory ? isUnder(root, entry.real) : fold(dirname(entry.real)) === fold(root) || isUnder(root, entry.real)
-    if (nested) return entry
+    if (isUnder(target, entry.real)) return entry
   }
   return undefined
 }
@@ -236,17 +342,11 @@ export function normalizeText(text: string): string {
   return fold(text.replace(/[\\'"`]/g, ''))
 }
 
-/**
- * 在一段文本里找受保护路径的字面写法（解释器载荷、代码、脚本内容）。
- * @param text - 要检查的文本。
- * @param entries - 受保护条目。
- * @returns 命中的条目，未命中返回 `undefined`。
- */
-export function textMentions(
-  text: string,
+/** 在已归一的文本里找受保护路径的字面写法。 */
+function mentionsIn(
+  haystack: string,
   entries: readonly ProtectedEntry[],
 ): ProtectedEntry | undefined {
-  const haystack = normalizeText(text)
   if (haystack === '') return undefined
   for (const entry of entries) {
     if (entry.directoryNames !== undefined) {
@@ -269,4 +369,28 @@ export function textMentions(
     }
   }
   return undefined
+}
+
+/**
+ * 在一段文本里找受保护路径的字面写法（解释器载荷、代码、脚本内容）。
+ * 除原文外还会检查 `decodeURIComponent` 解码后的文本，覆盖 `file://` 与 `%20` 等写法。
+ * @param text - 要检查的文本。
+ * @param entries - 受保护条目。
+ * @returns 命中的条目，未命中返回 `undefined`。
+ */
+export function textMentions(
+  text: string,
+  entries: readonly ProtectedEntry[],
+): ProtectedEntry | undefined {
+  const direct = mentionsIn(normalizeText(text), entries)
+  if (direct !== undefined) return direct
+  let decoded: string
+  try {
+    decoded = decodeURIComponent(text)
+  } catch {
+    // 非法百分号序列：只按原文判定。
+    return undefined
+  }
+  if (decoded === text) return undefined
+  return mentionsIn(normalizeText(decoded), entries)
 }

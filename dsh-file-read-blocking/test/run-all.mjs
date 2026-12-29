@@ -12,7 +12,17 @@ import { dirname, join } from 'node:path'
 
 const here = dirname(fileURLToPath(import.meta.url))
 
-const ORDER = ['plugin-shape.test.mjs', 'tool-paths.test.mjs', 'shell-commands.test.mjs', 'session-cwd.test.mjs']
+const ORDER = [
+  'plugin-shape.test.mjs',
+  'tool-paths.test.mjs',
+  'ancestor-policy.test.mjs',
+  'generic-tools.test.mjs',
+  'shell-commands.test.mjs',
+  'shell-guard.test.mjs',
+  'db-tools.test.mjs',
+  'fs-guard.test.mjs',
+  'session-cwd.test.mjs',
+]
 const filters = process.argv.slice(2)
 const all = readdirSync(here).filter(name => name.endsWith('.test.mjs'))
 const ordered = [

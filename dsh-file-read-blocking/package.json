@@ -1,7 +1,7 @@
 {
   "name": "dsh-file-read-blocking",
   "version": "0.1.0",
-  "description": "拒绝模型读取受保护的文件与目录：覆盖文件工具、搜索与 shell 命令。",
+  "description": "拒绝模型访问受保护的文件与目录：工具参数、shell 命令、db_* 与 ctx.fs。",
   "type": "module",
   "main": "index.ts",
   "private": true,

@@ -10,17 +10,21 @@
  * 变量拼出来的命令仍可能绕过；需要硬边界时配合系统权限（chmod / ACL / 移出可达目录）。
  * 读保护只看真实存在的目标；写保护（`protectMutations`）连尚不存在的目标一起拦。
  *
+ * 工具主体里直接访问 `ctx.fs` 的读写 / 列目录在 `tools/execute` 期间由 `src/fs-guard.ts`
+ * 再兜一层；工具执行之外（UI / 宿主 / 其它插件）的 fs 调用不受影响。
+ *
  * 插件不声明 `inject`：工作目录服务用 `ctx.get('workingDirectory')` 现取，
  * 缺席时退回进程工作目录；受保护路径只在装配时解析一次。
  */
 
 import z from '@deepseek-ai/schemastery'
 import type { Context } from '@deepseek-ai/cordis'
-import type { PreToolDecision } from '@deepseek-ai/dsh-tools'
+import type { PreToolDecision, ToolDispatchExecution } from '@deepseek-ai/dsh-tools'
 import type {} from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-working-directory'
 import { resolveFolderRules, resolveProtectedPaths } from './src/paths.ts'
 import { inspectToolCall, type ToolGuardHit } from './src/tools.ts'
+import { installFsGuard, runWithToolExecution, type FsGuardOptions } from './src/fs-guard.ts'
 
 /** 插件 id：patch 行与日志前缀都用它。 */
 export const name = 'dsh-file-read-blocking'
@@ -45,6 +49,11 @@ export const Config = z.object({
   protectMutations: z.boolean().default(true),
   /** `grep` 的搜索范围包含受保护路径时：`deny` 拒绝整次搜索（默认），`allow` 放行。 */
   grepAncestor: z.union([z.const('deny'), z.const('allow')]).default('deny'),
+  /**
+   * 显式 `paths` 条目的祖先策略：`deny` 拒绝访问受保护路径的祖先目录，
+   * `allow` 放行，`inherit`（默认）继承 `grepAncestor`。`folders` 条目始终用 `grepAncestor`。
+   */
+  pathsAncestor: z.union([z.const('allow'), z.const('deny'), z.const('inherit')]).default('inherit'),
 })
 
 /** 把命中翻译成拒绝决定。 */
@@ -88,16 +97,16 @@ export function apply(ctx: Context, config: unknown): void {
   }
   ctx.logger.info(`[dsh-file-read-blocking] 保护 ${entries.length} 个路径：${entries.map(entry => entry.input).join('、')}`)
 
+  const guardOptions: FsGuardOptions = {
+    entries,
+    protectMutations: options.protectMutations,
+    grepAncestor: options.grepAncestor,
+    pathsAncestor: options.pathsAncestor,
+  }
+
   ctx.on('tools/pre-execute', async (exec, next) => {
-    const session = exec.agent?.session
-    const cwd = session === undefined
-      ? process.cwd()
-      : ctx.get('workingDirectory')?.get(session) ?? process.cwd()
-    const hit = inspectToolCall(exec.name, exec.arguments, cwd, {
-      entries,
-      protectMutations: options.protectMutations,
-      grepAncestor: options.grepAncestor,
-    })
+    const cwd = sessionCwd(ctx, exec)
+    const hit = inspectToolCall(exec.name, exec.arguments, cwd, guardOptions)
     if (hit === undefined) return await next()
     ctx.logger.warn(
       `[dsh-file-read-blocking] 拒绝 ${exec.name}：${hit.kind === 'write' ? '写' : '读'} ${hit.evidence}`
@@ -105,6 +114,30 @@ export function apply(ctx: Context, config: unknown): void {
     )
     return denialOf(hit)
   })
+
+  // 工具主体执行期间打上 AsyncLocalStorage 标记，fs 守卫只在这段时间生效。
+  ctx.on('tools/execute', async (exec, next) => {
+    const cwd = sessionCwd(ctx, exec)
+    return await runWithToolExecution(cwd, () => next())
+  })
+
+  // 包住 ctx.fs 的读写 / 列目录方法；fs 服务就绪或被替换时由 inject 重新执行 effect。
+  if (typeof ctx.inject === 'function') {
+    ctx.inject(['fs'], (scope) => {
+      scope.effect(
+        () => installFsGuard((scope as unknown as { readonly fs?: unknown }).fs, guardOptions),
+        'dsh-file-read-blocking fs guard',
+      )
+    })
+    ctx.logger.info('[dsh-file-read-blocking] 已注册 ctx.fs 守卫：工具执行期间拦截受保护路径')
+  }
+}
+
+/** 取一次工具调用对应的会话工作目录；没有会话时退回进程工作目录。 */
+function sessionCwd(ctx: Context, exec: Pick<ToolDispatchExecution, 'agent'>): string {
+  const session = exec.agent?.session
+  if (session === undefined) return process.cwd()
+  return ctx.get('workingDirectory')?.get(session) ?? process.cwd()
 }
 
 export default { name, apply }
