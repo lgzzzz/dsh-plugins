@@ -173,6 +173,14 @@ test('客户端产物：模块加载格式、必要的 UI 字符串与不使用�
   assert.ok(!bundle.includes('按 Enter 允许一次'))
   assert.ok(!bundle.includes('Approving lets this tool call continue'))
   assert.ok(!bundle.includes('Enter allows once'))
+  // 工具审批卡不再有固定标题；允许按钮统一为「允许」/「Allow」。
+  assert.ok(!bundle.includes('cardTitleApproval'))
+  assert.ok(!bundle.includes('确认工具调用'))
+  assert.ok(!bundle.includes('Confirm tool call'))
+  assert.ok(bundle.includes('approvalAllowOnce: "允许"'))
+  assert.ok(bundle.includes('approvalAllowOnce: "Allow"'))
+  assert.ok(!bundle.includes('approvalAllowOnce: "允许一次"'))
+  assert.ok(!bundle.includes('approvalAllowOnce: "Allow once"'))
   assert.equal(typeof Config, 'function')
 })
 
@@ -185,8 +193,9 @@ test('PromptCard 的程序化 focus 全部带 preventScroll（长卡解锁不滚
   }
 })
 
-test('locale 已移除旧标题键与主 / 子智能体键，保留参数与工作区 / 远程主机文案', () => {
+test('locale 已移除 cardTitleApproval 与主 / 子智能体键，允许按钮文案为「允许」/「Allow」', () => {
   for (const dictionary of [zh, en]) {
+    assert.ok(!('cardTitleApproval' in dictionary))
     assert.ok(!('approvalParamsLabel' in dictionary))
     assert.ok(!('approvalRequesterLabel' in dictionary))
     assert.ok(!('cooldownHint' in dictionary))
@@ -200,6 +209,8 @@ test('locale 已移除旧标题键与主 / 子智能体键，保留参数与工�
   assert.equal(en.requesterWorkspace, 'Workspace')
   assert.equal(zh.requesterRemoteHost, '远程主机')
   assert.equal(en.requesterRemoteHost, 'Remote host')
+  assert.equal(zh.approvalAllowOnce, '允许')
+  assert.equal(en.approvalAllowOnce, 'Allow')
   assert.ok(en.approvalParamsEmpty.length > 0 && en.approvalRawArguments.length > 0)
 })
 
@@ -426,11 +437,18 @@ test('客户端 apply：注册全局等待卡片注入与 composer 审批占位�
   assert.ok(markup.includes('aria-modal="true"'))
   assert.ok(markup.includes('data-root-password-source="approval"'))
   assert.ok(markup.includes('data-root-password-kind="tool-approval"'), '工具审批卡应标记 tool-approval 供样式精确定位')
-  assert.ok(markup.includes('确认工具调用'))
+  // 工具审批卡不设标题：不渲染标题区 / h2，不设置 aria-labelledby，改用 aria-label 保留可访问名称。
+  assert.ok(!markup.includes('确认工具调用'), '工具审批卡不再显示固定标题')
+  assert.ok(!markup.includes('dsh-root-password-head'), '工具审批卡不渲染标题区')
+  assert.ok(!markup.includes('dsh-root-password-title'), '工具审批卡不渲染 dsh-root-password-title')
+  assert.ok(!markup.includes('<h2'), '工具审批卡不渲染 h2 标题')
+  assert.ok(!markup.includes('aria-labelledby='), '无标题的审批卡不设置 aria-labelledby')
+  assert.ok(markup.includes('aria-label="工具 bash"'), '审批卡用 aria-label 保留可访问名称')
   assert.ok(markup.includes('bash'))
   assert.ok(markup.includes('列出目录'))
   assert.ok(markup.includes('工具'))
-  assert.ok(markup.includes('允许一次'))
+  assert.ok(markup.includes('>允许</button>'), '允许按钮文案应为「允许」')
+  assert.ok(!markup.includes('允许一次'), '审批卡不再显示「允许一次」')
   assert.ok(markup.includes('拒绝'))
   assert.ok(!markup.includes('sudo 密码'))
   // 每张卡首次渲染先进入 2 秒冷却：整卡标出冷却态，两个决定按钮都必须禁用。
@@ -720,6 +738,10 @@ test('客户端 apply：注册全局等待卡片注入与 composer 审批占位�
   assert.ok(appMarkup.includes('data-root-password-cooling="true"'))
   assert.ok(!appMarkup.includes('data-root-password-cooling-hint'))
   assert.ok(appMarkup.includes('允许智能体自动操作此应用吗？'))
+  const appTitleId = appMarkup.match(/<h2 id="([^"]+)" class="dsh-root-password-title">允许智能体自动操作此应用吗？<\/h2>/)?.[1]
+  const appLabelledBy = appMarkup.match(/aria-labelledby="([^"]*)"/)?.[1]
+  assert.ok(appTitleId !== undefined && appLabelledBy === appTitleId, 'approval-intent question 卡保留 questionTitle 标题与 aria-labelledby')
+  assert.ok(!appMarkup.includes('aria-label="工具'), 'question 卡不设置工具审批卡的 aria-label')
   assert.ok(appMarkup.includes('允许后，智能体将能够查看并操作此应用。你可随时在插件设置中管理应用权限。'))
   assert.ok(appMarkup.includes('Google Chrome') && appMarkup.includes('https://example.test/icon.png'))
   assert.ok(appMarkup.includes('风险提示'))
@@ -948,6 +970,9 @@ test('sudo 卡：不显示「请求来源」标题与主 / 子智能体行，只
   assert.ok(markup.includes('data-root-password-source="sudo"'))
   assert.ok(!markup.includes('data-root-password-kind='), 'sudo 卡不带 approval kind 标记，说明样式不受工具审批卡覆写影响')
   assert.ok(markup.includes('以 root 权限运行命令'))
+  const sudoTitleId = markup.match(/<h2 id="([^"]+)" class="dsh-root-password-title">/)?.[1]
+  const sudoLabelledBy = markup.match(/aria-labelledby="([^"]*)"/)?.[1]
+  assert.ok(sudoTitleId !== undefined && sudoLabelledBy === sudoTitleId, 'sudo 卡保留原标题并用标题 id 作为 aria-labelledby')
   assert.ok(markup.includes('apt-get install -y nginx'))
   assert.ok(!markup.includes('请求来源'))
   assert.ok(!markup.includes('dsh-root-password-requester-heading'))

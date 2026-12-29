@@ -6,8 +6,9 @@
  *
  * — sudo 提示：显示目标、目录、模型用途、工作区与**完整命令**；用户确认或输入
  *   sudo 密码。密码只存在于本地 React 状态和一次 POST 请求体里，不写 storage、不写草稿、不打印日志。
- * — 工具审批：固定标题「确认工具调用」，依次显示远程主机、工作区、工具名、本地化原因与
- *   从关联 `tool/call` 读到的完整命令 / 参数（命令块不设标题，参数区不显示「工具参数」标题）；调用
+ * — 工具审批：不设标题，从远程主机 / 工作区 / 工具行开始，依次显示本地化原因与
+ *   从关联 `tool/call` 读到的完整命令 / 参数（命令块不设标题，参数区不显示「工具参数」标题）；
+ *   对话框以 `aria-label`（`工具 <工具名>`）保留可访问名称；调用
  *   `PendingApproval.answer('allowed-once' | 'rejected')` 作答，不复制也不改写宿主审批。
  * — approval-intent question：按上游共享审批卡字段渲染标题 / 描述 / subject / warning / remember /
  *   倒计时，并显示工作区行；通过 `PendingQuestion.answer({ answers: [{ id, selected }] })` 作答。
@@ -864,6 +865,14 @@ export function PromptCard({
     })
     : t('approvalReject')
   const questionWarning = questionItem === null ? null : questionWarningOf(questionItem, t)
+  /** 卡片标题：工具审批卡不设标题（由对话框 aria-label 保留可访问名称）；其余卡片保持原标题。 */
+  const title = questionApproval !== null
+    ? questionTitle
+    : kind === 'approval'
+      ? null
+      : kind === 'password'
+        ? t('cardTitlePassword')
+        : t('cardTitleConfirm')
   const queued = Math.max(0, queue.items.length - 1)
   const insecure = prompt !== null && prompt.kind === 'password' && pageUsesInsecureTransport()
   const hasLastError = prompt !== null && prompt.lastError !== null && prompt.lastError !== ''
@@ -925,7 +934,8 @@ export function PromptCard({
         className="dsh-root-password-card"
         role="dialog"
         aria-modal="true"
-        aria-labelledby={titleId}
+        aria-labelledby={title === null ? undefined : titleId}
+        aria-label={approval !== null ? `${t('approvalToolLabel')} ${approval.toolName}` : undefined}
         aria-describedby={cardDescribedBy}
         aria-busy={busy}
         aria-disabled={coolingDown ? 'true' : undefined}
@@ -954,22 +964,18 @@ export function PromptCard({
               <strong>{questionSubject.name}</strong>
             </div>
           ) : null}
-          <div className="dsh-root-password-head">
-            <h2 id={titleId} className="dsh-root-password-title">
-              {questionApproval !== null
-                ? questionTitle
-                : kind === 'approval'
-                ? t('cardTitleApproval')
-                : kind === 'password'
-                  ? t('cardTitlePassword')
-                  : t('cardTitleConfirm')}
-            </h2>
-            {prompt?.kind === 'password' ? (
-              <span className="dsh-root-password-attempt">
-                {t('attemptLabel', { attempt: prompt.attempt, max: prompt.maxAttempts })}
-              </span>
-            ) : null}
-          </div>
+          {title !== null ? (
+            <div className="dsh-root-password-head">
+              <h2 id={titleId} className="dsh-root-password-title">
+                {title}
+              </h2>
+              {prompt?.kind === 'password' ? (
+                <span className="dsh-root-password-attempt">
+                  {t('attemptLabel', { attempt: prompt.attempt, max: prompt.maxAttempts })}
+                </span>
+              ) : null}
+            </div>
+          ) : null}
           {questionApproval !== null ? (
             <>
               {questionWarning !== null ? (
