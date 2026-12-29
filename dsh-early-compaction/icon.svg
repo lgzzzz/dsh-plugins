@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 36 36" fill="none">
+  <defs>
+    <linearGradient id="early-compaction-ring" x1="7" y1="7" x2="29" y2="29" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#7BC6A8"/>
+      <stop offset="1" stop-color="#2F8F6B"/>
+    </linearGradient>
+    <linearGradient id="early-compaction-bars" x1="13" y1="12" x2="23" y2="24" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#7BC6A8"/>
+      <stop offset="1" stop-color="#2F8F6B"/>
+    </linearGradient>
+  </defs>
+  <circle cx="18" cy="18" r="11.2" stroke="#CDEBE2" stroke-width="2.4"/>
+  <circle cx="18" cy="18" r="11.2" stroke="url(#early-compaction-ring)" stroke-width="2.4" stroke-linecap="round" stroke-dasharray="50 100" pathLength="100" transform="rotate(-90 18 18)"/>
+  <path d="M12.6 13.2h10.8" stroke="url(#early-compaction-bars)" stroke-width="2.3" stroke-linecap="round"/>
+  <path d="M14.4 18h7.2" stroke="url(#early-compaction-bars)" stroke-width="2.3" stroke-linecap="round"/>
+  <path d="M16.4 22.8h3.2" stroke="url(#early-compaction-bars)" stroke-width="2.3" stroke-linecap="round"/>
+</svg>

@@ -1,0 +1,9 @@
+# dsh-early-compaction 的 bundle 挂载行：随 dsh.profile.bundles 自动装入。
+# 纯 Host + 设置页：运行时下调官方 compaction-basic 引擎实例的 thresholdRatio（默认 0.5），
+# 让主/子智能体在原生 pressure 语义下更早自动压缩；不复制/不修改 preset 配置，
+# 不增加第二条压缩逻辑；thresholdRatio 为 volatile 配置，可在设置中即时调整；
+# 停用/卸载时只恢复仍为本插件写入的原配置，不覆盖外部后来替换的值。
+# 包名 / patch id / patch name / 导出 name 四者写成同一个字符串，约定见 docs/plugin-naming.md。
+- insert:
+    - id: dsh-early-compaction
+      name: dsh-early-compaction

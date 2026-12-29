@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Earlier auto-compaction",
+    "description": "Lowers the automatic compaction threshold of the running compaction-basic engine to 0.5 (about 500,000 tokens on a 1M-token window with the default 32,768 headroom) and reuses the native pressure path without changing presets or saved configuration; it only lowers a higher threshold, keeps an explicitly lower one, and covers main agents and subagents alike. Settings → General → Chat experience adds an Earlier auto-compaction item with a 1–90% percentage field (default 50%; 30% writes 0.3) and an Apply button; applying updates running engines immediately without a restart. Disabling or uninstalling removes the item and restores the original threshold, keeping existing checkpoints; unsupported engines are skipped safely with a warning."
+  }
+}
