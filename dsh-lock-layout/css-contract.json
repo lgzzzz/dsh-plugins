@@ -1,5 +1,5 @@
 {
-  "description": "dsh-lock-layout 的构建后契约：布局宽度、会话面板停靠 / 尺寸、左栏收起与文件树宽度依赖的上游锚点、槽位、算式与动作表。",
+  "description": "dsh-lock-layout 的构建后契约：布局宽度（含手机竖屏全宽正文/输入卡与最终回复操作栏居中）、会话面板停靠 / 尺寸、左栏收起与文件树宽度依赖的上游锚点、槽位、算式与动作表。",
   "checks": [
     {
       "id": "scrollbar-width-var",
@@ -137,6 +137,24 @@
       "plugin": "dsh-lock-layout"
     },
     {
+      "id": "content-variant-attr",
+      "pattern": "\"data-conversation-variant\":\\s*props\\.variant",
+      "paths": [
+        "dsh-client-ui-conversation/lib"
+      ],
+      "hint": "Conversation 内容盒不再输出 data-conversation-variant={props.variant}：手机竖屏主对话规则 [data-conversation-variant=\"main\"] 整条落空，正文与输入卡保持上游 32px / 16px 留白；若改挂别处，embedded 侧边对话的排除也会失效",
+      "plugin": "dsh-lock-layout"
+    },
+    {
+      "id": "main-conversation-variant",
+      "pattern": "variant:\\s*'main'",
+      "paths": [
+        "dsh-client-ui-conversation/src"
+      ],
+      "hint": "主对话 ConversationMainPanel 不再传 variant: 'main'：手机竖屏规则按 data-conversation-variant=\"main\" 限定主对话，取值改名后规则落空",
+      "plugin": "dsh-lock-layout"
+    },
+    {
       "id": "width-handle-attr",
       "token": "data-width-handle",
       "paths": [
@@ -188,6 +206,69 @@
         "dsh-client-ui-chat/src"
       ],
       "hint": "聊天滚动框的左右内边距不再是 composer 净空 + 16px（当前合计 32px）：最大宽度里的正文列左缘 52px（32 + 20 居中余量）与 V − 104 的对称留白同时失配，正文可能压住面板",
+      "plugin": "dsh-lock-layout"
+    },
+    {
+      "id": "chat-scroll-class",
+      "pattern": "\"src/client/chat/ChatView\\.module\\.css\":\\{text:context=>`[^`]*?\\.[A-Za-z0-9_-]+_scroll\\{",
+      "paths": [
+        "dsh-client-ui-chat/lib"
+      ],
+      "hint": "ChatView 的 .scroll 局部类名不再叫 scroll（生成名形如 EvIC1a_scroll；[hash] 前缀随构建变化不影响该通配符）：手机竖屏规则 [class*=\"_scroll\"]:has(> [data-chat-flow][class*=\"_column\"]) 落空，正文左右仍为 32px 内边距",
+      "plugin": "dsh-lock-layout"
+    },
+    {
+      "id": "chat-column-class",
+      "pattern": "\"src/client/chat/ChatView\\.module\\.css\":\\{text:context=>`[^`]*?\\.[A-Za-z0-9_-]+_column\\{",
+      "paths": [
+        "dsh-client-ui-chat/lib"
+      ],
+      "hint": "ChatView 的消息列局部类名不再叫 column：手机竖屏规则无法用 [class*=\"_column\"] 区分消息列与过程组 [data-chat-flow] 内容，可能整条落空或误伤过程组 body",
+      "plugin": "dsh-lock-layout"
+    },
+    {
+      "id": "chat-column-flow-structure",
+      "pattern": "className=\\{css\\.scroll\\}[\\s\\S]{0,400}?className=\\{css\\.column\\}\\s+data-chat-flow=\"\"",
+      "paths": [
+        "dsh-client-ui-chat/src"
+      ],
+      "hint": "ChatView 不再是 .scroll > .column[data-chat-flow] 的直接父子结构：:has(> [data-chat-flow][class*=\"_column\"]) 的直子约束落空，手机竖屏的 .scroll padding-inline 不再覆盖（若插入 wrapper，需要同步改选择器）",
+      "plugin": "dsh-lock-layout"
+    },
+    {
+      "id": "turn-tail-attr",
+      "pattern": "\"data-turn-tail\":\\s*data\\.turn",
+      "paths": [
+        "dsh-client-ui-chat/lib"
+      ],
+      "hint": "TurnTailNodeView 根不再输出 data-turn-tail={data.turn}：只有它内部的 [data-clock=\"end\"] 才是最终回复操作栏，[data-turn-tail] > [data-clock=\"end\"] 落空，手机竖屏操作栏与时间仍左对齐",
+      "plugin": "dsh-lock-layout"
+    },
+    {
+      "id": "turn-tail-actions-child",
+      "pattern": "\\{tail\\}\\s*<MessageIconActions[\\s\\S]{0,800}?clock=\"end\"[\\s\\S]{0,800}?className=\\{css\\.actions\\}",
+      "paths": [
+        "dsh-client-ui-chat/src"
+      ],
+      "hint": "最终回复的操作栏不再是 TurnTailNodeView 根的直接子级，或 clock 不再是 end / 不再复用 TurnTailNodeView 的 .actions：手机竖屏选择器 [data-turn-tail] > [data-clock=\"end\"] 落空或误伤，整行居中规则失效",
+      "plugin": "dsh-lock-layout"
+    },
+    {
+      "id": "message-icon-actions-clock",
+      "pattern": "css\\.actions[\\s\\S]{0,250}?data-clock=\\{clock\\}",
+      "paths": [
+        "dsh-client-ui-chat/src"
+      ],
+      "hint": "MessageIconActions 的 data-clock 不再挂在 actions 行根上：选择器锚不到整行，居中 / 换行规则失效或只作用到局部",
+      "plugin": "dsh-lock-layout"
+    },
+    {
+      "id": "message-icon-actions-end-info-class",
+      "pattern": "\"src/client/chat/MessageIconActions\\.module\\.css\":\\{text:context=>`[^`]*?\\.[A-Za-z0-9_-]+_endInfo\\{",
+      "paths": [
+        "dsh-client-ui-chat/lib"
+      ],
+      "hint": "MessageIconActions 的 .endInfo 局部类名不再叫 endInfo（生成名形如 xzv4MW_endInfo；[hash] 前缀随构建变化不影响通配符）：[class*=\"_endInfo\"] 落空，窄屏换行时 .endInfo 的 8px 左边距会把它单独推到下一行时整体偏右",
       "plugin": "dsh-lock-layout"
     },
     {

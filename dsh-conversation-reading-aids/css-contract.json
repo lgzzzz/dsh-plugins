@@ -1,5 +1,5 @@
 {
-  "description": "dsh-conversation-reading-aids 的构建后契约：轮次导航（含手机端三按钮）、提问卡片热区、工具行体量后缀隐藏、用户消息气泡内插件引用胶囊基线对齐所依赖的上游锚点、局部类名与布局变量。",
+  "description": "dsh-conversation-reading-aids 的构建后契约：轮次导航（含手机端三按钮及手机竖屏输入栏 conversation.input.right 槽位）、提问卡片热区、工具行体量后缀隐藏、用户消息气泡内插件引用胶囊基线对齐所依赖的上游锚点、局部类名与布局变量。",
   "checks": [
     {
       "id": "tool-name-attr",
@@ -89,6 +89,33 @@
         "dsh-client-ui-conversation/lib"
       ],
       "hint": "主对话滚动口不再输出 data-conversation-scroll：轨道常显的主选择器 [data-conversation-scroll] nav[class*=\"_frame\"] 落空（仍有 [class*=\"_slot\"] > nav 父子兜底），上游给轨道 .…_slot 的 sticky 也随这个祖先一起失效",
+      "plugin": "dsh-conversation-reading-aids"
+    },
+    {
+      "id": "conversation-content-attr",
+      "token": "\"data-conversation-content\":",
+      "paths": [
+        "dsh-client-ui-conversation/lib"
+      ],
+      "hint": "会话内容盒不再输出 data-conversation-content：手机竖屏的轮次按钮靠它在同一个会话里查输入栏槽位宿主（[data-turn-controls-seat]），查不到就不挂载，手机竖屏三按钮消失",
+      "plugin": "dsh-conversation-reading-aids"
+    },
+    {
+      "id": "input-right-slot",
+      "pattern": "\"conversation\\.input\\.right\":\\{kind:`list`,scope:`session`\\}",
+      "paths": [
+        "dsh-client-ui-conversation/lib"
+      ],
+      "hint": "InputBar 的 conversation.input.right 不再声明为 session 范围的 list slot（或改名）：本插件注册不进输入栏工具行，手机竖屏三按钮不会出现",
+      "plugin": "dsh-conversation-reading-aids"
+    },
+    {
+      "id": "input-right-before-model",
+      "pattern": "standardControls[\\s\\S]{0,260}?renderSlot\\(`conversation\\.input\\.right`[\\s\\S]{0,260}?conversation\\.input\\.model",
+      "paths": [
+        "dsh-client-ui-conversation/lib"
+      ],
+      "hint": "InputBar 不再在 .standardControls 里、conversation.input.model 之前渲染 conversation.input.right：三按钮不再位于权限 / 工具栏与模型之间，手机竖屏的输入栏内挂载失效",
       "plugin": "dsh-conversation-reading-aids"
     },
     {

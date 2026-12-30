@@ -23,8 +23,21 @@
  * 面板,在同一个面板上把 `--dsh-composer-height` 从 130px 改到 400px,量两次限高;同时量
  * 承载面板的侧边层与一个空侧边层的 `z-index`,确认只有前者被抬到 10。
  * 手机端轮次按钮同理:dsh-conversation-reading-aids 在「粗指针且 ≤1023px」时把轨道整条
- * `visibility: hidden` 并打开三枚 24px 小圆钮;细指针与 ≥1024 的触屏设备必须保持轨道可见、
- * 按钮不显示——这组断言就是「电脑 web 表现不受影响」的证据;媒体特性由触摸仿真切换。
+ * `visibility: hidden` 并打开三枚圆角方形按钮(常规 24px、圆角 6px、间距 10px、图标 16px)。
+ * 手机竖屏(<768px、竖屏、粗指针)把按钮根挂到 InputBar 的 conversation.input.right 槽位宿主
+ * `span[data-turn-controls-seat]`(display:contents),横排在权限 / 计划与模型之间(行内容宽
+ * ≤345px 退化为 22px / 间距 4px;320px 自然换成两行,360 / 390 / 430px 单行);其它粗指针档
+ * 仍竖排在 ChatView 左侧空档;细指针与 ≥1024 的触屏设备必须保持轨道可见、按钮不显示,宿主
+ * 为空且不改变输入栏宽度——这组断言就是「电脑 web 表现不受影响」的证据;媒体特性由触摸
+ * 仿真切换。夹具用真实上游 InputBar / PermissionSelect / PlanModeControl / ModelSelect /
+ * AgentPresetComposerSeat / VoiceInput 模块 CSS 与 DOM,并按上游 observeControlRow 逻辑重算
+ * data-model-compact(按钮加入后 390 / 430px 模型折叠为仅图标宽 46px)。
+ * 最终回复操作栏(复制 / 赞 / 踩 / 朗读 / 分支 + 用量 / 时间)也同理:上游 TurnTailNodeView 根
+ * [data-turn-tail] 直接包着 MessageIconActions 行 [data-clock="end"],TurnTailNodeView 的 .actions
+ * 带 -6px 光学左偏移、MessageIconActions 的 .actions 是 flex gap 8 / 高 28px、末尾 .endInfo
+ * 带 8px 左边距。夹具用真实模块 CSS 与 DOM(含 display:contents 插槽包装、赞 / 踩 / 朗读、
+ * 用量药丸与时间标签)在触屏竖屏 320–767px 量整行 / 换行压力下每行的中心偏移,并回归细指针
+ * 窄窗、768px 触屏边界、横屏手机与桌面 1200 / 1600px 保持上游左对齐、用户消息操作栏不被误伤。
  *
  * 依赖本机安装的 DSH(与 check-css 同一套解析)与 Chrome/Chromium(可用 $CHROME_PATH 指定)。
  * 任一缺失时跳过并以 0 退出;设置 DSH_CSS_STRICT=1 可让跳过也报失败。
@@ -240,6 +253,148 @@ function readSessionPanelRules(dshRoot) {
   return null
 }
 
+/**
+ * 从安装产物里抽出某个 CSS Module 的构建后样式文本。
+ * 模块文本是 JS 模板字符串;ChatView 里嵌了 context.asset(...) 插值,按反引号切分取偶数段
+ * 就能把字面 CSS 拼回来(插值段是资产 URL,与布局无关)。找不到返回 null。
+ */
+function readCssModule(dshRoot, packageName, sourcePath) {
+  const dir = join(dshRoot, 'node_modules', '@deepseek-ai', packageName, 'lib')
+  if (!existsSync(dir)) return null
+  const bt = String.fromCharCode(96)
+  for (const name of readdirSync(dir)) {
+    if (!name.endsWith('.js')) continue
+    const text = readFileSync(join(dir, name), 'utf8')
+    const marker = JSON.stringify(sourcePath) + ':{text:'
+    const at = text.indexOf(marker)
+    if (at < 0) continue
+    const start = text.indexOf(bt, at + marker.length)
+    if (start < 0) continue
+    // 模块可能是 meta.stylesheets 的最后一项(后面直接是 }}} 而非 },"src/),
+    // 所以按闭合反引号 + } 定位;模板插值里中间那些反引号后面跟的是美元符和左花括号,不会误判。
+    const end = text.indexOf(bt + '}', start + 1)
+    if (end < 0) continue
+    const css = text.slice(start + 1, end).split(bt).filter((_, index) => index % 2 === 0).join('')
+    return { css, file: join(dir, name) }
+  }
+  return null
+}
+
+/**
+ * 抽出手机竖屏规则依赖的真实上游布局 CSS:ConversationRoot(.body 的宽度轴与 clearance)、
+ * ChatView(.scroll 的 clearance 内边距与 .column 宽度上限)、InputBar(.root 的 clearance
+ * 内边距与 .card 宽度上限),以及它们的局部类名哈希。结构或公式变了返回 null,
+ * 由调用方报失败,避免夹具退回手工桩把回归测漏。
+ */
+function readLayoutWidthRules(dshRoot) {
+  const conv = readCssModule(dshRoot, 'dsh-client-ui-conversation', 'src/client/skeleton/ConversationRoot.module.css')
+  const input = readCssModule(dshRoot, 'dsh-client-ui-conversation', 'src/client/skeleton/InputBar.module.css')
+  const chat = readCssModule(dshRoot, 'dsh-client-ui-chat', 'src/client/chat/ChatView.module.css')
+  if (!conv || !input || !chat) return null
+  const convBody = conv.css.match(/\.([A-Za-z0-9_-]+)_body\{/)
+  const chatScroll = chat.css.match(/\.([A-Za-z0-9_-]+)_scroll\{/)
+  const chatColumn = chat.css.match(/\.([A-Za-z0-9_-]+)_column\{/)
+  const inputRoot = input.css.match(/\.([A-Za-z0-9_-]+)_root\{/)
+  const inputCard = input.css.match(/\.([A-Za-z0-9_-]+)_card\{/)
+  if (!convBody || !chatScroll || !chatColumn || !inputRoot || !inputCard) return null
+  if (!conv.css.includes('--dsh-composer-side-clearance:16px')) return null
+  if (!/padding:16px calc\(var\(--dsh-composer-side-clearance\) \+ 16px\)/.test(chat.css)) return null
+  if (!/max-width:var\(--dsh-chat-content-width\)/.test(chat.css)) return null
+  if (!/padding:0 var\(--dsh-composer-side-clearance\) 4px/.test(input.css)) return null
+  if (!/max-width:var\(--dsh-composer-card-max-width\)/.test(input.css)) return null
+  return {
+    conv: { hash: convBody[1], css: conv.css, file: conv.file },
+    chat: { hash: chatScroll[1], css: chat.css, file: chat.file },
+    input: { hash: inputRoot[1], css: input.css, file: input.file },
+  }
+}
+
+/**
+ * 抽出手机竖屏最终回复操作栏依赖的真实上游结构与模块 CSS:
+ * TurnTailNodeView 根 [data-turn-tail] 与 .actions 的 -6px 左偏移、MessageIconActions
+ * 行 [data-clock="end"] 的 .actions / .action / .endInfo / .timeEnd、TurnUsagePanel
+ * 的用量药丸(≤480px 折成图标),以及可选插槽动作 feedback / read-aloud 的按钮类
+ * (存在时一起放进夹具,缺包时退回核心 .action 形状)。结构 / 关键布局声明变了返回 null。
+ */
+function readActionRowRules(dshRoot) {
+  const tail = readCssModule(dshRoot, 'dsh-client-ui-chat', 'src/client/chat/TurnTailNodeView.module.css')
+  const icon = readCssModule(dshRoot, 'dsh-client-ui-chat', 'src/client/chat/MessageIconActions.module.css')
+  const usage = readCssModule(dshRoot, 'dsh-client-ui-chat', 'src/client/chat/TurnUsagePanel.module.css')
+  if (!tail || !icon || !usage) return null
+  const localClass = (css, name) => {
+    const match = css.match(new RegExp('\\.([A-Za-z0-9_-]+_' + name + ')(?=[\\s{,:])'))
+    return match ? match[1] : null
+  }
+  const tailRoot = localClass(tail.css, 'root')
+  const tailActions = localClass(tail.css, 'actions')
+  const iconActions = localClass(icon.css, 'actions')
+  const iconAction = localClass(icon.css, 'action')
+  const endInfo = localClass(icon.css, 'endInfo')
+  const timeEnd = localClass(icon.css, 'timeEnd')
+  const usageRoot = localClass(usage.css, 'root')
+  const usageTrigger = localClass(usage.css, 'trigger')
+  const usageLabel = localClass(usage.css, 'label')
+  if (!tailRoot || !tailActions || !iconActions || !iconAction || !endInfo || !timeEnd
+    || !usageRoot || !usageTrigger || !usageLabel) return null
+  if (!new RegExp('\\.' + tailActions + '\\{[^}]*margin-left:-6px').test(tail.css)) return null
+  if (!new RegExp('\\.' + iconActions + '\\{[^}]*display:flex').test(icon.css)) return null
+  if (!new RegExp('\\.' + iconActions + '\\{[^}]*gap:8px').test(icon.css)) return null
+  if (!new RegExp('\\.' + iconActions + '\\{[^}]*height:calc\\(28px \\+ var\\(--dsh-content-font-delta,0px\\)\\)').test(icon.css)) return null
+  if (!new RegExp('\\.' + endInfo + '\\{[^}]*margin-left:8px').test(icon.css)) return null
+  const feedback = readCssModule(dshRoot, 'dsh-client-ui-message-feedback', 'src/client/MessageFeedbackActions.module.css')
+  const feedbackAction = feedback ? localClass(feedback.css, 'action') : null
+  const readAloud = readCssModule(dshRoot, 'dsh-client-ui-read-aloud', 'src/client/ReadAloud.module.css')
+  const readAloudAction = readAloud ? localClass(readAloud.css, 'action') : null
+  return {
+    tail: { css: tail.css, file: tail.file, root: tailRoot, actions: tailActions },
+    icon: { css: icon.css, file: icon.file, actions: iconActions, action: iconAction, endInfo, timeEnd },
+    usage: { css: usage.css, file: usage.file, root: usageRoot, trigger: usageTrigger, label: usageLabel },
+    feedback: feedbackAction ? { css: feedback.css, file: feedback.file, action: feedbackAction } : null,
+    readAloud: readAloudAction ? { css: readAloud.css, file: readAloud.file, action: readAloudAction } : null,
+  }
+}
+
+
+/**
+ * 抽出手机竖屏轮次按钮宿主所在的 InputBar 工具行依赖的真实上游模块 CSS 与类名:
+ * PermissionSelect / PlanModeControl / ModelSelect / AgentPresetComposerSeat / VoiceInput。
+ * 结构或局部类名变了返回 null,由调用方报失败;InputBar 本身的 CSS 与类名由
+ * readLayoutWidthRules 提供(其中 .row 是 container query 容器与 data-model-compact 承载体)。
+ */
+function readInputControlRules(dshRoot) {
+  const perm = readCssModule(dshRoot, 'dsh-client-ui-permission-presets', 'src/client/PermissionSelect.module.css')
+  const plan = readCssModule(dshRoot, 'dsh-client-ui-plan', 'src/client/PlanModeControl.module.css')
+  const model = readCssModule(dshRoot, 'dsh-client-ui-model-selection', 'src/client/ModelSelect.module.css')
+  const preset = readCssModule(dshRoot, 'dsh-client-ui-agent-preset', 'src/client/AgentPresetComposerSeat.module.css')
+  const voice = readCssModule(dshRoot, 'dsh-experimental-client-ui-voice-input', 'src/client/VoiceInput.module.css')
+  if (!perm || !plan || !model || !preset || !voice) return null
+  const localClass = (css, name) => {
+    const match = css.match(new RegExp('\\.([A-Za-z0-9_-]+_' + name + ')(?=[\\s{,:])'))
+    return match ? match[1] : null
+  }
+  const pick = (css, names) => {
+    const classes = {}
+    for (const name of names) {
+      const value = localClass(css, name)
+      if (value === null) return null
+      classes[name] = value
+    }
+    return classes
+  }
+  const classes = {
+    perm: pick(perm.css, ['trigger', 'triggerIcon', 'triggerLabel', 'chevron']),
+    plan: pick(plan.css, ['wrap', 'chip', 'glyph', 'restGlyph']),
+    model: pick(model.css, ['root', 'trigger', 'triggerIcon', 'triggerLabel', 'triggerCaption', 'chevron']),
+    preset: pick(preset.css, ['seat', 'seatIcon', 'seatLabel', 'chevron']),
+    voice: pick(voice.css, ['triggerAnchor', 'trigger']),
+  }
+  if (Object.values(classes).some((value) => value === null)) return null
+  return {
+    classes,
+    css: [perm.css, plan.css, model.css, preset.css, voice.css].join('\n'),
+    files: { perm: perm.file, plan: plan.file, model: model.file, preset: preset.file, voice: voice.file },
+  }
+}
 /** 按平台常见路径找 Chrome/Chromium;都没有时返回 null。 */
 function findChrome() {
   const explicit = process.env.CHROME_PATH
@@ -481,6 +636,8 @@ const LAYOUT_MEASURE = `(() => {
   const viewport = (px) => {
     content.style.setProperty('--dsh-conversation-viewport-width', px + 'px')
     content.style.width = px + 'px'
+    /* 上游 @property 让 --dsh-conversation-viewport-width 不继承:探针桩直接收同一测量值。 */
+    probe.style.setProperty('--dsh-conversation-viewport-width', px + 'px')
   }
   viewport(1313)
   const normal = read()
@@ -492,8 +649,9 @@ const LAYOUT_MEASURE = `(() => {
 })()`
 
 /**
- * 窄视口下同一棵树:768–1023 由插件锁定正文恒取 `V − 104px`;<768 手机档交回上游宽度轴
- * `clamp(680px, 列宽×0.64, 880px)`。两档探针都必须回到 0px(面板让位)。
+ * 窄视口下同一棵树:768–1023 由插件锁定正文恒取 `V − 104px`;手机竖屏(<768、竖屏、粗指针)
+ * 只把 clearance 与 .scroll 左右内边距改成 8px(正文 V − 16px);其余 <768 手机档交回上游宽度轴
+ * `clamp(680px, 列宽×0.64, 880px)`。除手机竖屏档外,探针都必须回到 0px(面板让位)。
  * @param viewport 滚动口宽 V(px);正文容器宽度、--dsh-conversation-viewport-width 与探针都读它。
  * @param width 视口宽(px);填给上游 --dsh-conversation-column-width,模拟 Conversation 主体宽。
  */
@@ -505,6 +663,59 @@ const narrowMeasure = (viewport, width) => `(() => {
   content.style.setProperty('--dsh-conversation-viewport-width', '${viewport}px')
   content.style.setProperty('--dsh-conversation-column-width', '${width}px')
   content.style.width = '${viewport}px'
+  /* 上游 @property 让 --dsh-conversation-viewport-width 不继承:探针桩直接收同一测量值。 */
+  probe.style.setProperty('--dsh-conversation-viewport-width', '${viewport}px')
+  const readActionRow = (id) => {
+    const row = document.getElementById(id)
+    const style = getComputedStyle(row)
+    const rowRect = row.getBoundingClientRect()
+    const columnRect = document.getElementById('layout-column').getBoundingClientRect()
+    const contentRect = content.getBoundingClientRect()
+    const items = []
+    const visit = (el) => {
+      for (const child of el.children) {
+        if (getComputedStyle(child).display === 'contents') visit(child)
+        else if (child.getBoundingClientRect().width > 0) items.push(child)
+      }
+    }
+    visit(row)
+    const rects = items.map(el => el.getBoundingClientRect())
+    const lines = []
+    for (const r of rects) {
+      const cy = (r.top + r.bottom) / 2
+      let line = lines.find(l => Math.abs(l.cy - cy) < 1)
+      if (line === undefined) { line = { cy, left: r.left, right: r.right, count: 0 }; lines.push(line) }
+      line.left = Math.min(line.left, r.left)
+      line.right = Math.max(line.right, r.right)
+      line.count += 1
+    }
+    lines.sort((a, b) => a.cy - b.cy)
+    const rowCenter = (rowRect.left + rowRect.right) / 2
+    const clusterLeft = Math.min(...rects.map(r => r.left))
+    const clusterRight = Math.max(...rects.map(r => r.right))
+    const endEl = row.querySelector('[class*="_endInfo"]')
+    return {
+      justifyContent: style.justifyContent,
+      flexWrap: style.flexWrap,
+      marginLeft: style.marginLeft,
+      height: style.height,
+      minHeight: style.minHeight,
+      rowWidth: Math.round(rowRect.width),
+      rowLeft: Math.round(rowRect.left),
+      rowRight: Math.round(rowRect.right),
+      rowCenter: Math.round(rowCenter),
+      columnCenter: Math.round((columnRect.left + columnRect.right) / 2),
+      clusterWidth: Math.round(clusterRight - clusterLeft),
+      clusterCenterOffset: Math.round((clusterLeft + clusterRight) / 2 - rowCenter),
+      lineCount: lines.length,
+      lineCenterOffsets: lines.map(l => Math.round((l.left + l.right) / 2 - rowCenter)),
+      lineCounts: lines.map(l => l.count),
+      endInfoMarginLeft: endEl === null ? null : getComputedStyle(endEl).marginLeft,
+      rowOverflow: row.scrollWidth - row.clientWidth,
+      clusterOverflow: Math.round(Math.max(0, rowRect.left - clusterLeft, clusterRight - rowRect.right)),
+      withinContent: rowRect.left >= contentRect.left - 0.5 && rowRect.right <= contentRect.right + 0.5,
+    }
+  }
   return {
     column: Math.round(column.getBoundingClientRect().width),
     card: Math.round(card.getBoundingClientRect().width),
@@ -512,6 +723,228 @@ const narrowMeasure = (viewport, width) => `(() => {
     sidebarToggle: getComputedStyle(document.getElementById('sb-toggle')).display,
     panelToggle: getComputedStyle(document.getElementById('panel-toggle')).display,
     forgeWorktree: getComputedStyle(document.getElementById('forge-worktree')).display,
+    scrollPadding: [
+      getComputedStyle(document.getElementById('layout-scroll')).paddingLeft,
+      getComputedStyle(document.getElementById('layout-scroll')).paddingRight,
+      getComputedStyle(document.getElementById('layout-scroll')).paddingTop,
+      getComputedStyle(document.getElementById('layout-scroll')).paddingBottom,
+    ],
+    clearance: getComputedStyle(content).getPropertyValue('--dsh-composer-side-clearance').trim(),
+    resolvedWidth: getComputedStyle(content).getPropertyValue('--dsh-chat-content-width-resolved').trim(),
+    groupBodyPadding: [
+      getComputedStyle(document.getElementById('layout-group-body')).paddingLeft,
+      getComputedStyle(document.getElementById('layout-group-body')).paddingRight,
+    ],
+    inputScrollPadding: getComputedStyle(document.getElementById('layout-input-scroll')).paddingLeft,
+    embeddedScrollPadding: getComputedStyle(document.getElementById('embedded-scroll')).paddingLeft,
+    embeddedClearance: getComputedStyle(document.getElementById('embedded-content')).getPropertyValue('--dsh-composer-side-clearance').trim(),
+    actions: readActionRow('assistant-actions'),
+    wrapActions: readActionRow('wrap-actions'),
+    userActions: readActionRow('user-actions'),
+  }
+})()`
+
+
+/**
+ * 手机竖屏轮次按钮夹具:按钮根由 controller 挂到 InputBar 的宿主 span 里(display:contents),
+ * 结构为 root[data-turn-controls] > stack[data-turn-controls-stack][role=toolbar] > 三枚按钮;
+ * 与线上注入的 DOM 一致,图标用简单 SVG,尺寸由阅读增强 CSS 的 16px 规则决定。
+ */
+const INPUT_TURN_MOUNT = `(() => {
+  const seat = document.getElementById('turn-seat')
+  if (seat.querySelector('[data-turn-controls]') !== null) return { mounted: true, already: true }
+  const root = document.createElement('div')
+  root.id = 'input-turn-controls'
+  root.setAttribute('data-turn-controls', '')
+  const stack = document.createElement('div')
+  stack.id = 'input-turn-stack'
+  stack.setAttribute('data-turn-controls-stack', '')
+  stack.setAttribute('role', 'toolbar')
+  stack.setAttribute('aria-label', '轮次')
+  for (const [step, label] of [['previous', '上一轮'], ['collapse', '折叠中间步骤'], ['next', '下一轮']]) {
+    const button = document.createElement('button')
+    button.setAttribute('type', 'button')
+    button.setAttribute('data-turn-step', step)
+    button.setAttribute('aria-label', label)
+    button.innerHTML = '<svg viewBox="0 0 16 16"><path d="M3 8h10" fill="none" stroke="currentColor" stroke-width="1.5"></path></svg>'
+    stack.appendChild(button)
+  }
+  root.appendChild(stack)
+  seat.appendChild(root)
+  return { mounted: true, buttons: stack.children.length }
+})()`
+
+/** 卸下手机竖屏按钮根,恢复空宿主(非手机竖屏 / 桌面 / 横屏;并清掉上一状态的 compact 标记)。 */
+const INPUT_TURN_UNMOUNT = `(() => {
+  const root = document.getElementById('input-turn-controls')
+  if (root !== null) root.remove()
+  const row = document.getElementById('input-row')
+  if (row !== null) row.removeAttribute('data-model-compact')
+  return { seatChildren: document.getElementById('turn-seat').children.length }
+})()`
+
+/**
+ * 量 InputBar 工具行与轮次按钮:按上游 InputBar 的 observeControlRow 逻辑先重算
+ * data-model-compact(移除后按 row 可用宽与子项需求宽比较),再读 row / tools / trailing /
+ * 各控件与宿主 / 按钮根的几何与样式;空宿主时额外临时移除宿主量一次 row 宽差。
+ */
+const INPUT_BAR_MEASURE = `(() => {
+  const round = (value) => Math.round(value * 100) / 100
+  const rectOf = (el) => {
+    if (el === null) return null
+    const r = el.getBoundingClientRect()
+    return { x: round(r.x), y: round(r.y), w: round(r.width), h: round(r.height), right: round(r.right), bottom: round(r.bottom) }
+  }
+  const row = document.getElementById('input-row')
+  const seat = document.getElementById('turn-seat')
+  const rowRect = row.getBoundingClientRect()
+  const rowStyle = getComputedStyle(row)
+  row.removeAttribute('data-model-compact')
+  const probeStyle = getComputedStyle(row)
+  const available = rowRect.width - parseFloat(probeStyle.paddingLeft) - parseFloat(probeStyle.paddingRight)
+  const childWidths = Array.from(row.children, (child) => child.getBoundingClientRect().width).filter((width) => width > 0)
+  const gap = parseFloat(probeStyle.columnGap)
+  const needed = childWidths.reduce((sum, width) => sum + width, 0) + Math.max(0, childWidths.length - 1) * gap
+  if (needed > available) row.setAttribute('data-model-compact', '')
+  const currentRowStyle = getComputedStyle(row)
+  const tools = document.getElementById('input-tools')
+  const trailing = document.getElementById('input-trailing')
+  const perm = document.getElementById('input-permission')
+  const planWrap = document.getElementById('input-plan-wrap')
+  const modelTrigger = document.getElementById('input-model')
+  const modelLabel = modelTrigger.querySelector('[class*="_triggerLabel"]')
+  const voice = document.getElementById('input-voice')
+  const send = document.getElementById('input-send')
+  const card = document.getElementById('layout-card')
+  const turn = seat.querySelector('[data-turn-controls]')
+  const stack = seat.querySelector('[data-turn-controls-stack]')
+  const buttons = Array.from(seat.querySelectorAll('[data-turn-controls] button'))
+  const overlaps = (a, b) => a !== null && b !== null
+    ? !(a.right <= b.x || a.x >= b.right || a.bottom <= b.y || a.y >= b.bottom)
+    : false
+  const rects = {
+    tools: rectOf(tools),
+    trailing: rectOf(trailing),
+    perm: rectOf(perm),
+    plan: rectOf(planWrap),
+    model: rectOf(modelTrigger),
+    voice: rectOf(voice),
+    send: rectOf(send),
+    turn: rectOf(turn),
+    stack: rectOf(stack),
+    seat: rectOf(seat),
+    row: rectOf(row),
+    card: rectOf(card),
+    composer: rectOf(document.getElementById('layout-composer')),
+  }
+  const turnStyle = turn !== null ? getComputedStyle(turn) : null
+  const stackStyle = stack !== null ? getComputedStyle(stack) : null
+  const emptySeat = seat.children.length === 0
+  let emptySeatWidthDelta = null
+  if (emptySeat) {
+    const before = row.getBoundingClientRect().width
+    const parent = seat.parentNode
+    const next = seat.nextSibling
+    parent.removeChild(seat)
+    const without = row.getBoundingClientRect().width
+    parent.insertBefore(seat, next)
+    emptySeatWidthDelta = round(without - before)
+  }
+  const rightSlot = document.querySelector('[data-slot="conversation.input.right"]')
+  const modelSlot = modelTrigger.closest('[data-slot="conversation.input.model"]')
+  const standardControls = document.getElementById('input-standard-controls')
+  return {
+    railVisibility: getComputedStyle(document.getElementById('rail-frame')).visibility,
+    row: {
+      ...rects.row,
+      available: round(available),
+      needed: round(needed),
+      compact: row.hasAttribute('data-model-compact'),
+      styleHeight: currentRowStyle.height,
+      scrollWidth: row.scrollWidth,
+      clientWidth: row.clientWidth,
+      overflow: row.scrollWidth > row.clientWidth,
+    },
+    tools: {
+      ...rects.tools,
+      scrollWidth: tools.scrollWidth,
+      clientWidth: tools.clientWidth,
+      overflow: tools.scrollWidth > tools.clientWidth,
+    },
+    trailing: {
+      ...rects.trailing,
+      scrollWidth: trailing.scrollWidth,
+      clientWidth: trailing.clientWidth,
+      overflow: trailing.scrollWidth > trailing.clientWidth,
+    },
+    card: {
+      ...rects.card,
+      scrollWidth: card.scrollWidth,
+      clientWidth: card.clientWidth,
+      overflow: card.scrollWidth > card.clientWidth,
+    },
+    seat: {
+      ...rects.seat,
+      display: getComputedStyle(seat).display,
+      children: seat.children.length,
+      hasTurn: turn !== null,
+      emptySeatWidthDelta,
+      inRightSlot: rightSlot !== null && rightSlot.contains(seat),
+      parentIsItem: seat.parentElement !== null && seat.parentElement.hasAttribute('data-slot-item'),
+    },
+    turn: turn !== null ? {
+      ...rects.turn,
+      display: turnStyle.display,
+      position: turnStyle.position,
+      top: turnStyle.top,
+      pointerEvents: turnStyle.pointerEvents,
+      stack: {
+        ...rects.stack,
+        display: stackStyle.display,
+        position: stackStyle.position,
+        flexDirection: stackStyle.flexDirection,
+        transform: stackStyle.transform,
+        gap: stackStyle.gap,
+        left: stackStyle.left,
+        top: stackStyle.top,
+      },
+      buttons: buttons.map((button) => {
+        const style = getComputedStyle(button)
+        const icon = button.querySelector('svg')
+        return {
+          step: button.getAttribute('data-turn-step'),
+          ...rectOf(button),
+          radius: style.borderRadius,
+          iconW: icon !== null ? round(icon.getBoundingClientRect().width) : null,
+          iconH: icon !== null ? round(icon.getBoundingClientRect().height) : null,
+        }
+      }),
+    } : null,
+    perm: rects.perm,
+    plan: rects.plan,
+    model: {
+      ...rects.model,
+      labelDisplay: modelLabel !== null ? getComputedStyle(modelLabel).display : null,
+    },
+    voice: rects.voice,
+    send: rects.send,
+    overlaps: {
+      perm: overlaps(rects.turn, rects.perm),
+      plan: overlaps(rects.turn, rects.plan),
+      model: overlaps(rects.turn, rects.model),
+      voice: overlaps(rects.turn, rects.voice),
+      send: overlaps(rects.turn, rects.send),
+    },
+    sameLine: Math.abs(tools.getBoundingClientRect().y - trailing.getBoundingClientRect().y) < 5,
+    order: turn !== null ? {
+      afterPermission: Boolean(perm.compareDocumentPosition(turn) & Node.DOCUMENT_POSITION_FOLLOWING),
+      afterPlan: Boolean(planWrap.compareDocumentPosition(turn) & Node.DOCUMENT_POSITION_FOLLOWING),
+      beforeModel: Boolean(turn.compareDocumentPosition(modelTrigger) & Node.DOCUMENT_POSITION_FOLLOWING),
+    } : null,
+    slot: rightSlot !== null && modelSlot !== null && standardControls !== null ? {
+      insideStandardControls: rightSlot.parentElement === standardControls,
+      beforeModelSlot: Boolean(rightSlot.compareDocumentPosition(modelSlot) & Node.DOCUMENT_POSITION_FOLLOWING),
+    } : null,
   }
 })()`
 
@@ -566,6 +999,35 @@ async function main() {
     return finish()
   }
 
+  const widthRules = readLayoutWidthRules(dshRoot)
+  if (!widthRules) {
+    failures += 1
+    console.log('FAIL 上游正文宽度轴 / 滚动区 / 输入卡的结构变了 — 找不到真实 ConversationRoot / ChatView / InputBar 模块 CSS 或 clearance 驱动的 padding / 宽度公式,请复核本测试与 dsh-lock-layout 的手机竖屏全宽规则')
+    return finish()
+  }
+
+  const actionRules = readActionRowRules(dshRoot)
+  if (!actionRules) {
+    failures += 1
+    console.log('FAIL 上游最终回复操作栏的结构变了 — 找不到 TurnTailNodeView / MessageIconActions / TurnUsagePanel 的真实模块 CSS、局部类名或 margin-left:-6px / gap:8px 等布局声明,请复核本测试与 dsh-lock-layout 的手机竖屏操作栏居中规则')
+    return finish()
+  }
+
+  const inputRules = readInputControlRules(dshRoot)
+  if (!inputRules) {
+    failures += 1
+    console.log('FAIL 上游 InputBar 工具行的结构变了 — 找不到 PermissionSelect / PlanModeControl / ModelSelect / AgentPresetComposerSeat / VoiceInput 的真实模块 CSS 或局部类名,请复核本测试与 dsh-conversation-reading-aids 的 conversation.input.right 插槽宿主规则')
+    return finish()
+  }
+  const inputHash = widthRules.input.hash
+  const inputNeeded = ['input', 'scroll', 'row', 'tools', 'add', 'modes', 'trailing', 'standardControls', 'model', 'activity', 'primary']
+  const inputClassesOk = inputNeeded.every((name) => new RegExp('\\.' + inputHash + '_' + name + '\\b').test(widthRules.input.css))
+  if (!inputClassesOk || !widthRules.input.css.includes('data-model-compact') || !widthRules.input.css.includes('--dsh-composer-model-text-display:none')) {
+    failures += 1
+    console.log('FAIL 上游 InputBar 模块 CSS 缺少工具行所需类名(data-model-compact / model 折叠变量或 .row / .tools / .trailing 等),请复核本测试与子插件侧栏规则')
+    return finish()
+  }
+
   const chromePath = findChrome()
   if (!chromePath) return skip('未找到 Chrome/Chromium(可用 $CHROME_PATH 指定)')
   if (typeof WebSocket === 'undefined') return skip('当前 Node 没有全局 WebSocket(需要 Node 22+)')
@@ -579,6 +1041,75 @@ async function main() {
   const baseCssPath = join(dshRoot, 'node_modules', '@deepseek-ai', 'dsh-client-ui-theme', 'src', 'styles', 'base.css')
   if (!existsSync(baseCssPath)) return skip(`主题基础样式不存在:${baseCssPath}`)
   const baseCss = readFileSync(baseCssPath, 'utf8')
+  // platform 令牌与滚动条令牌:InputBar / ModelSelect / 用量药丸等控件的字号、圆角、间距
+  // 依赖这些主题变量;和线上同一来源,避免夹具退回浏览器默认样式。
+  const designCssPath = join(dshRoot, 'node_modules', '@deepseek-ai', 'dsh-client-ui-theme', 'src', 'styles', 'design-platform.css')
+  if (!existsSync(designCssPath)) return skip(`主题平台令牌样式不存在:${designCssPath}`)
+  const designCss = readFileSync(designCssPath, 'utf8')
+  const scrollbarCssPath = join(dshRoot, 'node_modules', '@deepseek-ai', 'dsh-client-ui-theme', 'src', 'styles', 'scrollbar.css')
+  if (!existsSync(scrollbarCssPath)) return skip(`主题滚动条样式不存在:${scrollbarCssPath}`)
+  const scrollbarCss = readFileSync(scrollbarCssPath, 'utf8')
+
+  const actionButton = actionRules.icon.action
+  const feedbackAction = actionRules.feedback === null ? actionButton : actionRules.feedback.action
+  const readAloudAction = actionRules.readAloud === null ? actionButton : actionRules.readAloud.action
+  const actionModuleCss = [
+    '/* 最终回复操作栏的真实模块 CSS(从安装产物抽出的构建后样式):',
+    '   TurnTailNodeView 根 [data-turn-tail] 与 .actions 的 -6px 左偏移、MessageIconActions',
+    '   行 [data-clock="end"] 的 actions/action/endInfo/timeEnd、TurnUsagePanel 的用量药丸',
+    '   (≤480px 折成图标)以及插槽动作 feedback / read-aloud 的按钮类。 */',
+    actionRules.tail.css,
+    actionRules.icon.css,
+    actionRules.usage.css,
+    actionRules.feedback === null ? '' : actionRules.feedback.css,
+    actionRules.readAloud === null ? '' : actionRules.readAloud.css,
+  ].join('\n')
+  const actionRowMarkup = (id, extraButtons = '') => [
+    '<div id="' + id + '" class="' + actionRules.icon.actions + ' ' + actionRules.tail.actions + '" data-clock="end">',
+    '<button type="button" class="' + actionButton + '" aria-label="复制"><svg></svg></button>',
+    '<span data-slot="conversation.chat.assistant-actions" style="display:contents">',
+    '<span data-slot-item="" style="display:contents">',
+    '<button type="button" class="' + feedbackAction + '" aria-label="赞"><svg></svg></button>',
+    '<button type="button" class="' + feedbackAction + '" aria-label="踩"><svg></svg></button>',
+    '</span>',
+    '<span data-slot-item="" style="display:contents">',
+    '<button type="button" class="' + readAloudAction + '" data-read-aloud="idle" aria-label="朗读"><svg></svg></button>',
+    '</span>',
+    extraButtons,
+    '</span>',
+    '<button type="button" class="' + actionButton + '" aria-label="分支"><svg></svg></button>',
+    '<span class="' + actionRules.icon.endInfo + '">',
+    '<span class="' + actionRules.usage.root + '">',
+    '<button type="button" class="' + actionRules.usage.trigger + '" aria-haspopup="dialog" aria-expanded="false"><svg></svg>',
+    '<span class="' + actionRules.usage.label + '">消耗 12.3K</span></button>',
+    '</span>',
+    '<span class="' + actionRules.icon.timeEnd + '">00:40</span>',
+    '</span>',
+    '</div>',
+  ].join('')
+  const extraActionButtons = Array.from({ length: 10 }, () => '<button type="button" class="' + actionButton + '" aria-label="追加动作"><svg></svg></button>').join('')
+  const tailFixture = [
+    '<!-- 最终回复操作栏:真实 TurnTailNodeView 根 [data-turn-tail] 直接包着真实 MessageIconActions',
+    '     行 [data-clock="end"],插槽槽位用 display:contents 包装(与线上 ui-renderer 一致);',
+    '     行内有复制 / 赞 / 踩 / 朗读 / 分支、用量药丸与时间标签 00:40。 -->',
+    '<div class="' + widthRules.chat.hash + '_flowItem" data-chat-flow-kind="turn-tail">',
+    '  <div id="assistant-tail" class="' + actionRules.tail.root + '" data-turn-tail="1" data-actions-reveal="always">',
+    '    <span data-slot="conversation.chat.turnTail" style="display:contents"></span>',
+    '    ' + actionRowMarkup('assistant-actions'),
+    '  </div>',
+    '</div>',
+    '<!-- 换行压力:同一操作栏在插槽里多出 10 枚动作按钮;窄屏换行后每行仍须居中且不溢出。 -->',
+    '<div class="' + widthRules.chat.hash + '_flowItem" data-chat-flow-kind="turn-tail">',
+    '  <div id="wrap-tail" class="' + actionRules.tail.root + '" data-turn-tail="2" data-actions-reveal="always">',
+    '    <span data-slot="conversation.chat.turnTail" style="display:contents"></span>',
+    '    ' + actionRowMarkup('wrap-actions', extraActionButtons),
+    '  </div>',
+    '</div>',
+    '<!-- 用户消息操作栏(data-clock="start",不在 [data-turn-tail] 内):居中的新规则不得误伤它。 -->',
+    '<div id="user-actions" class="' + actionRules.icon.actions + '" data-clock="start" style="align-self:flex-end">',
+    '  <button type="button" class="' + actionButton + '" aria-label="复制"><svg></svg></button>',
+    '</div>',
+  ].join('\n')
 
   const fixture = `<!doctype html>
 <html><head><meta charset="utf-8">
@@ -589,8 +1120,10 @@ async function main() {
 <style id="plugin">${CSS}</style>
 <style id="upstream">
 ${baseCss}
+${designCss}
 ${themeCss}
-body { --dsh-content-font-size: 14px; }
+${scrollbarCss}
+body { margin: 0; --dsh-content-font-size: 14px; }
 ${rules.markdownRoot}
 ${rules.markdownCode}
 ${rules.compactRoot}
@@ -631,15 +1164,20 @@ ${panel.panelCss}
     clamp(0px, calc((var(--dsh-conversation-viewport-width, 1040px) - var(--dsh-chat-content-width, 100%) - 380px) * 10000000 + 1px), 1px)
   );
 }
-/* 正文宽度轴的上游桩(放在插件样式之后,平局靠特异性与 !important 分胜负):--dsh-conversation-column-width
-   是 Conversation 主体宽,正文取 clamp(680px, 列宽×0.64, 880px),输入卡宽 = 正文 + 32px。
-   插件只在 ≥768 覆盖宽度变量与卡宽上限,<768 手机档由这套上游规则接管。 */
-[data-conversation-content] {
-  --dsh-chat-content-width-resolved: var(--dsh-chat-user-width, clamp(680px, calc(var(--dsh-conversation-column-width) * 0.64), 880px));
-  --dsh-chat-content-width: var(--dsh-chat-content-width-resolved);
-  --dsh-composer-card-max-width: calc(var(--dsh-chat-content-width) + 32px);
-  --dsh-composer-side-clearance: 16px;
-}
+/* 正文宽度轴 / 滚动区 / 输入卡的真实模块 CSS(从安装产物抽出的构建后样式):
+   ConversationRoot .body 发布宽度轴与 --dsh-composer-side-clearance:16px,
+   ChatView .scroll 用 padding:16px calc(var(--dsh-composer-side-clearance) + 16px),
+   InputBar .root 用 padding:0 var(--dsh-composer-side-clearance) 4px 且 .card 取 card-max-width。
+   手机竖屏规则只覆盖 clearance 与 .scroll 的 padding-inline;这里不再用桩。 */
+${widthRules.conv.css}
+${widthRules.chat.css}
+${widthRules.input.css}
+/* InputBar 工具行控件的真实模块 CSS(见 readInputControlRules):权限 / 计划 / 模型 /
+   智能体预设 / 语音输入的布局与圆角;InputBar 的 .row 是 container query 容器。 */
+${inputRules.css}
+/* 最终回复操作栏的真实模块 CSS(见 readActionRowRules):根 [data-turn-tail] / [data-clock="end"]
+   行的 actions / action / endInfo / timeEnd、用量药丸以及插槽动作 feedback / read-aloud。 */
+${actionModuleCss}
 </style></head>
 <body>
 <div data-chat-flow-kind="assistant-step">
@@ -686,15 +1224,19 @@ ${panel.panelCss}
 <div style="position:relative;width:1200px;--dsh-chat-content-width:800px">
   <div class="${rail.hash}_slot"><nav id="rail-frame-wide" class="${rail.hash}_frame"></nav></div>
 </div>
-<!-- 手机端轮次按钮:轨道藏起来之后三枚按钮的外形与位置。容器靠 sticky 停在可见带中段,
-     位置读轨道用的同一对变量(这里给 924 − 152 = 772,中线 386px),按钮是 24px 圆钮、间距 10px。
+<!-- 非手机竖屏粗指针档(横屏手机 / 768–1023 触屏平板)的轮次按钮:按钮根仍挂在 ChatView
+     浮动层(帧第一个子位置),容器靠 sticky 停在可见带中段,位置读轨道用的同一对变量
+     (这里给 924 − 152 = 772,中线 386px),三枚 24px 圆角方形按钮竖排、间距 10px、圆角 6px。
      #turn-viewport 是绝对定位包含块(对应 ChatView .frame);它的宽度与继承的
      --dsh-chat-content-width 在下面按视口档设置,left 在左侧空档 max(32px, (宽 − 内容宽)/2)
-     里水平居中(扣掉按钮直径后对半)。 -->
+     里水平居中(扣掉按钮直径后对半)。手机竖屏(<768px、竖屏、粗指针)的按钮根不再挂这里,
+     而是挂 InputBar 的 conversation.input.right 槽位宿主;下方按 390px 挂入 #turn-seat 验证。 -->
 <div id="turn-viewport" style="position:relative;--dsh-conversation-viewport-height:924px;--dsh-composer-height:152px">
   <div id="turn-controls" data-turn-controls>
-    <div id="turn-stack" data-turn-controls-stack>
-      <button id="turn-next" type="button"><svg id="turn-icon"></svg></button>
+    <div id="turn-stack" data-turn-controls-stack role="toolbar" aria-label="轮次">
+      <button id="turn-previous" data-turn-step="previous" type="button" aria-label="上一轮"><svg width="16" height="16"></svg></button>
+      <button id="turn-collapse" data-turn-step="collapse" type="button" aria-label="折叠中间步骤"><svg width="16" height="16"></svg></button>
+      <button id="turn-next" data-turn-step="next" type="button" aria-label="下一轮"><svg id="turn-icon" width="16" height="16"></svg></button>
     </div>
   </div>
 </div>
@@ -770,16 +1312,118 @@ ${panel.panelCss}
   <div id="sp-aside-empty" data-chat-aside></div>
 </div>
 <!-- 正文限宽:100vw 由 Emulation 固定成 1600 / 1023 / 800 / 768 / 767 / 700 / 430 / 390 / 360,
-     内容盒宽度模拟滚动口 V;列照上游用 width:100% + max-width 取正文宽度,输入卡用同一套
-     宽度轴取正文 + 32px(容器左右各 16px 内边距),探针桩读同一组变量。 -->
+     内容盒宽度 width 模拟滚动口 V;DOM 使用真实 ConversationRoot/ChatView/InputBar 类名与
+     结构(.scroll > .column[data-chat-flow]、InputBar .root > .card),宽度由真实模块 CSS 决定:
+     正文列取 max-width --dsh-chat-content-width、.scroll 左右内边距 = clearance + 16px,
+     输入卡在 .root 的 clearance 内边距里取 card-max-width。探针桩读同一组变量。 -->
 <div data-slot="main.conversation">
-  <div id="layout-content" data-conversation-content
-    style="--dsh-conversation-viewport-width:1313px;width:1313px">
-    <div id="layout-scroll" style="box-sizing:border-box;width:100%;padding:16px 32px">
-      <div id="layout-column" style="width:100%;max-width:var(--dsh-chat-content-width);height:4px"></div>
+  <div id="layout-content" class="${widthRules.conv.hash}_body" data-conversation-content
+    data-conversation-variant="main"
+    style="--dsh-conversation-column-width:1600px;--dsh-conversation-viewport-width:1313px;width:1313px">
+    <div data-conversation-scroll>
+      <div class="${widthRules.chat.hash}_frame">
+        <div class="${widthRules.chat.hash}_root">
+          <div id="layout-scroll" class="${widthRules.chat.hash}_scroll">
+            <div id="layout-column" class="${widthRules.chat.hash}_column" data-chat-flow="">
+              <!-- 过程组 body 也直接包着 child data-chat-flow;插件选择器不得给它的 padding 加宽。 -->
+              <div id="layout-group-body" data-step-process-body>
+                <div class="FakeGrp_content" data-chat-flow=""></div>
+              </div>
+              ${tailFixture}
+            </div>
+          </div>
+        </div>
+      </div>
+      <div id="layout-composer" class="${inputHash}_root">
+        <div id="layout-card" class="${inputHash}_card">
+          <!-- InputBar 编辑器自己的 .scroll 也在滚动口内;插件选择器不得误伤它的 padding。 -->
+          <div id="layout-input-scroll" class="${inputHash}_scroll">
+            <div class="${inputHash}_input">draft text</div>
+          </div>
+          <!-- 真实 InputBar 工具行结构:左 .tools(attach + .modes(权限 / 计划) + 左插槽),
+               右 .trailing(.standardControls(右插槽 + 模型) + .activity(语音) + 发送)。
+               手机竖屏轮次按钮通过 conversation.input.right 槽位进入 .standardControls,
+               宿主 span[data-turn-controls-seat] 默认 display:contents;按钮根由测量脚本临时挂入。
+               .row 是 container query 容器,ModelSelect 折叠由 data-model-compact 驱动。
+               基线与上游默认输入栏一致:计划模式未开启(plan.wrap 为空)、未注册智能体预设
+               (conversation.input.left 为空);两者模块 CSS 与槽位包装都已加载 / 保留,
+               打开时由上游 .row 的 flex-wrap 决定换行。 -->
+          <div id="input-row" class="${inputHash}_row">
+            <div id="input-tools" class="${inputHash}_tools">
+              <button id="input-add" type="button" class="${inputHash}_add" aria-label="命令"><svg width="14" height="14"></svg></button>
+              <div class="${inputHash}_modes">
+                <div data-slot="conversation.input.permission" style="display:contents">
+                  <div data-plugin="dsh-client-ui-permission-presets" data-slot-item="" style="display:contents">
+                    <button id="input-permission" type="button" class="${inputRules.classes.perm.trigger}" aria-label="权限模式" title="权限">
+                      <span class="${inputRules.classes.perm.triggerIcon}" aria-hidden="true"><svg width="16" height="16"></svg></span>
+                      <span class="${inputRules.classes.perm.triggerLabel}">读写</span>
+                      <span class="${inputRules.classes.perm.chevron}" aria-hidden="true"><svg width="14" height="14"></svg></span>
+                    </button>
+                  </div>
+                </div>
+                <div data-slot="conversation.input.plan" style="display:contents">
+                  <div data-plugin="dsh-client-ui-plan" data-slot-item="" style="display:contents">
+                    <span id="input-plan-wrap" class="${inputRules.classes.plan.wrap}"></span>
+                  </div>
+                </div>
+              </div>
+              <div data-slot="conversation.input.left" style="display:contents"></div>
+            </div>
+            <div id="input-trailing" class="${inputHash}_trailing">
+              <div id="input-standard-controls" class="${inputHash}_standardControls">
+                <div data-slot="conversation.input.right" style="display:contents">
+                  <div data-plugin="dsh-conversation-reading-aids" data-slot-item="" style="display:contents">
+                    <span id="turn-seat" data-turn-controls-seat="" style="display:contents"></span>
+                  </div>
+                </div>
+                <div class="${inputHash}_model">
+                  <div data-slot="conversation.input.model" style="display:contents">
+                    <div data-plugin="dsh-client-ui-model-selection" data-slot-item="" style="display:contents">
+                      <div class="${inputRules.classes.model.root}">
+                        <button id="input-model" type="button" class="${inputRules.classes.model.trigger}" aria-label="模型">
+                          <span class="${inputRules.classes.model.triggerIcon}"><svg width="16" height="16"></svg></span>
+                          <span class="${inputRules.classes.model.triggerLabel}">DeepSeek V4 Pro</span>
+                          <span class="${inputRules.classes.model.triggerCaption}">High</span>
+                          <span class="${inputRules.classes.model.chevron}"><svg width="14" height="14"></svg></span>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+              <div id="input-activity" class="${inputHash}_activity">
+                <div data-slot="conversation.input.activity" style="display:contents">
+                  <div data-plugin="dsh-experimental-client-ui-voice-input" data-slot-item="" style="display:contents">
+                    <span class="${inputRules.classes.voice.triggerAnchor}">
+                      <button id="input-voice" type="button" class="${inputRules.classes.voice.trigger}" aria-label="语音输入"><svg width="16" height="16"></svg></button>
+                    </span>
+                  </div>
+                </div>
+              </div>
+              <button id="input-send" type="button" class="${inputHash}_primary" aria-label="发送"><svg width="16" height="16"></svg></button>
+            </div>
+          </div>
+        </div>
+      </div>
     </div>
-    <div id="layout-composer" style="box-sizing:border-box;width:100%;padding:0 16px"><div id="layout-card" style="width:100%;max-width:var(--dsh-composer-card-max-width);margin:0 auto;height:4px"></div></div>
     <div id="layout-probe"></div>
+  </div>
+</div>
+<!-- embedded 侧边对话(不在 main.conversation 槽位,data-conversation-variant="embedded"):
+     手机竖屏规则不得把它的 .scroll 左右内边距改成 8px(embedded 上游 clearance 8 + 16 = 24px)。 -->
+<div data-slot="rightbar">
+  <div id="embedded-content" class="${widthRules.conv.hash}_body ${widthRules.conv.hash}_embeddedBody"
+    data-conversation-content data-conversation-variant="embedded"
+    style="--dsh-conversation-column-width:390px;--dsh-conversation-viewport-width:383px;width:383px">
+    <div data-conversation-scroll>
+      <div class="${widthRules.chat.hash}_frame">
+        <div class="${widthRules.chat.hash}_root">
+          <div id="embedded-scroll" class="${widthRules.chat.hash}_scroll">
+            <div class="${widthRules.chat.hash}_column" data-chat-flow="" style="height:4px"></div>
+          </div>
+        </div>
+      </div>
+    </div>
   </div>
 </div>
 <!-- 左栏收起按钮:宽窗口展开态隐藏(插件禁用时是按钮默认的 inline-block),窄窗口展开态保留;
@@ -807,6 +1451,96 @@ ${panel.panelCss}
       new Promise((_, reject) => setTimeout(() => reject(new Error('fixture 页面 10s 内未加载完成')), 10000)),
     ])
 
+    const evaluatePage = async (expression, label) => {
+      const result = await chrome.send('Runtime.evaluate', { expression, returnByValue: true })
+      if (result.exceptionDetails) throw new Error(result.exceptionDetails.exception?.description ?? `${label} 抛错`)
+      return result.result.value
+    }
+    const mountInputTurnControls = async () => {
+      const result = await evaluatePage(INPUT_TURN_MOUNT, '挂载手机竖屏轮次按钮')
+      if (result.mounted !== true) throw new Error('手机竖屏轮次按钮未挂载')
+      return result
+    }
+    const unmountInputTurnControls = async () => {
+      const result = await evaluatePage(INPUT_TURN_UNMOUNT, '卸下手机竖屏轮次按钮')
+      if (result.seatChildren !== 0) throw new Error('手机竖屏轮次按钮未正确卸下')
+      return result
+    }
+    const measureInputBar = () => evaluatePage(INPUT_BAR_MEASURE, 'InputBar 工具行测量')
+
+    /** 桌面 / 细指针 / 平板等「非手机竖屏」状态:宿主保持空置、零布局,不改变输入栏宽度。 */
+    const checkEmptyInputSeat = (prefix, bar, expectedRowWidth) => {
+      check(prefix + ':空宿主 display:contents 且尺寸为 0', [bar.seat.display, bar.seat.w, bar.seat.h], ['contents', 0, 0])
+      check(prefix + ':空宿主内没有轮次按钮根(不出现按钮)', [bar.seat.children, bar.seat.hasTurn, bar.turn], [0, false, null])
+      check(prefix + ':宿主在 conversation.input.right 槽位内且位于模型槽位之前',
+        [bar.seat.inRightSlot, bar.seat.parentIsItem, bar.slot.insideStandardControls, bar.slot.beforeModelSlot],
+        [true, true, true, true])
+      check(prefix + ':临时移除空宿主不改变输入栏宽度(0px)', bar.seat.emptySeatWidthDelta, 0)
+      check(prefix + ':输入栏行宽保持 ' + expectedRowWidth + 'px 且无横向溢出',
+        [bar.row.w, bar.card.w, bar.row.w === bar.card.w, bar.row.overflow, bar.card.overflow],
+        [expectedRowWidth, expectedRowWidth, true, false, false])
+    }
+
+    /** 手机竖屏各宽度的实测基线(与 plugin-impact 无头 Chrome 夹具一致,见 task-4 报告)。 */
+    const phoneTurnCases = {
+      320: { rowWidth: 297, available: 281, rowHeight: 88, sameLine: false, compact: true, size: 22, gap: 4, turnWidth: 74, turnX: 89, modelX: 175, voiceX: 229, sendX: 265 },
+      360: { rowWidth: 337, available: 321, rowHeight: 44, sameLine: true, compact: true, size: 22, gap: 4, turnWidth: 74, turnX: 129, modelX: 215, voiceX: 269, sendX: 305 },
+      390: { rowWidth: 367, available: 351, rowHeight: 44, sameLine: true, compact: true, size: 24, gap: 10, turnWidth: 92, turnX: 141, modelX: 245, voiceX: 299, sendX: 335 },
+      430: { rowWidth: 407, available: 391, rowHeight: 44, sameLine: true, compact: true, size: 24, gap: 10, turnWidth: 92, turnX: 181, modelX: 285, voiceX: 339, sendX: 375 },
+      700: { rowWidth: 677, available: 661, rowHeight: 44, sameLine: true, compact: false, size: 24, gap: 10, turnWidth: 92 },
+      767: { rowWidth: 712, available: 696, rowHeight: 44, sameLine: true, compact: false, size: 24, gap: 10, turnWidth: 92 },
+    }
+
+    /** 手机竖屏轮次按钮:横排在 InputBar 的 conversation.input.right 槽位宿主里,不再是左侧浮动层。 */
+    const checkPhoneTurnControls = (width, bar) => {
+      const expected = phoneTurnCases[width]
+      if (expected === undefined) throw new Error('未配置手机竖屏轮次断言:' + width + 'px')
+      const prefix = '手机竖屏轮次(' + width + 'px)'
+      check(prefix + ':轨道整条不可见', bar.railVisibility, 'hidden')
+      check(prefix + ':按钮根回到文档流(position:static、非 sticky)',
+        [bar.turn.position, bar.turn.top, bar.turn.display, bar.turn.pointerEvents],
+        ['static', 'auto', 'flex', 'auto'])
+      check(prefix + ':stack 横排 static、transform:none',
+        [bar.turn.stack.position, bar.turn.stack.flexDirection, bar.turn.stack.transform, bar.turn.stack.left, bar.turn.stack.top],
+        ['static', 'row', 'none', 'auto', 'auto'])
+      check(prefix + ':宿主 display:contents 且零尺寸、内含按钮根',
+        [bar.seat.display, bar.seat.w, bar.seat.h, bar.seat.children, bar.seat.hasTurn, bar.seat.inRightSlot, bar.seat.parentIsItem],
+        ['contents', 0, 0, 1, true, true, true])
+      check(prefix + ':按钮顺序与根位置(权限 / 计划之后、模型之前)',
+        [bar.turn.buttons.map(button => button.step), bar.order.afterPermission, bar.order.afterPlan, bar.order.beforeModel, bar.slot.insideStandardControls, bar.slot.beforeModelSlot],
+        [['previous', 'collapse', 'next'], true, true, true, true, true])
+      check(prefix + ':按钮 ' + expected.size + '×' + expected.size + '、圆角 6px、图标 16px',
+        bar.turn.buttons.every(button => button.w === expected.size && button.h === expected.size && button.radius === '6px' && button.iconW === 16 && button.iconH === 16),
+        true)
+      const gaps = bar.turn.buttons.slice(1).map((button, index) => Math.round(button.x - (bar.turn.buttons[index].x + bar.turn.buttons[index].w)))
+      check(prefix + ':按钮间距 ' + expected.gap + 'px(行内容宽 ' + bar.row.available + 'px ' + (bar.row.available <= 345 ? '命中' : '未命中') + ' 345px 容器查询)',
+        [gaps, bar.turn.stack.gap, bar.turn.buttons[0].w],
+        [[expected.gap, expected.gap], expected.gap + 'px', expected.size])
+      check(prefix + ':三按钮横排总宽 ' + expected.turnWidth + 'px',
+        [Math.round(bar.turn.w), Math.round(bar.turn.h)],
+        [expected.turnWidth, expected.size])
+      check(prefix + ':输入栏行宽 ' + expected.rowWidth + 'px、内容宽 ' + expected.available + 'px、行高 ' + expected.rowHeight + 'px',
+        [bar.row.w, bar.card.w, bar.row.available, bar.row.h, bar.sameLine],
+        [expected.rowWidth, expected.rowWidth, expected.available, expected.rowHeight, expected.sameLine])
+      check(prefix + ':行 / 工具组 / 尾部组 / 卡片无横向溢出',
+        [bar.row.overflow, bar.tools.overflow, bar.trailing.overflow, bar.card.overflow],
+        [false, false, false, false])
+      check(prefix + ':按钮与权限 / 计划 / 模型 / 语音 / 发送都不重叠',
+        [bar.overlaps.perm, bar.overlaps.plan, bar.overlaps.model, bar.overlaps.voice, bar.overlaps.send],
+        [false, false, false, false, false])
+      check(prefix + ':模型选择器 compact=' + expected.compact,
+        [bar.row.compact, bar.model.labelDisplay],
+        [expected.compact, expected.compact ? 'none' : 'block'])
+      if (expected.compact) check(prefix + ':模型折叠后仅图标宽 46px', bar.model.w, 46)
+      if (expected.turnX !== undefined) {
+        check(prefix + ':按钮根 / 模型 / 语音 / 发送的 x 位置',
+          [bar.turn.x, bar.model.x, bar.voice.x, bar.send.x],
+          [expected.turnX, expected.modelX, expected.voiceX, expected.sendX])
+      }
+      check(prefix + ':尾部控件保持在卡片内、按钮在模型之前(几何)',
+        bar.send.right <= bar.card.right + 0.5 && bar.turn.right <= bar.model.x,
+        true)
+    }
     const outcome = await chrome.send('Runtime.evaluate', { expression: MEASURE, returnByValue: true })
     if (outcome.exceptionDetails) throw new Error(outcome.exceptionDetails.exception?.description ?? '页面测量脚本抛错')
     const { withPlugin, upstreamOnly } = outcome.result.value
@@ -890,10 +1624,14 @@ ${panel.panelCss}
     check('正文限宽:左栏收起输入卡停在 945px', layout.sidebarClosed.card, 945)
     check('正文限宽:左栏收起探针仍 1px', layout.sidebarClosed.probe, '1px')
 
+    const desktopSeatBar = await measureInputBar()
+    checkEmptyInputSeat('桌面(细指针,1600px)', desktopSeatBar, 945)
+
     // 窄视口(<1024):
     //   768–1023:插件仍锁定宽度 —— 面板预留归零,正文恒取 V − 104px(左右各 52px),探针 0px;
-    //   <768 手机档:交回上游宽度轴 clamp(680px, 列宽×0.64, 880px),内容盒不足 680px 时铺满
-    //   (V − 64px,滚动框左右各 32px),输入卡跟正文 +32px。两档探针都得是 0px ——
+    //   <768(这里是细指针桌面窄窗,orientation portrait 但 pointer:fine):交回上游宽度轴
+    //   clamp(680px, 列宽×0.64, 880px),内容盒不足 680px 时铺满(V − 64px,滚动框左右各 32px),
+    //   输入卡跟正文 +32px。手机竖屏(粗指针)的 8px 规则见下方单独一节。两档探针都得是 0px ——
     //   面板在 <1024 默认 hidden(把滚动口让给正文),标题栏开关保留为浮层入口。
     // V 取该宽度下真实的滚动口:
     // 768–1023 扣掉 56px 图标轨道与 7px(滚动条 5 + 偏移 2),<768 的抽屉不占列宽。
@@ -908,6 +1646,8 @@ ${panel.panelCss}
       { width: 360, viewport: 353, column: 289, card: 321, label: '360px 视口(V=353,<768 上游铺满内容盒)正文 289px(V − 64)' },
     ]
     let narrow = null
+    let fine390 = null
+    let fine700Bar = null
     for (const band of narrowBands) {
       await chrome.send('Emulation.setDeviceMetricsOverride', { width: band.width, height: 1000, deviceScaleFactor: 1, mobile: false })
       await new Promise((resolve) => setTimeout(resolve, 50))
@@ -923,8 +1663,125 @@ ${panel.panelCss}
         measured.panelToggle, 'inline-block')
       check(`手机宽度:${band.width}px 视口 forge 工作树芯片${band.width <= 767 ? '隐藏' : '显示'}`,
         measured.forgeWorktree, band.width <= 767 ? 'none' : 'inline')
+      if (band.width === 700) fine700Bar = await measureInputBar()
       if (band.width === 800) narrow = measured
+      if (band.width === 390) fine390 = measured
     }
+    if (fine700Bar !== null) checkEmptyInputSeat('细指针窄窗(700px)', fine700Bar, 661)
+    if (fine390 !== null) {
+      const action = fine390.actions
+      check('细指针窄窗操作栏:390px 视口保持上游左对齐',
+        [action.justifyContent, action.flexWrap, action.marginLeft, action.endInfoMarginLeft],
+        ['normal', 'nowrap', '-6px', '8px'])
+      check('细指针窄窗操作栏:390px 视口行高 28px、单行且不居中',
+        [action.height, action.lineCount, action.clusterCenterOffset < 0, action.withinContent],
+        ['28px', 1, true, true])
+    }
+
+    // 手机竖屏全宽(方案 A):媒体条件 (width < 768px) and (orientation: portrait) and (pointer: coarse)
+    // 下,插件只把主对话的 --dsh-composer-side-clearance 与 ChatView .scroll 的左右内边距改成 8px;
+    // 消息列与输入卡同为 V − 16px(仍受 680 / 712 上限约束),不放宽 --dsh-chat-content-width*。
+    // 夹具使用真实 ConversationRoot / ChatView / InputBar 模块 CSS 与 DOM;触屏用
+    // Emulation.setTouchEmulationEnabled 让 (pointer: coarse) 生效(V=视口−7)。
+    const portraitBands = [
+      { width: 320, height: 720, viewport: 313, column: 297, card: 297, label: '320px 手机竖屏(V=313)正文 297px(V − 16)' },
+      { width: 360, height: 800, viewport: 353, column: 337, card: 337, label: '360px 手机竖屏(V=353)正文 337px(V − 16)' },
+      { width: 390, height: 844, viewport: 383, column: 367, card: 367, label: '390px 手机竖屏(V=383)正文 367px(V − 16)' },
+      { width: 430, height: 932, viewport: 423, column: 407, card: 407, label: '430px 手机竖屏(V=423)正文 407px(V − 16)' },
+      { width: 700, height: 1000, viewport: 693, column: 677, card: 677, label: '700px 手机竖屏(V=693)正文 677px(V − 16)' },
+      { width: 767, height: 1024, viewport: 760, column: 680, card: 712, label: '767px 手机竖屏(V=760)正文 680px / 输入卡 712px(上限保留)' },
+    ]
+    await chrome.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 })
+    let phone390 = null
+    await mountInputTurnControls()
+    for (const band of portraitBands) {
+      await chrome.send('Emulation.setDeviceMetricsOverride', { width: band.width, height: band.height, deviceScaleFactor: 1, mobile: true })
+      await new Promise((resolve) => setTimeout(resolve, 80))
+      const outcome = await chrome.send('Runtime.evaluate', { expression: narrowMeasure(band.viewport, band.width), returnByValue: true })
+      if (outcome.exceptionDetails) throw new Error(outcome.exceptionDetails.exception?.description ?? '手机竖屏正文限宽测量脚本抛错')
+      const measured = outcome.result.value
+      check('手机竖屏:' + band.label, measured.column, band.column)
+      check('手机竖屏:' + band.width + 'px 视口输入卡 ' + band.card + 'px', measured.card, band.card)
+      check('手机竖屏:' + band.width + 'px 视口滚动区 padding 8/8/16/16', measured.scrollPadding, ['8px', '8px', '16px', '16px'])
+      check('手机竖屏:' + band.width + 'px 视口输入区 clearance 8px', measured.clearance, '8px')
+      check('手机竖屏:' + band.width + 'px 视口过程组 body 不被加宽', measured.groupBodyPadding, ['0px', '0px'])
+      check('手机竖屏:' + band.width + 'px 视口 InputBar .scroll 不被加宽', measured.inputScrollPadding, '0px')
+      const action = measured.actions
+      check('手机竖屏操作栏:' + band.width + 'px 视口整行居中且允许换行',
+        [action.justifyContent, action.flexWrap, action.marginLeft, action.endInfoMarginLeft],
+        ['center', 'wrap', '0px', '0px'])
+      check('手机竖屏操作栏:' + band.width + 'px 视口行宽=正文列宽、行高 28px',
+        [action.rowWidth, action.rowCenter === action.columnCenter, action.height, action.minHeight],
+        [band.column, true, '28px', '28px'])
+      check('手机竖屏操作栏:' + band.width + 'px 视口操作组 / 单行居中、无横向溢出',
+        [action.clusterCenterOffset, action.lineCenterOffsets, action.lineCount, action.rowOverflow, action.clusterOverflow, action.withinContent],
+        [0, [0], 1, 0, 0, true])
+      const wrap = measured.wrapActions
+      check('手机竖屏换行压力:' + band.width + 'px 视口每行仍居中',
+        [wrap.lineCenterOffsets.every(offset => offset === 0), wrap.clusterCenterOffset, wrap.rowOverflow, wrap.clusterOverflow, wrap.withinContent],
+        [true, 0, 0, 0, true])
+      check('手机竖屏换行压力:' + band.width + 'px 视口窄屏换行、单行保持 28px',
+        [band.width >= 700 ? wrap.lineCount === 1 : wrap.lineCount >= 2, band.width >= 700 ? wrap.height === '28px' : wrap.height !== '28px'],
+        [true, true])
+      const bar = await measureInputBar()
+      checkPhoneTurnControls(band.width, bar)
+      if (band.width === 390) phone390 = measured
+      if (band.width === 767) check('手机竖屏:767px 保留 --dsh-chat-content-width-resolved 680px', measured.resolvedWidth, '680px')
+    }
+    if (phone390 !== null) {
+      check('手机竖屏:390px 保留 --dsh-chat-content-width-resolved 680px', phone390.resolvedWidth, '680px')
+      check('手机竖屏:embedded 侧边对话滚动区 padding 维持上游 24px', phone390.embeddedScrollPadding, '24px')
+      check('手机竖屏:embedded 侧边对话 clearance 维持上游 8px', phone390.embeddedClearance, '8px')
+      check('手机竖屏:390px 用户消息操作栏不被误伤',
+        [phone390.userActions.justifyContent, phone390.userActions.flexWrap, phone390.userActions.marginLeft],
+        ['normal', 'nowrap', '0px'])
+    }
+
+    await unmountInputTurnControls()
+
+    // 边界:宽 768 的触屏竖屏不满足 width < 768,仍走 ≥768 锁定档(V=705 → 正文 601 / 输入卡 633)。
+    await chrome.send('Emulation.setDeviceMetricsOverride', { width: 768, height: 1024, deviceScaleFactor: 1, mobile: true })
+    await new Promise((resolve) => setTimeout(resolve, 80))
+    const tabletOutcome = await chrome.send('Runtime.evaluate', { expression: narrowMeasure(705, 768), returnByValue: true })
+    if (tabletOutcome.exceptionDetails) throw new Error(tabletOutcome.exceptionDetails.exception?.description ?? '768px 触屏竖屏测量脚本抛错')
+    const tablet = tabletOutcome.result.value
+    check('手机竖屏边界:768px 触屏竖屏仍为锁定档正文 601px', tablet.column, 601)
+    check('手机竖屏边界:768px 触屏竖屏输入卡 633px', tablet.card, 633)
+    check('手机竖屏边界:768px 触屏竖屏滚动区 padding 仍为 32/32/16/16', tablet.scrollPadding, ['32px', '32px', '16px', '16px'])
+    check('手机竖屏边界:768px 触屏竖屏 clearance 仍为 16px', tablet.clearance, '16px')
+    check('手机竖屏边界:768px 触屏竖屏操作栏保持上游左对齐',
+      [tablet.actions.justifyContent, tablet.actions.flexWrap, tablet.actions.marginLeft, tablet.actions.endInfoMarginLeft, tablet.actions.height],
+      ['normal', 'nowrap', '-6px', '8px', '28px'])
+    check('手机竖屏边界:768px 触屏竖屏操作栏不居中', tablet.actions.clusterCenterOffset < 0, true)
+    const tabletSeatBar = await measureInputBar()
+    checkEmptyInputSeat('触屏 768px 手机竖屏边界', tabletSeatBar, 633)
+
+    // 边界:横屏手机(<768、粗指针、orientation: landscape)不命中手机竖屏规则,交回上游宽度轴。
+    const landscapeBands = [
+      { width: 430, height: 320, viewport: 423, column: 359, card: 391, label: '430px 手机横屏(V=423)正文 359px' },
+      { width: 700, height: 390, viewport: 693, column: 629, card: 661, label: '700px 手机横屏(V=693)正文 629px' },
+      { width: 767, height: 390, viewport: 760, column: 680, card: 712, label: '767px 手机横屏(V=760)正文 680px / 输入卡 712px' },
+    ]
+    for (const band of landscapeBands) {
+      await chrome.send('Emulation.setDeviceMetricsOverride', { width: band.width, height: band.height, deviceScaleFactor: 1, mobile: true })
+      await new Promise((resolve) => setTimeout(resolve, 80))
+      const outcome = await chrome.send('Runtime.evaluate', { expression: narrowMeasure(band.viewport, band.width), returnByValue: true })
+      if (outcome.exceptionDetails) throw new Error(outcome.exceptionDetails.exception?.description ?? '手机横屏正文限宽测量脚本抛错')
+      const measured = outcome.result.value
+      check('手机横屏:' + band.label, measured.column, band.column)
+      check('手机横屏:' + band.width + 'px 视口输入卡 ' + band.card + 'px', measured.card, band.card)
+      check('手机横屏:' + band.width + 'px 视口滚动区 padding 维持上游 32/32/16/16', measured.scrollPadding, ['32px', '32px', '16px', '16px'])
+      check('手机横屏:' + band.width + 'px 视口 clearance 维持上游 16px', measured.clearance, '16px')
+      check('手机横屏操作栏:' + band.width + 'px 视口保持上游左对齐',
+        [measured.actions.justifyContent, measured.actions.flexWrap, measured.actions.marginLeft, measured.actions.endInfoMarginLeft],
+        ['normal', 'nowrap', '-6px', '8px'])
+      check('手机横屏操作栏:' + band.width + 'px 视口不居中', measured.actions.clusterCenterOffset < 0, true)
+      if (band.width === 700) {
+        const bar = await measureInputBar()
+        checkEmptyInputSeat('手机横屏(700px)', bar, band.card)
+      }
+    }
+    await chrome.send('Emulation.setTouchEmulationEnabled', { enabled: false })
 
     // 停靠边界 1024:开关重新隐藏(面板走停靠),芯片档(<=767)之外仍显示。
     await chrome.send('Emulation.setDeviceMetricsOverride', { width: 1024, height: 1000, deviceScaleFactor: 1, mobile: false })
@@ -965,11 +1822,14 @@ ${panel.panelCss}
     check('插件生效:1600px 视口 forge 工作树芯片仍显示', withPlugin.forgeWorktree, 'inline')
 
     // 手机端轮次按钮:dsh-conversation-reading-aids 只在「粗指针且 ≤1023px」时把轨道整条
-    // visibility:hidden(刻度留在 DOM 里供按钮点)并打开三枚 24px 小圆钮;细指针与 ≥1024 的
-    // 触屏设备必须保持轨道可见、按钮不显示,否则电脑上的轮次导航会被换掉。
-    // 按钮水平居中于左侧空档:left = (max(32px, (包含块宽 − 正文宽)/2) − 24px)/2;
-    // 390px 视口按 V=383、内容宽 680 量(空档 32 → 4px),800px 粗指针档按 V=737、内容宽 633
-    // 量(lock-layout 下内容宽 V−104;空档 52 → 14px)。
+    // visibility:hidden(刻度留在 DOM 里供按钮点)并打开三枚 24px 圆角方形按钮;细指针与
+    // ≥1024 的触屏设备必须保持轨道可见、按钮不显示,否则电脑上的轮次导航会被换掉。
+    // 手机竖屏(<768px、竖屏、粗指针)把按钮根改挂 InputBar 的 conversation.input.right
+    // 槽位宿主(横排在权限 / 计划与模型之间,由上方手机竖屏用例逐宽度测量);这里验证
+    // 非手机竖屏的粗指针档仍走 ChatView 浮动层分支:按钮竖排、居中于左侧空档
+    // left = (max(32px, (包含块宽 − 正文宽)/2) − 24px)/2,800px 粗指针档按 V=737、内容宽 633
+    // 量(lock-layout 下内容宽 V−104;空档 52 → 14px),700px 横屏按 V=693、内容宽 680 量
+    // (空档 max(32px, 6.5px)=32 → 4px)。
     const setTurnViewport = async (width, contentWidth) => {
       const outcome = await chrome.send('Runtime.evaluate', {
         expression: `(() => {
@@ -991,7 +1851,12 @@ ${panel.panelCss}
             controlsPosition: style('turn-controls').position,
             stackLeft: style('turn-stack').left,
             stackTop: style('turn-stack').top,
+            stackPosition: style('turn-stack').position,
+            stackDirection: style('turn-stack').flexDirection,
+            stackGap: style('turn-stack').gap,
+            buttonCount: document.querySelectorAll('#turn-controls button').length,
             buttonSize: [style('turn-next').width, style('turn-next').height],
+            buttonRadius: style('turn-next').borderRadius,
             iconSize: [style('turn-icon').width, style('turn-icon').height],
           }
         })()`,
@@ -1008,25 +1873,70 @@ ${panel.panelCss}
     const wideTouchControls = await readTurnControls()
     check('触屏但 ≥1024:轨道仍可见', wideTouchControls.railVisibility, 'visible')
     check('触屏但 ≥1024:仍不显示手机端按钮', wideTouchControls.controlsDisplay, 'none')
+    // 手机竖屏:按钮根挂 InputBar 槽位宿主,横排且不再绝对定位;重建一次 390px 布局让尺寸可复核。
     await chrome.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true })
-    await setTurnViewport(383, 680)
-    const phoneControls = await readTurnControls()
-    check('手机(粗指针,390px):轨道整条不可见', phoneControls.railVisibility, 'hidden')
-    check('手机(粗指针,390px):按钮容器显示且 sticky', [phoneControls.controlsDisplay, phoneControls.controlsPosition], ['block', 'sticky'])
-    check('手机(粗指针,390px):按钮在左侧空档居中，left 4px', phoneControls.stackLeft, '4px')
-    check('手机(粗指针,390px):按可见带中线居中(924 − 152 的一半)', phoneControls.stackTop, '386px')
-    check('手机(粗指针,390px):按钮 24×24', phoneControls.buttonSize, ['24px', '24px'])
-    check('手机(粗指针,390px):图标 16px', phoneControls.iconSize, ['16px', '16px'])
+    await new Promise((resolve) => setTimeout(resolve, 80))
+    await evaluatePage(narrowMeasure(383, 390), '手机竖屏 390 输入栏布局复位')
+    await mountInputTurnControls()
+    const phoneBar = await measureInputBar()
+    check('手机竖屏(390px):轮次按钮挂 InputBar 槽位且回到文档流',
+      [phoneBar.railVisibility, phoneBar.seat.display, phoneBar.seat.children, phoneBar.seat.hasTurn, phoneBar.turn.position, phoneBar.turn.stack.position, phoneBar.turn.stack.flexDirection, phoneBar.turn.stack.transform],
+      ['hidden', 'contents', 1, true, 'static', 'static', 'row', 'none'])
+    check('手机竖屏(390px):按钮 24×24 / 间距 10px / 圆角 6px / 图标 16px',
+      [phoneBar.turn.stack.gap, phoneBar.turn.buttons.map(button => [button.w, button.h, button.radius, button.iconW, button.iconH])],
+      ['10px', [[24, 24, '6px', 16, 16], [24, 24, '6px', 16, 16], [24, 24, '6px', 16, 16]]])
+    await unmountInputTurnControls()
+    // 横屏手机仍走 ChatView 浮动层分支:700×390 V=693、内容宽 680,空档 max(32px, 6.5px)=32 → left 4px。
+    await chrome.send('Emulation.setDeviceMetricsOverride', { width: 700, height: 390, deviceScaleFactor: 1, mobile: true })
+    await setTurnViewport(693, 680)
+    const landscapeControls = await readTurnControls()
+    check('手机横屏(700px,粗指针):轨道整条不可见', landscapeControls.railVisibility, 'hidden')
+    check('手机横屏(700px,粗指针):按钮容器仍 sticky、stack 绝对定位竖排',
+      [landscapeControls.controlsDisplay, landscapeControls.controlsPosition, landscapeControls.stackPosition, landscapeControls.stackDirection],
+      ['block', 'sticky', 'absolute', 'column'])
+    check('手机横屏(700px,粗指针):左侧空档居中 left 4px', landscapeControls.stackLeft, '4px')
+    check('手机横屏(700px,粗指针):按可见带中线居中(924 − 152 的一半)', landscapeControls.stackTop, '386px')
+    // 767px 横屏 V=760、内容宽 680,空档 (760−680)/2=40 → left (40−24)/2=8px。
+    await chrome.send('Emulation.setDeviceMetricsOverride', { width: 767, height: 390, deviceScaleFactor: 1, mobile: true })
+    await setTurnViewport(760, 680)
+    const landscape767Controls = await readTurnControls()
+    check('手机横屏(767px,粗指针):左侧空档居中 left 8px', landscape767Controls.stackLeft, '8px')
     // 保持粗指针,视口移到 768–1023 平板档:lock-layout 下内容宽 V−104,空档 52 → left 14px。
     await chrome.send('Emulation.setDeviceMetricsOverride', { width: 800, height: 1000, deviceScaleFactor: 1, mobile: true })
     await setTurnViewport(737, 633)
     const tabletControls = await readTurnControls()
+    check('触屏 800px(粗指针,768–1023):轨道整条不可见', tabletControls.railVisibility, 'hidden')
+    check('触屏 800px(粗指针,768–1023):按钮容器仍 sticky、stack 绝对定位竖排',
+      [tabletControls.controlsDisplay, tabletControls.controlsPosition, tabletControls.stackPosition, tabletControls.stackDirection, tabletControls.stackGap],
+      ['block', 'sticky', 'absolute', 'column', '10px'])
     check('触屏 800px(粗指针,768–1023):按钮在左侧空档居中，left 14px', tabletControls.stackLeft, '14px')
+    check('触屏 800px(粗指针,768–1023):按可见带中线居中(924 − 152 的一半)', tabletControls.stackTop, '386px')
+    check('触屏 800px(粗指针,768–1023):三枚圆角方形按钮 24×24 / 图标 16px / 圆角 6px',
+      [tabletControls.buttonCount, tabletControls.buttonSize, tabletControls.iconSize, tabletControls.buttonRadius],
+      [3, ['24px', '24px'], ['16px', '16px'], '6px'])
     await chrome.send('Emulation.setTouchEmulationEnabled', { enabled: false })
     await chrome.send('Emulation.setDeviceMetricsOverride', { width: 1600, height: 1000, deviceScaleFactor: 1, mobile: false })
     const restoredControls = await readTurnControls()
     check('恢复桌面态:轨道回到可见', restoredControls.railVisibility, 'visible')
     check('恢复桌面态:手机端按钮再次隐藏', restoredControls.controlsDisplay, 'none')
+
+    // 桌面回归:1200 / 1600 视口(细指针)最终回复操作栏保持上游左对齐,-6px 光学偏移、
+    // .endInfo 的 8px 左边距与 28px 行高都不变,既不居中也不换行。
+    for (const width of [1200, 1600]) {
+      await chrome.send('Emulation.setDeviceMetricsOverride', { width, height: 1000, deviceScaleFactor: 1, mobile: false })
+      await new Promise((resolve) => setTimeout(resolve, 50))
+      const outcome = await chrome.send('Runtime.evaluate', { expression: narrowMeasure(width - 7, width), returnByValue: true })
+      if (outcome.exceptionDetails) throw new Error(outcome.exceptionDetails.exception?.description ?? '桌面操作栏测量脚本抛错')
+      const action = outcome.result.value.actions
+      const bar = await measureInputBar()
+      checkEmptyInputSeat('桌面(细指针,' + width + 'px)', bar, outcome.result.value.card)
+      check('桌面操作栏:' + width + 'px 视口保持上游左对齐',
+        [action.justifyContent, action.flexWrap, action.marginLeft, action.endInfoMarginLeft, action.height],
+        ['normal', 'nowrap', '-6px', '8px', '28px'])
+      check('桌面操作栏:' + width + 'px 视口行宽=正文列宽 + 6px、不居中不换行',
+        [action.rowWidth, width === 1600 ? 919 : 519, action.lineCount, action.clusterCenterOffset < 0, action.rowOverflow, action.withinContent],
+        [width === 1600 ? 919 : 519, width === 1600 ? 919 : 519, 1, true, 0, true])
+    }
 
   } finally {
     await chrome.dispose()

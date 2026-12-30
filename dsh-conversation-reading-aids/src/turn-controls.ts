@@ -2,8 +2,10 @@
  * 手机端轮次按钮：上一轮 / 折叠中间步骤 / 下一轮。
  *
  * 手机档（`rail.ts` 的 `TOUCH_QUERY`）轨道整条藏起来（`css-reading.ts` 的 `visibility:hidden`），
- * 三枚 24px 按钮接管跳转，挂在 ChatView 的浮动层（`div.frame`）的第一个子位置，与轨道同层、
- * 不占正文：
+ * 三枚圆角方形按钮接管跳转：手机竖屏（`PHONE_PORTRAIT_QUERY`）挂进输入栏
+ * `conversation.input.right` 槽位里的零布局宿主，横排在权限与模型之间；其它粗指针档
+ * （横屏手机、768–1023 触屏平板）仍挂在 ChatView 浮动层（`div.frame`）的第一个子位置，
+ * 与轨道同层、不占正文：
  *
  *   - 上一轮 / 下一轮：点轨道里当前刻度的前 / 后一格——与桌面点轨道同一条路径，未加载的轮次
  *     照常翻页加载；到首 / 尾或没有当前轮时置灰；
@@ -11,11 +13,20 @@
  *     行为与该插件的 `⌘⌥.` 完全一致（外层 / 单步、锁定跳过、封口、阅读线补偿都是同一份实现）；
  *     服务缺席时置灰。
  *
- * 本模块不判断媒体条件：`client.ts` 只在手机档安装它。桌面档既不挂控件也不挂观察器。
+ * 本模块不直接读 matchMedia：`client.ts` 只在粗指针档安装它，并通过 `isPhonePortrait` 告知
+ * 当前是否手机竖屏；桌面档既不挂控件也不挂观察器。
  */
 import type { TurnProcessCollapseFace } from './collapse.ts'
 import type { TurnControlsKey } from './locales.ts'
-import { CHAT_COLUMN_QUERY, CHAT_FRAME_SELECTOR, CONTROLS_ATTRIBUTE, CONTROLS_STACK_ATTRIBUTE, RAIL_QUERY } from './rail.ts'
+import {
+  CHAT_COLUMN_QUERY,
+  CHAT_FRAME_SELECTOR,
+  CONTROLS_ATTRIBUTE,
+  CONTROLS_SEAT_SELECTOR,
+  CONTROLS_STACK_ATTRIBUTE,
+  CONVERSATION_CONTENT_SELECTOR,
+  RAIL_QUERY,
+} from './rail.ts'
 import type { TurnStep } from './rail.ts'
 import { readTurnSteps, stepTurn } from './turn-steps.ts'
 import type { TurnRailLike } from './turn-steps.ts'
@@ -56,6 +67,8 @@ export interface TurnControlsOptions {
   readonly raf?: (callback: () => void) => number
   /** 帧取消；默认 `cancelAnimationFrame`。 */
   readonly cancelRaf?: (handle: number) => void
+  /** 当前是否手机竖屏；true 时挂输入栏槽位宿主（找不到宿主就先不挂），默认 false。 */
+  readonly isPhonePortrait?: () => boolean
 }
 
 /** 装好后可手动重算 / 卸载。 */
@@ -69,6 +82,7 @@ export interface TurnControls {
 /** 一个 ChatView 浮动层上的控件实例。 */
 interface Entry {
   readonly frame: TurnControlElementLike
+  readonly mountTarget: TurnControlElementLike
   readonly root: TurnControlElementLike
   readonly stack: TurnControlElementLike
   readonly previous: TurnControlElementLike
@@ -136,7 +150,8 @@ export function installTurnControls(options: TurnControlsOptions): TurnControls 
       if (step === 'collapse') {
         const api = options.collapse()
         if (api === null) return
-        // 目标元素决定折叠哪个会话；按钮在 ChatView 浮动层里，会解析到它所在的会话滚动口。
+        // 目标元素决定折叠哪个会话；按钮无论挂浮动层还是输入栏槽位都在会话滚动口内，
+        // 服务会解析到它所在的会话滚动口。
         api.collapse(button as unknown as Element)
         return
       }
@@ -157,7 +172,12 @@ export function installTurnControls(options: TurnControlsOptions): TurnControls 
     return button
   }
 
-  const mount = (frame: TurnControlElementLike): Entry => {
+  const findSeat = (frame: TurnControlElementLike): TurnControlElementLike | null => {
+    const content = frame.closest?.(CONVERSATION_CONTENT_SELECTOR) ?? null
+    return content?.querySelector?.(CONTROLS_SEAT_SELECTOR) ?? null
+  }
+
+  const mount = (frame: TurnControlElementLike, target: TurnControlElementLike): Entry => {
     const root = options.doc.createElement('div')
     root.setAttribute(CONTROLS_ATTRIBUTE, '')
     const stack = options.doc.createElement('div')
@@ -170,28 +190,40 @@ export function installTurnControls(options: TurnControlsOptions): TurnControls 
     stack.appendChild(collapse)
     stack.appendChild(next)
     root.appendChild(stack)
-    frame.insertBefore(root, frame.firstElementChild ?? null)
-    return { frame, root, stack, previous, collapse, next }
+    target.insertBefore(root, target.firstElementChild ?? null)
+    return { frame, mountTarget: target, root, stack, previous, collapse, next }
   }
 
   function sync(): void {
     const seen = new Set<TurnControlElementLike>()
     const serviceReady = collapseAvailable()
+    const phonePortrait = options.isPhonePortrait?.() === true
     const columns = options.doc.querySelectorAll(CHAT_COLUMN_QUERY)
     for (let index = 0; index < columns.length; index += 1) {
       const column = columns[index]
       if (column === undefined || column === null) continue
       const frame = column.closest?.(CHAT_FRAME_SELECTOR) ?? null
       if (frame === null) continue
+      const target = phonePortrait ? findSeat(frame) : frame
+      if (target === null) {
+        // 手机竖屏但输入栏槽位还没渲染（例如输入栏暂时还没挂出）：不退回浮动层，避免旧位置闪现。
+        const stale = entries.get(frame)
+        if (stale !== undefined) {
+          stale.root.remove?.()
+          entries.delete(frame)
+        }
+        seen.add(frame)
+        continue
+      }
       seen.add(frame)
       let entry = entries.get(frame)
-      if (entry === undefined || entry.root.isConnected === false) {
+      if (entry === undefined || entry.mountTarget !== target || entry.root.isConnected === false) {
         entry?.root.remove?.()
-        entry = mount(frame)
+        entry = mount(frame, target)
         entries.set(frame, entry)
-      } else if (frame.firstElementChild !== entry.root) {
-        // React 重排子节点后把控件放回第一个位置：sticky 只有在这个位置才随滚动停在轨道层。
-        frame.insertBefore(entry.root, frame.firstElementChild ?? null)
+      } else if (target.firstElementChild !== entry.root) {
+        // React 重排子节点后把控件放回第一个位置：浮动层里 sticky 只有在这个位置才随滚动停在轨道层。
+        target.insertBefore(entry.root, target.firstElementChild ?? null)
       }
       const rail = frame.querySelector?.(RAIL_QUERY) ?? null
       const steps = readTurnSteps(rail as TurnRailLike | null)

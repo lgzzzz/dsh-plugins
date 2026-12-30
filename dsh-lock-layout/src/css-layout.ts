@@ -110,7 +110,10 @@ export const CSS = `
            − 正文列左缘 52(32 滚动框内边距 + 20 居中余量)− 滚动条 5
            (--dsh-scrollbar-width)− 2(滚动框的 2px 偏移)
    宽度变量覆盖与宽度把手隐藏只在 ≥768 生效(下面两条规则都在 @media (width >= 768px) 里);
-   <768 的手机档不覆盖宽度变量、不藏把手,交回上游宽度轴:
+   <768 分档:手机竖屏(<768、竖屏、粗指针)由文件末尾的「手机竖屏全宽」块只把 clearance
+   降到 8px、ChatView .scroll 的 padding-inline 覆盖为 8px,正文与输入卡同为 V − 16px
+   (仍不覆盖宽度变量,680/712px 上限保留,767px 仍为 680/712px);其余 <768(横屏手机、
+   细指针窄窗)不覆盖宽度变量、不藏把手,交回上游宽度轴:
    clamp(680px, 列宽 × 0.64, 880px)(用户拖过则取 --dsh-chat-user-width),正文宽
    --dsh-chat-content-width 直接取解析值;输入卡宽 = 正文 + 32px,滚动框左右 32px /
    输入区左右 16px 内边距也沿用上游;正文受内容盒(V − 64)限制时按铺满处理。
@@ -133,8 +136,8 @@ export const CSS = `
    释放的空间大于右栏时正文仍可停在最大宽度,但尾部空档不足 348px、reserve-max 也低于 348,
    探针同样回报 0。所以面板是否停靠只由正文宽度与预留空间决定,没有单独的右栏开关:右栏一占轨,
    正文要么退到 V − 104,要么尾部空档不足以停靠面板;右栏关闭、正文回到最大宽度,探针恢复、
-   面板重新 docked。窗口 ≥1024 时面板才可能停靠;768–1023 的窄窗口与 <768 手机档都凑不出
-   348px 可报。
+   面板重新 docked。窗口 ≥1024 时面板才可能停靠;768–1023 的窄窗口、<768 手机竖屏档与其余
+   <768 设备都凑不出 348px 可报(手机竖屏 clearance 8px 只会让 reserve-max 再小 8px)。
    居中:正文列沿用上游 .column 的 margin: 0 auto(本插件不改成左对齐),最大宽度留下多余空间时
    列在聊天框里居中;输入卡片宽度为正文 + 32px(每侧宽 16px),两者始终同轴。左缘 52 =
    滚动框 32 + 居中余量 20 在内容框恰为正文 + 40px 的状态(参考态 / 右栏占轨)成立;左栏收起、
@@ -143,13 +146,13 @@ export const CSS = `
    main.conversation,嵌入的侧边对话(.embeddedBody)保持自己的宽度。上游 40 / 8 / 300、
    SIDEBAR_DEFAULT、SIDEBAR_AUTO_COLLAPSE、--dsh-scrollbar-width、滚动框 32px 内边距 /
    2px 偏移、reserve 公式、探针 >= 1px 判定、两个宽度变量或默认 pinned 改名/改值时,规则会
-   静默退化;由 css-contract.json 的 main-slot / content-attr / width-handle-attr /
-   viewport-width-var / viewport-width-published / resolved-width-declared /
-   content-width-alias / chat-scroll-side-padding / chat-scroll-margin / panel-clear /
-   panel-edge / panel-min-width / sidebar-default / sidebar-auto-collapse /
-   scrollbar-width-var / composer-side-clearance / reserve-rule / reserve-max-formula /
-   reserve-room-step / probe-measure / presentation-docked / panel-docked-attr /
-   pinned-default 23 条契约在构建后报失效。 */
+   静默退化;由 css-contract.json 的 main-slot / content-attr / content-variant-attr /
+   main-conversation-variant / width-handle-attr / viewport-width-var / viewport-width-published /
+   resolved-width-declared / content-width-alias / chat-scroll-side-padding / chat-scroll-class /
+   chat-column-class / chat-column-flow-structure / chat-scroll-margin / panel-clear / panel-edge /
+   panel-min-width / sidebar-default / sidebar-auto-collapse / scrollbar-width-var /
+   composer-side-clearance / reserve-rule / reserve-max-formula / reserve-room-step / probe-measure /
+   presentation-docked / panel-docked-attr / pinned-default 28 条契约在构建后报失效。 */
 @media (width >= 768px) {
   [data-slot="main.conversation"] [data-conversation-content] {
     --dsh-chat-ref-sidebar: 280px;
@@ -178,7 +181,8 @@ export const CSS = `
 }
 
 /* 宽度不可调整:隐藏正文列左右两条 10px 的宽度拖动条(指针拖动与把手上的滚轮滚动一并消失)。
-   只在 ≥768 隐藏;<768 手机档交回上游宽度轴,不藏把手。
+   只在 ≥768 隐藏;<768 手机竖屏档不隐藏把手(窄内容盒下上游算式给出 0 宽),其余 <768 交回
+   上游宽度轴,也不藏把手。
    上游 .widthHandle 没有声明 display,本选择器特异性更高,!important 只为不被模块样式
    重新挂载时的顺序翻盘。 */
 @media (width >= 768px) {
@@ -205,8 +209,8 @@ export const CSS = `
 }
 
 /* 窄窗口与手机(<1024,与停靠判定同一档):这一档正文铺满滚动口、没有 348px 的尾部空档,
-   停靠探针恒为 0px(见上面 768–1023 的正文规则、<768 交回上游与 test/cascade.test.mjs 的
-   窄视口断言),上游
+   停靠探针恒为 0px(见上面 768–1023 的正文规则、<768 手机竖屏留白规则、其余 <768 交回上游,
+   以及 test/cascade.test.mjs 的窄视口断言),上游
    presentationOf 因此走 overlay 分支,开关只开 / 关浮层,pinned 偏好保持不变。
    开始页 hero 选项行里的 forge「新建工作树」芯片不显示:手机上没有分支选择与工作树工作流的
    可用空间。芯片档比面板档窄,取手机宽度(<=767,与上游窄标题栏、左栏抽屉同档),768–1023 的
@@ -254,5 +258,73 @@ export const CSS = `
    的 chat-aside-attr 契约在构建后报失效。 */
 [data-chat-aside]:has([data-session-panel='docked']) {
   z-index: 10;
+}
+
+/* 手机竖屏全宽正文与输入卡(仅 <768px、竖屏、粗指针):
+   上游手机档的宽度瓶颈是两处固定留白 —— ChatView .scroll 的
+   padding: 16px calc(var(--dsh-composer-side-clearance) + 16px)(clearance 16px → 左右各 32px)
+   与 InputBar .root 的 padding: 0 var(--dsh-composer-side-clearance) 4px(左右各 16px)。
+   这里只在主对话 [data-conversation-content][data-conversation-variant="main"] 上把 clearance
+   降到 8px,并把 ChatView .scroll 的 padding-inline 覆盖为 8px(保留 padding-block:16px 不变);
+   于是消息列与输入卡同为 V − 16px(V 是滚动口宽,390px 视口 + 5px 滚动条 + 2px 偏移 = 383 →
+   367px),左右各 8px。**不覆盖** --dsh-chat-content-width-resolved / --dsh-chat-content-width:
+   680/712px 上限保留,所以 767px 视口仍是 680/712px,≥768 桌面/平板、窄而细指针的 <768 窗口、
+   以及横屏手机(<768 粗指针)全部保持原样(媒体条件三个子句缺一不可)。
+   ChatView .scroll 用 [class*="_scroll"]:has(> [data-chat-flow][class*="_column"]) 定位:
+   流水线里的 [data-step-process-body] 也直接包着 [data-chat-flow](过程组内容),但它不是
+   _scroll 且子级不是 _column;InputBar 编辑器的 .scroll 也没有 _column 子级,两条都不会误伤。
+   局部类名只换 [hash] 前缀、_scroll / _column 不变,由 css-contract.json 的
+   chat-scroll-class / chat-column-class / chat-column-flow-structure 契约钉住。
+   影响与边界:
+   - --dsh-composer-side-clearance 还被 composer 栈卡片(QueueDock / TodoPanel / GoalBar /
+     WorktreeProgress 的宽度)以及接管卡片(ApprovalPanel / QuestionComposer / PlanReviewPanel 的
+     左右 padding = clearance + 16px)读取:它们一起从 32px/319px 变成 24px/335px,与输入卡
+     (367px)保持各自原有的内缩关系;实测无横向溢出(scrollWidth = 视口宽)。
+   - 轮次按钮(dsh-conversation-reading-aids)在手机竖屏已改挂 InputBar 的
+     conversation.input.right 槽位,横排在权限 / 计划与模型之间,不再占用左右留白,也不会与
+     加宽后的正文列重叠;其它粗指针档(横屏手机、768–1023 触屏平板)仍由该插件在左侧空档竖排,
+     位置读 --dsh-chat-content-width 与 32px 下限,不在本媒体块作用域内,本包不改其规则。
+   - 标题栏 padding(20/28)、开始页 HeroShell 24px 内边距、toBottom 按钮(仍带 clearance+16=24px
+     右内边距)未在手机竖屏块里改动;滚动条的 5px 槽与 2px margin-right 仍使可见右留白比左多 7px。
+   - 宽度把手在手机竖屏仍保留上游规则(不隐藏),但上游算式在窄内容盒下给它 0 宽度,不会重新变成
+     可拖目标。
+   - 媒体查询用 (width < 768px) 与桌面块 (width >= 768px) 精确互补,避免 767–768 小数缩放空档;
+     它是视口宽度而非设备类型,桌面窄窗仍是细指针,不会命中 (pointer: coarse)。
+   同块还让最终回复下方的操作栏整行居中,见媒体块内 action 规则前的说明。 */
+@media (width < 768px) and (orientation: portrait) and (pointer: coarse) {
+  [data-slot="main.conversation"] [data-conversation-content][data-conversation-variant="main"] {
+    --dsh-composer-side-clearance: 8px !important;
+  }
+
+  [data-slot="main.conversation"] [data-conversation-scroll]
+    [class*="_scroll"]:has(> [data-chat-flow][class*="_column"]) {
+    padding-inline: 8px !important;
+  }
+
+  /* 最终回复下方操作栏整行居中(复制 / 赞 / 踩 / 朗读 / 分支 + 用量 / 时间标签):
+     上游结构:TurnTailNodeView 的根 [data-turn-tail](display:flex;flex-direction:column)
+     直接包着 MessageIconActions 的 [data-clock="end"] 行(.actions:display:flex;align-items:center;
+     gap:8px;height:calc(28px + --dsh-content-font-delta));TurnTailNodeView 自己的 .actions 另加
+     margin-left:-6px,把 28px 命中区向左伸出 6px,让 16px 图标与正文左缘光学对齐。行内依次是
+     复制、插槽追加的赞 / 踩(feedback)、朗读(read-aloud)、分支,以及 .endInfo 里的用量药丸与
+     末尾时间标签(timeEnd,00:40 这类 HH:mm);.endInfo 自带 margin-left:8px,与行内 gap 8px 叠加。
+     主对话手机竖屏下把整行水平居中:justify-content:center;margin-left:0 取消 -6px 光学偏移
+     (否则整行仍比正文列中心偏左 3px);flex-wrap:wrap + height:auto + min-height 保持单行时
+     28px 高度,窄到需要换行时每行仍居中;.endInfo 的 margin-left 归零,避免它独自换到下一行时
+     被左边距推偏 4px。不碰按钮 / 图标的尺寸、字号、点击区域与事件;桌面、横屏手机、细指针窄窗
+     及 embedded 侧边对话不命中媒体块或 [data-slot="main.conversation"] 作用域。锚点或局部类名
+     改名时规则落空,由 css-contract.json 的 turn-tail-attr / turn-tail-actions-child /
+     message-icon-actions-clock / message-icon-actions-end-info-class 四条契约在构建后报失效。 */
+  [data-slot="main.conversation"] [data-turn-tail] > [data-clock="end"] {
+    justify-content: center !important;
+    flex-wrap: wrap !important;
+    height: auto !important;
+    min-height: calc(28px + var(--dsh-content-font-delta, 0px));
+    margin-left: 0 !important;
+  }
+
+  [data-slot="main.conversation"] [data-turn-tail] > [data-clock="end"] > [class*="_endInfo"] {
+    margin-left: 0 !important;
+  }
 }
 `

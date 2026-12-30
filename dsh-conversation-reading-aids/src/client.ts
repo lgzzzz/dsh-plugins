@@ -3,22 +3,27 @@
  *
  * 样式表里的规则是纯呈现调整：轮次导航轨道常显、提问卡片整条标题栏可点、
  * 编辑 / 写入 / apply_patch 工具行的体量后缀隐藏；另一条只在手机档（粗指针且 ≤1023px）把
- * 轨道整条藏起来、把三枚按钮交给轮次控件。
+ * 轨道整条藏起来、把三枚按钮交给轮次控件；手机竖屏再把这些按钮通过 `conversation.input.right`
+ * 槽位放进输入栏工具行。
  *
  * 轮次控件只在手机档安装：桌面（细指针或 ≥1024 触屏）既不挂按钮也不挂观察器。折叠能力来自
  * `dsh-turn-process-display-control` 的客户端服务，插件被关掉时服务消失、中间按钮置灰。
  */
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
+import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
+import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
+import type {} from '@deepseek-ai/dsh-client-ui-slots'
 import { installStyleTag } from 'dsh-dom-anchor-utils/style.ts'
 import type { StyleDocumentLike } from 'dsh-dom-anchor-utils/style.ts'
 import type { TurnProcessCollapseFace } from './collapse.ts'
 import { CSS } from './css-reading.ts'
 import { en, NS, zh } from './locales.ts'
-import { TOUCH_QUERY } from './rail.ts'
+import { PHONE_PORTRAIT_QUERY, TOUCH_QUERY } from './rail.ts'
 import { name } from './runtime.ts'
 import { installTurnControls } from './turn-controls.ts'
 import type { TurnControlDocumentLike, TurnControls } from './turn-controls.ts'
+import { TurnControlsSeat } from './turn-controls-seat.ts'
 
 export { name }
 
@@ -31,6 +36,17 @@ export function apply(ctx?: Context): void {
     return
   }
   ctx.effect(() => installStyleTag(doc, name, CSS), `${name}: styles`)
+
+  // InputBar 工具行的官方扩展点：conversation.input.right（list / session）渲染在模型槽之前。
+  // 这里只挂一个零布局宿主 span；按钮由 turn-controls.ts 在手机竖屏挂进宿主，
+  // 桌面与其它粗指针档宿主保持为空，不影响输入栏布局。
+  ctx.inject(['slots'], (scope) => {
+    scope.slots.inject('conversation.input.right', () => scope.slots.register({
+      name: 'conversation.input.right',
+      id: 'turn-controls',
+      order: -10,
+    }, TurnControlsSeat))
+  })
 
   let collapse: TurnProcessCollapseFace | null = null
   let controls: TurnControls | null = null
@@ -55,11 +71,17 @@ export function apply(ctx?: Context): void {
     const t = scope.locale.bind(NS)
     scope.effect(() => {
       const media = typeof matchMedia === 'function' ? matchMedia(TOUCH_QUERY) : null
+      const portrait = typeof matchMedia === 'function' ? matchMedia(PHONE_PORTRAIT_QUERY) : null
       if (media === null) return () => {}
       let installed: TurnControls | null = null
       const update = (): void => {
         if (media.matches && installed === null) {
-          installed = installTurnControls({ doc, t, collapse: () => collapse })
+          installed = installTurnControls({
+            doc,
+            t,
+            collapse: () => collapse,
+            isPhonePortrait: () => portrait?.matches === true,
+          })
           controls = installed
         } else if (!media.matches && installed !== null) {
           installed.dispose()
@@ -67,10 +89,13 @@ export function apply(ctx?: Context): void {
           controls = null
         }
       }
+      const onPortraitChange = (): void => { installed?.sync() }
       if (typeof media.addEventListener === 'function') media.addEventListener('change', update)
+      if (typeof portrait?.addEventListener === 'function') portrait.addEventListener('change', onPortraitChange)
       update()
       return () => {
         if (typeof media.removeEventListener === 'function') media.removeEventListener('change', update)
+        if (typeof portrait?.removeEventListener === 'function') portrait.removeEventListener('change', onPortraitChange)
         installed?.dispose()
         installed = null
         controls = null

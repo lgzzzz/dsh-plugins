@@ -1,19 +1,25 @@
 /**
- * 手机端轮次按钮的 DOM 控制器：挂载位置、置灰规则、点击路径、React 重排后的回位与卸载。
+ * 手机端轮次按钮的 DOM 控制器：挂载位置（浮动层 / 输入栏槽位宿主）、置灰规则、点击路径、
+ * React 重排后的回位、竖屏切换与卸载。
  *
  * 用假 DOM 复刻 ChatView 的浮动层（`div.frame` > `[data-chat-flow]` + 轨道 `nav`），断言：
- * 每个聊天视图只挂一份控件、容器始终是浮动层第一个子节点（sticky 的前提）、上一轮 / 下一轮
- * 点的是相邻刻度、折叠按钮调用插件服务、服务消失 / 到边界 / 没有当前轮时置灰。
+ * 每个聊天视图只挂一份控件；默认挂浮动层第一个子节点（sticky 的前提），手机竖屏挂输入栏
+ * conversation.input.right 槽位宿主；上一轮 / 下一轮点的是相邻刻度、折叠按钮调用插件服务、
+ * 服务消失 / 到边界 / 没有当前轮时置灰。
  *
  * 真实媒体条件与样式级联由 dsh-lock-layout 的 cascade 测试在 Chrome 里验证。
  */
 import { COLLAPSE_SERVICE_NAME as CONSUMER_SERVICE_NAME } from '../src/collapse.ts'
 import { installTurnControls } from '../src/turn-controls.ts'
+import { TurnControlsSeat } from '../src/turn-controls-seat.ts'
 import { COLLAPSE_SERVICE_NAME as PROVIDER_SERVICE_NAME } from '../../dsh-turn-process-display-control/src/service.ts'
 import {
   CHAT_COLUMN_QUERY,
   CHAT_FRAME_SELECTOR,
   CONTROLS_ATTRIBUTE,
+  CONTROLS_SEAT_ATTRIBUTE,
+  CONTROLS_SEAT_SELECTOR,
+  CONVERSATION_CONTENT_SELECTOR,
   RAIL_QUERY,
 } from '../src/rail.ts'
 
@@ -109,6 +115,9 @@ function matches(element, selector) {
   if (selector === RAIL_QUERY) return element.rail === true
   if (selector === CHAT_COLUMN_QUERY) return element.hasAttribute('data-chat-flow')
   if (selector === CHAT_FRAME_SELECTOR) return element.className.includes('_frame')
+  if (selector === CONVERSATION_CONTENT_SELECTOR) return element.hasAttribute('data-conversation-content')
+  if (selector === CONTROLS_SEAT_SELECTOR) return element.hasAttribute(CONTROLS_SEAT_ATTRIBUTE)
+  if (selector === `[${CONTROLS_ATTRIBUTE}]`) return element.hasAttribute(CONTROLS_ATTRIBUTE)
   if (selector === 'button[data-index]') return element.tag === 'button' && element.hasAttribute('data-index')
   return false
 }
@@ -120,11 +129,12 @@ class FakeDocument {
   querySelectorAll(selector) { return this.body.querySelectorAll(selector) }
 }
 
-/** 装一层控制器；`service` 决定折叠按钮是否可用。 */
-function harness({ service = null } = {}) {
+/** 装一层控制器；`service` 决定折叠按钮是否可用，`portrait` 模拟手机竖屏媒体条件。 */
+function harness({ service = null, portrait = false } = {}) {
   const body = new FakeElement('body')
   const doc = new FakeDocument(body)
   let serviceValue = service
+  let portraitValue = portrait
   let scheduled = null
   let scheduledId = null
   let nextId = 0
@@ -149,6 +159,7 @@ function harness({ service = null } = {}) {
       if (id === scheduledId) scheduled = null
       scheduledId = null
     },
+    isPhonePortrait: () => portraitValue,
   })
   const flush = () => {
     const callback = scheduled
@@ -166,6 +177,7 @@ function harness({ service = null } = {}) {
     flush,
     canceled,
     setService: (value) => { serviceValue = value },
+    setPortrait: (value) => { portraitValue = value },
   }
 }
 
@@ -192,9 +204,30 @@ function chat(body, { turns = [0, 1, 2], current = 1 } = {}) {
   return { frame, root, column, rail, marks }
 }
 
+/** 带会话内容盒的聊天视图：`[data-conversation-content]` > frame（竖屏按它限定到同一会话找宿主）。 */
+function chatInContent(body, options = {}) {
+  const content = body.appendChild(new FakeElement('div'))
+  content.setAttribute('data-conversation-content', '')
+  return { ...chat(content, options), content }
+}
+
+/** 手机竖屏布局：会话内容盒里同时有 ChatView 浮动层和带 `conversation.input.right` 宿主的输入栏。 */
+function chatWithSeat(body, options = {}) {
+  const view = chatInContent(body, options)
+  const composer = view.content.appendChild(new FakeElement('div'))
+  const seat = composer.appendChild(new FakeElement('span'))
+  seat.setAttribute(CONTROLS_SEAT_ATTRIBUTE, '')
+  return { ...view, composer, seat }
+}
+
 /** 浮动层里的控件根。 */
 function controlsRoot(frame) {
   return frame.children.find(child => child.hasAttribute(CONTROLS_ATTRIBUTE)) ?? null
+}
+
+/** 任意父节点里的控件根。 */
+function anyControlsRoot(parent) {
+  return parent.children.find(child => child.hasAttribute(CONTROLS_ATTRIBUTE)) ?? null
 }
 
 /** 控件根里的三枚按钮（顺序：上一轮 / 折叠 / 下一轮）。 */
@@ -317,6 +350,68 @@ console.log('--- C⑤ 卸载：停帧、断开通知 ---')
   check('卸载后不再有控件根', env.body.querySelectorAll('[data-turn-controls]').length, 0)
   env.mutate()
   check('卸载后通知已断开（再派发也不抛错、不重建）', env.body.querySelectorAll('[data-turn-controls]').length, 0)
+}
+
+console.log('--- C⑥ 手机竖屏：输入栏槽位宿主、竖屏切换与宿主重建 ---')
+{
+  const seatElement = TurnControlsSeat()
+  check('槽位宿主组件是零布局 span', [seatElement.type, seatElement.props[CONTROLS_SEAT_ATTRIBUTE], seatElement.props.style?.display], ['span', '', 'contents'])
+
+  const env = harness({ portrait: true })
+  const view = chatWithSeat(env.body, { turns: [0, 1, 2], current: 1 })
+  env.controls.sync()
+  const root = anyControlsRoot(view.seat)
+  check('竖屏挂进输入栏槽位宿主且是首子节点', root !== null && view.seat.children[0] === root, true)
+  check('竖屏不挂 ChatView 浮动层', controlsRoot(view.frame), null)
+  const buttons = root.children[0].children
+  check('槽位宿主里仍是三枚按钮', buttons.map(button => [button.getAttribute('data-turn-step'), button.getAttribute('aria-label')]), [
+    ['previous', '上一轮'],
+    ['collapse', '折叠中间步骤'],
+    ['next', '下一轮'],
+  ])
+  buttons[2].click()
+  check('竖屏下一轮仍点相邻刻度', view.marks.map(mark => mark.clicks), [0, 0, 1])
+
+  // 宿主要求保持首子节点：React 重排后同步放回。
+  const foreign = new FakeElement('div')
+  view.seat.insertBefore(foreign, view.seat.firstElementChild)
+  env.controls.sync()
+  check('槽位宿主里重排后回到首子节点', view.seat.children[0] === root, true)
+  foreign.remove()
+
+  // 转横屏 / 平板（仍是粗指针）：回到浮动层，槽位宿主清空。
+  env.setPortrait(false)
+  env.controls.sync()
+  const frameRoot = controlsRoot(view.frame)
+  check('转横屏后挂回浮动层首子节点', frameRoot !== null && view.frame.children[0] === frameRoot, true)
+  check('转横屏后槽位宿主清空', view.seat.children.length, 0)
+
+  // 再转回竖屏：从浮动层搬回槽位宿主。
+  env.setPortrait(true)
+  env.controls.sync()
+  const seatRoot = anyControlsRoot(view.seat)
+  check('转回竖屏后挂回槽位宿主', seatRoot !== null && view.seat.children[0] === seatRoot, true)
+  check('转回竖屏后浮动层清空', controlsRoot(view.frame), null)
+  env.controls.dispose()
+  check('卸载后槽位宿主里没有控件根', view.seat.children.length, 0)
+
+  // 竖屏但输入栏槽位尚未渲染：不退回浮动层；宿主出现后自动挂入，宿主替换后重挂。
+  const lateEnv = harness({ portrait: true })
+  const bare = chatInContent(lateEnv.body)
+  lateEnv.controls.sync()
+  check('竖屏没有槽位宿主时不退回浮动层', controlsRoot(bare.frame), null)
+  const composer = bare.content.appendChild(new FakeElement('div'))
+  const lateSeat = composer.appendChild(new FakeElement('span'))
+  lateSeat.setAttribute(CONTROLS_SEAT_ATTRIBUTE, '')
+  lateEnv.mutate()
+  check('槽位宿主出现后自动挂入', anyControlsRoot(lateSeat) !== null, true)
+  lateSeat.remove()
+  const replacedSeat = composer.appendChild(new FakeElement('span'))
+  replacedSeat.setAttribute(CONTROLS_SEAT_ATTRIBUTE, '')
+  lateEnv.mutate()
+  check('槽位宿主替换后重挂到新宿主', anyControlsRoot(replacedSeat) !== null, true)
+  check('旧宿主没有残留按钮', lateSeat.children.length, 0)
+  lateEnv.controls.dispose()
 }
 
 console.log(failures === 0 ? '\n全部通过' : `\n${failures} 项失败`)

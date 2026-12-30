@@ -1,15 +1,16 @@
 /**
- * 对话区阅读相关的五条样式规则：轮次导航轨道常显、手机端轨道换成三枚轮次按钮、
- * 提问卡片整条标题栏可点、编辑 / 写入 / apply_patch 工具行不再显示体量后缀、用户消息气泡里
- * 插件引用胶囊的标签文字与相邻正文基线对齐。
+ * 对话区阅读相关的五条样式规则：轮次导航轨道常显、手机端轨道换成三枚轮次按钮
+ * （手机竖屏横排在输入栏内，其它粗指针档仍竖排在左侧空档）、提问卡片整条标题栏可点、
+ * 编辑 / 写入 / apply_patch 工具行不再显示体量后缀、用户消息气泡里插件引用胶囊的标签文字
+ * 与相邻正文基线对齐。
  *
- * 只调整呈现（显示与否、可点击区域、手机端按钮外观与水平位置、行内基线），不改字号与布局宽度：
- * 字号在 `dsh-unified-font-sizes`，宽度与面板在 `dsh-lock-layout`。手机档 <768px 正文限宽交回上游，
- * 本表只读取 `--dsh-chat-content-width` 计算按钮在左侧空档里的位置，不覆盖它。
+ * 只调整呈现（显示与否、可点击区域、手机端按钮外观与位置、行内基线），不改字号与布局宽度：
+ * 字号在 `dsh-unified-font-sizes`，宽度与面板在 `dsh-lock-layout`。本表只在非手机竖屏的
+ * 粗指针档读取 `--dsh-chat-content-width` 计算按钮在左侧空档里的位置，不覆盖它。
  *
  * 锚点清单见同目录 `css-contract.json`，构建后由 `../scripts/check-css.mjs` 逐条校验。
  */
-import { TOUCH_QUERY } from './rail.ts'
+import { PHONE_PORTRAIT_QUERY, TOUCH_QUERY } from './rail.ts'
 
 export const CSS = `
 /* 编辑 / 写入 / apply_patch 的工具行不再显示体量后缀(「4KB」)。
@@ -82,7 +83,7 @@ export const CSS = `
    @container (width<74px){.…_frame:is([data-conversation-variant=main] *){display:none}}。
    容器是轨道外层 .…_slot 的内容盒,而 slot 的宽度就是正文两侧那条空档
    max(0px, (100% − var(--dsh-chat-content-width)) / 2):桌面 / 平板档正文停在限宽时空档 52px
-   (手机粗指针档 dsh-lock-layout 不再覆盖正文宽度,正文左缘为 32px,轨道也被下方媒体块隐藏),
+   (桌面 / 平板档 dsh-lock-layout 保留限宽;手机粗指针档轨道也被下方媒体块隐藏),
    主对话变体仍落在 74px 以下,整条轨道就消失;这是它唯一的隐藏入口(轮次数 < 2 时组件自己
    返回 null,与宽度无关)。
    规则只把 frame 恢复成 display:block,宽度 / 位置 / 预览都不动:轨道仍在滚动口左缘
@@ -112,24 +113,24 @@ export const CSS = `
   display: none;
 }
 
-/* 手机 / 平板(粗指针且 ≤1023px):轮次轨道整条看不见,三枚小圆钮接管轮次跳转。
+/* 手机 / 平板(粗指针且 ≤1023px):轮次轨道整条看不见,三枚圆角方形按钮接管轮次跳转。
    刻度只有 28px 宽、10px 高、间距 10px,手指要命中 10px 的竖格只能靠猜;三枚按钮
    (上一轮 / 折叠中间步骤 / 下一轮)把「选轮」变成更大的触摸目标。
    轨道只是**看不见**,不是 display:none:刻度由虚拟列表渲染,没有高度就一个刻度都不渲染,
    而按钮正是点这些刻度完成跳转(与桌面点轨道同一条路径,未加载轮次照常翻页)。
    visibility:hidden 同时让轨道不可点、不进 Tab、不进无障碍树,它原来的占位与层级一个不变。
-   控件容器挂在 ChatView 浮动层(div.frame)的第一个子位置,与轨道同层:sticky + 零高,
-   内层竖排贴在滚动口中线(轨道原来的位置),不占正文。按钮只在媒体条件内显示与安装,
-   细指针与 ≥1024 的触屏设备看到的仍是当前的轨道。
+   这一段是横屏手机 / 768–1023 触屏平板的布局:控件容器挂在 ChatView 浮动层(div.frame)
+   的第一个子位置,与轨道同层:sticky + 零高,内层竖排贴在滚动口中线(轨道原来的位置),
+   不占正文。手机竖屏(<768px、竖屏、粗指针)由下方媒体块改挂输入栏槽位并横排。
+   按钮只在媒体条件内显示与安装,细指针与 ≥1024 的触屏设备看到的仍是当前的轨道。
    媒体条件与 rail.ts 的 TOUCH_QUERY 是同一个常量;轨道选择器与上面的常显规则同一组,
    上游改掉 nav[class*="_frame"] 时两条一起落空。
    按钮水平位置:left = (max(32px, (100% − 正文宽) / 2) − 按钮直径) / 2。
    32px 是滚动框左内边距,(100% − 正文宽) / 2 是正文居中后的额外左留白,两者取大就是左侧空档;
    扣掉按钮直径后对半分到两侧,按钮就在空档里水平居中。100% 是绝对定位包含块(ChatView .frame)宽,
    --dsh-chat-content-width 从 Conversation 主体继承(本表只读,不覆盖;未发布时按 680px 兜底)。
-   数值:390px 视口(V=383,内容宽 680)空档 max(32, (383−680)/2) = 32 → left 4px(按钮 4..28);
-   767px 视口(V=760,内容宽 680)空档 40 → left 8px;768–1023 粗指针(lock-layout 下内容宽 V−104、
-   空档 52)left 14px(按钮 14..38)。
+   数值(仅横屏 / 平板档):767px 横屏视口(V=760,内容宽 680)空档 40 → left 8px;
+   768–1023 粗指针(lock-layout 下内容宽 V−104、空档 52)left 14px(按钮 14..38)。
    上游锚点:data-chat-flow(ChatView 消息列)、div.frame(ChatView 浮动层,契约钉住)、
    --dsh-conversation-viewport-height / --dsh-composer-height(ConversationRoot 在滚动口上
    发布,轨道自己的居中算式也用这两个变量)。 */
@@ -140,7 +141,7 @@ export const CSS = `
   }
 
   [data-turn-controls] {
-    /* 三枚圆钮的直径与间距:桌面看不到这组控件,手机档两处都只读这两个变量,改大小改这里。 */
+    /* 三枚圆角方形按钮的直径与间距:桌面看不到这组控件,粗指针档两处都只读这两个变量,改大小改这里。 */
     --dsh-turn-control-size: 24px;
     --dsh-turn-control-gap: 10px;
 
@@ -172,7 +173,7 @@ export const CSS = `
     height: var(--dsh-turn-control-size);
     padding: 0;
     border: 0;
-    border-radius: 100px;
+    border-radius: 6px;
     color: var(--dsw-alias-label-primary);
     background: var(--dsw-alias-button-floating-fill);
     box-shadow: var(--dsw-elevation-panel);
@@ -180,7 +181,7 @@ export const CSS = `
     cursor: pointer;
   }
 
-  /* 图标保持 16px、居中:24px 的圆钮里四周各留 4px。 */
+  /* 图标保持 16px、居中:24px 的圆角方形按钮里四周各留 4px(22px 档四周各留 3px)。 */
   [data-turn-controls] button svg {
     width: 16px;
     height: 16px;
@@ -194,6 +195,48 @@ export const CSS = `
   [data-turn-controls] button:focus-visible {
     outline: 2px solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
     outline-offset: 2px;
+  }
+}
+
+/* 手机竖屏:三按钮从 ChatView 浮动层搬到输入栏工具行,位于权限 / 计划与模型之间。
+   上游 InputBar 在工具行 .standardControls 里、模型槽之前提供 list slot
+   conversation.input.right;client.ts 往该槽位注册一个零布局宿主(display:contents),
+   turn-controls.ts 在手机竖屏把按钮根挂进宿主。宿主链全部是 display:contents,根节点
+   在竖屏下改回普通文档流,成为工具行的横向 flex 项,不再绝对定位;桌面不装控制器、宿主
+   为空,不影响输入栏布局,其它粗指针档仍用上方媒体块的浮动层竖排方案。
+   宽度与退化:24px×3 + 10px×2 = 92px;按钮为 6px 圆角方形,图标 16px 居中。
+   输入栏 .row 是 inline-size 容器:行内容宽 ≤345px 时(实测 360px 视口为 321px)按钮缩为
+   22px / 间距 4px,360px 保持单行;320px 行内容宽 281px 时仍自然换到第二行(输入框长高),
+   无横向溢出;390 / 430px 维持 24px / 10px 单行。上游 observeControlRow 在按钮加入后会让
+   模型选择器在 390 / 430px 触发 compact(仅机器人图标)。
+   锚点:slot 出口包装 [data-slot="conversation.input.right"] 由 renderer 生成且 display:contents;
+   契约钉住该槽位仍是 list / session 且渲染在 conversation.input.model 之前。 */
+@media ${PHONE_PORTRAIT_QUERY} {
+  [data-slot="conversation.input.right"] [data-turn-controls] {
+    position: static;
+    top: auto;
+    z-index: auto;
+    display: inline-flex;
+    align-items: center;
+    flex: none;
+    height: auto;
+    pointer-events: auto;
+  }
+
+  [data-slot="conversation.input.right"] [data-turn-controls-stack] {
+    position: static;
+    top: auto;
+    left: auto;
+    flex-direction: row;
+    align-items: center;
+    transform: none;
+  }
+
+  @container (max-width: 345px) {
+    [data-slot="conversation.input.right"] [data-turn-controls] {
+      --dsh-turn-control-size: 22px;
+      --dsh-turn-control-gap: 4px;
+    }
   }
 }
 
