@@ -2,7 +2,7 @@
   "name": "dsh-run-code-verbose-display",
   "version": "0.1.0",
   "private": true,
-  "description": "让 run_code 工具行始终按「完全展开（Verbose）」形态显示。",
+  "description": "让 run_code 行去掉程序头行，描述并入源代码行并扁平显示子调用。",
   "type": "module",
   "main": "index.ts",
   "engines": {
