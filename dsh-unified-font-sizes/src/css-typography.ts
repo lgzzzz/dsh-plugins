@@ -1,6 +1,7 @@
 /**
- * 字号统一的样式规则：右栏预览 / 文档 / 计划、对话卡片、触发条、后台任务区、子智能体会话树、
- * 过程组成员区、改动文件卡片、侧栏时间戳、命令结果行、授权卡小字与会话面板整棵子树统一 14px，
+ * 字号统一的样式规则：右栏预览 / 文档 / 计划、对话卡片、重试状态行 / 失败卡片 / 输出上限提示、
+ * 触发条、后台任务区、子智能体会话树、过程组成员区、改动文件卡片、侧栏时间戳、命令结果行、
+ * 授权卡小字与会话面板整棵子树统一 14px，
  * 轨迹视图（账本表格 / 时间轴 / 工具栏）固定 13px。
  *
  * 原则上只改 `font-size`：行高、字重、字体族与颜色保持上游。上游字号声明在各自的 CSS Module 上，
@@ -94,6 +95,36 @@ section[data-plan-preview] :not(pre) > code {
 /* 卡片内表格 14px */
 [data-chat-flow-kind] table th,
 [data-chat-flow-kind] table td {
+  font-size: var(--dsh-content-font-size, 14px) !important;
+}
+
+/* 重试状态行 / 失败卡片 / 输出上限提示（流项 data-chat-flow-kind 取 model-retry / turn-error /
+   turn-max-tokens）自身与整棵子树 14px。
+   ChatNodeSeat 给每个对话流项根写 data-chat-flow-kind=<kind>；重试行的 grouped 与 ungrouped
+   两种形态都在同一个 model-retry 根下（grouped 只是根内多一层 retryBesideGroups），根 + 全部
+   后代一并覆盖，展开后的重试详情 / 详情按钮 / 失败诊断不用各自找类名。
+   上游 .turnErrorRow 与 .retryTitle / .retryProgress / .retryDetails 用
+   --dsh-content-font-size-secondary（默认 13px），grouped 形态只把标题与进度提到主字号，
+   详情仍是 13px；.failureDiagnostic 用 font: var(--dsw-font-markdown-code-block-small) 简写
+   （默认 11px/16px 代码字体族）。font-size 上的 !important 压过简写里的 11px，但简写里的
+   行高仍会留在 16px，14px 的字挤不进 16px 行高，所以在同一批根节点上把该令牌改成
+   14px / 19px 代码字体族（行高 = 字号 + 5px，与工具卡 / 样例卡 / 计划卡片的代码块同一写法）。
+   只改字号与这一处诊断块行高：图标尺寸、颜色、布局与其它 flow kind 都不动。上游 kind
+   字面量、ChatNodeSeat 的绑定与两处令牌用法见 css-contract.json 的 flow-kind-* /
+   chat-node-kind-binding / retry-*-secondary-token / turn-error-row-secondary-token /
+   failure-diagnostic-code-token。 */
+[data-chat-flow-kind="model-retry"],
+[data-chat-flow-kind="turn-error"],
+[data-chat-flow-kind="turn-max-tokens"] {
+  --dsw-font-markdown-code-block-small: var(--dsh-content-font-size, 14px)/calc(var(--dsh-content-font-size, 14px) + 5px) var(--ds-font-family-code);
+}
+
+[data-chat-flow-kind="model-retry"],
+[data-chat-flow-kind="model-retry"] *,
+[data-chat-flow-kind="turn-error"],
+[data-chat-flow-kind="turn-error"] *,
+[data-chat-flow-kind="turn-max-tokens"],
+[data-chat-flow-kind="turn-max-tokens"] * {
   font-size: var(--dsh-content-font-size, 14px) !important;
 }
 

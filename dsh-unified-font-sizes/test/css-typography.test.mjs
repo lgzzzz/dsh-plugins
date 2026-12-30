@@ -20,6 +20,9 @@ for (const [label, needle] of [
   ['计划预览', '[data-plan-preview]'],
   ['计划卡片', '[data-plan-card]'],
   ['对话流卡片', '[data-chat-flow-kind]'],
+  ['重试状态行 flow kind', '[data-chat-flow-kind="model-retry"]'],
+  ['失败卡片 flow kind', '[data-chat-flow-kind="turn-error"]'],
+  ['输出上限提示 flow kind', '[data-chat-flow-kind="turn-max-tokens"]'],
   ['后台任务区', '[data-session-panel-activities="background-jobs"]'],
   ['子智能体会话树', '[role="tree"]'],
   ['过程组成员区', '[data-step-process-content]'],
@@ -31,6 +34,24 @@ for (const [label, needle] of [
   ['会话面板', '[data-session-panel]'],
   ['轨迹视图', '[data-slot-item][data-plugin="@deepseek-ai/dsh-client-ui-trajectory"]'],
 ]) checkTrue(label, CSS.includes(needle))
+
+console.log('--- 重试状态行 / 失败卡片 / 输出上限提示（14px） ---')
+const retryKinds = ['model-retry', 'turn-error', 'turn-max-tokens']
+const kindRoots = retryKinds.map(kind => `[data-chat-flow-kind="${kind}"]`)
+const kindSubtrees = kindRoots.map(root => `${root} *`)
+const kindRule = /\[data-chat-flow-kind="model-retry"\],\s*\[data-chat-flow-kind="model-retry"\] \*,\s*\[data-chat-flow-kind="turn-error"\],\s*\[data-chat-flow-kind="turn-error"\] \*,\s*\[data-chat-flow-kind="turn-max-tokens"\],\s*\[data-chat-flow-kind="turn-max-tokens"\] \*\s*\{([^}]*)\}/.exec(CSS)?.[1] ?? ''
+checkTrue('三种 kind 的根与子树都在同一条规则里', kindRule !== ''
+  && [...kindRoots, ...kindSubtrees].every(selector => CSS.includes(selector)))
+checkTrue('流项根与整棵子树统一主字号 14px 且带 !important',
+  /font-size:\s*var\(--dsh-content-font-size,\s*14px\)\s*!important/.test(kindRule))
+const diagnosticTokenRule = /\[data-chat-flow-kind="model-retry"\],\s*\[data-chat-flow-kind="turn-error"\],\s*\[data-chat-flow-kind="turn-max-tokens"\]\s*\{([^}]*)\}/.exec(CSS)?.[1] ?? ''
+checkTrue('失败诊断令牌规则挂在三种 kind 根上', diagnosticTokenRule !== '')
+checkTrue('诊断块小号代码令牌跟随主字号 14px / 19px 代码字体族',
+  /--dsw-font-markdown-code-block-small:\s*var\(--dsh-content-font-size,\s*14px\)\/calc\(var\(--dsh-content-font-size,\s*14px\) \+ 5px\) var\(--ds-font-family-code\)/.test(diagnosticTokenRule))
+checkTrue('诊断块行高不再沿用上游 16px（14px 字不挤 16px 行高）', !diagnosticTokenRule.includes('16px'))
+checkTrue('新规则只改字号与诊断块令牌（不碰图标 / 颜色 / 布局 / 大代码块令牌）',
+  !/width|height|color|margin|padding|display|calc\(\d/.test(kindRule)
+  && !/--dsw-font-markdown-code-block:|line-height|font-size:|width|height|color|margin|padding|display/.test(diagnosticTokenRule))
 
 console.log('--- 轨迹页固定 13px（含两个徽标） ---')
 check('轨迹视图行锚点', TRAJECTORY_VIEW_ANCHOR,

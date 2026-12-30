@@ -7,7 +7,88 @@
       "paths": [
         "dsh-client-ui-chat/lib"
       ],
-      "hint": "data-chat-flow-kind 属性消失，卡片内代码块字体从 14px 变为 11px/19px",
+      "hint": "data-chat-flow-kind 属性消失，卡片内代码块字体从 14px 变为 11px/19px，重试状态行 / 失败卡片 / 输出上限提示的 14px 规则也一并落空",
+      "plugin": "dsh-unified-font-sizes"
+    },
+    {
+      "id": "chat-node-kind-binding",
+      "pattern": "\"data-chat-flow-kind\":routedNode\\.kind",
+      "paths": [
+        "dsh-client-ui-chat/lib"
+      ],
+      "hint": "ChatNodeSeat 不再把 routedNode.kind 写进 data-chat-flow-kind：[data-chat-flow-kind=\"model-retry\" / \"turn-error\" / \"turn-max-tokens\"] 三条流项级 14px 规则整条落空，重试状态行与失败卡片的标题 / 进度 / 详情回到上游 13px、失败诊断回到 11px",
+      "plugin": "dsh-unified-font-sizes"
+    },
+    {
+      "id": "flow-kind-model-retry",
+      "pattern": "kind:`model-retry`",
+      "paths": [
+        "dsh-client-ui-chat/lib"
+      ],
+      "hint": "上游不再产出 kind=model-retry 的对话流项（或字面量改名）：[data-chat-flow-kind=\"model-retry\"] 规则落空，重试状态行（含展开后的重试详情 / Inspect 按钮 / 失败诊断）回到上游 13px / 11px",
+      "plugin": "dsh-unified-font-sizes"
+    },
+    {
+      "id": "flow-kind-turn-error",
+      "pattern": "kind:`turn-error`",
+      "paths": [
+        "dsh-client-ui-chat/lib"
+      ],
+      "hint": "上游不再产出 kind=turn-error 的对话流项（或字面量改名）：[data-chat-flow-kind=\"turn-error\"] 规则落空，失败卡片的标题 / 消息 / 「详情」按钮回到上游 13px、诊断块回到 11px / 16px",
+      "plugin": "dsh-unified-font-sizes"
+    },
+    {
+      "id": "flow-kind-turn-max-tokens",
+      "pattern": "kind:`turn-max-tokens`",
+      "paths": [
+        "dsh-client-ui-chat/lib"
+      ],
+      "hint": "上游不再产出 kind=turn-max-tokens 的对话流项（或字面量改名）：[data-chat-flow-kind=\"turn-max-tokens\"] 规则落空，输出上限提示回到上游 13px",
+      "plugin": "dsh-unified-font-sizes"
+    },
+    {
+      "id": "retry-title-secondary-token",
+      "pattern": "\\.\\w+_retryTitle\\{[^}]*font-size:var\\(--dsh-content-font-size-secondary",
+      "paths": [
+        "dsh-client-ui-chat/lib"
+      ],
+      "hint": "重试标题不再用 --dsh-content-font-size-secondary 取 13px（或局部类名不再是 _retryTitle）：grouped / ungrouped 两种形态的字号声明变了，需核对 [data-chat-flow-kind=\"model-retry\"] 根 + 子树的 14px 覆盖是否仍覆盖全部重试文本",
+      "plugin": "dsh-unified-font-sizes"
+    },
+    {
+      "id": "retry-progress-secondary-token",
+      "pattern": "\\.\\w+_retryProgress\\{[^}]*font-size:var\\(--dsh-content-font-size-secondary",
+      "paths": [
+        "dsh-client-ui-chat/lib"
+      ],
+      "hint": "重试进度不再用 --dsh-content-font-size-secondary 取 13px（或局部类名不再是 _retryProgress）：grouped / ungrouped 两种形态的字号声明变了，需核对 [data-chat-flow-kind=\"model-retry\"] 根 + 子树的 14px 覆盖",
+      "plugin": "dsh-unified-font-sizes"
+    },
+    {
+      "id": "retry-details-secondary-token",
+      "pattern": "\\.\\w+_retryDetails\\{[^}]*font-size:var\\(--dsh-content-font-size-secondary",
+      "paths": [
+        "dsh-client-ui-chat/lib"
+      ],
+      "hint": "展开后的重试详情不再用 --dsh-content-font-size-secondary 取 13px（或局部类名不再是 _retryDetails）：展开态字号声明变了，需核对 [data-chat-flow-kind=\"model-retry\"] 根 + 子树的 14px 覆盖",
+      "plugin": "dsh-unified-font-sizes"
+    },
+    {
+      "id": "turn-error-row-secondary-token",
+      "pattern": "\\.\\w+_turnErrorRow\\{[^}]*font-size:var\\(--dsh-content-font-size-secondary",
+      "paths": [
+        "dsh-client-ui-chat/lib"
+      ],
+      "hint": "失败卡片 / 输出上限提示的 .turnErrorRow 不再用 --dsh-content-font-size-secondary 取 13px（或局部类名不再是 _turnErrorRow）：上游字号前提变了，需核对 [data-chat-flow-kind=\"turn-error\"] / \"turn-max-tokens\" 根 + 子树的 14px 覆盖",
+      "plugin": "dsh-unified-font-sizes"
+    },
+    {
+      "id": "failure-diagnostic-code-token",
+      "pattern": "\\.\\w+_failureDiagnostic\\{[^}]*font:var\\(--dsw-font-markdown-code-block-small\\)",
+      "paths": [
+        "dsh-client-ui-chat/lib"
+      ],
+      "hint": "失败诊断 .failureDiagnostic 不再用 font: var(--dsw-font-markdown-code-block-small) 简写（或局部类名不再是 _failureDiagnostic）：本插件在流项根上覆盖的 --dsw-font-markdown-code-block-small（14px / 19px 代码字体族）可能不再生效，需重新核对 TIMEOUT / Request timed out… 的字号与行高",
       "plugin": "dsh-unified-font-sizes"
     },
     {

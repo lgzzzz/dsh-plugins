@@ -1,6 +1,6 @@
 # dsh-unified-font-sizes：统一界面字号 14px（轨迹页 13px）
 
-> **概述**：这个插件把 Web UI 里分散在几十个 CSS Module 的字号统一到 14px：右栏预览 / 文档 / 计划、对话卡片、触发条、后台任务区、子智能体会话树、过程组成员区、改动文件卡片、侧栏时间戳、命令结果行、授权卡小字与会话面板整棵子树，以及 forge 的「本地变更」「变更请求」两页。应用设置里的「字号大小」固定为 14px 且不可修改：宿主半部持续把 `ui-theme.fontSize` 回写为 14px，浏览器半部禁用设置页该行的增大 / 减小箭头（行保持显示）；代码字号、终端字号与字体设置不受影响。轨迹视图（事件账本表格 / 时间轴 / 工具栏）按用户指定固定为 13px，不跟随应用字号，事件列左侧的两个徽标（「第 N 轮」与种类标签「用户 / 工具 / 助手」）也含在内。除字号外，本插件只额外动轨迹页事件列的三处布局（列宽、单元格左内边距、轮次标签行高）来让两个放大的徽标互不重叠；其余区域只改 `font-size`，行高、字重、字体族与颜色保持上游。
+> **概述**：这个插件把 Web UI 里分散在几十个 CSS Module 的字号统一到 14px：右栏预览 / 文档 / 计划、对话卡片（含重试状态行、失败卡片与输出上限提示）、触发条、后台任务区、子智能体会话树、过程组成员区、改动文件卡片、侧栏时间戳、命令结果行、授权卡小字与会话面板整棵子树，以及 forge 的「本地变更」「变更请求」两页。应用设置里的「字号大小」固定为 14px 且不可修改：宿主半部持续把 `ui-theme.fontSize` 回写为 14px，浏览器半部禁用设置页该行的增大 / 减小箭头（行保持显示）；代码字号、终端字号与字体设置不受影响。轨迹视图（事件账本表格 / 时间轴 / 工具栏）按用户指定固定为 13px，不跟随应用字号，事件列左侧的两个徽标（「第 N 轮」与种类标签「用户 / 工具 / 助手」）也含在内。除字号外，本插件只额外动轨迹页事件列的三处布局（列宽、单元格左内边距、轮次标签行高）来让两个放大的徽标互不重叠，并把失败诊断块的小号代码字体令牌从上游 11px / 16px 提到 14px / 19px 代码字体族（否则 14px 字会挤在 16px 行高里）；其余区域只改 `font-size`，行高、字重、字体族与颜色保持上游。
 
 -----
 
@@ -10,6 +10,7 @@
 |---|---|
 | 右栏预览与文档 | `[data-textpreview-body]`、`[data-document-markdown]`、`[data-plan-preview]`、`[data-plan-card]`；代码块令牌与表格字号一并跟随 14px |
 | 对话卡片 | `[data-chat-flow-kind]`、`[data-tool]`、`[data-sample]`、`[data-changed-files="true"]`、`[data-step-process-content]`、`[data-slot="conversation.chat.commandview"]` |
+| 重试状态行与失败卡片 | `[data-chat-flow-kind="model-retry"]`、`[data-chat-flow-kind="turn-error"]`、`[data-chat-flow-kind="turn-max-tokens"]` 自身与整棵子树：重试标题 / 进度 / 展开后的重试详情 / 详情按钮，以及失败卡片与输出上限提示的标题 / 消息 / 「详情」开关 / 诊断块（TIMEOUT / Request timed out…）；诊断块经流项根上的 `--dsw-font-markdown-code-block-small` 覆盖为 14px / 19px 代码字体族（上游 11px / 16px），grouped 与 ungrouped 两种重试形态都在同一个流项根下 |
 | 会话面板 | `[data-session-panel]` 自身与整棵子树、面板行详情 `[data-session-panel-details]` |
 | 其它零散区域 | `[data-session-panel-activities="background-jobs"]`、`[role="tree"][aria-label="子智能体会话"]`、`[data-turn-trigger]`、`[data-approval-key]`、`[class*="_time"]` |
 | 轨迹视图 | `[data-slot-item][data-plugin="@deepseek-ai/dsh-client-ui-trajectory"]` 自身与整棵子树：工具栏、时间轴刻度、轮次 / 分组标题、账本表头与单元格、代码片段、详情标题，以及事件列左侧的「第 N 轮」轮次标签与种类标签，统一 **13px（固定值，不跟随应用字号）**；事件列宽与单元格左内边距同步加宽（见下） |
@@ -81,7 +82,7 @@
 |---|---|
 | `index.ts` | 宿主入口：调用 `installSettingsLock(ctx)`，把 `ui-theme.fontSize` 锁在 14px |
 | `settings-lock.ts` | 宿主设置锁：`settings.describe` / `settings/document-updated` / `settings.update` 合并回写 14px（去抖、单在途、冲突重试、写后验证与清理，不恢复旧值） |
-| `src/css-typography.ts` | 全部字号规则（根 + 全部后代、`!important`），轨迹页公共锚点 `TRAJECTORY_VIEW_ANCHOR`，以及轨迹页事件列宽 / 左内边距 / 轮次标签行高三处轨道改动 |
+| `src/css-typography.ts` | 全部字号规则（根 + 全部后代、`!important`），含重试状态行 / 失败卡片 / 输出上限提示的 14px 与诊断块令牌，轨迹页公共锚点 `TRAJECTORY_VIEW_ANCHOR`，以及轨迹页事件列宽 / 左内边距 / 轮次标签行高三处轨道改动 |
 | `src/font-14.ts` | forge「本地变更」「变更请求」两页的 14px 覆盖与生效标记 |
 | `src/settings-lock-ui.ts` | 设置页禁用：按结构找到「字号大小」行，禁用增大 / 减小箭头并注入变暗样式；卸载恢复 |
 | `src/client.ts` | 浏览器入口：两条样式表与设置页箭头禁用都挂上，卸载时各自移除 / 清理 |
@@ -91,14 +92,14 @@
 
 ## 上游契约与校验
 
-清单在 [`css-contract.json`](../dsh-unified-font-sizes/css-contract.json)（77 条）：锚点属性、`role` / `aria-label` 的中英文文案、CSS 令牌、槽位键、轨迹视图列表项行根与视图注册、反向 `!important` 契约，轨迹页轨道算式依赖的容器断点、两个宽度上限与三个类名片段，以及设置锁定的 18 条 `settings-lock-*` 契约（`ui-theme` 命名空间与 `fontSize` 字段 / 默认值 / schema、`settings/document-updated`、`settings.update` 的签名 / merge / 冲突码、`settings.general.item` 槽与 `font-size` 行注册、`data-slot-item` / `data-plugin` 槽项锚点、`button[aria-expanded]` 展开按钮与两枚箭头结构）。构建后由 `pnpm check:css` 逐条校验。
+清单在 [`css-contract.json`](../dsh-unified-font-sizes/css-contract.json)（86 条）：锚点属性、`role` / `aria-label` 的中英文文案、CSS 令牌、槽位键、重试 / 失败 / 上限提示三个流项 kind 与 ChatNodeSeat 绑定、重试标题 / 进度 / 详情与失败卡片行的次要字号令牌、失败诊断的小号代码字体令牌、轨迹视图列表项行根与视图注册、反向 `!important` 契约，轨迹页轨道算式依赖的容器断点、两个宽度上限与三个类名片段，以及设置锁定的 18 条 `settings-lock-*` 契约（`ui-theme` 命名空间与 `fontSize` 字段 / 默认值 / schema、`settings/document-updated`、`settings.update` 的签名 / merge / 冲突码、`settings.general.item` 槽与 `font-size` 行注册、`data-slot-item` / `data-plugin` 槽项锚点、`button[aria-expanded]` 展开按钮与两枚箭头结构）。构建后由 `pnpm check:css` 逐条校验。
 
 ## 验证
 
-- 单元：`css-typography.test.mjs` 断言覆盖锚点齐全、轨迹页锚点为槽位行根 `[data-slot-item][data-plugin="@deepseek-ai/dsh-client-ui-trajectory"]` 且不再依赖已移除的 `data-conversation-composer-overlay`、轨迹页两个徽标不再被排除在 13px 之外、两档轨道数值（82 / 58、166 / 135、`width: auto`、78）与轮次标签行高 / 区间居中（left 0 + right calc + 左右 auto margin）都在，且不越界改其它布局；`font-14` 的安装 / 卸载标记由旧包测试沿用（随本包迁移）。
+- 单元：`css-typography.test.mjs` 断言覆盖锚点齐全、重试状态行 / 失败卡片 / 输出上限提示三种 flow kind 的根 + 子树统一 `var(--dsh-content-font-size, 14px) !important` 且失败诊断令牌为 14px / 19px 代码字体族（不沿用上游 16px 行高、不碰图标 / 颜色 / 布局与大代码块令牌）、轨迹页锚点为槽位行根 `[data-slot-item][data-plugin="@deepseek-ai/dsh-client-ui-trajectory"]` 且不再依赖已移除的 `data-conversation-composer-overlay`、轨迹页两个徽标不再被排除在 13px 之外、两档轨道数值（82 / 58、166 / 135、`width: auto`、78）与轮次标签行高 / 区间居中（left 0 + right calc + 左右 auto margin）都在，且不越界改其它布局；`font-14` 的安装 / 卸载标记由旧包测试沿用（随本包迁移）。
 - 设置锁定单元：`settings-lock.test.mjs` 用假 settings 覆盖 `needsForcedWrite`、初始回写、`settings/document-updated` 触发、只合并 `fontSize`（保留 `preference` / 字体 / 其它字段）、冲突重试、自触发不循环、卸载停止，以及与同命名空间另一把锁（代码字号）并存收敛；H12 / H12b / H12c 用假 `AsyncLocalStorage` 事务模拟 HMR（事务里触发事件、事务里安装锁、`import()` 重新求值模拟热加载），断言 `settings.update` 时 `als.getStore()` 为 `undefined` 且回写成功、其它字段保留。`settings-lock-ui.test.mjs` 用假 DOM 覆盖结构定位、只锁字号行（外观、代码与终端字号行不动）、`disabled` + `data-dsh-font-size-settings-locked` 标记、点击兜底、重渲染重贴与卸载恢复。在包目录里用 `node test/run-all.mjs` 跑。
 - 浏览器级联：`dsh-lock-layout/test/cascade.test.mjs` 会把四包样式合成一份，用上游真实 Markdown / 工具行 / 轨道 / 右栏 / 面板规则验证 14px、KB 后缀隐藏等计算值。
-- 手工：右栏预览、计划卡片、后台任务、会话面板、授权卡、命令结果行、变更两页均为 14px；轨迹页（工具栏 / 时间轴刻度 / 轮次与分组标题 / 账本表头与单元格 / 代码片段 / 详情标题 / 「第 N 轮」与种类标签）统一 13px，轮次标签底色高 18px、字形不溢出、与种类标签同一条中心线，两个徽标在宽档与窄档都不重叠，表格不出现横向滚动；改动文件卡片的 KB 后缀消失而 +/− 统计保留。
+- 手工：右栏预览、计划卡片、后台任务、会话面板、授权卡、命令结果行、变更两页均为 14px；对话里的重试状态行（含展开详情）、失败卡片（含诊断块）与输出上限提示均为 14px；轨迹页（工具栏 / 时间轴刻度 / 轮次与分组标题 / 账本表头与单元格 / 代码片段 / 详情标题 / 「第 N 轮」与种类标签）统一 13px，轮次标签底色高 18px、字形不溢出、与种类标签同一条中心线，两个徽标在宽档与窄档都不重叠，表格不出现横向滚动；改动文件卡片的 KB 后缀消失而 +/− 统计保留。
 - 手工（设置锁定）：打开设置页「通用设置」，「字号大小」行仍显示，增大 / 减小箭头变暗不可点、点击无效；在配置文件或另一标签页把 `ui-theme.fontSize` 改成别的值会被写回 14，`codeFontSize` / `terminalFontSize` / 字体等其它字段不变；代码字号、终端字号行照常可改；停用插件后箭头恢复可编辑。
 
 ## 进一步探索
