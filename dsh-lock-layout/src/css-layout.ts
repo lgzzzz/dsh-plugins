@@ -109,11 +109,17 @@ export const CSS = `
      100vw − 左栏 280 − 会话面板预留 348(40 净空 + 8 边距 + 300 面板)
            − 正文列左缘 52(32 滚动框内边距 + 20 居中余量)− 滚动条 5
            (--dsh-scrollbar-width)− 2(滚动框的 2px 偏移)
-   左栏参考宽度按 AppFrame 的 SIDEBAR_AUTO_COLLAPSE(1024)取:≥1024 取 280(本插件已把它钉在
-   280),<1024 时上游自动收起左栏、参考值取 0,面板预留同时归零。窄窗口里左栏与面板让出的宽度
-   还给正文:尾部空档只剩 52px,停靠探针回报 0px、面板 hidden,正文取 V − 104px(V 是滚动口
-   clientWidth,计数包含末端预留的 padding),左右各留 52px。窗口放回 ≥1024 时两段一起复原,
-   面板按 pinned 偏好自动回到 docked。
+   宽度变量覆盖与宽度把手隐藏只在 ≥768 生效(下面两条规则都在 @media (width >= 768px) 里);
+   <768 的手机档不覆盖宽度变量、不藏把手,交回上游宽度轴:
+   clamp(680px, 列宽 × 0.64, 880px)(用户拖过则取 --dsh-chat-user-width),正文宽
+   --dsh-chat-content-width 直接取解析值;输入卡宽 = 正文 + 32px,滚动框左右 32px /
+   输入区左右 16px 内边距也沿用上游;正文受内容盒(V − 64)限制时按铺满处理。
+   ≥1024 保持 100vw − 687 上限;左栏参考宽度按 AppFrame 的 SIDEBAR_AUTO_COLLAPSE(1024)取:
+   ≥1024 取 280(本插件已把它钉在 280),768–1023 时上游自动收起左栏、参考值取 0,面板预留
+   同时归零。窄窗口(768–1023)里左栏与面板让出的宽度还给正文:尾部空档只剩 52px,停靠探针
+   回报 0px、面板 hidden,正文取 V − 104px(V 是滚动口 clientWidth,计数包含末端预留的
+   padding),左右各留 52px。窗口放回 ≥1024 时两段一起复原,面板按 pinned 偏好自动回到
+   docked。
    正文列实际宽度取 min(最大宽度, 滚动口宽 V − 104):右栏占轨把中心列压窄时正文跟着收窄;
    滚动口比参考状态宽(左栏收起 / 窗口更宽)时正文停在最大宽度,多余空间留在两侧,不随左栏收起
    继续变宽。窗口极窄、最大宽度或 V − 104 算成负数时,max-width 失效为 none,正文按内容框铺开
@@ -122,45 +128,49 @@ export const CSS = `
    **停靠探针与正文宽度**:上游探针宽度 = max(尾部空档 − 348 + 1px, reserve-room),
    reserve-room 由 reserve-max = V − 正文宽 − 32 与面板请求的 348 比较得出,尾部空档
    = (V − 正文宽) / 2 + 末端 inset / 2。正文停在本规则的最大宽度时 reserve-max = 368px
-   (左栏收起时 648px)≥ 348,探针回报 1px、面板 docked;右栏占轨或窄窗口把正文放到 V − 104 时
-   reserve-max = 72px、尾部空档 52px,探针两项都算 0、面板 hidden;左栏收起释放的空间大于右栏时
-   正文仍可停在最大宽度,但尾部空档不足 348px、reserve-max 也低于 348,探针同样回报 0。
-   所以面板是否停靠只由正文宽度与预留空间决定,没有单独的右栏开关:右栏一占轨,正文要么退到
-   V − 104,要么尾部空档不足以停靠面板;右栏关闭、正文回到最大宽度,探针恢复、面板重新 docked。
-   窗口宽于 1024 时面板才可能停靠,窄窗口没有 348px 可报。
+   (左栏收起时 648px)≥ 348,探针回报 1px、面板 docked;右栏占轨或窄窗口(768–1023)把正文
+   放到 V − 104 时 reserve-max = 72px、尾部空档 52px,探针两项都算 0、面板 hidden;左栏收起
+   释放的空间大于右栏时正文仍可停在最大宽度,但尾部空档不足 348px、reserve-max 也低于 348,
+   探针同样回报 0。所以面板是否停靠只由正文宽度与预留空间决定,没有单独的右栏开关:右栏一占轨,
+   正文要么退到 V − 104,要么尾部空档不足以停靠面板;右栏关闭、正文回到最大宽度,探针恢复、
+   面板重新 docked。窗口 ≥1024 时面板才可能停靠;768–1023 的窄窗口与 <768 手机档都凑不出
+   348px 可报。
    居中:正文列沿用上游 .column 的 margin: 0 auto(本插件不改成左对齐),最大宽度留下多余空间时
    列在聊天框里居中;输入卡片宽度为正文 + 32px(每侧宽 16px),两者始终同轴。左缘 52 =
    滚动框 32 + 居中余量 20 在内容框恰为正文 + 40px 的状态(参考态 / 右栏占轨)成立;左栏收起、
    正文停在最大宽度时列在聊天框里居中,释放出的左栏宽度留在左侧空白区。
-   两条宽度变量仍用 !important 压过内联与模块样式;作用域限定 main.conversation,嵌入的
-   侧边对话(.embeddedBody)保持自己的宽度。上游 40 / 8 / 300、SIDEBAR_DEFAULT、
-   SIDEBAR_AUTO_COLLAPSE、--dsh-scrollbar-width、滚动框 32px 内边距 / 2px 偏移、reserve
-   公式、探针 >= 1px 判定、两个宽度变量或默认 pinned 改名/改值时,规则会静默退化;由
-   css-contract.json 的 main-slot / content-attr / width-handle-attr / viewport-width-var /
-   viewport-width-published / resolved-width-declared / content-width-alias /
-   chat-scroll-side-padding / chat-scroll-margin / panel-clear / panel-edge / panel-min-width /
-   sidebar-default / sidebar-auto-collapse / scrollbar-width-var / composer-side-clearance /
-   reserve-rule / reserve-max-formula / reserve-room-step / probe-measure /
-   presentation-docked / panel-docked-attr / pinned-default 23 条契约在构建后报失效。 */
-[data-slot="main.conversation"] [data-conversation-content] {
-  --dsh-chat-ref-sidebar: 280px;
-  /* 面板在正文末端申请的排版预留;窄窗口归零(见下面的 <1024 规则)。 */
-  --dsh-chat-panel-reserve: 348px;
-  --dsh-chat-content-cap: calc(
-    100vw - var(--dsh-chat-ref-sidebar) - var(--dsh-chat-panel-reserve) - 52px
-      - var(--dsh-scrollbar-width, 5px) - 2px
-  );
-  --dsh-chat-content-width-resolved: min(
-    var(--dsh-chat-content-cap),
-    calc(var(--dsh-conversation-viewport-width, 1040px) - 104px)
-  ) !important;
-  --dsh-chat-content-width: var(--dsh-chat-content-width-resolved) !important;
+   两条宽度变量仍用 !important 压过内联与模块样式,且只在 ≥768 生效;作用域限定
+   main.conversation,嵌入的侧边对话(.embeddedBody)保持自己的宽度。上游 40 / 8 / 300、
+   SIDEBAR_DEFAULT、SIDEBAR_AUTO_COLLAPSE、--dsh-scrollbar-width、滚动框 32px 内边距 /
+   2px 偏移、reserve 公式、探针 >= 1px 判定、两个宽度变量或默认 pinned 改名/改值时,规则会
+   静默退化;由 css-contract.json 的 main-slot / content-attr / width-handle-attr /
+   viewport-width-var / viewport-width-published / resolved-width-declared /
+   content-width-alias / chat-scroll-side-padding / chat-scroll-margin / panel-clear /
+   panel-edge / panel-min-width / sidebar-default / sidebar-auto-collapse /
+   scrollbar-width-var / composer-side-clearance / reserve-rule / reserve-max-formula /
+   reserve-room-step / probe-measure / presentation-docked / panel-docked-attr /
+   pinned-default 23 条契约在构建后报失效。 */
+@media (width >= 768px) {
+  [data-slot="main.conversation"] [data-conversation-content] {
+    --dsh-chat-ref-sidebar: 280px;
+    /* 面板在正文末端申请的排版预留;768–1023 的窄窗口归零(见下面的窄窗口规则)。 */
+    --dsh-chat-panel-reserve: 348px;
+    --dsh-chat-content-cap: calc(
+      100vw - var(--dsh-chat-ref-sidebar) - var(--dsh-chat-panel-reserve) - 52px
+        - var(--dsh-scrollbar-width, 5px) - 2px
+    );
+    --dsh-chat-content-width-resolved: min(
+      var(--dsh-chat-content-cap),
+      calc(var(--dsh-conversation-viewport-width, 1040px) - 104px)
+    ) !important;
+    --dsh-chat-content-width: var(--dsh-chat-content-width-resolved) !important;
+  }
 }
 
-/* 窄窗口(<1024):左栏自动收起、其内容整体消失,面板预留跟着归零,会话面板不再参与排版。
+/* 窄窗口(768–1023):左栏自动收起、其内容整体消失,面板预留跟着归零,会话面板不再参与排版。
    正文上限里也去掉了 348,min(上限, V − 104) 恒取 V − 104;参考左栏一并取 0 —— 上限此时
    不约束宽度,留着 280 反而会把正文压到 W − 339。 */
-@media (width < 1024px) {
+@media (width >= 768px) and (width < 1024px) {
   [data-slot="main.conversation"] [data-conversation-content] {
     --dsh-chat-ref-sidebar: 0px;
     --dsh-chat-panel-reserve: 0px;
@@ -168,10 +178,13 @@ export const CSS = `
 }
 
 /* 宽度不可调整:隐藏正文列左右两条 10px 的宽度拖动条(指针拖动与把手上的滚轮滚动一并消失)。
+   只在 ≥768 隐藏;<768 手机档交回上游宽度轴,不藏把手。
    上游 .widthHandle 没有声明 display,本选择器特异性更高,!important 只为不被模块样式
    重新挂载时的顺序翻盘。 */
-[data-slot="main.conversation"] [data-width-handle] {
-  display: none !important;
+@media (width >= 768px) {
+  [data-slot="main.conversation"] [data-width-handle] {
+    display: none !important;
+  }
 }
 
 /* 会话面板开关隐藏(仅 >=1024 的停靠档):会话标题栏最左侧那个按钮(上游注册 id
@@ -192,7 +205,8 @@ export const CSS = `
 }
 
 /* 窄窗口与手机(<1024,与停靠判定同一档):这一档正文铺满滚动口、没有 348px 的尾部空档,
-   停靠探针恒为 0px(见上面 <1024 的正文规则与 test/cascade.test.mjs 的窄视口断言),上游
+   停靠探针恒为 0px(见上面 768–1023 的正文规则、<768 交回上游与 test/cascade.test.mjs 的
+   窄视口断言),上游
    presentationOf 因此走 overlay 分支,开关只开 / 关浮层,pinned 偏好保持不变。
    开始页 hero 选项行里的 forge「新建工作树」芯片不显示:手机上没有分支选择与工作树工作流的
    可用空间。芯片档比面板档窄,取手机宽度(<=767,与上游窄标题栏、左栏抽屉同档),768–1023 的

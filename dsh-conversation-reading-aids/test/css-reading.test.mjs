@@ -1,6 +1,7 @@
 /**
- * 对话区阅读辅助的样式表：五组锚点都在，手机端只在媒体条件内藏轨道 + 给三枚按钮定形，
- * 整张表不碰字号与布局宽度，消息内插件引用胶囊按基线链对齐、不写死构建哈希。
+ * 对话区阅读辅助的样式表：五组锚点都在，手机端只在媒体条件内藏轨道 + 给三枚按钮定形并
+ * 在左侧空档水平居中；按钮位置只读取 --dsh-chat-content-width 不覆盖，整张表不碰字号与
+ * 布局宽度，消息内插件引用胶囊按基线链对齐、不写死构建哈希。
  *
  * 运行：`node test/css-reading.test.mjs`（或 pnpm test）。
  */
@@ -60,13 +61,14 @@ if (headerCheck !== undefined) {
 }
 
 checkTrue('不碰字号', !/font-size\s*:/.test(declarations))
-checkTrue('不碰正文限宽', !declarations.includes('--dsh-chat-content-width'))
+checkTrue('正文限宽只读不覆盖', declarations.includes('var(--dsh-chat-content-width, 680px)')
+  && !/--dsh-chat-content-width\s*:/.test(declarations))
 checkTrue('不碰左右栏宽度', !declarations.includes('[data-side="sidebar"]'))
 
 // 控件容器的兜底：媒体条件外一律不显示（桌面档连脚本都不装，这条只防残影）。
 checkTrue('控件容器默认不显示', /\[data-turn-controls\] \{\s*display: none;?\s*\}/.test(declarations))
 
-// 手机端媒体块：藏轨道 + 把三枚按钮定成 30px 的竖排浮动层。
+// 手机端媒体块：藏轨道 + 把三枚按钮定成 24px 的竖排浮动层，水平位置居中于左侧空档。
 const mediaAt = CSS.indexOf(`@media ${TOUCH_QUERY}`)
 checkTrue('手机端媒体条件（粗指针且 ≤1023px）', mediaAt !== -1)
 
@@ -95,12 +97,13 @@ if (mediaAt === -1) {
 
   // 控件：sticky 零高容器 + 竖排三按钮，位置读轨道用的同一个「可见带」。
   check('控件容器 sticky 零高', body.includes(`${CONTROLS_ATTRIBUTE}] {`) && body.includes('position: sticky') && body.includes('height: 0'), true)
-  check('控件竖排在左缘中段', body.includes(`${CONTROLS_STACK_ATTRIBUTE}] { position: absolute`), true)
+  check('控件竖排在左侧空档中段', body.includes(`${CONTROLS_STACK_ATTRIBUTE}] { position: absolute`), true)
   check('竖排方向', body.includes('flex-direction: column'), true)
-  check('左缘偏移', body.includes('left: 8px'), true)
+  check('按钮在左侧空档水平居中',
+    body.includes('left: calc((max(32px, calc((100% - var(--dsh-chat-content-width, 680px)) / 2)) - var(--dsh-turn-control-size)) / 2)'), true)
   check('按可见带垂直居中', body.includes('var(--dsh-conversation-viewport-height, 100dvh)')
     && body.includes('var(--dsh-composer-height, 152px)'), true)
-  check('按钮 30×30（44px 的约七成）', body.includes('--dsh-turn-control-size: 30px')
+  check('按钮 24×24（图标 16px）', body.includes('--dsh-turn-control-size: 24px')
     && body.includes('width: var(--dsh-turn-control-size)')
     && body.includes('height: var(--dsh-turn-control-size)'), true)
   check('按钮间距 10px', body.includes('--dsh-turn-control-gap: 10px'), true)

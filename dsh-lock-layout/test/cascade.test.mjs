@@ -23,7 +23,7 @@
  * 面板,在同一个面板上把 `--dsh-composer-height` 从 130px 改到 400px,量两次限高;同时量
  * 承载面板的侧边层与一个空侧边层的 `z-index`,确认只有前者被抬到 10。
  * 手机端轮次按钮同理:dsh-conversation-reading-aids 在「粗指针且 ≤1023px」时把轨道整条
- * `visibility: hidden` 并打开三枚 30px 小圆钮;细指针与 ≥1024 的触屏设备必须保持轨道可见、
+ * `visibility: hidden` 并打开三枚 24px 小圆钮;细指针与 ≥1024 的触屏设备必须保持轨道可见、
  * 按钮不显示——这组断言就是「电脑 web 表现不受影响」的证据;媒体特性由触摸仿真切换。
  *
  * 依赖本机安装的 DSH(与 check-css 同一套解析)与 Chrome/Chromium(可用 $CHROME_PATH 指定)。
@@ -466,14 +466,16 @@ const MEASURE = `(() => {
 
 /**
  * 视口 1600 下的正文限宽三态:参考态(V=1313)、右栏占轨(V=593)、左栏收起(V=1593)。
- * 正文取 min(100vw − 687px, V − 104px),探针桩按上游公式回报 1px / 0px。
+ * 正文取 min(100vw − 687px, V − 104px),输入卡取正文 + 32px,探针桩按上游公式回报 1px / 0px。
  */
 const LAYOUT_MEASURE = `(() => {
   const content = document.getElementById('layout-content')
   const column = document.getElementById('layout-column')
+  const card = document.getElementById('layout-card')
   const probe = document.getElementById('layout-probe')
   const read = () => ({
     column: Math.round(column.getBoundingClientRect().width),
+    card: Math.round(card.getBoundingClientRect().width),
     probe: getComputedStyle(probe).width,
   })
   const viewport = (px) => {
@@ -490,17 +492,22 @@ const LAYOUT_MEASURE = `(() => {
 })()`
 
 /**
- * 窄视口下同一棵树：面板预留归零后正文恒取 `V − 104px`，探针必须回到 0px（面板让位）。
- * @param viewport 滚动口宽 V（px）；正文宽与探针都读它。
+ * 窄视口下同一棵树:768–1023 由插件锁定正文恒取 `V − 104px`;<768 手机档交回上游宽度轴
+ * `clamp(680px, 列宽×0.64, 880px)`。两档探针都必须回到 0px(面板让位)。
+ * @param viewport 滚动口宽 V(px);正文容器宽度、--dsh-conversation-viewport-width 与探针都读它。
+ * @param width 视口宽(px);填给上游 --dsh-conversation-column-width,模拟 Conversation 主体宽。
  */
-const narrowMeasure = (viewport) => `(() => {
+const narrowMeasure = (viewport, width) => `(() => {
   const content = document.getElementById('layout-content')
   const column = document.getElementById('layout-column')
+  const card = document.getElementById('layout-card')
   const probe = document.getElementById('layout-probe')
   content.style.setProperty('--dsh-conversation-viewport-width', '${viewport}px')
+  content.style.setProperty('--dsh-conversation-column-width', '${width}px')
   content.style.width = '${viewport}px'
   return {
     column: Math.round(column.getBoundingClientRect().width),
+    card: Math.round(card.getBoundingClientRect().width),
     probe: getComputedStyle(probe).width,
     sidebarToggle: getComputedStyle(document.getElementById('sb-toggle')).display,
     panelToggle: getComputedStyle(document.getElementById('panel-toggle')).display,
@@ -575,6 +582,9 @@ async function main() {
 
   const fixture = `<!doctype html>
 <html><head><meta charset="utf-8">
+<!-- 手机仿真(mobile:true)下没有 viewport meta 时布局视口固定 980px,媒体查询读不到 390/800,
+     手机/平板的宽度断点就测不出来;固定成 device-width 才与真实手机一致。 -->
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <!-- 插件样式在先:与线上一致(插件启动期注入,模块样式随后加载)。平局必须由特异性赢。 -->
 <style id="plugin">${CSS}</style>
 <style id="upstream">
@@ -620,6 +630,15 @@ ${panel.panelCss}
     calc((var(--dsh-conversation-viewport-width, 1040px) - var(--dsh-chat-content-width, 100%)) / 2 - 348px + 1px),
     clamp(0px, calc((var(--dsh-conversation-viewport-width, 1040px) - var(--dsh-chat-content-width, 100%) - 380px) * 10000000 + 1px), 1px)
   );
+}
+/* 正文宽度轴的上游桩(放在插件样式之后,平局靠特异性与 !important 分胜负):--dsh-conversation-column-width
+   是 Conversation 主体宽,正文取 clamp(680px, 列宽×0.64, 880px),输入卡宽 = 正文 + 32px。
+   插件只在 ≥768 覆盖宽度变量与卡宽上限,<768 手机档由这套上游规则接管。 */
+[data-conversation-content] {
+  --dsh-chat-content-width-resolved: var(--dsh-chat-user-width, clamp(680px, calc(var(--dsh-conversation-column-width) * 0.64), 880px));
+  --dsh-chat-content-width: var(--dsh-chat-content-width-resolved);
+  --dsh-composer-card-max-width: calc(var(--dsh-chat-content-width) + 32px);
+  --dsh-composer-side-clearance: 16px;
 }
 </style></head>
 <body>
@@ -668,11 +687,14 @@ ${panel.panelCss}
   <div class="${rail.hash}_slot"><nav id="rail-frame-wide" class="${rail.hash}_frame"></nav></div>
 </div>
 <!-- 手机端轮次按钮:轨道藏起来之后三枚按钮的外形与位置。容器靠 sticky 停在可见带中段,
-     位置读轨道用的同一对变量(这里给 924 − 152 = 772,中线 386px),按钮是 30px 圆钮、间距 10px。 -->
-<div style="--dsh-conversation-viewport-height:924px;--dsh-composer-height:152px">
+     位置读轨道用的同一对变量(这里给 924 − 152 = 772,中线 386px),按钮是 24px 圆钮、间距 10px。
+     #turn-viewport 是绝对定位包含块(对应 ChatView .frame);它的宽度与继承的
+     --dsh-chat-content-width 在下面按视口档设置,left 在左侧空档 max(32px, (宽 − 内容宽)/2)
+     里水平居中(扣掉按钮直径后对半)。 -->
+<div id="turn-viewport" style="position:relative;--dsh-conversation-viewport-height:924px;--dsh-composer-height:152px">
   <div id="turn-controls" data-turn-controls>
     <div id="turn-stack" data-turn-controls-stack>
-      <button id="turn-next" type="button"></button>
+      <button id="turn-next" type="button"><svg id="turn-icon"></svg></button>
     </div>
   </div>
 </div>
@@ -747,14 +769,16 @@ ${panel.panelCss}
   </div>
   <div id="sp-aside-empty" data-chat-aside></div>
 </div>
-<!-- 正文限宽:100vw 由 Emulation 固定成 1600 / 1023 / 800 / 768 / 767 / 700,内容盒宽度模拟
-     滚动口 V;列照上游用 width:100% + max-width 取正文宽度,探针桩读同一组变量。 -->
+<!-- 正文限宽:100vw 由 Emulation 固定成 1600 / 1023 / 800 / 768 / 767 / 700 / 430 / 390 / 360,
+     内容盒宽度模拟滚动口 V;列照上游用 width:100% + max-width 取正文宽度,输入卡用同一套
+     宽度轴取正文 + 32px(容器左右各 16px 内边距),探针桩读同一组变量。 -->
 <div data-slot="main.conversation">
   <div id="layout-content" data-conversation-content
     style="--dsh-conversation-viewport-width:1313px;width:1313px">
     <div id="layout-scroll" style="box-sizing:border-box;width:100%;padding:16px 32px">
       <div id="layout-column" style="width:100%;max-width:var(--dsh-chat-content-width);height:4px"></div>
     </div>
+    <div id="layout-composer" style="box-sizing:border-box;width:100%;padding:0 16px"><div id="layout-card" style="width:100%;max-width:var(--dsh-composer-card-max-width);margin:0 auto;height:4px"></div></div>
     <div id="layout-probe"></div>
   </div>
 </div>
@@ -853,35 +877,45 @@ ${panel.panelCss}
     const layoutOutcome = await chrome.send('Runtime.evaluate', { expression: LAYOUT_MEASURE, returnByValue: true })
     if (layoutOutcome.exceptionDetails) throw new Error(layoutOutcome.exceptionDetails.exception?.description ?? '正文限宽测量脚本抛错')
     const layout = layoutOutcome.result.value
-    // 参考态:左栏 280、右栏关闭、面板打开 —— 正文停在最大宽度,探针 1px。
+    // 参考态:左栏 280、右栏关闭、面板打开 —— 正文停在最大宽度,输入卡 +32px,探针 1px。
     check('正文限宽:参考态(V=1313)正文 913px(100vw − 687)', layout.normal.column, 913)
+    check('正文限宽:参考态输入卡 945px(正文 + 32)', layout.normal.card, 945)
     check('正文限宽:参考态探针 1px', layout.normal.probe, '1px')
-    // 右栏占轨:正文压到 V − 104,reserve-room 归零、探针 0px。
+    // 右栏占轨:正文压到 V − 104,输入卡跟着收窄,reserve-room 归零、探针 0px。
     check('正文限宽:右栏占轨(V=593)正文 489px(V − 104)', layout.squeezed.column, 489)
+    check('正文限宽:右栏占轨输入卡 521px(正文 + 32)', layout.squeezed.card, 521)
     check('正文限宽:右栏占轨探针 0px', layout.squeezed.probe, '0px')
-    // 左栏收起:正文停在最大宽度,不跟着变宽;探针仍 1px。
+    // 左栏收起:正文停在最大宽度,不跟着变宽;输入卡与探针也不变。
     check('正文限宽:左栏收起(V=1593)正文停在 913px', layout.sidebarClosed.column, 913)
+    check('正文限宽:左栏收起输入卡停在 945px', layout.sidebarClosed.card, 945)
     check('正文限宽:左栏收起探针仍 1px', layout.sidebarClosed.probe, '1px')
 
-    // 窄视口(<1024):面板预留归零,正文恒取 V − 104px(左右各 52px),探针回到 0px ——
-    // 面板在这段窗口里默认 hidden(把滚动口让给正文),标题栏开关保留为浮层入口。
+    // 窄视口(<1024):
+    //   768–1023:插件仍锁定宽度 —— 面板预留归零,正文恒取 V − 104px(左右各 52px),探针 0px;
+    //   <768 手机档:交回上游宽度轴 clamp(680px, 列宽×0.64, 880px),内容盒不足 680px 时铺满
+    //   (V − 64px,滚动框左右各 32px),输入卡跟正文 +32px。两档探针都得是 0px ——
+    //   面板在 <1024 默认 hidden(把滚动口让给正文),标题栏开关保留为浮层入口。
     // V 取该宽度下真实的滚动口:
     // 768–1023 扣掉 56px 图标轨道与 7px(滚动条 5 + 偏移 2),<768 的抽屉不占列宽。
     const narrowBands = [
-      { width: 1023, viewport: 960, column: 856, label: '1023px 视口(V=960)正文 856px(V − 104)' },
-      { width: 800, viewport: 737, column: 633, label: '800px 视口(V=737)正文 633px(V − 104)' },
-      { width: 768, viewport: 705, column: 601, label: '768px 视口(V=705)正文 601px(V − 104)' },
-      { width: 767, viewport: 760, column: 656, label: '767px 视口(V=760,抽屉)正文 656px(V − 104)' },
-      { width: 700, viewport: 693, column: 589, label: '700px 视口(V=693,抽屉)正文 589px(V − 104)' },
+      { width: 1023, viewport: 960, column: 856, card: 888, label: '1023px 视口(V=960,768–1023 锁定)正文 856px(V − 104)' },
+      { width: 800, viewport: 737, column: 633, card: 665, label: '800px 视口(V=737,768–1023 锁定)正文 633px(V − 104)' },
+      { width: 768, viewport: 705, column: 601, card: 633, label: '768px 视口(V=705,768–1023 锁定)正文 601px(V − 104)' },
+      { width: 767, viewport: 760, column: 680, card: 712, label: '767px 视口(V=760,<768 上游 clamp)正文 680px(内容盒 696 中居中)' },
+      { width: 700, viewport: 693, column: 629, card: 661, label: '700px 视口(V=693,<768 上游铺满内容盒)正文 629px(V − 64)' },
+      { width: 430, viewport: 423, column: 359, card: 391, label: '430px 视口(V=423,<768 上游铺满内容盒)正文 359px(V − 64)' },
+      { width: 390, viewport: 383, column: 319, card: 351, label: '390px 视口(V=383,<768 上游铺满内容盒)正文 319px(V − 64)' },
+      { width: 360, viewport: 353, column: 289, card: 321, label: '360px 视口(V=353,<768 上游铺满内容盒)正文 289px(V − 64)' },
     ]
     let narrow = null
     for (const band of narrowBands) {
       await chrome.send('Emulation.setDeviceMetricsOverride', { width: band.width, height: 1000, deviceScaleFactor: 1, mobile: false })
       await new Promise((resolve) => setTimeout(resolve, 50))
-      const outcome = await chrome.send('Runtime.evaluate', { expression: narrowMeasure(band.viewport), returnByValue: true })
+      const outcome = await chrome.send('Runtime.evaluate', { expression: narrowMeasure(band.viewport, band.width), returnByValue: true })
       if (outcome.exceptionDetails) throw new Error(outcome.exceptionDetails.exception?.description ?? '窄视口正文限宽测量脚本抛错')
       const measured = outcome.result.value
       check(`正文限宽:${band.label}`, measured.column, band.column)
+      check(`正文限宽:${band.width}px 视口输入卡 ${band.card}px(正文 + 32)`, measured.card, band.card)
       check(`正文限宽:${band.width}px 视口探针 0px(面板让位)`, measured.probe, '0px')
       // 窄窗口 / 手机(<1024,与停靠判定同源):面板开关显示。forge 工作树芯片归芯片档
       // (<=767,与团队芯片、上游窄标题栏同档)。
@@ -931,8 +965,22 @@ ${panel.panelCss}
     check('插件生效:1600px 视口 forge 工作树芯片仍显示', withPlugin.forgeWorktree, 'inline')
 
     // 手机端轮次按钮:dsh-conversation-reading-aids 只在「粗指针且 ≤1023px」时把轨道整条
-    // visibility:hidden(刻度留在 DOM 里供按钮点)并打开三枚 30px 小圆钮;细指针与 ≥1024 的
+    // visibility:hidden(刻度留在 DOM 里供按钮点)并打开三枚 24px 小圆钮;细指针与 ≥1024 的
     // 触屏设备必须保持轨道可见、按钮不显示,否则电脑上的轮次导航会被换掉。
+    // 按钮水平居中于左侧空档:left = (max(32px, (包含块宽 − 正文宽)/2) − 24px)/2;
+    // 390px 视口按 V=383、内容宽 680 量(空档 32 → 4px),800px 粗指针档按 V=737、内容宽 633
+    // 量(lock-layout 下内容宽 V−104;空档 52 → 14px)。
+    const setTurnViewport = async (width, contentWidth) => {
+      const outcome = await chrome.send('Runtime.evaluate', {
+        expression: `(() => {
+          const viewport = document.getElementById('turn-viewport')
+          viewport.style.width = '${width}px'
+          viewport.style.setProperty('--dsh-chat-content-width', '${contentWidth}px')
+        })()`,
+        returnByValue: true,
+      })
+      if (outcome.exceptionDetails) throw new Error(outcome.exceptionDetails.exception?.description ?? '轮次按钮夹具设置抛错')
+    }
     const readTurnControls = async () => {
       const outcome = await chrome.send('Runtime.evaluate', {
         expression: `(() => {
@@ -944,6 +992,7 @@ ${panel.panelCss}
             stackLeft: style('turn-stack').left,
             stackTop: style('turn-stack').top,
             buttonSize: [style('turn-next').width, style('turn-next').height],
+            iconSize: [style('turn-icon').width, style('turn-icon').height],
           }
         })()`,
         returnByValue: true,
@@ -960,12 +1009,19 @@ ${panel.panelCss}
     check('触屏但 ≥1024:轨道仍可见', wideTouchControls.railVisibility, 'visible')
     check('触屏但 ≥1024:仍不显示手机端按钮', wideTouchControls.controlsDisplay, 'none')
     await chrome.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true })
+    await setTurnViewport(383, 680)
     const phoneControls = await readTurnControls()
     check('手机(粗指针,390px):轨道整条不可见', phoneControls.railVisibility, 'hidden')
     check('手机(粗指针,390px):按钮容器显示且 sticky', [phoneControls.controlsDisplay, phoneControls.controlsPosition], ['block', 'sticky'])
-    check('手机(粗指针,390px):按钮竖排在左缘 8px', phoneControls.stackLeft, '8px')
+    check('手机(粗指针,390px):按钮在左侧空档居中，left 4px', phoneControls.stackLeft, '4px')
     check('手机(粗指针,390px):按可见带中线居中(924 − 152 的一半)', phoneControls.stackTop, '386px')
-    check('手机(粗指针,390px):按钮 30×30（44px 的约七成）', phoneControls.buttonSize, ['30px', '30px'])
+    check('手机(粗指针,390px):按钮 24×24', phoneControls.buttonSize, ['24px', '24px'])
+    check('手机(粗指针,390px):图标 16px', phoneControls.iconSize, ['16px', '16px'])
+    // 保持粗指针,视口移到 768–1023 平板档:lock-layout 下内容宽 V−104,空档 52 → left 14px。
+    await chrome.send('Emulation.setDeviceMetricsOverride', { width: 800, height: 1000, deviceScaleFactor: 1, mobile: true })
+    await setTurnViewport(737, 633)
+    const tabletControls = await readTurnControls()
+    check('触屏 800px(粗指针,768–1023):按钮在左侧空档居中，left 14px', tabletControls.stackLeft, '14px')
     await chrome.send('Emulation.setTouchEmulationEnabled', { enabled: false })
     await chrome.send('Emulation.setDeviceMetricsOverride', { width: 1600, height: 1000, deviceScaleFactor: 1, mobile: false })
     const restoredControls = await readTurnControls()

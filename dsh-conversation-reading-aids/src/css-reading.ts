@@ -3,8 +3,9 @@
  * 提问卡片整条标题栏可点、编辑 / 写入 / apply_patch 工具行不再显示体量后缀、用户消息气泡里
  * 插件引用胶囊的标签文字与相邻正文基线对齐。
  *
- * 只调整呈现（显示与否、可点击区域、手机端按钮外观、行内基线），不改字号与布局宽度：
- * 字号在 `dsh-unified-font-sizes`，宽度与面板在 `dsh-lock-layout`。
+ * 只调整呈现（显示与否、可点击区域、手机端按钮外观与水平位置、行内基线），不改字号与布局宽度：
+ * 字号在 `dsh-unified-font-sizes`，宽度与面板在 `dsh-lock-layout`。手机档 <768px 正文限宽交回上游，
+ * 本表只读取 `--dsh-chat-content-width` 计算按钮在左侧空档里的位置，不覆盖它。
  *
  * 锚点清单见同目录 `css-contract.json`，构建后由 `../scripts/check-css.mjs` 逐条校验。
  */
@@ -80,13 +81,15 @@ export const CSS = `
    @container (width<48px){.…_frame{display:none}},主对话变体里另有
    @container (width<74px){.…_frame:is([data-conversation-variant=main] *){display:none}}。
    容器是轨道外层 .…_slot 的内容盒,而 slot 的宽度就是正文两侧那条空档
-   max(0px, (100% − var(--dsh-chat-content-width)) / 2):正文停在限宽时空档 52px,主对话变体
-   仍落在 74px 以下,整条轨道就消失;这是它唯一的隐藏入口(轮次数 < 2 时组件自己返回 null,
-   与宽度无关)。
+   max(0px, (100% − var(--dsh-chat-content-width)) / 2):桌面 / 平板档正文停在限宽时空档 52px
+   (手机粗指针档 dsh-lock-layout 不再覆盖正文宽度,正文左缘为 32px,轨道也被下方媒体块隐藏),
+   主对话变体仍落在 74px 以下,整条轨道就消失;这是它唯一的隐藏入口(轮次数 < 2 时组件自己
+   返回 null,与宽度无关)。
    规则只把 frame 恢复成 display:block,宽度 / 位置 / 预览都不动:轨道仍在滚动口左缘
-   (left:12px、28px 宽),正文列左缘由限宽规则固定在 32px 内边距 + 20px 居中余量 = 52px
-   (右栏占轨时恒为 52px;左栏收起 / 窗口更宽时列居中,只会更靠右),20px 宽的刻度线与正文之间
-   总留出 12px 以上。容器变窄时预览卡跟着 min(300px, 100cqw − 120px) 收缩,不会把正文挤出窗口。
+   (left:12px、28px 宽),桌面 / 平板档正文列左缘由限宽规则固定在 32px 内边距 + 20px 居中余量
+   = 52px(右栏占轨时恒为 52px;左栏收起 / 窗口更宽时列居中,只会更靠右),20px 宽的刻度线与
+   正文之间总留出 12px 以上。容器变窄时预览卡跟着 min(300px, 100cqw − 120px) 收缩,不会把
+   正文挤出窗口。
    锚点:nav 上只有 CSS Module 的局部类名 frame(生成名 [hash]_frame,构建只换 hash
    前缀),父元素是同一个模块的 slot([hash]_slot)。主选择器 [data-conversation-scroll]
    nav[class*="_frame"] 借会话滚动口限定(上游给 .…_slot 的 sticky 也用同一祖先);再补一条
@@ -111,7 +114,7 @@ export const CSS = `
 
 /* 手机 / 平板(粗指针且 ≤1023px):轮次轨道整条看不见,三枚小圆钮接管轮次跳转。
    刻度只有 28px 宽、10px 高、间距 10px,手指要命中 10px 的竖格只能靠猜;三枚按钮
-   (上一轮 / 折叠中间步骤 / 下一轮)把「选轮」变成大方块。
+   (上一轮 / 折叠中间步骤 / 下一轮)把「选轮」变成更大的触摸目标。
    轨道只是**看不见**,不是 display:none:刻度由虚拟列表渲染,没有高度就一个刻度都不渲染,
    而按钮正是点这些刻度完成跳转(与桌面点轨道同一条路径,未加载轮次照常翻页)。
    visibility:hidden 同时让轨道不可点、不进 Tab、不进无障碍树,它原来的占位与层级一个不变。
@@ -120,6 +123,13 @@ export const CSS = `
    细指针与 ≥1024 的触屏设备看到的仍是当前的轨道。
    媒体条件与 rail.ts 的 TOUCH_QUERY 是同一个常量;轨道选择器与上面的常显规则同一组,
    上游改掉 nav[class*="_frame"] 时两条一起落空。
+   按钮水平位置:left = (max(32px, (100% − 正文宽) / 2) − 按钮直径) / 2。
+   32px 是滚动框左内边距,(100% − 正文宽) / 2 是正文居中后的额外左留白,两者取大就是左侧空档;
+   扣掉按钮直径后对半分到两侧,按钮就在空档里水平居中。100% 是绝对定位包含块(ChatView .frame)宽,
+   --dsh-chat-content-width 从 Conversation 主体继承(本表只读,不覆盖;未发布时按 680px 兜底)。
+   数值:390px 视口(V=383,内容宽 680)空档 max(32, (383−680)/2) = 32 → left 4px(按钮 4..28);
+   767px 视口(V=760,内容宽 680)空档 40 → left 8px;768–1023 粗指针(lock-layout 下内容宽 V−104、
+   空档 52)left 14px(按钮 14..38)。
    上游锚点:data-chat-flow(ChatView 消息列)、div.frame(ChatView 浮动层,契约钉住)、
    --dsh-conversation-viewport-height / --dsh-composer-height(ConversationRoot 在滚动口上
    发布,轨道自己的居中算式也用这两个变量)。 */
@@ -131,7 +141,7 @@ export const CSS = `
 
   [data-turn-controls] {
     /* 三枚圆钮的直径与间距:桌面看不到这组控件,手机档两处都只读这两个变量,改大小改这里。 */
-    --dsh-turn-control-size: 30px;
+    --dsh-turn-control-size: 24px;
     --dsh-turn-control-gap: 10px;
 
     position: sticky;
@@ -145,7 +155,7 @@ export const CSS = `
   [data-turn-controls-stack] {
     position: absolute;
     top: calc((var(--dsh-conversation-viewport-height, 100dvh) - var(--dsh-composer-height, 152px)) / 2);
-    left: 8px;
+    left: calc((max(32px, calc((100% - var(--dsh-chat-content-width, 680px)) / 2)) - var(--dsh-turn-control-size)) / 2);
     display: flex;
     flex-direction: column;
     gap: var(--dsh-turn-control-gap);
@@ -170,7 +180,7 @@ export const CSS = `
     cursor: pointer;
   }
 
-  /* 图标 16px:30px 的圆钮里四周各留 7px,与外层图标按钮的比例一致。 */
+  /* 图标保持 16px、居中:24px 的圆钮里四周各留 4px。 */
   [data-turn-controls] button svg {
     width: 16px;
     height: 16px;
