@@ -8,6 +8,7 @@
 #     config:
 #       promptTimeoutMs: 180000        # 等待用户输入的最长时间（毫秒）
 #       maxPasswordAttempts: 3         # 错误密码最多重试次数
+#       passwordCacheTtlMs: 900000     # 成功输入后同主机同用户免输 sudo 密码的缓存时长（毫秒，0 关闭，最大 3600000）
 #       confirmWithoutPassword: true   # root 用户 / 免密 sudo 时也弹确认卡片
 #       redirectBashSudo: true         # 拦截 bash 工具里直接调用的 sudo
 - insert:

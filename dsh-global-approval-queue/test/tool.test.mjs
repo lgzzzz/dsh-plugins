@@ -4,6 +4,7 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { createPasswordCache, passwordCacheKey } from '../src/host/password-cache.ts'
 import { createPromptStore } from '../src/host/prompts.ts'
 import { createSudoTool } from '../src/host/tool.ts'
 
@@ -58,17 +59,19 @@ function makeExecutor(probe, runImpl) {
 const defaultConfig = {
   promptTimeoutMs: 5000,
   maxPasswordAttempts: 3,
+  passwordCacheTtlMs: 900_000,
   confirmWithoutPassword: true,
   redirectBashSudo: true,
 }
 
-function toolWith({ store, config = {}, executor, workingDirectory, describeRequester }) {
+function toolWith({ store, config = {}, executor, workingDirectory, describeRequester, passwordCache }) {
   return createSudoTool({
     config: { ...defaultConfig, ...config },
     prompts: store,
     executor,
     getWorkingDirectory: () => workingDirectory,
     ...(describeRequester === undefined ? {} : { describeRequester }),
+    ...(passwordCache === undefined ? {} : { passwordCache }),
   })
 }
 
@@ -587,4 +590,320 @@ test('请求者：describeRequester 抛错时 requester 为 null，提示与执�
   assert.equal(value.exitCode, 0)
   assert.equal(calls.run.length, 1)
   store.dispose()
+})
+
+test('密码缓存：首次成功后在 TTL 内同主机同用户跳过卡片直接执行', async () => {
+  const store = createPromptStore({ timeoutMs: 5000 })
+  const cache = createPasswordCache({ ttlMs: 900_000 })
+  const { executor, calls } = makeExecutor(probeWith(), () => runOk('0\n'))
+  const tool = toolWith({ store, executor, passwordCache: cache })
+
+  const first = tool.execute(ARGS, execContext())
+  first.catch(() => {})
+  const prompt = await waitForPrompt(store)
+  assert.equal(prompt.kind, 'password')
+  store.answer(prompt.id, 'submit', 'secret-pw')
+  const firstValue = await first
+  assert.equal(firstValue.exitCode, 0)
+  assert.equal(calls.run.length, 1)
+  assert.equal(calls.run[0].request.mode, 'sudo-S')
+  assert.equal(calls.run[0].request.password, 'secret-pw')
+  assert.equal(cache.get(passwordCacheKey(undefined, 'lz')), 'secret-pw')
+
+  const second = await tool.execute(ARGS, execContext())
+  assert.equal(second.exitCode, 0)
+  assert.equal(calls.run.length, 2)
+  assert.equal(calls.run[1].request.mode, 'sudo-S')
+  assert.equal(calls.run[1].request.password, 'secret-pw')
+  assert.deepEqual(store.pending(), [], '缓存命中时不应再生成卡片')
+  cache.dispose()
+  store.dispose()
+})
+
+test('密码缓存：不同执行主机或不同用户仍弹密码卡', async () => {
+  const cache = createPasswordCache({ ttlMs: 900_000 })
+  const key = passwordCacheKey(undefined, 'lz')
+  {
+    const store = createPromptStore({ timeoutMs: 5000 })
+    const { executor } = makeExecutor(probeWith(), () => runOk())
+    const tool = toolWith({ store, executor, passwordCache: cache })
+    const done = tool.execute(ARGS, execContext())
+    done.catch(() => {})
+    const prompt = await waitForPrompt(store)
+    store.answer(prompt.id, 'submit', 'secret-pw')
+    await done
+    assert.equal(cache.get(key), 'secret-pw')
+    store.dispose()
+  }
+  {
+    const store = createPromptStore({ timeoutMs: 5000 })
+    const { executor, calls } = makeExecutor(probeWith({ cwd: '/srv/app' }), () => runOk())
+    const tool = toolWith({ store, executor, passwordCache: cache })
+    const done = tool.execute(ARGS, execContext({ host: { id: 'build', cwd: '/srv' } }))
+    done.catch(() => {})
+    const prompt = await waitForPrompt(store)
+    assert.equal(prompt.kind, 'password')
+    assert.equal(prompt.hostLabel, 'Build box')
+    assert.equal(calls.run.length, 0, '不同执行主机不应命中本地缓存')
+    store.answer(prompt.id, 'cancel')
+    await assert.rejects(done, /cancelled the root permission card/)
+    store.dispose()
+  }
+  {
+    const store = createPromptStore({ timeoutMs: 5000 })
+    const { executor, calls } = makeExecutor(probeWith({ user: 'other' }), () => runOk())
+    const tool = toolWith({ store, executor, passwordCache: cache })
+    const done = tool.execute(ARGS, execContext())
+    done.catch(() => {})
+    const prompt = await waitForPrompt(store)
+    assert.equal(prompt.kind, 'password')
+    assert.equal(prompt.user, 'other')
+    assert.equal(calls.run.length, 0, '不同用户不应命中 lz 的缓存')
+    store.answer(prompt.id, 'cancel')
+    await assert.rejects(done, /cancelled the root permission card/)
+    store.dispose()
+  }
+  assert.equal(cache.get(key), 'secret-pw', '其它主机 / 用户的流程不应改动原缓存')
+  cache.dispose()
+})
+
+test('密码缓存：缓存密码认证失败会删除并回落密码卡（attempt 从 1 起、带 lastError），新密码成功后重新缓存', async () => {
+  const store = createPromptStore({ timeoutMs: 5000 })
+  const cache = createPasswordCache({ ttlMs: 900_000 })
+  const key = passwordCacheKey(undefined, 'lz')
+  const { executor, calls } = makeExecutor(
+    probeWith(),
+    (_request, index) => index === 2
+      ? runOk('', {
+        completed: false,
+        exitCode: 1,
+        stderr: { text: 'Sorry, try again.\nsudo: 1 incorrect password attempt', truncated: false },
+      })
+      : runOk('0\n'),
+  )
+  const tool = toolWith({ store, executor, passwordCache: cache })
+
+  const first = tool.execute(ARGS, execContext())
+  first.catch(() => {})
+  const firstPrompt = await waitForPrompt(store)
+  store.answer(firstPrompt.id, 'submit', 'old-pw')
+  await first
+  assert.equal(cache.get(key), 'old-pw')
+
+  const second = tool.execute(ARGS, execContext())
+  second.catch(() => {})
+  const retryPrompt = await waitForPrompt(store)
+  assert.equal(retryPrompt.kind, 'password')
+  assert.equal(retryPrompt.attempt, 1)
+  assert.equal(retryPrompt.maxAttempts, 3)
+  assert.match(retryPrompt.lastError, /Sorry/)
+  assert.equal(calls.run.length, 2)
+  assert.equal(calls.run[1].request.password, 'old-pw')
+  assert.equal(cache.get(key), undefined, '认证失败后应立即删除旧缓存')
+  store.answer(retryPrompt.id, 'submit', 'new-pw')
+  const secondValue = await second
+  assert.equal(secondValue.exitCode, 0)
+  assert.equal(calls.run.length, 3)
+  assert.equal(calls.run[2].request.password, 'new-pw')
+  assert.equal(cache.get(key), 'new-pw', '成功的新密码应重新写入缓存')
+
+  const third = await tool.execute(ARGS, execContext())
+  assert.equal(third.exitCode, 0)
+  assert.equal(calls.run.length, 4)
+  assert.equal(calls.run[3].request.password, 'new-pw')
+  assert.deepEqual(store.pending(), [])
+  cache.dispose()
+  store.dispose()
+})
+
+test('密码缓存：TTL 过期后重新弹卡，缓存命中不延长有效期', async () => {
+  let now = 0
+  const store = createPromptStore({ timeoutMs: 5000 })
+  const cache = createPasswordCache({ ttlMs: 900_000, now: () => now })
+  const { executor, calls } = makeExecutor(probeWith(), () => runOk('0\n'))
+  const tool = toolWith({ store, executor, passwordCache: cache })
+
+  const first = tool.execute(ARGS, execContext())
+  first.catch(() => {})
+  const firstPrompt = await waitForPrompt(store)
+  store.answer(firstPrompt.id, 'submit', 'pw-1')
+  await first
+  assert.equal(calls.run.length, 1)
+
+  now = 899_999
+  const second = await tool.execute(ARGS, execContext())
+  assert.equal(second.exitCode, 0)
+  assert.equal(calls.run.length, 2)
+  assert.equal(calls.run[1].request.password, 'pw-1')
+  assert.deepEqual(store.pending(), [])
+
+  now = 900_000
+  const third = tool.execute(ARGS, execContext())
+  third.catch(() => {})
+  const expiredPrompt = await waitForPrompt(store)
+  assert.equal(expiredPrompt.kind, 'password')
+  assert.equal(calls.run.length, 2, '缓存过期后不得再以旧密码执行')
+  store.answer(expiredPrompt.id, 'submit', 'pw-2')
+  const thirdValue = await third
+  assert.equal(thirdValue.exitCode, 0)
+  assert.equal(calls.run.length, 3)
+  assert.equal(calls.run[2].request.password, 'pw-2')
+  cache.dispose()
+  store.dispose()
+})
+
+test('密码缓存：ttl=0 时不缓存，每次都需要密码卡', async () => {
+  const store = createPromptStore({ timeoutMs: 5000 })
+  const cache = createPasswordCache({ ttlMs: 0 })
+  const key = passwordCacheKey(undefined, 'lz')
+  const { executor, calls } = makeExecutor(probeWith(), () => runOk('0\n'))
+  const tool = toolWith({ store, executor, passwordCache: cache })
+
+  const first = tool.execute(ARGS, execContext())
+  first.catch(() => {})
+  const firstPrompt = await waitForPrompt(store)
+  store.answer(firstPrompt.id, 'submit', 'secret-pw')
+  await first
+  assert.equal(calls.run.length, 1)
+  assert.equal(cache.get(key), undefined)
+
+  const second = tool.execute(ARGS, execContext())
+  second.catch(() => {})
+  const secondPrompt = await waitForPrompt(store)
+  assert.equal(secondPrompt.kind, 'password')
+  assert.equal(calls.run.length, 1, '关闭缓存时第二次也不应直接执行')
+  store.answer(secondPrompt.id, 'cancel')
+  await assert.rejects(second, /cancelled the root permission card/)
+  cache.dispose()
+  store.dispose()
+})
+
+test('密码缓存：缓存命中路径的输出仍脱敏缓存密码', async () => {
+  const store = createPromptStore({ timeoutMs: 5000 })
+  const cache = createPasswordCache({ ttlMs: 900_000 })
+  const { executor, calls } = makeExecutor(
+    probeWith(),
+    (_request, index) => index === 2
+      ? runOk('leaked secret-pw here\n', {
+        stdout: { text: 'leaked secret-pw here\n', truncated: true, spillPath: '/tmp/spill' },
+        stderr: { text: 'err secret-pw', truncated: false },
+      })
+      : runOk('0\n'),
+  )
+  const tool = toolWith({ store, executor, passwordCache: cache })
+  const first = tool.execute(ARGS, execContext())
+  first.catch(() => {})
+  const prompt = await waitForPrompt(store)
+  store.answer(prompt.id, 'submit', 'secret-pw')
+  await first
+
+  const second = await tool.execute(ARGS, execContext())
+  assert.equal(calls.run.length, 2)
+  assert.equal(second.stdout.text, 'leaked [redacted] here\n')
+  assert.equal(second.stderr.text, 'err [redacted]')
+  assert.equal(second.stdout.spillPath, undefined)
+  const text = renderOf(tool, second)
+  assert.ok(!text.includes('secret-pw'))
+  assert.match(text, /\[redacted\]/)
+  assert.match(text, /\[output truncated; full output: \(unavailable\)\]/)
+  assert.deepEqual(store.pending(), [])
+  cache.dispose()
+  store.dispose()
+})
+
+test('密码缓存：取消、错误密码与执行失败都不会写入缓存', async () => {
+  const key = passwordCacheKey(undefined, 'lz')
+  {
+    const store = createPromptStore({ timeoutMs: 5000 })
+    const cache = createPasswordCache({ ttlMs: 900_000 })
+    const { executor, calls } = makeExecutor(probeWith(), () => runOk())
+    const tool = toolWith({ store, executor, passwordCache: cache })
+    const done = tool.execute(ARGS, execContext())
+    done.catch(() => {})
+    const prompt = await waitForPrompt(store)
+    store.answer(prompt.id, 'cancel')
+    await assert.rejects(done, /cancelled the root permission card/)
+    assert.equal(calls.run.length, 0)
+    assert.equal(cache.get(key), undefined)
+    cache.dispose()
+    store.dispose()
+  }
+  {
+    const store = createPromptStore({ timeoutMs: 5000 })
+    const cache = createPasswordCache({ ttlMs: 900_000 })
+    const { executor } = makeExecutor(probeWith(), () => runOk('', {
+      completed: false,
+      exitCode: 1,
+      stderr: { text: 'Sorry, try again.\nsudo: 1 incorrect password attempt', truncated: false },
+    }))
+    const tool = toolWith({ store, executor, passwordCache: cache, config: { maxPasswordAttempts: 1 } })
+    const done = tool.execute(ARGS, execContext())
+    done.catch(() => {})
+    const prompt = await waitForPrompt(store)
+    store.answer(prompt.id, 'submit', 'wrong-pw')
+    await assert.rejects(done, /authentication failed after 1 attempt/)
+    assert.equal(cache.get(key), undefined)
+    cache.dispose()
+    store.dispose()
+  }
+  {
+    const store = createPromptStore({ timeoutMs: 5000 })
+    const cache = createPasswordCache({ ttlMs: 900_000 })
+    const { executor } = makeExecutor(probeWith(), () => runOk('', {
+      completed: false,
+      exitCode: 1,
+      stderr: { text: 'lz is not in the sudoers file. This incident will be reported.', truncated: false },
+    }))
+    const tool = toolWith({ store, executor, passwordCache: cache })
+    const done = tool.execute(ARGS, execContext())
+    done.catch(() => {})
+    const prompt = await waitForPrompt(store)
+    store.answer(prompt.id, 'submit', 'some-pw')
+    await assert.rejects(done, /sudo failed on the local machine/)
+    assert.equal(cache.get(key), undefined)
+    cache.dispose()
+    store.dispose()
+  }
+})
+
+test('密码缓存：超时 / 信号结果仅在 stderr 无认证或终端错误时缓存', async () => {
+  const key = passwordCacheKey(undefined, 'lz')
+  for (const [overrides, password] of [
+    [{ completed: false, exitCode: null, timedOut: true, timeoutMs: 5000, stderr: { text: 'partial err', truncated: false } }, 'pw-timeout'],
+    [{ completed: false, exitCode: null, signal: 'SIGKILL', timedOut: false, stderr: { text: 'killed', truncated: false } }, 'pw-signal'],
+  ]) {
+    const store = createPromptStore({ timeoutMs: 5000 })
+    const cache = createPasswordCache({ ttlMs: 900_000 })
+    const { executor } = makeExecutor(probeWith(), () => runOk('partial\n', overrides))
+    const tool = toolWith({ store, executor, passwordCache: cache })
+    const done = tool.execute(ARGS, execContext())
+    done.catch(() => {})
+    const prompt = await waitForPrompt(store)
+    store.answer(prompt.id, 'submit', password)
+    const value = await done
+    assert.ok(value.timedOut || value.signal !== null)
+    assert.equal(cache.get(key), password)
+    cache.dispose()
+    store.dispose()
+  }
+  {
+    const store = createPromptStore({ timeoutMs: 5000 })
+    const cache = createPasswordCache({ ttlMs: 900_000 })
+    const { executor } = makeExecutor(probeWith(), () => runOk('', {
+      completed: false,
+      exitCode: null,
+      signal: 'SIGKILL',
+      timedOut: false,
+      stderr: { text: 'sudo: a terminal is required to read the password', truncated: false },
+    }))
+    const tool = toolWith({ store, executor, passwordCache: cache })
+    const done = tool.execute(ARGS, execContext())
+    done.catch(() => {})
+    const prompt = await waitForPrompt(store)
+    store.answer(prompt.id, 'submit', 'pw-terminal')
+    await assert.rejects(done, /interactive terminal or another authentication method/)
+    assert.equal(cache.get(key), undefined)
+    cache.dispose()
+    store.dispose()
+  }
 })

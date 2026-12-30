@@ -20,7 +20,7 @@
  * `workingDirectoryHost` 投影非空且工具绑定执行主机时显示（值为 host id）。
  *
  * 没有候选时返回 `null`。卡片通过 `useDocumentPortal` 挂到 document.body。每张卡成为队首时先进入
- * 2 秒冷却（首帧无截止点即锁定，截止点在提交后的 effect 里起算）：提交 / 取消（拒绝 / 允许）按钮
+ * 1 秒冷却（首帧无截止点即锁定，截止点在提交后的 effect 里起算）：提交 / 取消（拒绝 / 允许）按钮
  * 禁用、Enter / Esc 作答被拦；密码卡例外，密码输入框与显示 / 隐藏按钮从首帧起就可用，并在卡片
  * 出现时自动聚焦输入框（可直接输入密码）。冷却结束后 document 捕获阶段只接管 Enter（同意 / 提交）
  * 与 Esc（拒绝 / 取消），并在前台卡片上拦下 Tab（不移动 / 不循环焦点）；Space 只在会激活按钮 /
@@ -317,7 +317,7 @@ export function PromptCard({
   activeKeyRef.current = currentKey
   // 冷却截止点只在提交后的 effect 里创建（见下面那个 effect）：当前卡片还没有匹配的截止点时
   // 一律视为锁定，所以首帧 / SSR 一定是锁定态，也不会因为并发渲染延迟提交而缩短冷却。
-  // 同一个 key 已有截止点时不重新计时；任何新卡（首次、直接换卡、清空后重现）都计 2 秒。
+  // 同一个 key 已有截止点时不重新计时；任何新卡（首次、直接换卡、清空后重现）都计 1 秒。
   cooldownRef.current = cooldown
   const coolingDown = isCooldownLocked(cooldown, currentKey, monotonicNow())
   /** 事件 / 提交入口用实时时钟检查同一份冷却状态（不依赖可能滞后的渲染闭包）。 */
@@ -462,7 +462,7 @@ export function PromptCard({
 
   // 冷却从提交 / 可见时起算：首帧没有匹配的截止点，isCooldownLocked 已把它当作锁定；
   // 这里在 effect（提交并绘制后）才写入截止点并触发重渲染。同一个 key 已有截止点时不动，
-  // 因此轮询 / 重渲染不会延长；切到下一条或队列清空后重新出现都会拿到新的 2 秒。
+  // 因此轮询 / 重渲染不会延长；切到下一条或队列清空后重新出现都会拿到新的 1 秒。
   useEffect(() => {
     const stateKey = cooldown?.key ?? null
     if (stateKey === currentKey) return

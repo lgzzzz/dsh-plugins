@@ -8,6 +8,7 @@
 import { resolve as resolvePath } from 'node:path'
 import type { RootPasswordConfig } from './config.ts'
 import type { ToolDefinitionLike, ToolExecutionLike, WorkingDirectoryLike } from './context.ts'
+import { passwordCacheKey, type PasswordCache } from './password-cache.ts'
 import type { PromptAnswer, PromptRequest, PromptStore } from './prompts.ts'
 import { PromptError } from './prompts.ts'
 import type { RunResult, SudoExecutor, SudoMode, ProbeResult } from './executor.ts'
@@ -21,6 +22,8 @@ export interface SudoToolDependencies {
   readonly getWorkingDirectory: () => WorkingDirectoryLike | undefined
   /** 从 `exec.agent` 读请求会话（用于解析工作区）；不传或读不到时为 null。 */
   readonly describeRequester?: (agent: unknown) => PromptRequester | null
+  /** 成功输入后的 sudo 密码短期缓存；不传则关闭缓存。 */
+  readonly passwordCache?: PasswordCache
 }
 
 /** 解析后的参数。 */
@@ -119,6 +122,14 @@ function detailOf(result: RunResult, password?: string): string {
 function redact(text: string, password: string | undefined): string {
   if (password === undefined || password.length < 4) return text
   return text.split(password).join('[redacted]')
+}
+
+/** 判断一次 sudo 密码运行结果是否证明认证成功（可写入密码缓存）。 */
+function isAuthSuccess(result: RunResult, password: string): boolean {
+  if (result.completed) return true
+  if (!result.timedOut && result.signal === null) return false
+  const stderr = redact(result.stderr.text, password)
+  return !AUTH_FAILURE_PATTERN.test(stderr) && !PASSWORD_REQUIRED_PATTERN.test(stderr)
 }
 
 /** 规范化输出值。 */
@@ -246,6 +257,8 @@ const TOOL_DESCRIPTION = [
   'Use this tool instead of `bash` whenever a command needs sudo or root privileges. Pass the command without `sudo`;',
   'the tool performs the privilege elevation itself. Do not ask for the password in chat and never put a password in a command,',
   'script, or environment variable; the user enters it in the card.',
+  'After the user successfully enters a sudo password, later calls on the same execution host and user may run directly with that cached password for a short time without showing the card again.',
+  'The cached password is kept only in host memory and is discarded after a failed authentication, on expiry, or when the plugin unloads.',
   'The command runs in a fresh bash shell with stdin closed, and output is reported like the bash tool (stdout, [stderr],',
   'exit / timeout / signal markers). Interactive commands are not supported.',
 ].join(' ')
@@ -254,6 +267,7 @@ const SECTION_TEXT = [
   'Root access: use `sudo_bash` whenever a command needs root or sudo privileges, including a script or installer that invokes sudo internally.',
   'Do not call `sudo` inside `bash`; DSH asks the user to confirm the exact command and enter the sudo password in a Web card before it runs.',
   'Never ask for the sudo password in chat and never place a password in a command, file, or environment variable.',
+  'After the user approves or enters the sudo password, later calls on the same target and user may execute directly without another card for a short time.',
   'If the user cancels the card or the tool reports a wrong password, stop and ask the user before trying again.',
 ].join(' ')
 
@@ -369,9 +383,32 @@ export function createSudoTool(deps: SudoToolDependencies): ToolDefinitionLike {
         signal,
       })
       const user = probe.user || 'unknown'
+      const cacheKey = passwordCacheKey(target === undefined ? undefined : target.id, user)
       let lastError: string | undefined
+      let skipPasswordless = false
 
-      if (probe.passwordless) {
+      // 命中缓存：跳过密码卡与确认卡，直接以 sudo -S + 缓存密码执行；不刷新 TTL。
+      const cachedPassword = deps.passwordCache?.get(cacheKey)
+      if (cachedPassword !== undefined) {
+        const result = await run('sudo-S', cachedPassword)
+        throwIfAborted(signal)
+        if (isAuthSuccess(result, cachedPassword)) {
+          return canonicalResult(result, cachedPassword, probe.cwd)
+        }
+        // 缓存密码不可用（例如认证失败）立即删除，避免继续使用旧凭据。
+        deps.passwordCache?.delete(cacheKey)
+        const safeStderr = redact(result.stderr.text, cachedPassword)
+        if (AUTH_FAILURE_PATTERN.test(safeStderr)) {
+          lastError = compactError(safeStderr) || undefined
+          skipPasswordless = true
+        } else if (PASSWORD_REQUIRED_PATTERN.test(safeStderr)) {
+          throw new Error(`sudo on ${describeTarget} requires an interactive terminal or another authentication method; sudo_bash cannot complete this. ${detailOf(result, cachedPassword)}`)
+        } else {
+          throw new Error(`sudo failed on ${describeTarget}: ${detailOf(result, cachedPassword)}`)
+        }
+      }
+
+      if (!skipPasswordless && probe.passwordless) {
         if (deps.config.confirmWithoutPassword) {
           const answer = await askPrompt(deps, {
             kind: 'confirm',
@@ -418,7 +455,8 @@ export function createSudoTool(deps: SudoToolDependencies): ToolDefinitionLike {
         throwIfAborted(signal)
         const result = await run('sudo-S', answer.password)
         throwIfAborted(signal)
-        if (result.completed || result.timedOut || result.signal !== null) {
+        if (isAuthSuccess(result, answer.password)) {
+          deps.passwordCache?.set(cacheKey, answer.password)
           return canonicalResult(result, answer.password, probe.cwd)
         }
         const safeStderr = redact(result.stderr.text, answer.password)

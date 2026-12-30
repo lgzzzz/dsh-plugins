@@ -8,13 +8,14 @@
  * - 系统提示区段；浏览器半部在 `src/client/`，负责轮询与渲染模态卡片。
  *
  * 没有 `webServer` 时插件不激活（`inject`），避免注册出无法输入密码的工具。
- * 提示表只存在内存里；插件卸载时等待中的提示全部拒绝。
+ * 提示表与 sudo 密码短期缓存只存在内存里；插件卸载时等待中的提示全部拒绝、缓存清空并取消定时器。
  */
 import { Config, resolveConfig } from './src/host/config.ts'
 import type { HostContext, SystemPromptSurface, WorkingDirectoryLike } from './src/host/context.ts'
 import { createExecutor } from './src/host/executor.ts'
 import { installBashGuard } from './src/host/guard.ts'
 import { registerApi } from './src/host/http.ts'
+import { createPasswordCache } from './src/host/password-cache.ts'
 import { createPromptStore } from './src/host/prompts.ts'
 import { describeRequester } from './src/host/requester.ts'
 import { createSudoTool, TOOL_SECTION_NAME, TOOL_SECTION_TEXT } from './src/host/tool.ts'
@@ -35,6 +36,7 @@ export { Config }
 export function apply(ctx: HostContext, config: unknown): void {
   const resolved = resolveConfig(config)
   const prompts = createPromptStore({ timeoutMs: resolved.promptTimeoutMs })
+  const passwordCache = createPasswordCache({ ttlMs: resolved.passwordCacheTtlMs })
   const executor = createExecutor(ctx)
 
   const report = (message: string, error?: unknown): void => {
@@ -49,6 +51,7 @@ export function apply(ctx: HostContext, config: unknown): void {
   }
 
   ctx.effect(() => () => prompts.dispose(), `${name}: pending prompts`)
+  ctx.effect(() => () => passwordCache.dispose(), `${name}: password cache`)
   ctx.effect(
     () => registerApi(ctx.webServer, prompts, { onError: report }),
     `${name}: root-password-api`,
@@ -58,6 +61,7 @@ export function apply(ctx: HostContext, config: unknown): void {
     config: resolved,
     prompts,
     executor,
+    passwordCache,
     getWorkingDirectory: () => ctx.get('workingDirectory') as WorkingDirectoryLike | undefined,
     describeRequester,
   })
@@ -81,6 +85,9 @@ export function apply(ctx: HostContext, config: unknown): void {
   ctx.logger?.info?.(
     `[${name}] ready (prompt timeout ${Math.round(resolved.promptTimeoutMs / 1000)}s, `
     + `${resolved.maxPasswordAttempts} password attempt${resolved.maxPasswordAttempts === 1 ? '' : 's'}`
+    + (resolved.passwordCacheTtlMs > 0
+      ? `, password cache ${Math.round(resolved.passwordCacheTtlMs / 1000)}s`
+      : ', password cache off')
     + `${resolved.redirectBashSudo ? ', bash sudo guard on' : ''})`,
   )
 }

@@ -509,7 +509,7 @@ test('客户端 apply：注册全局等待卡片注入与 composer 审批占位�
   assert.ok(!markup.includes('允许一次'), '审批卡不再显示「允许一次」')
   assert.ok(markup.includes('拒绝'))
   assert.ok(!markup.includes('sudo 密码'))
-  // 每张卡首次渲染先进入 2 秒冷却：整卡标出冷却态，两个决定按钮都必须禁用。
+  // 每张卡首次渲染先进入 1 秒冷却：整卡标出冷却态，两个决定按钮都必须禁用。
   assert.ok(markup.includes('data-root-password-cooling="true"'))
   assert.ok(markup.includes('aria-disabled="true"'), '非密码卡冷却中整卡应标为不可操作')
   assert.ok((markup.match(/disabled=""/g) ?? []).length >= 2, '冷却中拒绝与允许按钮都应禁用')

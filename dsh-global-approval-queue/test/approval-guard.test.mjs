@@ -1,5 +1,5 @@
 /**
- * 审批卡片防误触守卫：统一的 2 秒冷却、Enter / Esc 语义、Space 原生激活阻断与前台模态判定。
+ * 审批卡片防误触守卫：统一的 1 秒冷却、Enter / Esc 语义、Space 原生激活阻断与前台模态判定。
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -25,54 +25,54 @@ const STATE = { coolingDown: false, busy: false, spaceTarget: 'other' }
 /** 一次 keydown 的最小字段。 */
 const facts = (overrides = {}) => ({ key: 'a', ...overrides })
 
-test('冷却常量统一为 2 秒', () => {
-  assert.equal(CARD_COOLDOWN_MS, 2000)
+test('冷却常量统一为 1 秒', () => {
+  assert.equal(CARD_COOLDOWN_MS, 1000)
 })
 
-test('冷却统一 2 秒：首次、直接换卡、清空后重新出现都计满；同一 key 不延长', () => {
+test('冷却统一 1 秒：首次、直接换卡、清空后重新出现都计满；同一 key 不延长', () => {
   const first = syncCardCooldown(null, 'approval:1', 1000)
-  assert.deepEqual(first, { key: 'approval:1', until: 3000 })
+  assert.deepEqual(first, { key: 'approval:1', until: 2000 })
   assert.equal(syncCardCooldown(first, 'approval:1', 1500), first, '轮询 / 重新渲染不延长同一张卡')
   assert.equal(syncCardCooldown(first, 'approval:1', 5000), first, '冷却到点后仍保留截止点')
   const next = syncCardCooldown(first, 'approval:2', 2000)
-  assert.deepEqual(next, { key: 'approval:2', until: 4000 }, 'A 直接切到 B 仍计满 2 秒')
+  assert.deepEqual(next, { key: 'approval:2', until: 3000 }, 'A 直接切到 B 仍计满 1 秒')
   assert.equal(syncCardCooldown(next, null, 2500), null, '队列清空即释放')
   const reopened = syncCardCooldown(null, 'approval:2', 9000)
-  assert.deepEqual(reopened, { key: 'approval:2', until: 11000 }, '清空后重新出现仍计满 2 秒')
+  assert.deepEqual(reopened, { key: 'approval:2', until: 10000 }, '清空后重新出现仍计满 1 秒')
   const switchedAgain = syncCardCooldown(reopened, 'approval:3', 12000)
-  assert.deepEqual(switchedAgain, { key: 'approval:3', until: 14000 }, '直接换卡即使上一张已计时很久也是 2 秒')
+  assert.deepEqual(switchedAgain, { key: 'approval:3', until: 13000 }, '直接换卡即使上一张已计时很久也是 1 秒')
 })
 
-test('冷却边界：1999ms 仍锁定，2000ms 解锁；剩余时间不为负', () => {
+test('冷却边界：999ms 仍锁定，1000ms 解锁；剩余时间不为负', () => {
   const cooldown = syncCardCooldown(null, 'k', 0)
   assert.equal(isCardCoolingDown(cooldown, 'k', 0), true)
-  assert.equal(isCardCoolingDown(cooldown, 'k', 1999.999), true)
-  assert.equal(isCardCoolingDown(cooldown, 'k', 2000), false, '恰好 2 秒时可操作')
+  assert.equal(isCardCoolingDown(cooldown, 'k', 999.999), true)
+  assert.equal(isCardCoolingDown(cooldown, 'k', 1000), false, '恰好 1 秒时可操作')
   assert.equal(isCardCoolingDown(cooldown, 'other', 0), false, 'key 对不上不算这张卡在冷却')
   assert.equal(isCardCoolingDown(cooldown, null, 0), false)
   assert.equal(isCardCoolingDown(null, 'k', 0), false)
-  assert.equal(cooldownRemaining(cooldown, 0), 2000)
-  assert.equal(cooldownRemaining(cooldown, 1500), 500)
-  assert.equal(cooldownRemaining(cooldown, 2500), 0)
+  assert.equal(cooldownRemaining(cooldown, 0), 1000)
+  assert.equal(cooldownRemaining(cooldown, 500), 500)
+  assert.equal(cooldownRemaining(cooldown, 1500), 0)
   assert.equal(cooldownRemaining(null, 0), 0)
 })
 
-test('直接换卡边界：1999ms 仍锁定，2000ms 解锁', () => {
+test('直接换卡边界：999ms 仍锁定，1000ms 解锁', () => {
   const first = syncCardCooldown(null, 'a', 0)
   const switched = syncCardCooldown(first, 'b', 100)
-  assert.deepEqual(switched, { key: 'b', until: 2100 })
+  assert.deepEqual(switched, { key: 'b', until: 1100 })
   assert.equal(isCardCoolingDown(switched, 'b', 100), true)
-  assert.equal(isCardCoolingDown(switched, 'b', 2099.999), true)
-  assert.equal(isCardCoolingDown(switched, 'b', 2100), false, '换卡恰好 2 秒时可操作')
-  assert.equal(cooldownRemaining(switched, 100), 2000)
-  assert.equal(cooldownRemaining(switched, 2100), 0)
+  assert.equal(isCardCoolingDown(switched, 'b', 1099.999), true)
+  assert.equal(isCardCoolingDown(switched, 'b', 1100), false, '换卡恰好 1 秒时可操作')
+  assert.equal(cooldownRemaining(switched, 100), 1000)
+  assert.equal(cooldownRemaining(switched, 1100), 0)
 })
 
 test('首帧 / 换卡还没有截止点时一律锁定，避免 React 延迟提交吃掉冷却', () => {
   assert.equal(isCooldownLocked(null, 'k', 0), true, '卡片出现但 effect 还没设截止点')
   const cooldown = syncCardCooldown(null, 'k', 100)
-  assert.equal(isCooldownLocked(cooldown, 'k', 2099), true)
-  assert.equal(isCooldownLocked(cooldown, 'k', 2100), false)
+  assert.equal(isCooldownLocked(cooldown, 'k', 1099), true)
+  assert.equal(isCooldownLocked(cooldown, 'k', 1100), false)
   assert.equal(isCooldownLocked(cooldown, 'other', 100), true, '换卡后的首帧尚未有本卡截止点')
   assert.equal(isCooldownLocked(cooldown, null, 100), false, '没有卡片时不锁定')
   assert.equal(isCooldownLocked(null, null, 0), false)
