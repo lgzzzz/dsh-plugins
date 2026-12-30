@@ -10,7 +10,7 @@ import type { ApprovalArgumentRow, ApprovalArgumentView } from './queue.ts'
 export interface ApprovalArgumentsProps {
   /** 参数区容器 id，供卡片 `aria-describedby` 使用。 */
   readonly id?: string
-  /** `approvalArguments()` 的结果；null 表示没有关联到 tool/call。 */
+  /** `approvalArguments()` 的结果；null 表示没有关联到工具调用。 */
   readonly view: ApprovalArgumentView | null
   /** 已在命令块展示的参数名（bash 的 `command` / terminal_send 的 `text`）。 */
   readonly omitKey?: string | null

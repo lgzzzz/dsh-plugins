@@ -7,7 +7,8 @@
  * — sudo 提示：显示目标、目录、模型用途、工作区与**完整命令**；用户确认或输入
  *   sudo 密码。密码只存在于本地 React 状态和一次 POST 请求体里，不写 storage、不写草稿、不打印日志。
  * — 工具审批：不设标题，从远程主机 / 工作区 / 工具行开始，依次显示本地化原因与
- *   从关联 `tool/call` 读到的完整命令 / 参数（命令块不设标题，参数区不显示「工具参数」标题）；
+ *   从关联的 `tool/call`（顶层调用，或 `run_code` / PTC 嵌套的 `tool/ptc-dispatch-start` /
+ *   `tool/ptc-dispatch` 子调用）读到的完整命令 / 参数（命令块不设标题，参数区不显示「工具参数」标题）；
  *   对话框以 `aria-label`（`工具 <工具名>`）保留可访问名称；调用
  *   `PendingApproval.answer('allowed-once' | 'rejected')` 作答，不复制也不改写宿主审批。
  * — approval-intent question：按上游共享审批卡字段渲染标题 / 描述 / subject / warning / remember /
@@ -135,7 +136,7 @@ export interface PromptCardProps {
   readonly sessionList: SnapshotSource<SessionListState>
   /** 工作区列表快照（`ctx.workspaces.list`），用于解析请求会话所属的「工作区」。 */
   readonly workspaceList: SnapshotSource<WorkspaceListSnapshot>
-  /** 会话控制服务；只在审批卡显示期间按需 retain 会话读取对应 tool/call 的命令。 */
+  /** 会话控制服务；只在审批卡显示期间按需 retain 会话读取对应工具调用（含 PTC 子调用）的命令。 */
   readonly sessions: ISessions
   /** 解析审批 displayReason 的本地化文案（`ctx.locale.resolveText`）。 */
   readonly resolveText: (text: ApprovalDisplayReason) => string
@@ -502,8 +503,8 @@ export function PromptCard({
     }
   }, [coolingDown, currentKey])
 
-  // 审批卡显示期间短暂 retain 对应会话，从事件窗口里找该 callId 的 tool/call 取完整参数；
-  // 审批请求与事件日志是两条链路：订阅 eventSource 直到解析出调用（可能稍后才 append），
+  // 审批卡显示期间短暂 retain 对应会话，从事件窗口里找该 callId 的 tool/call 或 PTC 子调用
+  // 取完整参数；审批请求与事件日志是两条链路：订阅 eventSource 直到解析出调用（可能稍后才 append），
   // 答完 / 换队首 / 卸载时停止观察并释放。取不到就只是不显示参数区，不影响作答。
   const approvalCallId = approval?.callId === undefined ? null : String(approval.callId)
   const approvalToolName = approval?.toolName ?? null
@@ -538,7 +539,7 @@ export function PromptCard({
         stopHost = typeof unsubscribe === 'function' ? unsubscribe : undefined
         publishHost()
       } catch {
-        // 投影缺失 / 不可读：不显示远程主机行，不影响下面的 tool/call 命令读取与作答。
+        // 投影缺失 / 不可读：不显示远程主机行，不影响下面的工具调用参数读取与作答。
       }
       const resolveCall = (entries: readonly unknown[]): ApprovalToolCall | null => approvalCallId !== null
         ? approvalToolCallFromEntries(entries, approvalCallId)

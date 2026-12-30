@@ -549,6 +549,123 @@ test('approvalToolCallFromEntries 按 callId 返回工具名与原始 arguments'
   assert.equal(approvalToolCallFromEntries([null, {}, { type: 'event' }, { type: 'event', event: { type: 'tool/call' } }], 'call-1'), null)
 })
 
+test('approvalToolCallFromEntries：从 PTC 子调用事件按 subCallId 解析，start 优先于 dispatch', () => {
+  const ptc = (type, subCallId, name, args) => ({
+    type: 'event',
+    event: {
+      type,
+      data: { rootCallId: 'call_x', parentCallId: 'call_x', subCallId, name, arguments: args },
+    },
+  })
+  const args = { command: 'git push', description: '推送分支' }
+  assert.deepEqual(
+    approvalToolCallFromEntries([ptc('tool/ptc-dispatch-start', 'call_x:ptc:1', 'bash', args)], 'call_x:ptc:1'),
+    { name: 'bash', arguments: JSON.stringify(args) },
+  )
+  assert.deepEqual(
+    approvalToolCallFromEntries([ptc('tool/ptc-dispatch', 'call_x:ptc:2', 'read', { file_path: '/tmp/a.ts' })], 'call_x:ptc:2'),
+    { name: 'read', arguments: '{"file_path":"/tmp/a.ts"}' },
+    '只有 tool/ptc-dispatch 时也能解析',
+  )
+  assert.deepEqual(
+    approvalToolCallFromEntries([
+      ptc('tool/ptc-dispatch', 'call_x:ptc:1', 'bash', { command: 'echo dispatch' }),
+      ptc('tool/ptc-dispatch-start', 'call_x:ptc:1', 'bash', { command: 'echo start' }),
+    ], 'call_x:ptc:1'),
+    { name: 'bash', arguments: '{"command":"echo start"}' },
+    'start 优先于 dispatch（即使 dispatch 在窗口里更靠前）',
+  )
+  assert.deepEqual(
+    approvalToolCallFromEntries([
+      ptc('tool/ptc-dispatch-start', 'call_x:ptc:3', 'bash', { command: 'echo start' }),
+      ptc('tool/ptc-dispatch', 'call_x:ptc:3', 'bash', { command: 'echo dispatch' }),
+    ], 'call_x:ptc:3'),
+    { name: 'bash', arguments: '{"command":"echo start"}' },
+  )
+  assert.deepEqual(
+    approvalToolCallFromEntries([
+      { type: 'event', event: { type: 'tool/call', data: { callId: 'call-1', name: 'bash', arguments: '{"command":"top"}' } } },
+      ptc('tool/ptc-dispatch-start', 'call-1', 'bash', { command: 'nested' }),
+    ], 'call-1'),
+    { name: 'bash', arguments: '{"command":"top"}' },
+    '顶层 tool/call 匹配优先且行为不变',
+  )
+  assert.equal(
+    approvalToolCallFromEntries([ptc('tool/ptc-dispatch-start', 'call_x:ptc:9', 'bash', { command: 'other' })], 'call_x:ptc:1'),
+    null,
+  )
+})
+
+test('approvalToolCallFromEntries：畸形 PTC 事件安全跳过并返回 null', () => {
+  const ptc = (type, data) => ({ type: 'event', event: { type, data } })
+  const circular = {}
+  circular.self = circular
+  const malformed = [
+    ptc('tool/ptc-dispatch-start', { subCallId: 'call_x:ptc:1', name: 'bash' }),
+    ptc('tool/ptc-dispatch-start', { subCallId: 'call_x:ptc:1', name: 42, arguments: { command: 'id' } }),
+    ptc('tool/ptc-dispatch-start', { subCallId: 'call_x:ptc:1', arguments: { command: 'id' } }),
+    ptc('tool/ptc-dispatch-start', { subCallId: 'call_x:ptc:1', name: 'bash', arguments: undefined }),
+    ptc('tool/ptc-dispatch-start', { subCallId: 'call_x:ptc:1', name: 'bash', arguments: circular }),
+    ptc('tool/ptc-dispatch-start', { subCallId: 'call_x:ptc:1', name: 'bash', arguments: 1n }),
+    ptc('tool/ptc-dispatch', { subCallId: 'call_x:ptc:1', name: 'bash', arguments: undefined }),
+    ptc('tool/ptc-dispatch-start', { subCallId: 42, name: 'bash', arguments: { command: 'id' } }),
+    ptc('tool/ptc-dispatch-start', null),
+    { type: 'transient', event: { type: 'tool/ptc-dispatch-start', data: { subCallId: 'call_x:ptc:1', name: 'bash', arguments: { command: 'id' } } } },
+    { type: 'transient', event: { type: 'tool/ptc-dispatch', data: { subCallId: 'call_x:ptc:1', name: 'bash', arguments: { command: 'id' } } } },
+  ]
+  for (let index = 0; index < malformed.length; index += 1) {
+    assert.equal(approvalToolCallFromEntries([malformed[index]], 'call_x:ptc:1'), null, `畸形 PTC 事件 #${index}`)
+  }
+  assert.equal(
+    approvalToolCallFromEntries([null, 'x', {}, { type: 'event', event: { type: 'tool/ptc-dispatch-start' } }], 'call_x:ptc:1'),
+    null,
+  )
+})
+
+test('approvalCommandFromEntries：从 PTC bash 子调用提取完整 command', () => {
+  const command = 'git add -A && git commit -m "修复审批卡"'
+  const start = {
+    type: 'event',
+    event: {
+      type: 'tool/ptc-dispatch-start',
+      data: {
+        subCallId: 'call_x:ptc:1',
+        name: 'bash',
+        arguments: { description: '提交改动', command, timeoutMs: 30000, justification: '需要提交' },
+      },
+    },
+  }
+  assert.equal(approvalCommandFromEntries([start], 'call_x:ptc:1'), command)
+  const multiline = `${'echo line\n'.repeat(10)}echo end`
+  const dispatch = {
+    type: 'event',
+    event: {
+      type: 'tool/ptc-dispatch',
+      data: {
+        subCallId: 'call_x:ptc:2',
+        name: 'bash',
+        arguments: { command: multiline, description: '多行命令' },
+      },
+    },
+  }
+  assert.equal(approvalCommandFromEntries([dispatch], 'call_x:ptc:2'), multiline)
+  const terminal = {
+    type: 'event',
+    event: {
+      type: 'tool/ptc-dispatch-start',
+      data: { subCallId: 'call_x:ptc:3', name: 'terminal_send', arguments: { text: 'npm test\n', submit: true } },
+    },
+  }
+  assert.equal(approvalCommandFromEntries([terminal], 'call_x:ptc:3'), 'npm test\n')
+  assert.equal(approvalCommandFromEntries([{
+    type: 'event',
+    event: {
+      type: 'tool/ptc-dispatch-start',
+      data: { subCallId: 'call_x:ptc:1', name: 'bash', arguments: { description: '缺 command' } },
+    },
+  }], 'call_x:ptc:1'), null)
+})
+
 test('approvalArguments：按顶层参数顺序显示字符串、标量、对象与数组', () => {
   const view = approvalArguments(JSON.stringify({
     label: '查看文件',
@@ -749,6 +866,38 @@ test('watchApprovalToolCall：审批先到、tool/call 后 append 的时序也�
   assert.deepEqual(found2, [], '清理后晚到的事件不应再触发回调')
 })
 
+test('watchApprovalToolCall：审批先到、PTC start 后 append 的时序也能拿到子调用并解除订阅', () => {
+  let entries = []
+  const listeners = new Set()
+  const source = {
+    getSnapshot: () => ({ entries }),
+    subscribe(listener) {
+      listeners.add(listener)
+      return () => listeners.delete(listener)
+    },
+  }
+  const found = []
+  const stop = watchApprovalToolCall(
+    source,
+    list => approvalToolCallFromEntries(list, 'call_x:ptc:1'),
+    call => found.push(call),
+  )
+  assert.equal(listeners.size, 1)
+  assert.deepEqual(found, [])
+  entries = [{
+    type: 'event',
+    event: {
+      type: 'tool/ptc-dispatch-start',
+      data: { subCallId: 'call_x:ptc:1', name: 'bash', arguments: { command: 'git diff --stat' } },
+    },
+  }]
+  for (const listener of [...listeners]) listener()
+  assert.deepEqual(found, [{ name: 'bash', arguments: '{"command":"git diff --stat"}' }])
+  assert.equal(listeners.size, 0, '找到后应自动解除订阅')
+  stop()
+  assert.equal(listeners.size, 0)
+})
+
 test('approvalFallbackToolCallFromEntries：仅在缺少 callId 时取最近未结算的同名工具调用', () => {
   const call = (callId, name, args) => ({
     type: 'event', event: { type: 'tool/call', data: { callId, name, arguments: args } },
@@ -778,6 +927,75 @@ test('approvalFallbackToolCallFromEntries：仅在缺少 callId 时取最近未�
     result('old'),
   ], 'bash'), null)
   assert.equal(approvalFallbackToolCallFromEntries([null, {}, { type: 'event' }], 'bash'), null)
+})
+
+test('approvalFallbackToolCallFromEntries：支持未结算的 PTC 同名调用并与 tool/call 按窗口顺序取最近', () => {
+  const call = (callId, name, args) => ({
+    type: 'event', event: { type: 'tool/call', data: { callId, name, arguments: args } },
+  })
+  const result = toolCallId => ({
+    type: 'event', event: { type: 'tool/result', data: { message: { toolCallId } } },
+  })
+  const ptcStart = (subCallId, name, args) => ({
+    type: 'event', event: { type: 'tool/ptc-dispatch-start', data: { subCallId, name, arguments: args } },
+  })
+  const ptcDispatch = subCallId => ({
+    type: 'event', event: { type: 'tool/ptc-dispatch', data: { subCallId } },
+  })
+  assert.deepEqual(
+    approvalFallbackToolCallFromEntries([
+      call('old', 'bash', '{"command":"echo old"}'),
+      ptcStart('call_x:ptc:1', 'bash', { command: 'git status' }),
+    ], 'bash'),
+    { name: 'bash', arguments: '{"command":"git status"}' },
+    '取未结算的同名 PTC 子调用',
+  )
+  assert.deepEqual(
+    approvalFallbackToolCallFromEntries([
+      ptcStart('call_x:ptc:1', 'bash', { command: 'git status' }),
+      call('new', 'bash', '{"command":"git push"}'),
+    ], 'bash'),
+    { name: 'bash', arguments: '{"command":"git push"}' },
+    '后出现的直接 tool/call 更近',
+  )
+  assert.deepEqual(
+    approvalFallbackToolCallFromEntries([
+      call('old', 'bash', '{"command":"echo old"}'),
+      ptcStart('call_x:ptc:1', 'bash', { command: 'git status' }),
+      ptcStart('call_x:ptc:2', 'read', { file_path: '/tmp/a' }),
+      call('newer', 'bash', '{"command":"git push"}'),
+      result('newer'),
+    ], 'bash'),
+    { name: 'bash', arguments: '{"command":"git status"}' },
+    '已结算的最近直接调用跳过，留下同名的 PTC 子调用',
+  )
+  assert.equal(
+    approvalFallbackToolCallFromEntries([
+      ptcStart('call_x:ptc:1', 'bash', { command: 'git status' }),
+      ptcDispatch('call_x:ptc:1'),
+    ], 'bash'),
+    null,
+    '被 tool/ptc-dispatch 结算后不再返回',
+  )
+  assert.deepEqual(
+    approvalFallbackToolCallFromEntries([
+      call('old', 'bash', '{"command":"echo old"}'),
+      ptcStart('call_x:ptc:1', 'bash', { command: 'git status' }),
+      ptcDispatch('call_x:ptc:1'),
+    ], 'bash'),
+    { name: 'bash', arguments: '{"command":"echo old"}' },
+    '结算 PTC 子调用后回退到更早的未结算直接调用',
+  )
+  assert.equal(
+    approvalFallbackToolCallFromEntries([
+      { type: 'event', event: { type: 'tool/ptc-dispatch-start', data: { subCallId: 'call_x:ptc:1', name: 'bash', arguments: undefined } } },
+      { type: 'event', event: { type: 'tool/ptc-dispatch-start', data: { subCallId: 7, name: 'bash', arguments: { command: 'x' } } } },
+      { type: 'event', event: { type: 'tool/ptc-dispatch-start', data: { subCallId: 'call_x:ptc:2', name: 'read', arguments: { file_path: '/a' } } } },
+      { type: 'transient', event: { type: 'tool/ptc-dispatch-start', data: { subCallId: 'call_x:ptc:3', name: 'bash', arguments: { command: 'x' } } } },
+    ], 'bash'),
+    null,
+    '畸形或非持久 PTC 事件不作候选',
+  )
 })
 
 test('remoteHostOf：合法投影解析 host id 与可选 cwd；null / 缺 id / 空 id / 坏值返回 null', () => {

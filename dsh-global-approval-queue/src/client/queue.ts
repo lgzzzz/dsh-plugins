@@ -517,10 +517,11 @@ export function approvalRequester(sessionId: string, list: SessionListState | un
 }
 
 /**
- * 读一次 tool/call 的参数并取「完整命令」：`terminal_send` 取 `text`，其他工具（如 `bash`）取
- * `command`——与 dsh-client-ui-chat 的 ApprovalCommand 同口径。非对象、坏 JSON、缺失或空串都返回 null。
- * @param toolName - tool/call 事件里的工具名。
- * @param argsRaw - 事件里未解析的 arguments JSON 字符串。
+ * 读一次工具调用的参数并取「完整命令」：`terminal_send` 取 `text`，其他工具（如 `bash`）取
+ * `command`——与 dsh-client-ui-chat 的 ApprovalCommand 同口径。参数既来自 `tool/call` 的字符串，
+ * 也来自 PTC 子调用事件 `arguments` 序列化后的文本。非对象、坏 JSON、缺失或空串都返回 null。
+ * @param toolName - 工具调用里的工具名。
+ * @param argsRaw - 工具调用的 arguments JSON 文本。
  * @returns 命令文本，或 null。
  */
 export function commandOfToolCall(toolName: string, argsRaw: string): string | null {
@@ -665,11 +666,12 @@ function argumentValueRow(key: string, value: unknown): ApprovalArgumentRow {
 }
 
 /**
- * 把 tool/call 的原始 arguments JSON 变成审批卡可展示的键值行。坏 JSON 回退为原始文本；
+ * 把工具调用的 arguments JSON 文本（顶层 tool/call 或序列化后的 PTC 子调用参数）变成审批卡
+ * 可展示的键值行。坏 JSON 回退为原始文本；
  * 非对象 JSON 显示格式化值；空对象 / 空字符串视为无参数。顶层 description / sandbox_permissions /
  * justification / timeoutMs 不显示；过滤后没有剩余行时 empty 仍为 false，组件因此返回 null、不渲染参数区。
  * 嵌套对象里的同名字段保留。任何值超过展示上限都会截断并在结果里保留原长度，由 UI 标注。
- * @param argsRaw - tool/call 事件里的未解析 arguments 字符串。
+ * @param argsRaw - 工具调用的 arguments JSON 文本（顶层 tool/call 字符串或 PTC 参数序列化结果）。
  * @returns 参数视图。
  */
 export function approvalArguments(argsRaw: string): ApprovalArgumentView {
@@ -697,20 +699,87 @@ export function approvalArguments(argsRaw: string): ApprovalArgumentView {
   }
 }
 
-/** 与审批 callId 对应的 tool/call 事件原始内容。 */
+/** 与审批 callId 对应的工具调用事件原始内容（顶层 `tool/call` 或 PTC 子调用）。 */
 export interface ApprovalToolCall {
-  /** tool/call 事件里的工具名。 */
+  /** 工具调用里的工具名。 */
   readonly name: string
-  /** tool/call 事件里的原始 arguments 字符串（尚未解析）。 */
+  /** 工具调用的 arguments JSON 文本（PTC 子调用的对象参数已序列化）。 */
   readonly arguments: string
 }
 
+/** PTC 子调用事件的类型，按解析审批 callId 的优先级排序：`start` 优先于 `dispatch`。 */
+const PTC_DISPATCH_EVENT_TYPES: readonly string[] = Object.freeze([
+  'tool/ptc-dispatch-start',
+  'tool/ptc-dispatch',
+])
+
 /**
- * 在会话事件窗口里找与审批 callId 对应的 tool/call。
- * 取不到（没有该 call、窗口未加载到、事件缺少字段）时返回 null。
+ * 取一条持久会话事件（`record.type === 'event'`）的 data 对象。
+ * 非持久事件、事件类型不符或 data 不是对象时返回 null。
+ * @param entry - 会话事件窗口里的一项。
+ * @param eventType - 期望的会话事件类型。
+ * @returns 事件的 data 对象，或 null。
+ */
+function persistentEventDataOf(entry: unknown, eventType: string): Record<string, unknown> | null {
+  if (typeof entry !== 'object' || entry === null) return null
+  const record = entry as { readonly type?: unknown; readonly event?: unknown }
+  if (record.type !== 'event') return null
+  if (typeof record.event !== 'object' || record.event === null) return null
+  const event = record.event as { readonly type?: unknown; readonly data?: unknown }
+  if (event.type !== eventType) return null
+  if (typeof event.data !== 'object' || event.data === null) return null
+  return event.data as Record<string, unknown>
+}
+
+/**
+ * 把 PTC 子调用事件 data 里的 `arguments`（JSON 规范化后的对象等）序列化为 JSON 文本。
+ * 缺字段、`undefined` 或无法序列化（循环引用、BigInt 等）时返回 null。
+ * @param value - 事件的 data.arguments。
+ * @returns JSON 文本，或 null。
+ */
+function serializePtcArguments(value: unknown): string | null {
+  if (value === undefined) return null
+  try {
+    const text = JSON.stringify(value)
+    return typeof text === 'string' ? text : null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * 从指定类型的 PTC 子调用事件里按 `subCallId` 找工具调用。
+ * @param entries - 会话事件窗口。
+ * @param callId - 审批 callId（PTC 场景下是 subCallId）。
+ * @param eventType - 要扫描的事件类型。
+ * @returns 工具名与 JSON 文本参数，或 null。
+ */
+function ptcToolCallFromEntries(
+  entries: readonly unknown[],
+  callId: string,
+  eventType: string,
+): ApprovalToolCall | null {
+  for (const entry of entries) {
+    const data = persistentEventDataOf(entry, eventType)
+    if (data === null) continue
+    if (data.subCallId !== callId) continue
+    if (typeof data.name !== 'string') continue
+    const args = serializePtcArguments(data.arguments)
+    if (args === null) continue
+    return { name: data.name, arguments: args }
+  }
+  return null
+}
+
+/**
+ * 在会话事件窗口里找与审批 callId 对应的工具调用：先按 `data.callId` 匹配顶层 `tool/call`，
+ * 匹配不到时再扫描 PTC 子调用事件 `tool/ptc-dispatch-start`（优先）与 `tool/ptc-dispatch`，
+ * 按 `data.subCallId` 匹配并把 `data.arguments`（通常为对象）序列化为 JSON 文本。
+ * 只识别 `record.type === 'event'` 的持久事件；取不到（没有该调用、窗口未加载到、事件缺少字段
+ * 或参数无法序列化）时返回 null。
  * @param entries - `eventSource.getSnapshot().entries`（结构子集）。
  * @param callId - PendingApproval.callId。
- * @returns 工具名与原始参数，或 null。
+ * @returns 工具名与参数 JSON 文本，或 null。
  */
 export function approvalToolCallFromEntries(entries: readonly unknown[], callId: string): ApprovalToolCall | null {
   for (const entry of entries) {
@@ -726,12 +795,18 @@ export function approvalToolCallFromEntries(entries: readonly unknown[], callId:
     if (typeof data.name !== 'string' || typeof data.arguments !== 'string') return null
     return { name: data.name, arguments: data.arguments }
   }
+  for (const eventType of PTC_DISPATCH_EVENT_TYPES) {
+    const call = ptcToolCallFromEntries(entries, callId, eventType)
+    if (call !== null) return call
+  }
   return null
 }
 
 /**
- * 审批没有 callId 时的保守回退：在同一会话窗口里找同工具名、尚无 tool/result 的最近一次
- * tool/call。只在调用方明确没有 callId 时使用，避免正常审批被错误的 call 抢占。
+ * 审批没有 callId 时的保守回退：在同一会话窗口里找同工具名、尚无结果（`tool/result` 或
+ * PTC `tool/ptc-dispatch`）的最近一次工具调用，包含顶层 `tool/call` 与 PTC 子调用
+ * `tool/ptc-dispatch-start`（以 `subCallId` 为键，`arguments` 序列化为 JSON 文本）。
+ * 只在调用方明确没有 callId 时使用，避免正常审批被错误的 call 抢占。
  * @param entries - 会话事件窗口。
  * @param toolName - 审批工具名。
  * @returns 最近一个未结算的同名工具调用，或 null。
@@ -750,6 +825,7 @@ export function approvalFallbackToolCallFromEntries(
     if (typeof event.data !== 'object' || event.data === null) continue
     const data = event.data as {
       readonly callId?: unknown
+      readonly subCallId?: unknown
       readonly name?: unknown
       readonly arguments?: unknown
       readonly message?: unknown
@@ -768,6 +844,19 @@ export function approvalFallbackToolCallFromEntries(
         : undefined
       const callId = message?.toolCallId ?? data.callId
       if (typeof callId === 'string') settled.add(callId)
+      continue
+    }
+    if (event.type === 'tool/ptc-dispatch-start') {
+      if (typeof data.name === 'string'
+        && data.name === toolName
+        && typeof data.subCallId === 'string') {
+        const args = serializePtcArguments(data.arguments)
+        if (args !== null) calls.set(data.subCallId, { name: data.name, arguments: args })
+      }
+      continue
+    }
+    if (event.type === 'tool/ptc-dispatch') {
+      if (typeof data.subCallId === 'string') settled.add(data.subCallId)
     }
   }
   const live = [...calls.entries()].filter(([callId]) => !settled.has(callId))
@@ -781,10 +870,11 @@ export interface ApprovalEventSourceLike {
 }
 
 /**
- * 持续观察会话事件窗口，直到解析出目标 tool/call 或调用方清理。审批请求与事件日志是两条
- * 独立链路，审批可能先到、tool/call 之后才 append；只在 ready 时读一次快照会永久丢命令。
+ * 持续观察会话事件窗口，直到解析出目标工具调用（顶层 `tool/call` 或 PTC 子调用）或调用方清理。
+ * 审批请求与事件日志是两条独立链路，审批可能先到、调用事件之后才 append；只在 ready 时读一次
+ * 快照会永久丢命令。
  * @param eventSource - `sessions.retain` 返回的 eventSource。
- * @param resolve - 从当前事件窗口解析 tool/call。
+ * @param resolve - 从当前事件窗口解析工具调用。
  * @param onFound - 找到后的回调（只会调用一次）。
  * @returns 停止订阅并释放监听的清理函数。
  */
@@ -820,8 +910,9 @@ export function watchApprovalToolCall(
 }
 
 /**
- * 在会话事件窗口里找与审批 callId 对应的 tool/call，并取出可展示的完整命令。
- * 取不到（没有该 call、窗口未加载到、坏 JSON、非命令类工具）时返回 null，卡片只是不显示命令。
+ * 在会话事件窗口里找与审批 callId 对应的工具调用（顶层 `tool/call` 或 PTC 子调用），并取出
+ * 可展示的完整命令。取不到（没有该调用、窗口未加载到、坏 JSON、非命令类工具）时返回 null，
+ * 卡片只是不显示命令。
  * @param entries - `eventSource.getSnapshot().entries`（结构子集）。
  * @param callId - PendingApproval.callId。
  * @returns 命令文本，或 null。
