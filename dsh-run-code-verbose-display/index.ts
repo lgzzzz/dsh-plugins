@@ -1,6 +1,6 @@
 /**
  * 宿主半部：启动期给上游 `dsh-client-ui-tool` 的客户端产物打补丁，让 `run_code`
- * 去掉程序头行，把描述并入源代码行，并让源代码行与直接子调用同级显示。
+ * 去掉程序头行，把描述并入源代码行，让源代码行与直接子调用同级显示；失败时仍显示描述。
  * 补丁逻辑与边界见 src/patch.ts 与 docs/dsh-run-code-verbose-display.md。
  */
 import type { Context } from '@deepseek-ai/cordis'

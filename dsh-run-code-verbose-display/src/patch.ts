@@ -3,10 +3,11 @@
  *
  * 上游 `dsh-client-ui-tool` 的 `ToolCallBranch` 用 `ProgramCallBranch` 渲染 `run_code`：
  * 外层 `ProgramCallRow` 显示活动标题、子调用计数与描述，源代码行和子调用缩进挂在下面。
- * 这里在宿主启动期做两处改写：`SourceCodeRow` 对 `run_code` 显示描述；`ToolCallBranch`
- * 为 `run_code` 插入不带 `.nested` 的扁平分支，并把 `ProgramCallBranch` 留给 `cua_run_code`。
+ * 这里在宿主启动期做两处改写：`SourceCodeRow` 对 `run_code` 显示描述，并在失败时不再用
+ * 错误首行覆盖它；`ToolCallBranch` 为 `run_code` 插入不带 `.nested` 的扁平分支，并把
+ * `ProgramCallBranch` 留给 `cua_run_code`。
  *
- * 补丁带版本标记、写后校验与原文备份；v1 旧补丁会先还原上游表达式再升级到 v2。
+ * 补丁带版本标记、写后校验与原文备份；v1 / v2 旧补丁会先还原干净原文再升级到 v3。
  * 卸载时只有文件仍是本插件写下的那份才恢复。
  */
 import { existsSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
@@ -18,7 +19,7 @@ export const UPSTREAM_ID = '@deepseek-ai/dsh-client-ui-tool'
 export const MARKER_BASE = 'dsh-run-code-verbose'
 
 /** 补丁版本。结构或改写范围变化时递增，旧标记按 legacy 处理。 */
-export const PATCH_VERSION = 2
+export const PATCH_VERSION = 3
 
 /** 当前补丁标记。 */
 export const MARKER = `${MARKER_BASE}:v${PATCH_VERSION}`
@@ -27,10 +28,16 @@ export const MARKER = `${MARKER_BASE}:v${PATCH_VERSION}`
 export const MARKER_COMMENT = `/*${MARKER}*/`
 
 /** 旧版 v1 补丁标记。 */
-export const LEGACY_MARKER = `${MARKER_BASE}:v1`
+export const LEGACY_V1_MARKER = `${MARKER_BASE}:v1`
 
 /** 旧版 v1 补丁标记注释。 */
-export const LEGACY_MARKER_COMMENT = `/*${LEGACY_MARKER}*/`
+export const LEGACY_V1_MARKER_COMMENT = `/*${LEGACY_V1_MARKER}*/`
+
+/** 旧版 v2 补丁标记。 */
+export const LEGACY_V2_MARKER = `${MARKER_BASE}:v2`
+
+/** 旧版 v2 补丁标记注释。 */
+export const LEGACY_V2_MARKER_COMMENT = `/*${LEGACY_V2_MARKER}*/`
 
 /** 原文备份后缀：放在上游产物旁边，卸载时据此恢复。 */
 export const BACKUP_SUFFIX = `.${MARKER_BASE}.orig`
@@ -39,13 +46,16 @@ export const BACKUP_SUFFIX = `.${MARKER_BASE}.orig`
 export const ORIGINAL_EXPRESSION = 'expanded:programCallsOpen||opened,collapsible:!programCallsOpen'
 
 /** v1 写下的表达式；升级时据此还原干净原文。 */
-export const LEGACY_PATCHED_EXPRESSION = `expanded:programCallsOpen||opened||toolName===\`run_code\`,collapsible:!(programCallsOpen||toolName===\`run_code\`)${LEGACY_MARKER_COMMENT}`
+export const LEGACY_V1_PATCHED_EXPRESSION = `expanded:programCallsOpen||opened||toolName===\`run_code\`,collapsible:!(programCallsOpen||toolName===\`run_code\`)${LEGACY_V1_MARKER_COMMENT}`
 
-/** 上游 `SourceCodeRow` 传入空摘要的锚点（0.4.1-alpha.1 的唯一写法）。 */
-export const ORIGINAL_SUMMARY_ANCHOR = 'title:t(model.titleKey),summary:``,bodyRaw:model.bodyRaw'
+/** 上游 `SourceCodeRow` 的完整属性锚点（0.4.1-alpha.1 的唯一写法）。 */
+export const ORIGINAL_SOURCE_ROW_ANCHOR = 'title:t(model.titleKey),summary:``,bodyRaw:model.bodyRaw,output:model.output,errorSummary:model.errorSummary,state:model.state'
 
-/** 改写后：仅 `run_code` 在源代码行显示描述，并带当前补丁标记。 */
-export const PATCHED_SUMMARY = `title:t(model.titleKey),summary:toolName===\`run_code\`?model.summary:\`\`${MARKER_COMMENT},bodyRaw:model.bodyRaw`
+/** 改写后：`run_code` 在失败时仍显示描述，不带失败摘要；末尾带当前补丁标记。 */
+export const PATCHED_SOURCE_ROW = `title:t(model.titleKey),summary:toolName===\`run_code\`?model.summary:\`\`,bodyRaw:model.bodyRaw,output:model.output,errorSummary:toolName===\`run_code\`?null:model.errorSummary,state:model.state${MARKER_COMMENT}`
+
+/** v2 写下的 `SourceCodeRow` 段；升级时据此还原干净原文。 */
+export const LEGACY_V2_PATCHED_SOURCE_ROW = `title:t(model.titleKey),summary:toolName===\`run_code\`?model.summary:\`\`${LEGACY_V2_MARKER_COMMENT},bodyRaw:model.bodyRaw,output:model.output,errorSummary:model.errorSummary,state:model.state`
 
 /** 上游 `ToolCallBranch` 代码分支的锚点（0.4.1-alpha.1 的唯一写法）。 */
 export const ORIGINAL_BRANCH_ANCHOR = 'children:classifyTool(toolName)===\`code\`?'
@@ -69,7 +79,7 @@ export interface PatchResult {
   readonly text?: string
   /** 失败原因：锚点缺失或补丁结构校验失败。 */
   readonly issue?: string
-  /** `text` 是否来自旧版 v1 补丁的升级。 */
+  /** `text` 是否来自旧版补丁的升级。 */
   readonly legacyUpgraded?: boolean
   /** 从旧版补丁还原出的干净原文；仅 `legacyUpgraded` 时有值。 */
   readonly original?: string
@@ -93,25 +103,26 @@ function occurrences(text: string, needle: string): number {
 export function validatePatchedText(text: string): string | undefined {
   const markerCount = occurrences(text, MARKER_COMMENT)
   if (markerCount !== 1) return `最新标记 ${markerCount} 处，应为 1 处`
-  if (text.includes(LEGACY_MARKER_COMMENT)) return '旧版 v1 标记仍然存在'
-  if (occurrences(text, PATCHED_SUMMARY) !== 1) return '没有 run_code 源代码行摘要改写'
+  if (text.includes(LEGACY_V1_MARKER_COMMENT)) return '旧版 v1 标记仍然存在'
+  if (text.includes(LEGACY_V2_MARKER_COMMENT)) return '旧版 v2 标记仍然存在'
+  if (occurrences(text, PATCHED_SOURCE_ROW) !== 1) return '没有 run_code 源代码行改写'
   if (occurrences(text, PATCHED_BRANCH_ANCHOR) !== 1) return '没有 run_code 扁平分支改写'
-  if (text.includes(ORIGINAL_SUMMARY_ANCHOR)) return '原 SourceCodeRow 摘要锚点仍然存在'
+  if (text.includes(ORIGINAL_SOURCE_ROW_ANCHOR)) return '原 SourceCodeRow 锚点仍然存在'
   if (text.includes(ORIGINAL_BRANCH_ANCHOR)) return '原 ToolCallBranch 代码分支锚点仍然存在'
   if (!text.includes(ORIGINAL_CODE_BRANCH)) return 'ProgramCallBranch 代码分支消失'
   return undefined
 }
 
-/** 在干净产物上应用 v2 的两处改写。 */
+/** 在干净产物上应用 v3 的两处改写。 */
 function patchCleanBundleText(source: string): PatchResult {
-  const summaryCount = occurrences(source, ORIGINAL_SUMMARY_ANCHOR)
-  if (summaryCount === 0) return { status: 'missing', issue: '找不到 SourceCodeRow 摘要锚点' }
-  if (summaryCount > 1) return { status: 'invalid', issue: `SourceCodeRow 摘要锚点出现 ${summaryCount} 处，应为 1 处` }
+  const sourceRowCount = occurrences(source, ORIGINAL_SOURCE_ROW_ANCHOR)
+  if (sourceRowCount === 0) return { status: 'missing', issue: '找不到 SourceCodeRow 属性锚点' }
+  if (sourceRowCount > 1) return { status: 'invalid', issue: `SourceCodeRow 属性锚点出现 ${sourceRowCount} 处，应为 1 处` }
   const branchCount = occurrences(source, ORIGINAL_BRANCH_ANCHOR)
   if (branchCount === 0) return { status: 'missing', issue: '找不到 ToolCallBranch 代码分支锚点' }
   if (branchCount > 1) return { status: 'invalid', issue: `ToolCallBranch 代码分支锚点出现 ${branchCount} 处，应为 1 处` }
   const text = source
-    .replace(ORIGINAL_SUMMARY_ANCHOR, PATCHED_SUMMARY)
+    .replace(ORIGINAL_SOURCE_ROW_ANCHOR, PATCHED_SOURCE_ROW)
     .replace(ORIGINAL_BRANCH_ANCHOR, PATCHED_BRANCH_ANCHOR)
   const issue = validatePatchedText(text)
   if (issue !== undefined) return { status: 'invalid', issue: `补丁结构校验失败：${issue}` }
@@ -130,12 +141,32 @@ export function patchBundleText(source: string): PatchResult {
       ? { status: 'already' }
       : { status: 'invalid', issue: `补丁结构校验失败：${issue}` }
   }
-  if (source.includes(LEGACY_MARKER_COMMENT)) {
-    const legacyMarkers = occurrences(source, LEGACY_MARKER_COMMENT)
-    if (legacyMarkers !== 1 || occurrences(source, LEGACY_PATCHED_EXPRESSION) !== 1) {
+  if (source.includes(LEGACY_V2_MARKER_COMMENT)) {
+    if (
+      occurrences(source, LEGACY_V2_MARKER_COMMENT) !== 1
+      || occurrences(source, LEGACY_V2_PATCHED_SOURCE_ROW) !== 1
+      || occurrences(source, PATCHED_BRANCH_ANCHOR) !== 1
+    ) {
+      return { status: 'invalid', issue: '旧版 v2 补丁结构不完整，无法升级' }
+    }
+    const original = source
+      .replace(LEGACY_V2_PATCHED_SOURCE_ROW, ORIGINAL_SOURCE_ROW_ANCHOR)
+      .replace(PATCHED_BRANCH_ANCHOR, ORIGINAL_BRANCH_ANCHOR)
+    if (original.includes(MARKER_BASE)) {
+      return { status: 'invalid', issue: '旧版 v2 补丁还原后仍残留补丁标记' }
+    }
+    const replay = patchCleanBundleText(original)
+    if (replay.status !== 'patched' || replay.text === undefined) {
+      return { status: 'invalid', issue: `旧版 v2 补丁无法升级：${replay.issue ?? '补丁未生成'}` }
+    }
+    return { status: 'patched', text: replay.text, legacyUpgraded: true, original }
+  }
+  if (source.includes(LEGACY_V1_MARKER_COMMENT)) {
+    const legacyMarkers = occurrences(source, LEGACY_V1_MARKER_COMMENT)
+    if (legacyMarkers !== 1 || occurrences(source, LEGACY_V1_PATCHED_EXPRESSION) !== 1) {
       return { status: 'invalid', issue: '旧版 v1 补丁结构不完整，无法升级' }
     }
-    const original = source.replace(LEGACY_PATCHED_EXPRESSION, ORIGINAL_EXPRESSION)
+    const original = source.replace(LEGACY_V1_PATCHED_EXPRESSION, ORIGINAL_EXPRESSION)
     if (original.includes(MARKER_BASE)) {
       return { status: 'invalid', issue: '旧版 v1 补丁还原后仍残留补丁标记' }
     }
@@ -218,7 +249,7 @@ function messageOf(error: unknown): string {
  *
  * `clientModules` 服务刚注册时表可能还没填完（`clientPath` 返回 undefined），
  * 传 `retryMs` 后会在超时前轮询，等 entry 登记好再打补丁。干净首次打补丁会写原文备份，
- * 后续进程即使只看到「已打过」也能凭备份在卸载时恢复；旧版 v1 补丁会先还原干净原文再升级。
+ * 后续进程即使只看到「已打过」也能凭备份在卸载时恢复；旧版补丁会先还原干净原文再升级。
  * @param modules - 宿主 `clientModules` 服务。
  * @param diagnostics - 诊断输出。
  * @param options - 轮询参数；省略时只尝试一次。
@@ -322,7 +353,7 @@ export function installRunCodeVerbosePatch(
       }
     }
     if (result.legacyUpgraded === true) {
-      diagnostics.info(`[${MARKER_BASE}] 已把旧版 v1 补丁升级到 ${MARKER}：${path}`)
+      diagnostics.info(`[${MARKER_BASE}] 已把旧版补丁升级到 ${MARKER}：${path}`)
     } else {
       diagnostics.info(`[${MARKER_BASE}] run_code 行已按扁平形态渲染：${path}`)
     }

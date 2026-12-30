@@ -1,6 +1,6 @@
 /**
- * 真实上游校验：从本机安装的 DSH 解析 dsh-client-ui-tool 客户端产物，在干净、v1 旧补丁、
- * v2 新补丁三种状态下验证锚点仍能匹配。找不到 DSH 安装目录时跳过。
+ * 真实上游校验：从本机安装的 DSH 解析 dsh-client-ui-tool 客户端产物，在干净、v1 / v2 旧补丁、
+ * v3 新补丁三种状态下验证锚点仍能匹配。找不到 DSH 安装目录时跳过。
  *
  *   node test/upstream.test.mjs
  */
@@ -11,7 +11,8 @@ import { join } from 'node:path'
 import test from 'node:test'
 import { resolveDshRoot } from '../../scripts/dsh-root.mjs'
 import {
-  LEGACY_MARKER_COMMENT,
+  LEGACY_V1_MARKER_COMMENT,
+  LEGACY_V2_MARKER_COMMENT,
   MARKER_COMMENT,
   UPSTREAM_ID,
   backupPathFor,
@@ -45,7 +46,7 @@ test(
       return
     }
 
-    if (source.includes(LEGACY_MARKER_COMMENT)) {
+    if (source.includes(LEGACY_V1_MARKER_COMMENT) || source.includes(LEGACY_V2_MARKER_COMMENT)) {
       const upgraded = patchBundleText(source)
       assert.equal(upgraded.status, 'patched', upgraded.issue)
       assert.equal(upgraded.legacyUpgraded, true)

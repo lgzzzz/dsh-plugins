@@ -1,14 +1,14 @@
 {
-  "description": "dsh-run-code-verbose-display 的构建后契约：run_code 的 SourceCodeRow 摘要锚点、ToolCallBranch 扁平分支锚点、toolview 注册与扁平分支复用的类名 / 注解组件。",
+  "description": "dsh-run-code-verbose-display 的构建后契约：run_code 的 SourceCodeRow 属性锚点（summary / errorSummary）、ToolCallBranch 扁平分支锚点、toolview 注册与扁平分支复用的类名 / 注解组件。",
   "checks": [
     {
-      "id": "source-code-row-summary",
+      "id": "source-code-row-props",
       "plugin": "dsh-run-code-verbose-display",
-      "pattern": "title:t\\(model\\.titleKey\\),summary:(?:``|toolName===`run_code`\\?model\\.summary:``\\/\\*dsh-run-code-verbose:v\\d+\\*\\/),bodyRaw:model\\.bodyRaw",
+      "pattern": "title:t\\(model\\.titleKey\\),summary:(?:``|toolName===`run_code`\\?model\\.summary:``(?:\\/\\*dsh-run-code-verbose:v2\\*\\/)?),bodyRaw:model\\.bodyRaw,output:model\\.output,errorSummary:(?:model\\.errorSummary|toolName===`run_code`\\?null:model\\.errorSummary),state:model\\.state",
       "paths": [
         "dsh-client-ui-tool/lib"
       ],
-      "hint": "SourceCodeRow 的 title/summary 参数顺序或摘要表达式变化：启动期补丁找不到把描述移到源代码行的锚点"
+      "hint": "SourceCodeRow 的 summary / errorSummary 参数顺序或表达式变化：启动期补丁找不到把描述移到源代码行并在失败时保留描述的锚点"
     },
     {
       "id": "tool-call-branch-run-code",
