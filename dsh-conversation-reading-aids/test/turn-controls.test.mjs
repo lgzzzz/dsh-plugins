@@ -4,11 +4,12 @@
  *
  * 用假 DOM 复刻 ChatView 的浮动层（`div.frame` > `[data-chat-flow]` + 轨道 `nav`），断言：
  * 每个聊天视图只挂一份控件；默认挂浮动层第一个子节点（sticky 的前提），手机竖屏挂输入栏
- * conversation.input.right 槽位宿主；上一轮 / 下一轮点的是相邻刻度、折叠按钮调用插件服务、
+ * conversation.input.left 槽位宿主；上一轮 / 下一轮点的是相邻刻度、折叠按钮调用插件服务、
  * 服务消失 / 到边界 / 没有当前轮时置灰。
  *
  * 真实媒体条件与样式级联由 dsh-lock-layout 的 cascade 测试在 Chrome 里验证。
  */
+import { readFileSync } from 'node:fs'
 import { COLLAPSE_SERVICE_NAME as CONSUMER_SERVICE_NAME } from '../src/collapse.ts'
 import { installTurnControls } from '../src/turn-controls.ts'
 import { TurnControlsSeat } from '../src/turn-controls-seat.ts'
@@ -211,7 +212,7 @@ function chatInContent(body, options = {}) {
   return { ...chat(content, options), content }
 }
 
-/** 手机竖屏布局：会话内容盒里同时有 ChatView 浮动层和带 `conversation.input.right` 宿主的输入栏。 */
+/** 手机竖屏布局：会话内容盒里同时有 ChatView 浮动层和带 `conversation.input.left` 宿主的输入栏。 */
 function chatWithSeat(body, options = {}) {
   const view = chatInContent(body, options)
   const composer = view.content.appendChild(new FakeElement('div'))
@@ -236,6 +237,10 @@ function buttonsOf(root) {
 }
 
 check('服务名与提供方一致', CONSUMER_SERVICE_NAME, PROVIDER_SERVICE_NAME)
+check('宿主查询限定在输入栏左槽位', CONTROLS_SEAT_SELECTOR, '[data-slot="conversation.input.left"] [data-turn-controls-seat]')
+const clientSource = readFileSync(new URL('../src/client.ts', import.meta.url), 'utf8')
+check('输入栏左槽位注册（name / id / order）', /name:\s*'conversation\.input\.left'[\s\S]{0,120}?id:\s*'turn-controls'[\s\S]{0,120}?order:\s*-10/.test(clientSource), true)
+check('只在输入栏左槽位注入轮次控件', /slots\.inject\('conversation\.input\.left'/.test(clientSource), true)
 
 console.log('--- C① 挂载：一个聊天视图一份控件，容器是浮动层第一个子节点 ---')
 {

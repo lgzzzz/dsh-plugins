@@ -16,8 +16,8 @@ export const TOUCH_QUERY = '(pointer: coarse) and (max-width: 1023px)'
 /**
  * 手机竖屏判定：宽度 <768px、竖屏且粗指针。
  *
- * 与 `TOUCH_QUERY` 同时命中时，三按钮从 ChatView 浮动层搬到输入栏工具行的
- * `conversation.input.right` 槽位里横排；横屏手机、768–1023 触屏平板与细指针桌面都不命中，
+ * 与 `TOUCH_QUERY` 同时命中时，三按钮从 ChatView 浮动层搬到输入栏工具行左侧的
+ * `conversation.input.left` 槽位里横排；横屏手机、768–1023 触屏平板与细指针桌面都不命中，
  * 保持各自原来的位置。
  */
 export const PHONE_PORTRAIT_QUERY = '(width < 768px) and (orientation: portrait) and (pointer: coarse)'
@@ -53,14 +53,15 @@ export const CHAT_FRAME_SELECTOR = '[class*="_frame"]'
 export const CONVERSATION_CONTENT_SELECTOR = '[data-conversation-content]'
 
 /**
- * 输入栏 `conversation.input.right` 槽位里的零布局宿主（`display: contents`）。
+ * 输入栏 `conversation.input.left` 槽位里的零布局宿主（`display: contents`）。
  *
  * 按钮本体仍由 `turn-controls.ts` 创建；手机竖屏只把根节点挂到这个宿主里。
- * 槽位出口由 renderer 包一层 `[data-slot="conversation.input.right"]`（同样 display:contents），
- * 但宿主本身带插件属性，查询时以本插件属性为准。
+ * 槽位出口由 renderer 包一层 `[data-slot="conversation.input.left"]`（同样 display:contents），
+ * 但宿主本身带插件属性，查询时以本插件属性为准。该槽位在 InputBar .tools 内、权限 / 计划之后
+ * 与 .trailing（模型）之前渲染；本插件 order -10 排在预设芯片之前。
  */
 export const CONTROLS_SEAT_ATTRIBUTE = 'data-turn-controls-seat'
-export const CONTROLS_SEAT_SELECTOR = `[data-slot="conversation.input.right"] [${CONTROLS_SEAT_ATTRIBUTE}]`
+export const CONTROLS_SEAT_SELECTOR = `[data-slot="conversation.input.left"] [${CONTROLS_SEAT_ATTRIBUTE}]`
 
 /** 三按钮容器与内部分组的标记：样式与运行时代码共用。 */
 export const CONTROLS_ATTRIBUTE = 'data-turn-controls'

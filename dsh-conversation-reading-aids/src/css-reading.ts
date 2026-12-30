@@ -1,12 +1,16 @@
 /**
  * 对话区阅读相关的五条样式规则：轮次导航轨道常显、手机端轨道换成三枚轮次按钮
- * （手机竖屏横排在输入栏内，其它粗指针档仍竖排在左侧空档）、提问卡片整条标题栏可点、
- * 编辑 / 写入 / apply_patch 工具行不再显示体量后缀、用户消息气泡里插件引用胶囊的标签文字
- * 与相邻正文基线对齐。
+ * （手机竖屏横排在输入栏左槽位 conversation.input.left 内、平时在权限 / 计划右缘到模型左缘
+ * 的空档居中，计划芯片或预设等左槽位按钮出现时让位回左槽位原位 static；计划模式时进一步
+ * 收紧工具行与 320px 窄屏档，其它粗指针档仍竖排在左侧空档）、提问卡片整条标题栏可点、
+ * 编辑 / 写入 / apply_patch 工具行不再显示体量后缀、
+ * 用户消息气泡里插件引用胶囊的标签文字与相邻正文基线对齐。
  *
- * 只调整呈现（显示与否、可点击区域、手机端按钮外观与位置、行内基线），不改字号与布局宽度：
- * 字号在 `dsh-unified-font-sizes`，宽度与面板在 `dsh-lock-layout`。本表只在非手机竖屏的
- * 粗指针档读取 `--dsh-chat-content-width` 计算按钮在左侧空档里的位置，不覆盖它。
+ * 只调整呈现（显示与否、可点击区域、手机端按钮外观与位置、行内基线），不改字号体系与布局宽度：
+ * 字号在 `dsh-unified-font-sizes`，宽度与面板在 `dsh-lock-layout`。本表唯一的 `font-size` 声明是
+ * 手机竖屏计划模式芯片的 `font-size: 0`——把文字标签压成零宽而保留 aria-label / title，
+ * 不是字号调整。本表只在非手机竖屏的粗指针档读取 `--dsh-chat-content-width` 计算按钮在左侧
+ * 空档里的位置，不覆盖它。
  *
  * 锚点清单见同目录 `css-contract.json`，构建后由 `../scripts/check-css.mjs` 逐条校验。
  */
@@ -198,21 +202,52 @@ export const CSS = `
   }
 }
 
-/* 手机竖屏:三按钮从 ChatView 浮动层搬到输入栏工具行,位于权限 / 计划与模型之间。
-   上游 InputBar 在工具行 .standardControls 里、模型槽之前提供 list slot
-   conversation.input.right;client.ts 往该槽位注册一个零布局宿主(display:contents),
+/* 手机竖屏:三按钮从 ChatView 浮动层搬到输入栏工具行左侧,置于 .tools 内权限 / 计划之后、
+   同槽位预设芯片(order 0)与 .trailing 模型之前;
+   平时(行内既无计划芯片、也无左槽位其它按钮)在「权限 / 计划右缘到模型左缘」的空档居中:
+   居中条件写在行 [class*="_row"] 上——:not(:has(conversation.input.plan button)) 且
+   :not(:has(conversation.input.left button:not([data-turn-step])));轮次按钮自己的三枚 button
+   都带 data-turn-step,预设等左槽位按钮不带。命中时 .tools 用 flex:1 1 auto 占满 row 中模型
+   左侧的剩余宽度,轮次根 [data-turn-controls] 用 margin-inline:auto 吃掉落空在 tools 内
+   权限 / 计划之后与 tools 末尾之间的自由空间;tools 末尾到模型左缘之间还剩 row 的 column-gap,
+   所以按钮组中心相对空档几何中线偏左 (rowGap − toolsGap) / 2:>560px 两处 gap 都是 12px 无需
+   修正,≤560px 时 row gap 12px、tools gap 8px,中心偏左 2px,@container(max-width:560px) 用
+   translateX(2px) 精确补回。这里不再使用 absolute 整行居中。计划芯片出现或左槽位出现非
+   turn 按钮(预设)时居中条件不命中:tools 回到上游默认 flex 行为,轮次根回左槽位原位
+   (position:static、权限 / 计划之后、预设 / 模型之前),margin-inline:auto 与 translateX 都不生效。
+   模型选择器仍由上游 observeControlRow 按行子项宽度实测决定是否 compact:居中态下 tools
+   变宽且含轮次按钮,实测 320 / 360 / 390 / 430px 触发 compact(仅机器人图标),
+   700 / 767px 展开,因此不需要额外覆盖 --dsh-composer-model-* 变量。
+   计划模式激活时再把芯片收成仅图标并收紧工具行(见本媒体块末尾),让 320px 也保持单行。
+   上游 InputBar 在工具行 .tools 里、权限 / 计划(.modes)之后提供 list slot
+   conversation.input.left;client.ts 往该槽位注册一个零布局宿主(display:contents);
    turn-controls.ts 在手机竖屏把按钮根挂进宿主。宿主链全部是 display:contents,根节点
-   在竖屏下改回普通文档流,成为工具行的横向 flex 项,不再绝对定位;桌面不装控制器、宿主
+   在竖屏下改回普通文档流,成为 .tools 的横向 flex 项,排在权限 / 计划之后、预设芯片
+   (同槽位 order 0,本插件 order -10)与模型(.trailing)之前;桌面不装控制器、宿主
    为空,不影响输入栏布局,其它粗指针档仍用上方媒体块的浮动层竖排方案。
    宽度与退化:24px×3 + 10px×2 = 92px;按钮为 6px 圆角方形,图标 16px 居中。
    输入栏 .row 是 inline-size 容器:行内容宽 ≤345px 时(实测 360px 视口为 321px)按钮缩为
-   22px / 间距 4px,360px 保持单行;320px 行内容宽 281px 时仍自然换到第二行(输入框长高),
-   无横向溢出;390 / 430px 维持 24px / 10px 单行。上游 observeControlRow 在按钮加入后会让
-   模型选择器在 390 / 430px 触发 compact(仅机器人图标)。
-   锚点:slot 出口包装 [data-slot="conversation.input.right"] 由 renderer 生成且 display:contents;
-   契约钉住该槽位仍是 list / session 且渲染在 conversation.input.model 之前。 */
+   22px / 间距 4px;390 / 430px 维持 24px / 10px 单行。
+   锚点:slot 出口包装 [data-slot="conversation.input.left"] 由 renderer 生成且 display:contents;
+   契约钉住该槽位仍是 list / session,且 InputBar 在 .tools 内按 permission → plan → left
+   的顺序渲染,并在 trailing / model 之前。
+   计划模式部分:PlanModeControl 的按钮是 span._glyph(14px SVG) + 文本节点的直接子级,
+   用 font-size:0 / line-height:0 / gap:0 / padding:0 让文字不占宽,按钮固定 28×28、
+   aria-label / title / disabled / hover / focus 都是上游原有行为;只选 button,不碰 .wrap 的 .error。
+   计划激活(输入栏行 :has 计划槽按钮)时行 column-gap 6px,tools / modes / trailing /
+   standardControls gap 4px;@container ≤300px(320px 视口行内容宽 281px)对手机竖屏任意状态
+   (计划关闭居中 / 计划开启 / 预设出现)都再收 add / send 28×28、语音 24×24、权限 / 模型按钮
+   gap 2px、padding 0 2px 0 4px、图标 14px、箭头 12px、轮次按钮 20px / 间距 2px,保证 320px
+   计划关闭居中态也单行(tools 含 add 28 + 权限 34 + 轮次 64 + 两处 gap 8 = 142,tools 占 167;
+   trailing 含 compact 模型 34 + 语音 24 + 发送 28 + 两处 gap 8 = 102;142 + row gap 12 + 102 = 256
+   ≤281,行高 40px),计划开启同样单行;不写 flex-wrap:nowrap,异常错误文案仍可自然换行。
+   计划关闭时 :has 不命中,行距 / 组距仍保持上游 12 / 8(但 ≤300px 窄档的控件收紧不受
+   计划状态限制,按上方规则对所有手机竖屏状态生效);计划开启或预设出现时居中条件不命中,
+   按钮让位回上面的左槽位原位,计划开启同时把行 / 组间距收紧为 6 / 4px。所有规则都带
+   [data-slot="main.conversation"]、行 [class*="_row"] 与槽位限定;特异性均高于对应上游单类
+   选择器,无需 !important,插件 <style> 早于上游模块样式也成立。 */
 @media ${PHONE_PORTRAIT_QUERY} {
-  [data-slot="conversation.input.right"] [data-turn-controls] {
+  [data-slot="conversation.input.left"] [data-turn-controls] {
     position: static;
     top: auto;
     z-index: auto;
@@ -223,7 +258,7 @@ export const CSS = `
     pointer-events: auto;
   }
 
-  [data-slot="conversation.input.right"] [data-turn-controls-stack] {
+  [data-slot="conversation.input.left"] [data-turn-controls-stack] {
     position: static;
     top: auto;
     left: auto;
@@ -232,10 +267,85 @@ export const CSS = `
     transform: none;
   }
 
+  /* 居中态条件:主对话行没有计划芯片,也没有左槽位非轮次按钮(预设等)。 */
+  [data-slot="main.conversation"] [class*="_row"]:not(:has([data-slot="conversation.input.plan"] button)):not(:has([data-slot="conversation.input.left"] button:not([data-turn-step]))) [class*="_tools"] {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  [data-slot="main.conversation"] [class*="_row"]:not(:has([data-slot="conversation.input.plan"] button)):not(:has([data-slot="conversation.input.left"] button:not([data-turn-step]))) [data-slot="conversation.input.left"] [data-turn-controls] {
+    margin-inline: auto;
+  }
+
+  @container (max-width: 560px) {
+    [data-slot="main.conversation"] [class*="_row"]:not(:has([data-slot="conversation.input.plan"] button)):not(:has([data-slot="conversation.input.left"] button:not([data-turn-step]))) [data-slot="conversation.input.left"] [data-turn-controls] {
+      transform: translateX(2px);
+    }
+  }
+
   @container (max-width: 345px) {
-    [data-slot="conversation.input.right"] [data-turn-controls] {
+    [data-slot="conversation.input.left"] [data-turn-controls] {
       --dsh-turn-control-size: 22px;
       --dsh-turn-control-gap: 4px;
+    }
+  }
+
+  /* 计划模式芯片仅图标:保留上游 height:28px / 圆角 / 背景与文字色 / hover / focus / disabled 与
+     aria-label / title;font-size:0 与 line-height:0 让直接文本节点零宽,gap:0 / padding:0 /
+     width:28px / min-width:0 / justify-content:center 让 14px 图标居中占满 28×28。
+     .wrap 的 .error 不在本规则作用域内。 */
+  [data-slot="main.conversation"] [data-slot="conversation.input.plan"] button {
+    font-size: 0;
+    line-height: 0;
+    gap: 0;
+    padding: 0;
+    width: 28px;
+    min-width: 0;
+    justify-content: center;
+  }
+
+  /* 计划模式激活时收紧行 / 组间距;关闭计划时 :has 不命中,行 / 组间距保持上游
+     (≤300px 窄档的控件收紧仍按下方规则对任意手机竖屏状态生效)。 */
+  [data-slot="main.conversation"] [class*="_row"]:has([data-slot="conversation.input.plan"] button) {
+    column-gap: 6px;
+  }
+
+  [data-slot="main.conversation"] [class*="_row"]:has([data-slot="conversation.input.plan"] button) :is([class*="_tools"], [class*="_modes"], [class*="_trailing"], [class*="_standardControls"]) {
+    gap: 4px;
+  }
+
+  /* 320px 极窄档(行内容宽 ≤300px):手机竖屏任意状态都收紧控件,保证 320px 计划关闭居中态
+     也能单行,且不引入 nowrap。 */
+  @container (max-width: 300px) {
+    [data-slot="main.conversation"] [class*="_row"] :is([class*="_add"], [class*="_primary"]) {
+      width: 28px;
+      height: 28px;
+    }
+
+    [data-slot="main.conversation"] [class*="_row"] [data-slot="conversation.input.activity"] button {
+      width: 24px;
+      height: 24px;
+    }
+
+    [data-slot="main.conversation"] [class*="_row"] :is([data-slot="conversation.input.permission"], [data-slot="conversation.input.model"]) button {
+      gap: 2px;
+      padding: 0 2px 0 4px;
+    }
+
+    [data-slot="main.conversation"] [class*="_row"] :is([data-slot="conversation.input.permission"], [data-slot="conversation.input.model"]) button svg {
+      width: 14px;
+      height: 14px;
+    }
+
+    [data-slot="main.conversation"] [class*="_row"] :is([data-slot="conversation.input.permission"], [data-slot="conversation.input.model"]) button [class*="_chevron"] svg,
+    [data-slot="main.conversation"] [class*="_row"] :is([data-slot="conversation.input.permission"], [data-slot="conversation.input.model"]) button > svg[class*="_chevron"] {
+      width: 12px;
+      height: 12px;
+    }
+
+    [data-slot="main.conversation"] [class*="_row"] [data-slot="conversation.input.left"] [data-turn-controls] {
+      --dsh-turn-control-size: 20px;
+      --dsh-turn-control-gap: 2px;
     }
   }
 }

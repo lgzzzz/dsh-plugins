@@ -1,5 +1,5 @@
 {
-  "description": "dsh-conversation-reading-aids 的构建后契约：轮次导航（含手机端三按钮及手机竖屏输入栏 conversation.input.right 槽位）、提问卡片热区、工具行体量后缀隐藏、用户消息气泡内插件引用胶囊基线对齐所依赖的上游锚点、局部类名与布局变量。",
+  "description": "dsh-conversation-reading-aids 的构建后契约：轮次导航（含手机端三按钮及手机竖屏输入栏 conversation.input.left 槽位；居中态依赖行 / 工具组 / 模型局部类名与上游 observeControlRow 的 data-model-compact 折叠）、手机竖屏计划模式芯片仅图标与工具行收紧（main.conversation / conversation.input.plan / InputBar 局部类名与 300px 任意状态窄屏档）、提问卡片热区、工具行体量后缀隐藏、用户消息气泡内插件引用胶囊基线对齐所依赖的上游锚点、局部类名与布局变量。轮次按钮的 data-turn-step 是插件自有动作键（turn-controls.ts 输出、css-reading.ts 的居中条件按它区分轮次按钮与预设按钮），由单测断言，不在本清单扫描 DSH 安装产物的范围。",
   "checks": [
     {
       "id": "tool-name-attr",
@@ -101,21 +101,120 @@
       "plugin": "dsh-conversation-reading-aids"
     },
     {
-      "id": "input-right-slot",
-      "pattern": "\"conversation\\.input\\.right\":\\{kind:`list`,scope:`session`\\}",
+      "id": "input-left-slot",
+      "pattern": "\"conversation\\.input\\.left\":\\{kind:`list`,scope:`session`\\}",
       "paths": [
         "dsh-client-ui-conversation/lib"
       ],
-      "hint": "InputBar 的 conversation.input.right 不再声明为 session 范围的 list slot（或改名）：本插件注册不进输入栏工具行，手机竖屏三按钮不会出现",
+      "hint": "InputBar 的 conversation.input.left 不再声明为 session 范围的 list slot（或改名）：本插件注册不进输入栏工具行左侧，手机竖屏三按钮不会出现（桌面宿主也随之消失）",
       "plugin": "dsh-conversation-reading-aids"
     },
     {
-      "id": "input-right-before-model",
-      "pattern": "standardControls[\\s\\S]{0,260}?renderSlot\\(`conversation\\.input\\.right`[\\s\\S]{0,260}?conversation\\.input\\.model",
+      "id": "input-left-in-tools-before-model",
+      "pattern": "className=\\{css\\.tools\\}[\\s\\S]{0,2400}?className=\\{css\\.modes\\}[\\s\\S]{0,260}?renderSlot\\('conversation\\.input\\.permission'[\\s\\S]{0,160}?renderSlot\\('conversation\\.input\\.plan'[\\s\\S]{0,260}?renderSlot\\('conversation\\.input\\.left'[\\s\\S]{0,300}?css\\.trailing[\\s\\S]{0,260}?className=\\{css\\.standardControls\\}[\\s\\S]{0,500}?conversation\\.input\\.model",
+      "paths": [
+        "dsh-client-ui-conversation/src"
+      ],
+      "hint": "InputBar 不再在 .tools 内、.modes 的 permission / plan 之后渲染 conversation.input.left，或把它挪到 .trailing / 模型之后：三按钮不再位于权限 / 计划与预设 / 模型之间，手机竖屏的输入栏左侧挂载失效",
+      "plugin": "dsh-conversation-reading-aids"
+    },
+    {
+      "id": "main-conversation-slot",
+      "pattern": "\"main\\.conversation\":\\{kind:`single`,scope:`session-maybe`",
       "paths": [
         "dsh-client-ui-conversation/lib"
       ],
-      "hint": "InputBar 不再在 .standardControls 里、conversation.input.model 之前渲染 conversation.input.right：三按钮不再位于权限 / 工具栏与模型之间，手机竖屏的输入栏内挂载失效",
+      "hint": "main.conversation 槽位不再是 single / session-maybe（或改名）：本插件用 [data-slot=\"main.conversation\"] 把计划模式芯片、工具行收紧与 320px 窄屏档限定在主对话；槽位包装消失后整组规则落空，手机竖屏计划芯片恢复文字、320px 计划开启无法单行",
+      "plugin": "dsh-conversation-reading-aids"
+    },
+    {
+      "id": "plan-slot-in-modes",
+      "pattern": "className=\\{css\\.modes\\}[\\s\\S]{0,220}?renderSlot\\('conversation\\.input\\.permission'[\\s\\S]{0,160}?renderSlot\\('conversation\\.input\\.plan'",
+      "paths": [
+        "dsh-client-ui-conversation/src"
+      ],
+      "hint": "InputBar 不再在 .modes 内把 conversation.input.plan 渲染在权限槽之后：计划芯片/行 :has 收紧与窄屏规则的作用位置变化或落空",
+      "plugin": "dsh-conversation-reading-aids"
+    },
+    {
+      "id": "input-control-slots",
+      "pattern": "\"conversation\\.input\\.permission\":\\{kind:`single`,scope:`session`\\}[\\s\\S]{0,240}?\"conversation\\.input\\.plan\":\\{kind:`single`,scope:`session`\\}[\\s\\S]{0,240}?\"conversation\\.input\\.model\":\\{kind:`single`,scope:`session`\\}[\\s\\S]{0,240}?\"conversation\\.input\\.activity\":\\{kind:`single`,scope:`session`\\}",
+      "paths": [
+        "dsh-client-ui-conversation/lib"
+      ],
+      "hint": "conversation.input.permission / plan / model / activity 四个单例 session 槽位的声明或顺序变化：计划芯片、权限 / 模型压缩、语音按钮 24×24 的 [data-slot=...] 选择器会落空",
+      "plugin": "dsh-conversation-reading-aids"
+    },
+    {
+      "id": "plan-chip-structure",
+      "pattern": "className=\\{css\\.chip\\}[\\s\\S]{0,260}?aria-label=\\{t\\('chip\\.on\\.aria'\\)\\}[\\s\\S]{0,160}?title=\\{t\\('chip\\.on\\.title'\\)\\}[\\s\\S]{0,520}?<span className=\\{css\\.glyph\\} aria-hidden>[\\s\\S]{0,520}?\\{t\\('chip\\.label'\\)\\}",
+      "paths": [
+        "dsh-client-ui-plan/src"
+      ],
+      "hint": "PlanModeControl 的 chip 不再是带 aria-label / title 的 button + span.glyph + 直接文本节点 {t('chip.label')}：font-size:0 隐藏文字或 28×28 仅图标规则失效（或误伤不同结构），手机竖屏计划芯片恢复整段文字",
+      "plugin": "dsh-conversation-reading-aids"
+    },
+    {
+      "id": "plan-chip-height",
+      "pattern": "\"src/client/PlanModeControl\\.module\\.css\":\\{text:context=>`[^`]*?\\.([A-Za-z0-9_-]+)_chip\\{(?=[^}]*height:28px)[^}]*\\}",
+      "paths": [
+        "dsh-client-ui-plan/lib"
+      ],
+      "hint": "PlanModeControl 的 .chip 局部类名或 height:28px 变化：仅图标规则只设 width:28px 并按上游 height:28px 形成 28×28，高度变化会让手机竖屏计划芯片不再是正方形；需同步宽高或保留上游高度",
+      "plugin": "dsh-conversation-reading-aids"
+    },
+    {
+      "id": "input-row-layout-classes",
+      "pattern": "\"src/client/skeleton/InputBar\\.module\\.css\":\\{text:context=>`[^`]*?\\.([A-Za-z0-9_-]+)_row\\{(?=[^}]*container-type:inline-size)[^}]*\\}[^`]*?\\.([A-Za-z0-9_-]+)_tools[^`]*?\\.([A-Za-z0-9_-]+)_modes[^`]*?\\.([A-Za-z0-9_-]+)_trailing[^`]*?\\.([A-Za-z0-9_-]+)_standardControls",
+      "paths": [
+        "dsh-client-ui-conversation/lib"
+      ],
+      "hint": "InputBar 的 row / tools / modes / trailing / standardControls 局部类名变化，或 .row 不再是 container-type:inline-size 查询容器：计划激活时行 column-gap 6px、组 gap 4px 与 320px @container 300px 收紧规则整组落空，计划开启行会换行",
+      "plugin": "dsh-conversation-reading-aids"
+    },
+    {
+      "id": "input-action-classes",
+      "pattern": "\"src/client/skeleton/InputBar\\.module\\.css\":\\{text:context=>`[^`]*?\\.([A-Za-z0-9_-]+)_add\\{[^`]*?\\.([A-Za-z0-9_-]+)_primary\\{",
+      "paths": [
+        "dsh-client-ui-conversation/lib"
+      ],
+      "hint": "InputBar 的 add / primary 局部类名变化：@container 300px 下计划激活时 add / send 28×28 规则落空，320px 行宽超出 281px 而换行或溢出",
+      "plugin": "dsh-conversation-reading-aids"
+    },
+    {
+      "id": "input-model-compact",
+      "pattern": "\"src/client/skeleton/InputBar\\.module\\.css\":\\{text:context=>`[^`]*?\\.([A-Za-z0-9_-]+)_row\\{(?=[^}]*container-type:inline-size)[^}]*\\}\\.\\1_row\\[data-model-compact\\] \\.\\1_model\\{--dsh-composer-model-text-display:none;--dsh-composer-model-icon-display:block\\}",
+      "paths": [
+        "dsh-client-ui-conversation/lib"
+      ],
+      "hint": "InputBar 的 .row[data-model-compact] .model（_model 局部类名）不再把 --dsh-composer-model-text-display 设为 none / --dsh-composer-model-icon-display 设为 block：居中态 tools 变宽后模型选择器无法在 320–430px 折叠成仅机器人图标，按钮与模型会挤压或换行",
+      "plugin": "dsh-conversation-reading-aids"
+    },
+    {
+      "id": "control-row-observe",
+      "pattern": "function observeControlRow\\(row\\)\\{[\\s\\S]{0,200}?row\\.removeAttribute\\(`data-model-compact`\\)[\\s\\S]{0,600}?row\\.toggleAttribute\\(`data-model-compact`,needed>available\\)",
+      "paths": [
+        "dsh-client-ui-conversation/lib"
+      ],
+      "hint": "InputBar 的 observeControlRow 不再先移除 data-model-compact 再按 row.children 宽度 + columnGap 与可用宽比较写回：手机竖屏居中态依赖它在 320–430px 自动让模型 compact、700 / 767px 保持展开；行为变了需重新实测并评估是否加 620 覆盖",
+      "plugin": "dsh-conversation-reading-aids"
+    },
+    {
+      "id": "permission-chevron-class",
+      "pattern": "\"src/client/PermissionSelect\\.module\\.css\":\\{text:context=>`[^`]*?\\.([A-Za-z0-9_-]+)_chevron\\{",
+      "paths": [
+        "dsh-client-ui-permission-presets/lib"
+      ],
+      "hint": "PermissionSelect 的 chevron 局部类名变化：[class*=\"_chevron\"] svg 的 12px 箭头规则落空，320px 窄屏档权限触发器比预期宽",
+      "plugin": "dsh-conversation-reading-aids"
+    },
+    {
+      "id": "model-chevron-class",
+      "pattern": "\"src/client/ModelSelect\\.module\\.css\":\\{text:context=>`[^`]*?\\.([A-Za-z0-9_-]+)_chevron\\{",
+      "paths": [
+        "dsh-client-ui-model-selection/lib"
+      ],
+      "hint": "ModelSelect 的 chevron 局部类名变化（上游是直接挂在 svg 上的 _chevron）：12px 箭头规则落空，320px 窄屏档模型 compact 按钮约宽 2px",
       "plugin": "dsh-conversation-reading-aids"
     },
     {

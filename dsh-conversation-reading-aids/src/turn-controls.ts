@@ -3,7 +3,8 @@
  *
  * 手机档（`rail.ts` 的 `TOUCH_QUERY`）轨道整条藏起来（`css-reading.ts` 的 `visibility:hidden`），
  * 三枚圆角方形按钮接管跳转：手机竖屏（`PHONE_PORTRAIT_QUERY`）挂进输入栏
- * `conversation.input.right` 槽位里的零布局宿主，横排在权限与模型之间；其它粗指针档
+ * `conversation.input.left` 槽位（.tools 内、权限 / 计划之后、预设与模型之前）里的零布局宿主，
+ * 横排在权限 / 计划与模型之间；其它粗指针档
  * （横屏手机、768–1023 触屏平板）仍挂在 ChatView 浮动层（`div.frame`）的第一个子位置，
  * 与轨道同层、不占正文：
  *
