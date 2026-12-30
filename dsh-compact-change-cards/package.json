@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "engines": {
-    "dsh": ">=0.4.0-alpha.1 <0.4.1-0"
+    "dsh": ">=0.4.1-alpha.1 <0.4.2-0"
   },
   "description": "紧凑改动卡片：关掉 500ms 悬停浮层，单文件改动也按「已编辑 1 个文件 + 文件行」汇总渲染。",
   "type": "module",

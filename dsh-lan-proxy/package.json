@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "engines": {
-    "dsh": ">=0.4.0-alpha.1 <0.4.1-0"
+    "dsh": ">=0.4.1-alpha.1 <0.4.2-0"
   },
   "description": "把本机 DSH Web UI DSH 局域网代理到局域网，左侧栏面板显示状态与访问地址并可启停。",
   "type": "module",

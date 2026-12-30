@@ -34,7 +34,7 @@ test('package.json：纯 Host 清单、脚本与依赖（无客户端声明、li
   assert.equal(manifest.private, true)
   assert.equal(manifest.type, 'module')
   assert.equal(manifest.main, 'index.ts')
-  assert.equal(manifest.engines?.dsh, '>=0.4.0-alpha.1 <0.4.1-0')
+  assert.equal(manifest.engines?.dsh, '>=0.4.1-alpha.1 <0.4.2-0')
   assert.equal(manifest.exports?.['.']?.default, './index.ts')
   assert.equal(manifest.exports?.['./package.json'], './package.json')
   assert.equal(manifest.exports?.['./locale/*.json'], './locale/*.json')

@@ -5,7 +5,7 @@
   "type": "module",
   "description": "父会话为 ask 时，让 in-process 子智能体的审批走用户审批卡。",
   "engines": {
-    "dsh": ">=0.4.0-alpha.1 <0.4.1-0"
+    "dsh": ">=0.4.1-alpha.1 <0.4.2-0"
   },
   "main": "index.ts",
   "exports": {

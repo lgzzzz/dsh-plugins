@@ -5,7 +5,7 @@
   "type": "module",
   "description": "QQ QQ 邮箱客户端：左侧栏收发邮件，加载技能后向模型提供邮件工具。",
   "engines": {
-    "dsh": ">=0.4.0-alpha.1 <0.4.1-0"
+    "dsh": ">=0.4.1-alpha.1 <0.4.2-0"
   },
   "main": "index.ts",
   "exports": {

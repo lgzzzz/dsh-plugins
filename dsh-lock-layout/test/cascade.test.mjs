@@ -590,8 +590,8 @@ ${tool.shimmerCss}
 /* 轮次导航轨道(TurnNavigator)的真实模块 CSS:含窄容器隐藏 frame 的 @container 规则。 */
 ${rail.railCss}
 /* 右栏(SidebarRight)的真实模块 CSS:面板里的 dockkit host / empty / divider 在打开 /
-   关闭时用 transform:translateX(…) + 300ms 过渡滑入滑出,插件必须把过渡压成 none,
-   同时不改稳态位移(打开态 none、关闭态 translateX(720px))。 */
+   关闭时用 transform:translateX(var(--dsh-sidebar-width)) + 300ms 过渡滑入滑出,插件必须把
+   过渡压成 none,同时不改稳态位移(打开态 none、关闭态 translateX(720px))。 */
 ${right.rightCss}
 /* 左栏(SidebarRoot)的真实模块 CSS:展开态 .wide 播 200ms 的 wide-in 淡入,收起时
    .fading>* 淡出,轨道 .railIn .panelList 播 150ms 的 rail-in;插件必须在左栏槽位里把
@@ -678,7 +678,9 @@ ${panel.panelCss}
 </div>
 <!-- 右栏滑入滑出:面板根带 data-sidebar-right-panel(push / fullscreen 都输出该属性)。
      打开态:上游 [data-sidebar-right-open] 把三块 dockkit 内容的 transform 改回 none;
-     关闭态:transform:translateX(720px) + visibility:hidden。插件只压过渡,不改这两个稳态。
+     关闭态:transform:translateX(var(--dsh-sidebar-width)) + visibility:hidden。单窗格关闭态的
+     --dsh-sidebar-width 是 dockkit 内容宽度的 100%(这里给 720px 还原真实面板宽度),多窗格
+     split 面板才直接取 --dsh-sidebar-right-panel-width。插件只压过渡,不改这两个稳态。
      最后一块在面板外(dockkit 也可能出现在别的用法里),过渡不能被误伤。 -->
 <div id="rb-open" class="${right.hash}_panel" data-sidebar-right-panel="push" data-sidebar-right-open
   style="--dsh-sidebar-right-panel-width:720px">
@@ -691,7 +693,7 @@ ${panel.panelCss}
 <div id="rb-closed" class="${right.hash}_panel" data-sidebar-right-panel="push"
   style="--dsh-sidebar-right-panel-width:720px">
   <div class="${right.hash}_panelBody">
-    <div id="rb-dock-closed" data-dockkit-host="dock"></div>
+    <div id="rb-dock-closed" data-dockkit-host="dock" style="width:720px"></div>
   </div>
 </div>
 <div id="rb-outside-dock" data-dockkit-host="dock"></div>

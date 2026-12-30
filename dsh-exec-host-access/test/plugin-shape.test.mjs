@@ -26,7 +26,7 @@ assert.equal(typeof plugin.Config, 'function', '导出 schemastery Config schema
 assert.equal(manifest.dsh?.bundle?.patch, './cordis.patch.yml', 'bundle 指向 patch')
 assert.match(patch, /id:\s*dsh-exec-host-access\b/, 'patch 行带本插件 id')
 assert.match(patch, /name:\s*dsh-exec-host-access\b/, 'patch 行 name 与包名一致')
-assert.equal(manifest.engines?.dsh, '>=0.4.0-alpha.1 <0.4.1-0', '声明适用的 dsh 版本（不含下一补丁的预发布）')
+assert.equal(manifest.engines?.dsh, '>=0.4.1-alpha.1 <0.4.2-0', '声明适用的 dsh 版本（不含下一补丁的预发布）')
 assert.ok([...manifest.description].length > 0 && [...manifest.description].length <= 80, '描述不超过 80 字符')
 assert.equal(manifest.private, true)
 

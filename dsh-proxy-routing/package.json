@@ -5,7 +5,7 @@
   "type": "module",
   "description": "DSH 代理分流：模型编写、校验并落盘规则，由上游 Xray-core 执行。",
   "engines": {
-    "dsh": ">=0.4.0-alpha.1 <0.4.1-0"
+    "dsh": ">=0.4.1-alpha.1 <0.4.2-0"
   },
   "exports": {
     ".": "./index.ts",

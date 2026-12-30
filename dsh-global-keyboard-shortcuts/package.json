@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "engines": {
-    "dsh": ">=0.4.0-alpha.1 <0.4.1-0"
+    "dsh": ">=0.4.1-alpha.1 <0.4.2-0"
   },
   "description": "全局键盘快捷键：七条官方固定行与免聚焦按键桥接，无焦点时也能停止、审批、切页、导航与切换语音输入。",
   "type": "module",

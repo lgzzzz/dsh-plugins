@@ -4,7 +4,7 @@
   "private": true,
   "description": "兜底遮蔽官方「会话续跑」恢复卡片；恢复通知的主动处理由独立插件 dsh-auto-handle-resume-notices 负责。",
   "engines": {
-    "dsh": ">=0.4.0-alpha.1 <0.4.1-0"
+    "dsh": ">=0.4.1-alpha.1 <0.4.2-0"
   },
   "type": "module",
   "exports": {

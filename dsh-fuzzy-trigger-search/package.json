@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "engines": {
-    "dsh": ">=0.4.0-alpha.1 <0.4.1-0"
+    "dsh": ">=0.4.1-alpha.1 <0.4.2-0"
   },
   "description": "`@` 与 `/` 候选清单的宽松缩写搜索：跳字母、任意位置起跳，描述文字也参与匹配。",
   "type": "module",

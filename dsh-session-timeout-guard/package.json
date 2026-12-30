@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "engines": {
-    "dsh": ">=0.4.0-alpha.1 <0.4.1-0"
+    "dsh": ">=0.4.1-alpha.1 <0.4.2-0"
   },
   "description": "给「新建会话」的创建请求加 1 秒超时：Host 不回包时提示并释放卡住的请求，不必刷新页面。",
   "type": "module",

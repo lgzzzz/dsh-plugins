@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "engines": {
-    "dsh": ">=0.4.0-alpha.1 <0.4.1-0"
+    "dsh": ">=0.4.1-alpha.1 <0.4.2-0"
   },
   "description": "前台任务单独一栏、跑过 1 秒才出现、结束即消失；后台任务只放后台；展开的输出不跳动。",
   "type": "module",

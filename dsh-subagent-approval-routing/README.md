@@ -24,5 +24,5 @@ DSH 0.4.0-alpha.1 在委派子智能体时会把子会话的审批策略钉成 `
 
 - 只覆盖本机 in-process、可继续（continuable）的子智能体（`subagent`、`subagent_fork`、Agent Teams 成员）。外部 provider 的子智能体保留自己的权限系统；one-shot / unknown 子会话不处理。
 - 审批本身没有超时，未作答时子会话会一直等待。审批由 `dsh-global-approval-queue` 的全局队列呈现（该插件未启用时只在子智能体会话里有卡片，主会话没有提示）。
-- DSH 后续若改变 `approval/policy` 的事件形状或子会话创建流程，插件可能需要更新；`engines.dsh` 固定在 `>=0.4.0-alpha.1 <0.4.1-0`。
+- DSH 后续若改变 `approval/policy` 的事件形状或子会话创建流程，插件可能需要更新；`engines.dsh` 固定在 `>=0.4.1-alpha.1 <0.4.2-0`。
 - 不改 `dsh-background-desktop-alerts`（它明确跳过 `origin === 'subagent'` 的通知）和 one-shot 子会话的只读 composer 的优先级。

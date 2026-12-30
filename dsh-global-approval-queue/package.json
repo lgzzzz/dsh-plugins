@@ -5,7 +5,7 @@
   "type": "module",
   "description": "把 DSH 工具审批和 sudo_bash 提示放进同一条全局等待队列。",
   "engines": {
-    "dsh": ">=0.4.0-alpha.1 <0.4.1-0"
+    "dsh": ">=0.4.1-alpha.1 <0.4.2-0"
   },
   "main": "index.ts",
   "exports": {
