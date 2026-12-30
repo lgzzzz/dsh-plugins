@@ -5,7 +5,7 @@
   "engines": {
     "dsh": ">=0.4.1-alpha.1 <0.4.2-0"
   },
-  "description": "点开任意活动行的展开按钮后，把展开区域的下沿固定在会话面板滚动口底边上方 3px：有下一条任务行时对齐目标块下沿，没有时不占位、对齐内容下沿；内容放不下时被点行停在滚动口顶边下方 3px，内容在剩余空间内独立滚动。",
+  "description": "点开活动行展开按钮后，展开区域下沿对齐会话面板滚动口底边上方3px：有下一条任务行对齐其下沿，否则对齐内容下沿；内容装不下时行停在顶边下方3px，内容独立滚动。",
   "type": "module",
   "exports": {
     ".": {
@@ -35,7 +35,7 @@
     "test": "node test/run-all.mjs"
   },
   "devDependencies": {
-    "@deepseek-ai/cordis": "~4.2.2-alpha.3",
+    "@deepseek-ai/cordis": "~4.3.1-alpha.1",
     "tsdown": "^0.23.5",
     "typescript": "^5.9.3"
   }

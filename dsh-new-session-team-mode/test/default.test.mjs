@@ -2,7 +2,8 @@
  * 宿主半部：默认值判定矩阵、`team/mode` 识别，以及跟随写入 / 新会话补写的装配。
  *
  * 装配用一只最小的假 Context：只实现本插件用到的 `on` / `get` / `fiber` /
- * `logger` / `agents` 五个面，事件回调由测试直接触发，不拉进整棵 cordis 树。
+ * `logger` / `agents`，以及带 `entries()` 与多行 `edit()` 的假 `configEditor`；
+ * 事件回调由测试直接触发，不拉进整棵 cordis 树。
  *
  * 运行：`node test/default.test.mjs`（或 pnpm test 跑全部）。
  */
@@ -51,14 +52,33 @@ console.log('--- D③ 契约：插件名与配置 schema ---')
  */
 function fakeContext(options = {}) {
   const handlers = new Map()
+  const ownEntry = 'entry' in options
+    ? options.entry
+    : {
+        options: {
+          id: name,
+          name: '@deepseek-ai/dsh-new-session-team-mode',
+          config: {},
+        },
+      }
+  const upstreamEntries = options.upstreamEntries ?? [
+    {
+      options: {
+        id: 'agent-team',
+        name: '@deepseek-ai/dsh-agent-team',
+        config: { ...(options.upstreamConfig ?? { maxTasks: 256, defaultEnabled: false }) },
+      },
+    },
+  ]
   const state = {
     preference: options.preference ?? false,
-    entry: 'entry' in options ? options.entry : { id: name },
     enabled: options.enabled ?? false,
     blank: options.blank ?? true,
     teamCalls: [],
     isEnabledCalls: [],
     edits: [],
+    upstreamEdits: [],
+    upstreamEditCalls: [],
     warnings: [],
     sections: [],
   }
@@ -73,9 +93,20 @@ function fakeContext(options = {}) {
       state.teamCalls.push(args)
     },
   }
-  const editor = options.editor ?? {
-    edit: async (_entry, change) => {
-      state.edits.push(change({}))
+  const editor = {
+    entries: () => [ownEntry, ...upstreamEntries].filter(Boolean),
+    edit: async (entry, change) => {
+      if (entry === ownEntry && options.failOwnEdit === true) throw new Error('profile is read-only')
+      if (entry !== ownEntry && options.failUpstreamEdit === true) throw new Error('agent-team row is read-only')
+      const current = { ...(entry.options.config ?? {}) }
+      const next = change(current, current)
+      entry.options.config = next
+      if (entry === ownEntry) {
+        state.edits.push(next)
+        return
+      }
+      state.upstreamEditCalls.push(entry.options.id)
+      state.upstreamEdits.push(next)
     },
   }
   const ctx = {
@@ -98,7 +129,7 @@ function fakeContext(options = {}) {
       }
       return undefined
     },
-    fiber: { entry: state.entry },
+    fiber: { entry: ownEntry },
     logger: { warn: (message) => { state.warnings.push(String(message)) } },
     inject: (deps, callback) => {
       if (options.noSystemPrompt === true) return
@@ -215,7 +246,7 @@ console.log('--- D⑥ 失败只记日志，不冒泡 ---')
   check('监听内部异常不会冒泡到会话创建', escaped, false)
   checkTrue('边界读取失败也留下告警', boundary.state.warnings[0]?.includes('session boundary unavailable'))
 
-  const broken = fakeContext({ editor: { edit: async () => { throw new Error('profile is read-only') } } })
+  const broken = fakeContext({ failOwnEdit: true })
   broken.handlers.get('session/event').callback(undefined, { type: 'team/mode', data: { enabled: true } })
   await settle()
   check('保存失败留下一条告警', broken.state.warnings.length, 1)
@@ -234,7 +265,73 @@ console.log('--- D⑥ 失败只记日志，不冒泡 ---')
   check('没有 loader 行时同样只提醒', noEntry.state.warnings.length, 1)
 }
 
-console.log('--- D⑦ 团队模式开启时注入 Lead 分工提示词 ---')
+console.log('--- D⑦ 默认值同步上游 agent-team.defaultEnabled ---')
+{
+  const on = fakeContext({ preference: false, upstreamConfig: { maxTasks: 128, defaultEnabled: false } })
+  on.handlers.get('session/event').callback(undefined, { type: 'team/mode', data: { enabled: true } })
+  await settle()
+  check('开启时同步上游默认值', on.state.upstreamEdits, [{ maxTasks: 128, defaultEnabled: true }])
+  check('开启时本插件默认值照常保存', on.state.edits, [{ defaultEnabled: true }])
+
+  const off = fakeContext({ preference: true, upstreamConfig: { maxTasks: 128, defaultEnabled: true } })
+  off.handlers.get('session/event').callback(undefined, { type: 'team/mode', data: { enabled: false } })
+  await settle()
+  check('关闭时同步上游默认值', off.state.upstreamEdits, [{ maxTasks: 128, defaultEnabled: false }])
+  check('关闭时保留上游其它字段', off.state.upstreamEdits[0]?.maxTasks, 128)
+  check('关闭时本插件默认值照常保存', off.state.edits, [{ defaultEnabled: false }])
+
+  const byName = fakeContext({
+    preference: false,
+    upstreamEntries: [{
+      options: { id: 'team-custom', name: '@deepseek-ai/dsh-agent-team', config: { maxTasks: 64, defaultEnabled: false } },
+    }],
+  })
+  byName.handlers.get('session/event').callback(undefined, { type: 'team/mode', data: { enabled: true } })
+  await settle()
+  check('按包名也能找到上游行', byName.state.upstreamEdits, [{ maxTasks: 64, defaultEnabled: true }])
+
+  const missing = fakeContext({ preference: false, upstreamEntries: [] })
+  missing.handlers.get('session/event').callback(undefined, { type: 'team/mode', data: { enabled: true } })
+  await settle()
+  check('上游行缺失仍保存自身默认值', missing.state.edits, [{ defaultEnabled: true }])
+  check('上游行缺失不告警', missing.state.warnings, [])
+
+  const absent = fakeContext({ preference: true, upstreamConfig: { maxTasks: 128 } })
+  absent.handlers.get('session/event').callback(undefined, { type: 'team/mode', data: { enabled: false } })
+  await settle()
+  check('上游没写过 defaultEnabled 时关闭也会写入', absent.state.upstreamEdits, [{ maxTasks: 128, defaultEnabled: false }])
+
+  const same = fakeContext({ preference: false, upstreamConfig: { maxTasks: 128, defaultEnabled: true } })
+  same.handlers.get('session/event').callback(undefined, { type: 'team/mode', data: { enabled: true } })
+  await settle()
+  check('上游值相同仍保存自身默认值', same.state.edits, [{ defaultEnabled: true }])
+  check('上游值相同不调用 edit', same.state.upstreamEditCalls, [])
+  check('上游值相同不写上游配置', same.state.upstreamEdits, [])
+
+  const fail = fakeContext({ preference: false, failUpstreamEdit: true })
+  let escaped = false
+  try {
+    fail.handlers.get('session/event').callback(undefined, { type: 'team/mode', data: { enabled: true } })
+    await settle()
+  } catch {
+    escaped = true
+  }
+  check('上游保存失败不冒泡', escaped, false)
+  check('上游保存失败不影响自身保存', fail.state.edits, [{ defaultEnabled: true }])
+  check('上游保存失败留下一条告警', fail.state.warnings.length, 1)
+  checkTrue('上游失败告警写明原因', fail.state.warnings[0].includes('agent-team row is read-only'))
+  checkTrue('上游失败告警带插件前缀', fail.state.warnings[0].includes(`[${name}]`))
+
+  const repeat = fakeContext({ preference: false, failUpstreamEdit: true })
+  repeat.handlers.get('session/event').callback(undefined, { type: 'team/mode', data: { enabled: true } })
+  await settle()
+  repeat.handlers.get('session/event').callback(undefined, { type: 'team/mode', data: { enabled: true } })
+  await settle()
+  check('相同上游失败不重复告警', repeat.state.warnings.length, 1)
+  check('重复失败仍各自保存自身默认值', repeat.state.edits.length, 2)
+}
+
+console.log('--- D⑧ 团队模式开启时注入 Lead 分工提示词 ---')
 {
   const fixture = fakeContext({ enabled: true })
   check('注册了一个提示词区段', fixture.state.sections.length, 1)

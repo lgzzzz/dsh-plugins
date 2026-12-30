@@ -37,7 +37,7 @@ set_bundle          target = "dsh-git-approval-guard"
 remove_bundle       target = "dsh-git-approval-guard"
 install_bundle      target = "/home/<user>/dsh-plugins/dsh-git-approval-guard"
 install_bundle      target = "dsh-git-approval-guard@2.5.0"
-set_version_exemption target = "dsh-git-approval-guard@0.4.0-alpha.1"
+set_version_exemption target = "dsh-git-approval-guard@2.5.0"
 install_bundle      approvedBuilds 里出现 "dsh-git-approval-guard"
 ```
 

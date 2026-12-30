@@ -1,6 +1,6 @@
 # 子智能体审批转用户（dsh-subagent-approval-routing）
 
-DSH 0.4.0-alpha.1 在委派子智能体时会把子会话的审批策略钉成 `never`（`approval/policy` 事件带 `source: 'delegation'`），所以子智能体触发审批时 `ApprovalService` 在派发 `approval/request` 之前就直接返回 `rejected`，用户看不到审批卡。本插件在**父会话为 `ask`** 时只把这类由委派产生、尚未被用户显式改过的 `never` 恢复为 `ask`。审批本身仍由既有审批卡片逐次作答：允许一次、拒绝、取消都会留下原有的 `approval/asked` / `approval/decided` 审计。
+DSH 0.4.1-alpha.1 在委派子智能体时会把子会话的审批策略钉成 `never`（`approval/policy` 事件带 `source: 'delegation'`），所以子智能体触发审批时 `ApprovalService` 在派发 `approval/request` 之前就直接返回 `rejected`，用户看不到审批卡。本插件在**父会话为 `ask`** 时只把这类由委派产生、尚未被用户显式改过的 `never` 恢复为 `ask`。审批本身仍由既有审批卡片逐次作答：允许一次、拒绝、取消都会留下原有的 `approval/asked` / `approval/decided` 审计。
 
 **插件只有宿主半部。** 审批的呈现由 `dsh-global-approval-queue` 的全局等待队列负责：任意会话页面都会弹出队首审批（主会话与子智能体共用同一队列）。若未启用 `dsh-global-approval-queue`，恢复后的审批卡仍会在子智能体自己的会话里显示。
 

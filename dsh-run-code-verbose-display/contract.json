@@ -1,0 +1,32 @@
+{
+  "description": "dsh-run-code-verbose-display 的构建后契约：ProgramCallBranch 展开/折叠表达式（原文或补丁形态）、程序调用头行锚点与 programCallsOpen 策略字段。",
+  "checks": [
+    {
+      "id": "program-call-branch-expression",
+      "plugin": "dsh-run-code-verbose-display",
+      "pattern": "expanded:programCallsOpen\\|\\|opened(?:,collapsible:!programCallsOpen|\\|\\|toolName===`run_code`,collapsible:!\\(programCallsOpen\\|\\|toolName===`run_code`\\)/\\*dsh-run-code-verbose:v1\\*/)",
+      "paths": [
+        "dsh-client-ui-tool/lib"
+      ],
+      "hint": "ProgramCallBranch 的展开/折叠表达式消失或结构变化：启动期补丁找不到锚点，run_code 行会退回上游折叠形态"
+    },
+    {
+      "id": "program-call-header-anchor",
+      "plugin": "dsh-run-code-verbose-display",
+      "token": "data-program-call",
+      "paths": [
+        "dsh-client-ui-tool/lib"
+      ],
+      "hint": "程序调用头行的 data-program-call 锚点消失，需要重新确认 run_code 行的渲染结构"
+    },
+    {
+      "id": "program-calls-open-policy",
+      "plugin": "dsh-run-code-verbose-display",
+      "token": "programCallsOpen",
+      "paths": [
+        "dsh-client-ui-chat/lib"
+      ],
+      "hint": "ui-chat 不再提供 programCallsOpen 策略字段，补丁依赖的 Verbose 程序调用行为前提失效"
+    }
+  ]
+}

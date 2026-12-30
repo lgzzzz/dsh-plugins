@@ -1,0 +1,42 @@
+{
+  "name": "dsh-run-code-verbose-display",
+  "version": "0.1.0",
+  "private": true,
+  "description": "让 run_code 工具行始终按「完全展开（Verbose）」形态显示。",
+  "type": "module",
+  "main": "index.ts",
+  "engines": {
+    "dsh": ">=0.4.1-alpha.1 <0.4.2-0"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "exports": {
+    ".": {
+      "default": "./index.ts"
+    },
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.ts",
+    "src",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg"
+  ],
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "check:css": "node ../scripts/check-css.mjs",
+    "check:upstream": "node --test test/upstream.test.mjs",
+    "test": "node test/run-all.mjs"
+  },
+  "devDependencies": {
+    "@deepseek-ai/cordis": "~4.3.1-alpha.1",
+    "@types/node": "^24.19.2",
+    "typescript": "^5.9.3"
+  }
+}
