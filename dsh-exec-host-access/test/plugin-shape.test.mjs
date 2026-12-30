@@ -66,10 +66,11 @@ for (const id of [
   'sandbox-policy-service', 'register-execution-mode', 'escalation-reason-prefix',
   'full-access-mode-literal', 'bash-escalation-sandbox-permissions', 'bash-escalation-justification',
   'approval-request-event', 'allowed-once-outcome', 'resolve-host-wiring',
+  'approval-policy-event', 'approval-override-of', 'approval-request-method',
 ]) {
   assert.ok(Array.isArray(contract.checks) && contract.checks.some(check => check.id === id), `contract.json 应包含 ${id}`)
 }
-assert.equal(contract.checks.length, 21, 'contract.json 共 21 条检查')
+assert.equal(contract.checks.length, 24, 'contract.json 共 24 条检查')
 for (const locale of [en, zh]) {
   assert.match(locale.meta.description, /danger-full-access/, 'locale 描述说明自动提权')
   assert.match(locale.meta.description, /bash/, 'locale 描述说明远程 bash 审批')

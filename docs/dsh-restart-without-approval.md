@@ -68,8 +68,7 @@
 `PATH` 上的 `ds`：后者可能是另一份实现（例如默认 HTTPS/TLS、状态文件在 `$HOME/.dsh-web/`、没有
 `restart` 子命令）。使用前先用 `ds --help` 与 `ds status` 确认当前 `ds` 支持的命令、scheme、端口与
 状态文件；**禁止把仓库 `bin/ds` 直接覆盖到不同实现的 `ds` 上**。本机适配以它为蓝本，复制成
-`bin/ds.local`（已加入 `.gitignore`，不进版本库）再改，步骤见
-`.agents/skills/dsh-plugins-install/SKILL.md` 的附录。
+`bin/ds.local`（已加入 `.gitignore`，不进版本库）再改。
 
 它承担两件事：
 

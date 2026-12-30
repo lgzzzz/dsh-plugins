@@ -4,6 +4,8 @@
 # （默认 ssh-lgz，目录 /home/lgz）。不改会话当前执行主机。
 # 远程 bash：每次调用先经本插件的审批卡逐次审批；允许后仅该次调用以 danger-full-access
 # 执行（根调用合成重派发，PTC 嵌套临时覆盖 parent.token），不改会话沙箱模式、不持久授权。
+# 会话审批策略为 never 时，按会话引用计数临时租用 approval/policy: ask 以弹审批卡，
+# 结束后恢复 never；never 且非 danger-full-access 沙箱的合成批次期间也同样临时租用。
 # 主机列表用 config.hosts 覆盖（见 README）；包名 / patch id / patch name / 导出 name
 # 四者写成同一个字符串，约定见 docs/plugin-naming.md。
 - insert:

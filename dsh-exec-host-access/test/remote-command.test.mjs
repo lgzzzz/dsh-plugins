@@ -29,7 +29,6 @@ import {
   isActiveOfficialEscalation,
   justificationFor,
   manualDenialMessage,
-  neverPolicyDenyDecision,
   remoteAskDecision,
   remoteAskText,
   remoteBashOf,
@@ -123,23 +122,36 @@ function makeApproval(outcomes = ['allowed-once'], { throws } = {}) {
   }
 }
 
-/** 带 policy 读取的假 approval 服务（用于 approval=never 分支）。 */
+/** 带 policy 读取的假 approval 服务（用于 approval=never 分支）；
+ *  overrideOf 优先读取会话最新 approval/policy 事件（由假 Session.append 记录），否则退回静态 override。
+ */
 function makePolicyApproval({ override, configPolicy, outcomes = ['rejected'] } = {}) {
   const calls = []
+  const policies = []
   let index = 0
-  return {
+  const service = {
     calls,
+    policies,
     config: configPolicy === undefined ? {} : { policy: configPolicy },
     overrideOf(session) {
+      const recorded = session?.approvalPolicy
+      if (recorded !== undefined) return recorded
       return typeof override === 'function' ? override(session) : override
     },
     async request(req) {
       calls.push(req)
+      policies.push(service.overrideOf(req.agent?.session) ?? service.config?.policy ?? 'ask')
       const outcome = outcomes[Math.min(index, outcomes.length - 1)]
       index += 1
       return outcome
     },
   }
+  return service
+}
+
+/** 会话里 approval/policy 事件的顺序（只取 policy 值）。 */
+function policyEvents(session) {
+  return session.events.filter(event => event.type === 'approval/policy').map(event => event.data.policy)
 }
 
 /** 假 tools 服务：记录 `execute` 输入并交给 `handler` 产出结果。 */
@@ -431,9 +443,6 @@ test('syntheticTargetMatches：工具名 / 主机 id / host.cwd（含 undefined 
   assert.equal(withoutCwd.hostCwd, undefined)
   assert.equal(syntheticTargetMatches(makeExec({ host: { id: 'ssh-lgz' } }), withoutCwd), true, 'undefined 只匹配 undefined')
   assert.equal(syntheticTargetMatches(makeExec({ host: { id: 'ssh-lgz', cwd: '/home/lgz' } }), withoutCwd), false)
-  assert.equal(neverPolicyDenyDecision().kind, 'deny')
-  assert.match(neverPolicyDenyDecision().reason, /never/)
-  assert.match(neverPolicyDenyDecision().reason, /不执行/)
 })
 
 // ---------- pre-execute 钩子 ----------
@@ -493,58 +502,135 @@ test('read-only / workspace-write / danger-full-access 会话都先要本插件�
   }
 })
 
-test('approval 策略 never：远程 bash 明确 deny、不弹卡、不记 gate；override 优先于 config；上游 deny/cancel 不被改写', async () => {
-  const approvalNever = makePolicyApproval({ override: 'never', configPolicy: 'ask', outcomes: ['rejected'] })
-  const toolsService = makeToolsService(async () => { throw new Error('不应合成执行') })
-  const { pre, exec } = setup({ approval: approvalNever, sandboxPolicy: makeSandboxPolicy(), toolsService })
+test('approval 策略 never：pre-execute 临时切 ask 弹审批卡；allowed 记 gate、恢复 never 并继续合成执行；上游 ask 理由合并', async () => {
+  const approvalNever = makePolicyApproval({ override: 'never', configPolicy: 'ask', outcomes: ['allowed-once'] })
+  const toolsService = makeToolsService()
+  const { pre, exec } = setup({ approval: approvalNever, sandboxPolicy: makeSandboxPolicy({ sessionMode: 'danger-full-access' }), toolsService })
   const original = makeExec({ callId: 'call-never' })
   let nextCalls = 0
-  const decision = await pre(original, async () => { nextCalls += 1; return { kind: 'allow' } })
-  assert.equal(decision.kind, 'deny', 'never 策略不返回 ask')
-  assert.match(decision.reason, /never/)
-  assert.match(decision.reason, /无法弹出/)
-  assert.match(decision.reason, /不执行/)
-  assert.match(decision.reason, /workspace-write/)
+  const upstreamAsk = { kind: 'ask', reason: '上游审批理由', displayReason: { en: 'upstream reason', zh: '上游显示文案' } }
+  const decision = await pre(original, async () => { nextCalls += 1; return upstreamAsk })
+  assert.deepEqual(decision, { kind: 'allow' }, 'never 获批后直接 allow，不再走 pipeline 的 ask')
   assert.equal(nextCalls, 1, '仍先 await next()')
-  assert.equal(approvalNever.calls.length, 0, '不调用 approval.request（不弹卡）')
+  assert.equal(approvalNever.calls.length, 1, '实际调用了 approval.request（会弹审批卡）')
+  const request = approvalNever.calls[0]
+  assert.equal(request.agent, original.agent)
+  assert.equal(request.toolName, 'bash')
+  assert.equal(request.callId, 'call-never')
+  assert.equal(request.signal, original.signal)
+  assert.ok(request.reason.startsWith(ASK_PREFIX))
+  assert.match(request.reason, /上游审批理由/, '上游 ask 理由并入审计 reason')
+  assert.match(request.displayReason.zh, /上游显示文案/, '上游 ask 文案并入卡片 displayReason')
+  assert.match(request.displayReason.zh, /danger-full-access/)
+  assert.deepEqual(approvalNever.policies, ['ask'], 'approval.request 调用期间会话策略为 ask')
+  assert.deepEqual(policyEvents(original.agent.session), ['ask', 'never'], '请求前切 ask，结束后恢复 never')
+  assert.equal(approvalNever.overrideOf(original.agent.session), 'never')
 
-  // 未记 gate：即使 wrapper 被误调用，也会重新手动补审批（never 下模拟为 rejected）后失败关闭，不执行。
-  let wrapperNext = 0
-  const result = await exec(original, async () => { wrapperNext += 1; return okResult('不应执行') })
-  assert.equal(result.isError, true)
-  assert.equal(approvalNever.calls.length, 1, 'wrapper 需要手动补审批，证明 pre-execute 没记 gate')
-  assert.ok(approvalNever.calls[0].reason.startsWith(ASK_PREFIX))
-  assert.equal(wrapperNext, 0)
-  assert.equal(toolsService.batches.length, 0)
+  // pre 已记 gate；wrapper 直接合成执行（danger-full-access 模式无需再临时切策略）。
+  const result = await exec(original, async () => { throw new Error('不应调用原始 next') })
+  assert.equal(result.isError, false)
+  assert.equal(toolsService.batches.length, 1)
+  assert.deepEqual(policyEvents(original.agent.session), ['ask', 'never'], 'danger-full-access 合成批次不额外切策略')
+})
 
-  // 无会话 override、部署 config.policy=never：同样 deny。
-  const configNever = makePolicyApproval({ override: undefined, configPolicy: 'never' })
-  const second = setup({ approval: configNever, sandboxPolicy: makeSandboxPolicy() })
-  const d2 = await second.pre(makeExec({ callId: 'call-config-never' }), async () => ({ kind: 'allow' }))
-  assert.equal(d2.kind, 'deny')
+test('approval 策略 never：rejected / unavailable 返回 deny，cancelled 返回 cancel；不记 gate；上游 deny/cancel 原样返回', async () => {
+  for (const outcome of ['rejected', 'unavailable']) {
+    const approval = makePolicyApproval({ override: 'never', configPolicy: 'ask', outcomes: [outcome] })
+    const toolsService = makeToolsService(async () => { throw new Error('不应合成执行') })
+    const { pre, exec } = setup({ approval, sandboxPolicy: makeSandboxPolicy(), toolsService })
+    const original = makeExec({ callId: `call-never-${outcome}` })
+    const decision = await pre(original, async () => ({ kind: 'allow' }))
+    assert.equal(decision.kind, 'deny', `${outcome} 失败关闭`)
+    assert.ok(decision.reason.startsWith(ASK_PREFIX))
+    assert.match(decision.reason, /未执行/)
+    assert.equal(approval.calls.length, 1)
+    assert.deepEqual(approval.policies, ['ask'])
+    assert.deepEqual(policyEvents(original.agent.session), ['ask', 'never'])
 
-  // 上游本身是 ask 时，never 仍改为明确 deny（不返回上游 ask）。
-  const d2b = await second.pre(makeExec({ callId: 'call-config-never-upstream-ask' }), async () => ({ kind: 'ask', reason: '上游 ask' }))
-  assert.equal(d2b.kind, 'deny')
-  assert.match(d2b.reason, /never/)
+    // 未记 gate：wrapper 被直接调用时也会重新临时切 ask 手动补审批并失败关闭，不执行。
+    let wrapperNext = 0
+    const result = await exec(original, async () => { wrapperNext += 1; return okResult('不应执行') })
+    assert.equal(result.isError, true)
+    assert.equal(approval.calls.length, 2)
+    assert.deepEqual(approval.policies, ['ask', 'ask'])
+    assert.deepEqual(policyEvents(original.agent.session), ['ask', 'never', 'ask', 'never'])
+    assert.equal(wrapperNext, 0)
+    assert.equal(toolsService.batches.length, 0)
+  }
 
-  // 上游 deny / cancel 原样返回，不受 never 改写。
+  const cancelled = makePolicyApproval({ override: 'never', configPolicy: 'ask', outcomes: ['cancelled'] })
+  const { pre: preCancelled, exec: execCancelled } = setup({ approval: cancelled, sandboxPolicy: makeSandboxPolicy() })
+  const cancelledExec = makeExec({ callId: 'call-never-cancelled' })
+  assert.deepEqual(await preCancelled(cancelledExec, async () => ({ kind: 'allow' })), { kind: 'cancel' })
+  assert.deepEqual(policyEvents(cancelledExec.agent.session), ['ask', 'never'])
+  let nextC = 0
+  const cancelledResult = await execCancelled(cancelledExec, async () => { nextC += 1; return okResult('不应执行') })
+  assert.equal(cancelledResult.isError, true)
+  assert.equal(nextC, 0)
+
+  // 上游 deny / cancel 原样返回，不弹审批。
+  const approval = makePolicyApproval({ override: 'never', configPolicy: 'ask', outcomes: ['allowed-once'] })
+  const { pre } = setup({ approval, sandboxPolicy: makeSandboxPolicy() })
   const upstreamDeny = { kind: 'deny', reason: 'upstream' }
-  assert.equal(await second.pre(makeExec({ callId: 'call-never-upstream-deny' }), async () => upstreamDeny), upstreamDeny)
+  assert.equal(await pre(makeExec({ callId: 'call-never-upstream-deny' }), async () => upstreamDeny), upstreamDeny)
   const upstreamCancel = { kind: 'cancel' }
-  assert.equal(await second.pre(makeExec({ callId: 'call-never-upstream-cancel' }), async () => upstreamCancel), upstreamCancel)
+  assert.equal(await pre(makeExec({ callId: 'call-never-upstream-cancel' }), async () => upstreamCancel), upstreamCancel)
+  assert.equal(approval.calls.length, 0, '上游 deny/cancel 不弹本插件审批')
+})
 
-  // 会话 override=ask 压过 config never：仍发本插件 ask。
+test('approval 策略 never：无会话 override、部署 config.policy=never 也弹审批；override=ask 压过 config never 仍走 ask；approval 缺席保持 ask', async () => {
+  const configNever = makePolicyApproval({ override: undefined, configPolicy: 'never', outcomes: ['allowed-once'] })
+  const { pre: preConfig } = setup({ approval: configNever, sandboxPolicy: makeSandboxPolicy() })
+  const configExec = makeExec({ callId: 'call-config-never' })
+  const d2 = await preConfig(configExec, async () => ({ kind: 'allow' }))
+  assert.deepEqual(d2, { kind: 'allow' })
+  assert.equal(configNever.calls.length, 1)
+  assert.deepEqual(configNever.policies, ['ask'])
+  assert.deepEqual(policyEvents(configExec.agent.session), ['ask', 'never'])
+  assert.equal(configNever.overrideOf(configExec.agent.session), 'never')
+
+  // 上游本身是 ask：never 下仍弹卡并把上游理由并入请求。
+  const configNever2 = makePolicyApproval({ override: undefined, configPolicy: 'never', outcomes: ['allowed-once'] })
+  const { pre: preConfig2 } = setup({ approval: configNever2, sandboxPolicy: makeSandboxPolicy() })
+  const d2b = await preConfig2(makeExec({ callId: 'call-config-never-upstream-ask' }), async () => ({ kind: 'ask', reason: '上游 ask' }))
+  assert.deepEqual(d2b, { kind: 'allow' })
+  assert.match(configNever2.calls[0].reason, /上游 ask/)
+
+  // 会话 override=ask 压过 config never：保持现有 ask 路径（不提前调用 approval.request）。
   const overrideAsk = makePolicyApproval({ override: 'ask', configPolicy: 'never' })
-  const third = setup({ approval: overrideAsk, sandboxPolicy: makeSandboxPolicy() })
-  const d3 = await third.pre(makeExec({ callId: 'call-override-ask' }), async () => ({ kind: 'allow' }))
+  const { pre: preAsk } = setup({ approval: overrideAsk, sandboxPolicy: makeSandboxPolicy() })
+  const overrideExec = makeExec({ callId: 'call-override-ask' })
+  const d3 = await preAsk(overrideExec, async () => ({ kind: 'allow' }))
   assert.equal(d3.kind, 'ask')
   assert.equal(overrideAsk.calls.length, 0)
+  assert.deepEqual(policyEvents(overrideExec.agent.session), [])
 
   // approval 服务缺席：保持现有行为（ask，由 pipeline 失败关闭）。
   const fourth = setup({ sandboxPolicy: makeSandboxPolicy() })
   const d4 = await fourth.pre(makeExec({ callId: 'call-no-approval-service' }), async () => ({ kind: 'allow' }))
   assert.equal(d4.kind, 'ask')
+})
+
+test('approval 策略 never：写入 approval/policy 失败时告警并失败关闭（不弹审批、不执行）', async () => {
+  const approval = makePolicyApproval({ override: 'never', configPolicy: 'ask', outcomes: ['allowed-once'] })
+  const toolsService = makeToolsService(async () => { throw new Error('不应合成执行') })
+  const { h, pre, exec } = setup({ approval, sandboxPolicy: makeSandboxPolicy(), toolsService })
+  const original = makeExec({ callId: 'call-append-fail' })
+  original.agent.session.append = () => { throw new Error('append boom') }
+  const decision = await pre(original, async () => ({ kind: 'allow' }))
+  assert.equal(decision.kind, 'deny')
+  assert.ok(decision.reason.startsWith(ASK_PREFIX))
+  assert.match(decision.reason, /append boom/)
+  assert.equal(approval.calls.length, 0, '未切到 ask 不调用 approval.request')
+  assert.ok(h.warnings.some(line => line.includes('append boom')), '写入失败告警')
+
+  let wrapperNext = 0
+  const wrapperResult = await exec(original, async () => { wrapperNext += 1; return okResult('不应执行') })
+  assert.equal(wrapperResult.isError, true)
+  assert.match(wrapperResult.content[0].text, /append boom/)
+  assert.equal(approval.calls.length, 0)
+  assert.equal(wrapperNext, 0)
+  assert.equal(toolsService.batches.length, 0)
 })
 
 // ---------- approval/request 监听器 ----------
@@ -797,6 +883,227 @@ test('手动补审批：缺少审批服务 / 缺少 Agent / approval.request 抛
   assert.equal(threw.isError, true)
   assert.match(threw.content[0].text, /no open turn/)
   assert.equal(nextCalls, 0)
+})
+
+test('wrapper manualApproval 在 never 下临时切 ask 弹审批；allowed 继续、非 allowed 失败关闭，策略恢复 never', async () => {
+  const approval = makePolicyApproval({ override: 'never', configPolicy: 'ask', outcomes: ['allowed-once'] })
+  const toolsService = makeToolsService()
+  const { exec } = setup({ approval, sandboxPolicy: makeSandboxPolicy({ sessionMode: 'danger-full-access' }), toolsService })
+  const original = makeExec({ callId: 'call-manual-never' })
+  const out = await exec(original, async () => { throw new Error('原始调用不应执行') })
+  assert.equal(out.isError, false)
+  assert.equal(approval.calls.length, 1)
+  assert.deepEqual(approval.policies, ['ask'])
+  assert.equal(approval.calls[0].agent, original.agent)
+  assert.equal(approval.calls[0].callId, 'call-manual-never')
+  assert.equal(approval.calls[0].signal, original.signal)
+  assert.ok(approval.calls[0].reason.startsWith(ASK_PREFIX))
+  assert.deepEqual(policyEvents(original.agent.session), ['ask', 'never'])
+  assert.equal(approval.overrideOf(original.agent.session), 'never')
+  assert.equal(toolsService.batches.length, 1)
+
+  for (const outcome of ['rejected', 'cancelled', 'unavailable']) {
+    const denyApproval = makePolicyApproval({ override: 'never', configPolicy: 'ask', outcomes: [outcome] })
+    const service = makeToolsService(async () => { throw new Error('不应合成执行') })
+    const { exec: denyExec } = setup({ approval: denyApproval, sandboxPolicy: makeSandboxPolicy(), toolsService: service })
+    const denyOriginal = makeExec({ callId: `call-manual-never-${outcome}` })
+    const denied = await denyExec(denyOriginal, async () => { throw new Error('原始调用不应执行') })
+    assert.equal(denied.isError, true, `${outcome} 失败关闭`)
+    assert.match(denied.content[0].text, /未执行/)
+    assert.equal(denyApproval.calls.length, 1)
+    assert.deepEqual(denyApproval.policies, ['ask'])
+    assert.deepEqual(policyEvents(denyOriginal.agent.session), ['ask', 'never'])
+    assert.equal(denyApproval.overrideOf(denyOriginal.agent.session), 'never')
+    assert.equal(service.batches.length, 0)
+  }
+})
+
+test('根调用合成执行：workspace-write + never 时 batch 期间临时 ask，结束后恢复 never；batch 抛错也释放租约', async () => {
+  const approval = makePolicyApproval({ override: 'never', configPolicy: 'ask', outcomes: ['allowed-once'] })
+  let original
+  let policyDuringBatch = null
+  const toolsService = makeToolsService(async (input) => {
+    policyDuringBatch = approval.overrideOf(original.agent.session)
+    return { results: [{ callId: input.calls[0].id, result: okResult() }], additionalContexts: [], concluded: false }
+  })
+  const { pre, exec } = setup({ approval, sandboxPolicy: makeSandboxPolicy({ sessionMode: 'workspace-write' }), toolsService })
+  original = makeExec({ callId: 'call-root-ws-never' })
+  assert.deepEqual(await pre(original, async () => ({ kind: 'allow' })), { kind: 'allow' })
+  assert.equal(approval.overrideOf(original.agent.session), 'never')
+  assert.deepEqual(policyEvents(original.agent.session), ['ask', 'never'])
+
+  const result = await exec(original, async () => { throw new Error('原始 next 不应执行') })
+  assert.equal(result.isError, false)
+  assert.equal(policyDuringBatch, 'ask', '合成批次期间会话策略为 ask')
+  assert.equal(approval.overrideOf(original.agent.session), 'never', '批次结束后恢复 never')
+  assert.deepEqual(policyEvents(original.agent.session), ['ask', 'never', 'ask', 'never'])
+  assert.equal(toolsService.batches.length, 1)
+
+  // batch 抛错也要释放合成批次的 ask 租约。
+  const failingApproval = makePolicyApproval({ override: 'never', configPolicy: 'ask', outcomes: ['allowed-once'] })
+  const failingService = makeToolsService(async () => { throw new Error('batch boom') })
+  const failing = setup({ approval: failingApproval, sandboxPolicy: makeSandboxPolicy({ sessionMode: 'workspace-write' }), toolsService: failingService })
+  const failingOriginal = makeExec({ callId: 'call-root-ws-never-throw' })
+  assert.deepEqual(await failing.pre(failingOriginal, async () => ({ kind: 'allow' })), { kind: 'allow' })
+  await assert.rejects(failing.exec(failingOriginal, async () => { throw new Error('原始 next 不应执行') }), /batch boom/)
+  assert.equal(failingApproval.overrideOf(failingOriginal.agent.session), 'never')
+  assert.deepEqual(policyEvents(failingOriginal.agent.session), ['ask', 'never', 'ask', 'never'])
+})
+
+test('根调用合成执行：danger-full-access + never 时 batch 期间不额外切策略', async () => {
+  const approval = makePolicyApproval({ override: 'never', configPolicy: 'ask', outcomes: ['allowed-once'] })
+  let original
+  let policyDuringBatch = null
+  const toolsService = makeToolsService(async (input) => {
+    policyDuringBatch = approval.overrideOf(original.agent.session)
+    return { results: [{ callId: input.calls[0].id, result: okResult() }], additionalContexts: [], concluded: false }
+  })
+  const { pre, exec } = setup({ approval, sandboxPolicy: makeSandboxPolicy({ sessionMode: 'danger-full-access' }), toolsService })
+  original = makeExec({ callId: 'call-root-full-never' })
+  assert.deepEqual(await pre(original, async () => ({ kind: 'allow' })), { kind: 'allow' })
+  assert.deepEqual(policyEvents(original.agent.session), ['ask', 'never'])
+  const result = await exec(original, async () => { throw new Error('原始 next 不应执行') })
+  assert.equal(result.isError, false)
+  assert.equal(policyDuringBatch, 'never', 'danger-full-access 模式合成批次无需临时切 ask')
+  assert.deepEqual(policyEvents(original.agent.session), ['ask', 'never'])
+  assert.equal(approval.overrideOf(original.agent.session), 'never')
+  assert.equal(toolsService.batches.length, 1)
+})
+
+test('合成批次内部升级自动放行后立即释放 ask 租约（命令期间已恢复 never），finally 不重复写事件', async () => {
+  const approval = makePolicyApproval({ override: 'never', configPolicy: 'ask', outcomes: ['allowed-once'] })
+  let original
+  let hRef
+  let escalationOutcome = null
+  let policyAfterEscalation = null
+  const toolsService = makeToolsService(async (input) => {
+    // 模拟合成 bash 执行前的官方沙箱升级审批：由本插件 approval/request 监听器自动放行。
+    const approvalRequest = hRef.toolListener('approval/request')
+    escalationOutcome = await approvalRequest(
+      {
+        agent: original.agent,
+        toolName: 'bash',
+        callId: original.callId,
+        reason: `${ESCALATION_PREFIX}${DANGER_FULL_ACCESS}: 合成远程 bash`,
+      },
+      async () => 'unavailable',
+    )
+    policyAfterEscalation = approval.overrideOf(original.agent.session)
+    return { results: [{ callId: input.calls[0].id, result: okResult() }], additionalContexts: [], concluded: false }
+  })
+  const { h, pre, exec } = setup({ approval, sandboxPolicy: makeSandboxPolicy({ sessionMode: 'workspace-write' }), toolsService })
+  hRef = h
+  original = makeExec({ callId: 'call-early-release' })
+  h.attachSession(original.agent.session)
+  assert.deepEqual(await pre(original, async () => ({ kind: 'allow' })), { kind: 'allow' })
+  assert.deepEqual(policyEvents(original.agent.session), ['ask', 'never'])
+  const result = await exec(original, async () => { throw new Error('原始 next 不应执行') })
+  assert.equal(result.isError, false)
+  assert.equal(escalationOutcome, 'allowed-once')
+  assert.equal(policyAfterEscalation, 'never', '自动放行内部升级后立即恢复 never，命令执行期间不再保持 ask')
+  assert.deepEqual(policyEvents(original.agent.session), ['ask', 'never', 'ask', 'never'], 'finally 幂等兜底，不重复写事件')
+  assert.equal(approval.overrideOf(original.agent.session), 'never')
+})
+
+test('never 租约期间外部 approval/policy / permission/preset / sandbox/mode 变更：释放不写回 never，保留外部策略', async () => {
+  for (const externalEvent of ['approval/policy', 'permission/preset', 'sandbox/mode']) {
+    const deferred = []
+    const approval = {
+      config: { policy: 'ask' },
+      overrideOf(session) { return session?.approvalPolicy ?? 'never' },
+      request(req) {
+        return new Promise((resolve) => { deferred.push({ req, resolve }) })
+      },
+    }
+    const { h, pre } = setup({ approval, sandboxPolicy: makeSandboxPolicy() })
+    const { agent } = makeAgent(`s-ext-${externalEvent.replace('/', '-')}`)
+    h.attachSession(agent.session)
+    const original = makeExec({ callId: `call-ext-${externalEvent.replace('/', '-')}`, agent })
+    const pending = pre(original, async () => ({ kind: 'allow' }))
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(agent.session.approvalPolicy, 'ask')
+    assert.equal(deferred.length, 1)
+    // 审批等待期间模拟用户切换权限预设或外部写入策略：外部状态改为 ask（如 workspace-write 预设），
+    // 并派发一条外部权限事件。
+    agent.session.approvalPolicy = 'ask'
+    const data = externalEvent === 'approval/policy'
+      ? { policy: 'ask' }
+      : externalEvent === 'permission/preset'
+        ? { preset: 'workspace-write' }
+        : { mode: 'workspace-write' }
+    h.emit('session/event', agent.session, { type: externalEvent, data })
+    deferred[0].resolve('allowed-once')
+    assert.deepEqual(await pending, { kind: 'allow' })
+    assert.equal(agent.session.approvalPolicy, 'ask', '不覆盖外部切换后的策略')
+    assert.deepEqual(policyEvents(agent.session), ['ask'], '不写回 never')
+    assert.ok(h.warnings.some(line => line.includes('不写回 never')), '记录保留外部策略的日志')
+  }
+})
+
+test('never 租约归还保留原 approval/policy 的 delegation source；未知来源不带 source', async () => {
+  const approval = makePolicyApproval({ override: 'never', configPolicy: 'ask', outcomes: ['allowed-once'] })
+  const { h, pre } = setup({ approval, sandboxPolicy: makeSandboxPolicy() })
+  const original = makeExec({ callId: 'call-delegation-source' })
+  h.attachSession(original.agent.session)
+  const delegation = { type: 'approval/policy', data: { policy: 'never', source: 'delegation' } }
+  original.agent.session.events.push(delegation)
+  original.agent.session.approvalPolicy = 'never'
+  h.emit('session/event', original.agent.session, delegation)
+  assert.deepEqual(await pre(original, async () => ({ kind: 'allow' })), { kind: 'allow' })
+  const restored = original.agent.session.events
+    .filter(event => event.type === 'approval/policy')
+    .map(event => event.data)
+  assert.deepEqual(restored, [
+    { policy: 'never', source: 'delegation' },
+    { policy: 'ask' },
+    { policy: 'never', source: 'delegation' },
+  ])
+
+  // 没有跟踪到来源时，恢复事件不带 source。
+  const approval2 = makePolicyApproval({ override: 'never', configPolicy: 'ask', outcomes: ['allowed-once'] })
+  const second = setup({ approval: approval2, sandboxPolicy: makeSandboxPolicy() })
+  const original2 = makeExec({ callId: 'call-source-unknown' })
+  second.h.attachSession(original2.agent.session)
+  assert.deepEqual(await second.pre(original2, async () => ({ kind: 'allow' })), { kind: 'allow' })
+  const restored2 = original2.agent.session.events
+    .filter(event => event.type === 'approval/policy')
+    .map(event => event.data)
+  assert.deepEqual(restored2, [{ policy: 'ask' }, { policy: 'never' }])
+  assert.equal(Object.hasOwn(restored2[1], 'source'), false)
+})
+
+test('never 租约按会话引用计数：并发审批期间保持 ask，最后一个批复后才恢复 never', async () => {
+  const deferred = []
+  const approval = {
+    config: { policy: 'ask' },
+    overrideOf(session) { return session?.approvalPolicy ?? 'never' },
+    request(req) {
+      return new Promise((resolve) => {
+        deferred.push({ req, resolve, policy: approval.overrideOf(req.agent.session) })
+      })
+    },
+  }
+  const { pre } = setup({ approval, sandboxPolicy: makeSandboxPolicy() })
+  const { agent } = makeAgent('s-concurrent')
+  const first = makeExec({ callId: 'call-concurrent-1', agent })
+  const second = makeExec({ callId: 'call-concurrent-2', agent })
+  const tick = () => new Promise(resolve => setImmediate(resolve))
+  const p1 = pre(first, async () => ({ kind: 'allow' }))
+  await tick()
+  assert.equal(agent.session.approvalPolicy, 'ask')
+  const p2 = pre(second, async () => ({ kind: 'allow' }))
+  await tick()
+  assert.equal(deferred.length, 2)
+  assert.deepEqual(deferred.map(item => item.policy), ['ask', 'ask'])
+  assert.equal(agent.session.approvalPolicy, 'ask')
+
+  deferred[0].resolve('allowed-once')
+  assert.deepEqual(await p1, { kind: 'allow' })
+  assert.equal(agent.session.approvalPolicy, 'ask', '另一个租约还在，保持 ask')
+  deferred[1].resolve('rejected')
+  assert.equal((await p2).kind, 'deny')
+  assert.equal(agent.session.approvalPolicy, 'never', '最后一个租约释放后恢复 never')
+  assert.deepEqual(policyEvents(agent.session), ['ask', 'never'])
 })
 
 // ---------- 与 dsh-restart-without-approval 的冲突 ----------

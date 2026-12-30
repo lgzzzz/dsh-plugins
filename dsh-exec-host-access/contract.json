@@ -1,5 +1,5 @@
 {
-  "description": "dsh-exec-host-access 的构建后契约：官方 execHostPolicy 服务与 allowed hosts / 本地主机别名，allowed-hosts 记录名，agent/created 事件、agents 列表与会话父级字段；tools/pre-execute / tools/execute 与 ask 决定；sandboxPolicy / registerExecutionMode；官方 danger-full-access 升级 reason 前缀与 bash 提权参数；approval/request 与 allowed-once。",
+  "description": "dsh-exec-host-access 的构建后契约：官方 execHostPolicy 服务与 allowed hosts / 本地主机别名，allowed-hosts 记录名，agent/created 事件、agents 列表与会话父级字段；tools/pre-execute / tools/execute 与 ask 决定；sandboxPolicy / registerExecutionMode；官方 danger-full-access 升级 reason 前缀与 bash 提权参数；approval/request、approval/policy 事件、overrideOf 与 approval.request、allowed-once。",
   "checks": [
     {
       "id": "exec-host-policy-service",
@@ -147,6 +147,27 @@
       "token": "allowed-once",
       "paths": ["dsh-user-approval/lib"],
       "hint": "审批结果字面量改名：本插件自动放行返回值不被接受，或手动补审批的判断失效"
+    },
+    {
+      "id": "approval-policy-event",
+      "plugin": "dsh-exec-host-access",
+      "token": "approval/policy",
+      "paths": ["dsh-user-approval/lib"],
+      "hint": "approval/policy 事件改名或移除：never 会话的临时 ask 租约不再写入有效策略，ApprovalService 仍自动拒绝，审批卡弹不出来"
+    },
+    {
+      "id": "approval-override-of",
+      "plugin": "dsh-exec-host-access",
+      "token": "overrideOf",
+      "paths": ["dsh-user-approval/lib"],
+      "hint": "approval.overrideOf 改名或移除：读不到会话有效审批策略，never 会话不会进入临时 ask 租约路径"
+    },
+    {
+      "id": "approval-request-method",
+      "plugin": "dsh-exec-host-access",
+      "pattern": "async request\\(req\\)",
+      "paths": ["dsh-user-approval/lib"],
+      "hint": "ApprovalService.request 签名变了：本插件临时租用 ask 后的 ctx.approval.request 调用可能失效，审批卡弹不出来"
     }
   ]
 }

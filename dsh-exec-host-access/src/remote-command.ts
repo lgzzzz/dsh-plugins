@@ -303,17 +303,6 @@ export function syntheticTargetMatches(
 }
 
 /**
- * 会话审批策略为 `never` 时，本插件不能发出询问卡，直接给出明确的失败关闭决定。
- * @returns `PreToolDecision` 的 deny 变体。
- */
-export function neverPolicyDenyDecision(): Extract<PreToolDecision, { kind: 'deny' }> {
-  return {
-    kind: 'deny',
-    reason: `${ASK_PREFIX} 当前会话的审批策略为 never，无法弹出远程 bash 审批卡，因此本次远程 bash 不执行。若需要在远程执行 bash，请切换到允许审批（ask）的权限模式（例如 workspace-write），或调整审批预设；也可以停用本插件以恢复官方默认行为。`,
-  }
-}
-
-/**
  * 判断一条 `approval/request` 是不是本插件合成重派发触发的官方内部升级。
  * 只有活动合成 callId 上的 `bash` + `escalate sandbox to danger-full-access` 才由本插件自动放行。
  * @param request - 审批请求（waterfall 参数）。

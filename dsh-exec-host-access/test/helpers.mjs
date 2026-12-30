@@ -3,11 +3,20 @@
  * 只复刻插件用到的契约：allowedHosts / setAllowedHosts / localAlias、agents.list() 与 agent/created。
  */
 
-/** 造一个带 Session 的 Agent；`header` 覆盖默认的顶层本机工作区会话头。 */
+/** 造一个带 Session 的 Agent；`header` 覆盖默认的顶层本机工作区会话头。
+ *  Session 记录 append 的事件并跟踪 approval/policy 的最新值，供审批策略租约测试断言。
+ */
 export function makeAgent(id, { header = {}, allowed } = {}) {
+  const events = []
   const session = {
     id,
     header: { id, cwd: '/work/workspace', isSeeded: false, ...header },
+    events,
+    approvalPolicy: undefined,
+    append(type, data) {
+      events.push({ type, data })
+      if (type === 'approval/policy') this.approvalPolicy = data.policy
+    },
   }
   return { agent: { session }, session, allowed }
 }
@@ -103,8 +112,19 @@ export function createHarness({
       return undefined
     },
   }
-  const emit = (event, payload) => {
-    for (const listener of handlers.get(event) ?? []) listener(payload)
+  const emit = (event, ...args) => {
+    for (const listener of handlers.get(event) ?? []) listener(...args)
+  }
+  const attachedSessions = new WeakSet()
+  /** 让假 Session.append 像真实会话一样同步派发 `session/event`（供 session/event 监听测试）。 */
+  const attachSession = (session) => {
+    if (attachedSessions.has(session)) return
+    attachedSessions.add(session)
+    const append = session.append
+    session.append = function (type, data) {
+      append.call(this, type, data)
+      emit('session/event', session, { type, data })
+    }
   }
   /** 模拟插件卸载：移除 tools 子上下文注册的全部监听器。 */
   const disposeHooks = () => {
@@ -116,6 +136,6 @@ export function createHarness({
   const toolEntries = event => toolListeners.get(event) ?? []
   return {
     ctx, policy, warnings, infos, records, handlers, emit, setCurrentHostCalls, allowedBySession,
-    toolListeners, toolListener, toolEntries, disposeHooks,
+    toolListeners, toolListener, toolEntries, disposeHooks, attachSession,
   }
 }

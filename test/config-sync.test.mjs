@@ -1,6 +1,6 @@
-// dsh-config-export / dsh-config-import 回归测试。
-// 只在 /tmp 下的临时目录里读写；HOME 通过环境变量覆盖 os.homedir()（POSIX），
-// DSH 安装根使用临时包根 + --dsh-install，不触碰真实 ~/.dsh 或宿主 dsh。
+// dsh-config-export / dsh-config-import 回归测试（仅 Linux 与 macOS）。
+// 只在 /tmp 下的临时目录里读写；HOME 通过环境变量覆盖 os.homedir()；
+// PATH 指向临时空目录，不触碰真实 ~/.dsh 或宿主 dsh。
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -14,26 +14,47 @@ import {
   readdirSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { basename, dirname, join, sep } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { tmpdir, platform as osPlatform } from 'node:os'
+import { basename, delimiter, dirname, join } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 
 import {
   findForeignPaths,
+  isSupportedPlatform as isExportSupportedPlatform,
+  platformSupported,
   tokenizeText,
 } from '../.agents/skills/dsh-config-export/scripts/export.mjs'
 import {
   collectInstalls,
   expandText,
+  isSupportedPlatform,
+  modeForFile,
+  platformDiffForManifest,
   reconcileProfileJson,
+  sourcePlatformError,
+  validateManifestEntries,
+  validateManifestPath,
 } from '../.agents/skills/dsh-config-import/scripts/import.mjs'
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)))
 const EXPORT_SCRIPT = join(ROOT, '.agents', 'skills', 'dsh-config-export', 'scripts', 'export.mjs')
 const IMPORT_SCRIPT = join(ROOT, '.agents', 'skills', 'dsh-config-import', 'scripts', 'import.mjs')
-const fwd = value => value.split(sep).join('/').split('\\').join('/')
+// POSIX 路径本身就是正斜杠；保留 fwd 让断言与 manifest 的正斜杠约定直接对应。
+const fwd = value => value
+
+// 临时空目录作为 PATH：既不依赖 /usr/bin:/bin，也避免探测到宿主真实 dsh。
+const EMPTY_PATH_DIR = mkdtempSync(join(tmpdir(), 'dsh-config-sync-empty-path-'))
+const ISOLATED_PATH = [EMPTY_PATH_DIR, join(EMPTY_PATH_DIR, 'bin')].join(delimiter)
+process.once('exit', () => {
+  try {
+    rmSync(EMPTY_PATH_DIR, { recursive: true, force: true })
+  } catch {
+    // 临时目录清理失败不影响测试结果
+  }
+})
 
 // ---------- 通用辅助 ----------
 
@@ -61,8 +82,8 @@ function readText(filePath) {
   return readFileSync(filePath, 'utf8')
 }
 
-function runCli(script, args, { home, env = {}, cwd = ROOT } = {}) {
-  const result = spawnSync(process.execPath, [script, ...args], {
+function runCli(script, args, { home, env = {}, cwd = ROOT, nodeArgs = [] } = {}) {
+  const result = spawnSync(process.execPath, [...nodeArgs, script, ...args], {
     cwd,
     encoding: 'utf8',
     timeout: 30_000,
@@ -71,7 +92,7 @@ function runCli(script, args, { home, env = {}, cwd = ROOT } = {}) {
       HOME: home,
       DSH_HOME: '',
       DSH_CONFIG_SYNC_DIR: '',
-      PATH: '/usr/bin:/bin',
+      PATH: ISOLATED_PATH,
       ...env,
     },
   })
@@ -81,6 +102,14 @@ function runCli(script, args, { home, env = {}, cwd = ROOT } = {}) {
     stderr: result.stderr ?? '',
     error: result.error,
   }
+}
+
+// 用 --import 预载模块覆盖 process.platform，在 Linux 上端到端验证脚本的
+// 不支持平台与 macOS(darwin) 行为分支。
+function platformPreload(root, platformName) {
+  const preload = join(root, `platform-${platformName}.mjs`)
+  writeTextFile(preload, `Object.defineProperty(process, 'platform', { value: ${JSON.stringify(platformName)} })\n`)
+  return pathToFileURL(preload).href
 }
 
 function createDshInstall(installDir, version) {
@@ -119,63 +148,56 @@ function localTimestamp(date) {
 
 // ---------- 纯函数：tokenizeText / findForeignPaths ----------
 
-test('tokenizeText：Windows 路径、JSON 双反斜杠、正斜杠、大小写与边界', () => {
+test('tokenizeText：POSIX 占位符、边界、大小写（darwin option）与最长路径优先', () => {
   const tokens = [
-    { token: 'DSH_HOME', path: 'C:/Users/alice/.dsh' },
-    { token: 'HOME', path: 'C:/Users/alice' },
+    { token: 'DSH_HOME', path: '/Users/alice/.dsh' },
+    { token: 'HOME', path: '/Users/alice' },
   ]
-  const win = { windows: true }
+  const sensitive = { caseInsensitive: false }
+  const insensitive = { caseInsensitive: true }
 
-  assert.equal(tokenizeText(String.raw`C:\Users\alice\project`, tokens, win), String.raw`{{HOME}}\project`)
-  assert.equal(tokenizeText(String.raw`C:\\Users\\alice\\project`, tokens, win), String.raw`{{HOME}}\\project`)
-  assert.equal(tokenizeText('C:/Users/alice/project', tokens, win), '{{HOME}}/project')
-  assert.equal(
-    tokenizeText(String.raw`C:\Users\alice\.dsh\config.yml`, tokens, win),
-    String.raw`{{DSH_HOME}}\config.yml`,
-  )
-  // Windows 默认大小写不敏感；显式关闭后保留原样。
-  assert.equal(tokenizeText(String.raw`c:\users\ALICE\project`, tokens, win), String.raw`{{HOME}}\project`)
-  assert.equal(
-    tokenizeText(String.raw`c:\users\ALICE\project`, tokens, { windows: true, caseInsensitive: false }),
-    String.raw`c:\users\ALICE\project`,
-  )
-  // 边界：名称字符后接、路径字符前接都不能被替换。
-  assert.equal(tokenizeText(String.raw`C:\Users\alice2\project`, tokens, win), String.raw`C:\Users\alice2\project`)
-  assert.equal(tokenizeText(String.raw`X:\path\C:\Users\alice`, tokens, win), String.raw`X:\path\C:\Users\alice`)
-  assert.equal(tokenizeText('X:/path/C:/Users/alice', tokens, win), 'X:/path/C:/Users/alice')
+  assert.equal(tokenizeText('/Users/alice/project', tokens, sensitive), '{{HOME}}/project')
+  assert.equal(tokenizeText('/Users/alice/.dsh/config.yml', tokens, sensitive), '{{DSH_HOME}}/config.yml')
+  assert.equal(tokenizeText('/Users/alice/.dsh2', tokens, sensitive), '{{HOME}}/.dsh2')
+  assert.equal(tokenizeText('link:/Users/alice/plugin', tokens, sensitive), 'link:{{HOME}}/plugin')
+  assert.equal(tokenizeText('"path": "/Users/alice/project"', tokens, sensitive), '"path": "{{HOME}}/project"')
 
-  // POSIX 边界：/backup/home/user、/home/user2、/path/home/user 不得被替换。
-  const posixTokens = [{ token: 'HOME', path: '/home/user' }]
-  const posix = { windows: false, caseInsensitive: false }
-  const posixCases = [
-    ['/home/user', '{{HOME}}'],
-    ['/home/user/docs', '{{HOME}}/docs'],
-    ['/backup/home/user', '/backup/home/user'],
-    ['/home/user2', '/home/user2'],
-    ['/path/home/user', '/path/home/user'],
-    ['/path/home/user/file', '/path/home/user/file'],
-    ['/home/user-x', '/home/user-x'],
-    ['/home/user_x', '/home/user_x'],
-    ['link:/home/user/plugin', 'link:{{HOME}}/plugin'],
-    ['"/home/user"', '"{{HOME}}"'],
-    ['HOME=/home/user', 'HOME={{HOME}}'],
-    ['/HOME/USER', '/HOME/USER'],
-  ]
-  for (const [input, expected] of posixCases) {
-    assert.equal(tokenizeText(input, posixTokens, posix), expected, input)
+  // 边界：前接路径字符或后接名称字符时不得替换。
+  for (const unchanged of [
+    '/backup/Users/alice',
+    '/Users/alice2',
+    '/path/Users/alice',
+    '/Users/alice-x',
+    '/Users/alice_x',
+  ]) {
+    assert.equal(tokenizeText(unchanged, tokens, sensitive), unchanged, unchanged)
   }
-  assert.equal(tokenizeText('/HOME/USER', posixTokens, { windows: false, caseInsensitive: true }), '{{HOME}}')
+
+  // Linux 默认大小写敏感，macOS(darwin) 默认不敏感；用 caseInsensitive 显式覆盖。
+  assert.equal(tokenizeText('/Users/ALICE/project', tokens, sensitive), '/Users/ALICE/project')
+  assert.equal(tokenizeText('/Users/ALICE/project', tokens, insensitive), '{{HOME}}/project')
+  assert.equal(
+    tokenizeText('/USERS/ALICE/.DSH/state.yml', tokens, insensitive),
+    '{{DSH_HOME}}/state.yml',
+  )
+  const defaultCase = tokenizeText('/Users/ALICE', [{ token: 'HOME', path: '/Users/alice' }])
+  assert.equal(defaultCase, osPlatform() === 'darwin' ? '{{HOME}}' : '/Users/ALICE')
+
+  // 含空格的 POSIX 路径也能整段替换并保留子路径。
+  const spaced = [{ token: 'HOME', path: '/Users/Jane Doe' }]
+  assert.equal(tokenizeText('see /Users/Jane Doe/notes.txt', spaced, sensitive), 'see {{HOME}}/notes.txt')
+  assert.equal(tokenizeText('/Users/Jane Doex', spaced, sensitive), '/Users/Jane Doex')
 
   // 更长路径先替换：DSH_HOME 不能被 HOME 抢先吃掉。
   const longTokens = [
     { token: 'DSH_HOME', path: '/home/user/.dsh' },
     { token: 'HOME', path: '/home/user' },
   ]
-  assert.equal(tokenizeText('/home/user/.dsh/config.yml', longTokens, posix), '{{DSH_HOME}}/config.yml')
-  assert.equal(tokenizeText('/home/user/work', longTokens, posix), '{{HOME}}/work')
+  assert.equal(tokenizeText('/home/user/.dsh/config.yml', longTokens, sensitive), '{{DSH_HOME}}/config.yml')
+  assert.equal(tokenizeText('/home/user/work', longTokens, sensitive), '{{HOME}}/work')
 })
 
-test('findForeignPaths：忽略常见系统路径，报告私有路径，忽略 URL 与占位符', () => {
+test('findForeignPaths：忽略 POSIX 系统路径/URL/占位符/API/变量前缀，报告带空格的私有路径', () => {
   const systemPaths = [
     '/usr/bin/node',
     '/usr/local/bin/dsh',
@@ -191,13 +213,11 @@ test('findForeignPaths：忽略常见系统路径，报告私有路径，忽略 
     '/var/tmp/work',
     '/private/tmp/x',
     '/private/var/folders/ab/cd',
-    String.raw`C:\Windows\System32\drivers\x.sys`,
-    'C:/Windows/System32/x.dll',
-    String.raw`C:\ProgramData\Vendor\state`,
-    'C:/ProgramData/Vendor/state',
-    String.raw`C:\Program Files\App\bin\x.exe`,
-    String.raw`C:\Program Files (x86)\App\bin\x.exe`,
-    'C:/Program Files/App/bin/x.exe',
+    '/System/Library/CoreServices',
+    '/Library/Application Support',
+    '/Applications/Xcode.app/Contents',
+    '/opt/homebrew/bin/node',
+    '/var/log/system.log',
   ]
   for (const systemPath of systemPaths) {
     assert.deepEqual(findForeignPaths(`see ${systemPath} here`), [], `应忽略系统路径: ${systemPath}`)
@@ -206,27 +226,78 @@ test('findForeignPaths：忽略常见系统路径，报告私有路径，忽略 
   assert.deepEqual(findForeignPaths('see /opt/app/config.yml here'), ['/opt/app/config.yml'])
   assert.deepEqual(findForeignPaths('see /home/alice/project here'), ['/home/alice/project'])
   assert.deepEqual(findForeignPaths('see /backup/home/user here'), ['/backup/home/user'])
-  assert.deepEqual(findForeignPaths(String.raw`see D:\data\project\file.yml here`), [
-    String.raw`D:\data\project\file.yml`,
-  ])
-  assert.deepEqual(findForeignPaths('see D:/data/project/file.yml here'), ['D:/data/project/file.yml'])
-  assert.deepEqual(findForeignPaths('C:/Users/alice/project'), ['C:/Users/alice/project'])
-  assert.deepEqual(findForeignPaths('link:C:/Users/alice/project'), ['C:/Users/alice/project'])
+  assert.deepEqual(findForeignPaths('see /Users/alice/project here'), ['/Users/alice/project'])
   assert.deepEqual(findForeignPaths('链接：/Users/alice/project'), ['/Users/alice/project'])
+  assert.deepEqual(findForeignPaths("'/Users/Jane Doe/My Documents'"), ['/Users/Jane Doe/My Documents'])
+  assert.deepEqual(findForeignPaths("'/Users/Jane Doe/My File.md'"), ['/Users/Jane Doe/My File.md'])
+  assert.deepEqual(findForeignPaths('see /Users/Jane Doe/My Documents here'), ['/Users/Jane Doe/My Documents'])
+  assert.deepEqual(findForeignPaths('see /opt/My App/config.yml here'), ['/opt/My App/config.yml'])
+  assert.deepEqual(findForeignPaths('link:/Users/Jane Doe/My File.md'), ['/Users/Jane Doe/My File.md'])
   assert.deepEqual(
-    findForeignPaths(String.raw`see /opt/app/config.yml and D:\data\project\file.yml here`),
-    ['/opt/app/config.yml', String.raw`D:\data\project\file.yml`],
+    findForeignPaths('see /opt/app/config.yml and /home/alice/project here'),
+    ['/opt/app/config.yml', '/home/alice/project'],
   )
 
   for (const ignored of [
     'https://example.com/a/b',
     'file:///home/user/x',
-    '{{HOME}}/projects',
+    '{{HOME}}/projects/file',
+    '{{DSH_HOME}}/state/file',
+    '$HOME/projects/file',
+    '${HOME}/projects/file',
+    '$WORKSPACE/plugins/foo',
+    '${WORKSPACE}/plugins/foo',
+    'GET /api/v1/config',
+    'POST /v1/chat/completions',
+    'GET /oauth/token',
+    'see /graphql here',
     '//server/share/x',
     '/single',
   ]) {
     assert.deepEqual(findForeignPaths(`see ${ignored} here`), [], `应忽略: ${ignored}`)
   }
+})
+
+test('export：foreignPaths 超过 50 条时只保留前 50 条并给出 warning', t => {
+  const root = tempRoot(t)
+  const fakeHome = join(root, 'home')
+  const dshHome = join(fakeHome, '.dsh')
+  const workspace = join(root, 'workspace')
+  const sync = join(root, 'sync')
+  mkdirSync(fakeHome, { recursive: true })
+  mkdirSync(workspace, { recursive: true })
+  const lines = ['# many foreign paths', '']
+  for (let index = 0; index < 55; index += 1) {
+    lines.push(`Path ${index}: /srv/dsh-data/item-${String(index).padStart(2, '0')}/file.txt`)
+  }
+  lines.push('')
+  writeTextFile(join(dshHome, 'AGENTS.md'), lines.join('\n'))
+
+  const res = runCli(
+    EXPORT_SCRIPT,
+    ['--home', dshHome, '--sync', sync, '--workspace', workspace, '--json'],
+    { home: fakeHome },
+  )
+  assert.equal(res.status, 0, res.stderr)
+  const summary = JSON.parse(res.stdout)
+  const manifest = JSON.parse(readText(join(sync, 'manifest.json')))
+  assert.equal(manifest.foreignPaths.length, 50)
+  assert.equal(summary.foreignPaths.length, 50)
+  assert.equal(manifest.foreignPaths[0], '/srv/dsh-data/item-00/file.txt')
+  assert.equal(manifest.foreignPaths[49], '/srv/dsh-data/item-49/file.txt')
+  assert.deepEqual(summary.warnings, manifest.warnings)
+  assert.ok(
+    manifest.warnings.includes('foreignPaths 超过 50 条（共 55 条），只保留前 50 条'),
+    JSON.stringify(manifest.warnings),
+  )
+
+  const textRes = runCli(
+    EXPORT_SCRIPT,
+    ['--home', dshHome, '--sync', join(root, 'sync-text'), '--workspace', workspace],
+    { home: fakeHome },
+  )
+  assert.equal(textRes.status, 0, textRes.stderr)
+  assert.ok(textRes.stdout.includes('提示: foreignPaths 超过 50 条'), textRes.stdout)
 })
 
 test('expandText：只展开 manifest.tokens 声明过的占位符，缺失声明记入 unresolved', () => {
@@ -420,6 +491,46 @@ test('CLI 参数校验：--help/-h 退出 0；未知参数、缺值、布尔带�
     assert.equal(res.status, 1, `import ${args.join(' ')}: ${res.stdout}${res.stderr}`)
     assert.ok(res.stderr.includes(message), `import ${args.join(' ')}: ${res.stderr}`)
     assert.ok(!existsSync(targetHome), `import ${args.join(' ')} 不应写目标目录`)
+  }
+})
+
+test('不支持的平台启动即报错退出 1；--help 仍可用', t => {
+  const root = tempRoot(t)
+  const fakeHome = join(root, 'home')
+  mkdirSync(fakeHome, { recursive: true })
+  for (const script of [EXPORT_SCRIPT, IMPORT_SCRIPT]) {
+    for (const platformName of ['win32', 'freebsd']) {
+      const preload = platformPreload(root, platformName)
+      const caseRoot = join(root, `${basename(script)}-${platformName}`)
+      const dshHome = join(caseRoot, '.dsh')
+      const sync = join(caseRoot, 'sync')
+      const workspace = join(caseRoot, 'workspace')
+      mkdirSync(workspace, { recursive: true })
+      const res = runCli(
+        script,
+        ['--home', dshHome, '--sync', sync, '--workspace', workspace, '--json'],
+        { home: fakeHome, nodeArgs: ['--import', preload] },
+      )
+      assert.equal(res.status, 1, `${basename(script)} ${platformName}: ${res.stdout}${res.stderr}`)
+      assert.ok(
+        res.stderr.includes(`错误: 本技能只支持 Linux 与 macOS，不支持 ${platformName}。`),
+        `${basename(script)} ${platformName}: ${res.stderr}`,
+      )
+      assert.ok(!existsSync(dshHome), `${basename(script)} ${platformName} 不应创建 DSH 主目录`)
+      assert.ok(!existsSync(sync), `${basename(script)} ${platformName} 不应创建同步目录`)
+
+      const helpRes = runCli(script, ['--help'], { home: fakeHome, nodeArgs: ['--import', preload] })
+      assert.equal(helpRes.status, 0, `${basename(script)} ${platformName} --help: ${helpRes.stderr}`)
+      assert.ok(helpRes.stdout.includes('用法:'), helpRes.stdout)
+    }
+  }
+  for (const platformName of ['linux', 'darwin']) {
+    assert.equal(isExportSupportedPlatform(platformName), true, platformName)
+    assert.equal(platformSupported(platformName), true, platformName)
+  }
+  for (const platformName of ['win32', 'freebsd']) {
+    assert.equal(isExportSupportedPlatform(platformName), false, platformName)
+    assert.equal(platformSupported(platformName), false, platformName)
   }
 })
 
@@ -765,15 +876,15 @@ test('POSIX 往返：不同 HOME/DSH_HOME/WORKSPACE/DSH_INSTALL、占位符边�
 
   const targetAgents = readText(join(target.dshHome, 'AGENTS.md'))
   for (const line of [
-    `Home: ${target.home}`,
-    `DSH home: ${target.dshHome}`,
-    `Workspace: ${target.workspace}`,
-    `Install: ${target.install}/node_modules/@deepseek-ai/dsh`,
+    `Home: ${fwd(target.home)}`,
+    `DSH home: ${fwd(target.dshHome)}`,
+    `Workspace: ${fwd(target.workspace)}`,
+    `Install: ${fwd(join(target.install, 'node_modules', '@deepseek-ai', 'dsh'))}`,
     `/backup${src.home}`,
     `${src.home}2`,
     `/path${src.home}`,
     `/backup${src.dshHome}`,
-    `${target.home}/.dsh2`,
+    `${fwd(target.home)}/.dsh2`,
     `/path${src.dshHome}`,
     '{{CUSTOM_TOKEN}}',
     '{{lower_case}}',
@@ -786,20 +897,20 @@ test('POSIX 往返：不同 HOME/DSH_HOME/WORKSPACE/DSH_INSTALL、占位符边�
   }
 
   const targetSkill = readText(join(target.dshHome, 'skills', 'my-skill', 'SKILL.md'))
-  assert.ok(targetSkill.includes(`Skill data: ${target.home}/skill-data`))
+  assert.ok(targetSkill.includes(`Skill data: ${fwd(target.home)}/skill-data`))
   assert.ok(targetSkill.includes('{{USER_CHOICE}}'))
   const targetRef = readText(join(target.dshHome, 'skills', 'my-skill', 'references', 'nested', 'ref.md'))
   for (const snippet of [
-    `${target.workspace}/plugins/local-plugin-dir/README.md`,
-    `${target.home}/notes.md`,
-    `${target.install}/node_modules/@deepseek-ai/dsh-tools`,
+    `${fwd(target.workspace)}/plugins/local-plugin-dir/README.md`,
+    `${fwd(target.home)}/notes.md`,
+    `${fwd(join(target.install, 'node_modules', '@deepseek-ai', 'dsh-tools'))}`,
     '{{KEEP_ME}}',
   ]) {
     assert.ok(targetRef.includes(snippet), `目标 nested ref 缺少: ${snippet}`)
   }
   assert.equal(
     readText(join(target.dshHome, 'skills', 'my-skill', 'scripts', 'run.sh')),
-    `#!/bin/sh\necho ${target.workspace}/run\n`,
+    `#!/bin/sh\necho ${fwd(target.workspace)}/run\n`,
   )
   assert.equal(statSync(join(target.dshHome, 'skills', 'my-skill', 'scripts', 'run.sh')).mode & 0o777, 0o755)
   assert.deepEqual(readFileSync(join(target.dshHome, 'skills', 'my-skill', 'logo.bin')), src.binary)
@@ -808,10 +919,10 @@ test('POSIX 往返：不同 HOME/DSH_HOME/WORKSPACE/DSH_INSTALL、占位符边�
 
   const targetHomePatch = readText(join(target.dshHome, 'cordis.patch.yml'))
   for (const snippet of [
-    `# home patch for ${target.home}`,
-    `workspace: ${target.workspace}`,
-    `dshHome: ${target.dshHome}`,
-    `install: ${target.install}/node_modules/@deepseek-ai/dsh`,
+    `# home patch for ${fwd(target.home)}`,
+    `workspace: ${fwd(target.workspace)}`,
+    `dshHome: ${fwd(target.dshHome)}`,
+    `install: ${fwd(join(target.install, 'node_modules', '@deepseek-ai', 'dsh'))}`,
   ]) {
     assert.ok(targetHomePatch.includes(snippet), `目标 home cordis.patch.yml 缺少: ${snippet}`)
   }
@@ -819,23 +930,23 @@ test('POSIX 往返：不同 HOME/DSH_HOME/WORKSPACE/DSH_INSTALL、占位符边�
   const targetPkg = JSON.parse(readText(join(target.dshHome, 'profiles', 'web', 'package.json')))
   assert.equal(
     targetPkg.dependencies['@deepseek-ai/dsh-tools'],
-    `link:${target.install}/node_modules/@deepseek-ai/dsh-tools`,
+    `link:${fwd(join(target.install, 'node_modules', '@deepseek-ai', 'dsh-tools'))}`,
   )
   assert.equal(
     targetPkg.dependencies['local-plugin'],
-    `link:${target.workspace}/plugins/local-plugin-dir`,
+    `link:${fwd(join(target.workspace, 'plugins', 'local-plugin-dir'))}`,
   )
   assert.equal(targetPkg.dependencies['registry-plugin'], '^1.4.0')
   assert.deepEqual(targetPkg.dsh.profile.bundles, ['local-plugin', 'registry-plugin'])
 
   const targetProfilePatch = readText(join(target.dshHome, 'profiles', 'web', 'cordis.patch.yml'))
-  assert.ok(targetProfilePatch.includes(`${target.install}/node_modules/@deepseek-ai/dsh/lib`))
-  assert.ok(targetProfilePatch.includes(`workspace: ${target.workspace}`))
-  assert.ok(targetProfilePatch.includes(`sources: ${target.home}/sources`))
-  assert.ok(readText(join(target.dshHome, 'profiles', 'web', 'cordis.yml')).includes(`# source home ${target.dshHome}`))
+  assert.ok(targetProfilePatch.includes(`${fwd(join(target.install, 'node_modules', '@deepseek-ai', 'dsh', 'lib'))}`))
+  assert.ok(targetProfilePatch.includes(`workspace: ${fwd(target.workspace)}`))
+  assert.ok(targetProfilePatch.includes(`sources: ${fwd(target.home)}/sources`))
+  assert.ok(readText(join(target.dshHome, 'profiles', 'web', 'cordis.yml')).includes(`# source home ${fwd(target.dshHome)}`))
   assert.ok(
     readText(join(target.dshHome, 'profiles', 'web', 'pnpm-workspace.yaml')).includes(
-      `# workspace ${target.workspace}`,
+      `# workspace ${fwd(target.workspace)}`,
     ),
   )
   assert.ok(!existsSync(join(target.dshHome, '.credentials.yaml')))
@@ -914,8 +1025,8 @@ test('export 按路径去重并排序 token：HOME 与 WORKSPACE 相同时只保
   )
   assert.equal(importRes.status, 0, importRes.stderr)
   const targetAgents = readText(join(tDshHome, 'AGENTS.md'))
-  assert.ok(targetAgents.includes(`home file: ${tHome}/project/a.txt`))
-  assert.ok(targetAgents.includes(`dsh state: ${tDshHome}/state.json`))
+  assert.ok(targetAgents.includes(`home file: ${fwd(tHome)}/project/a.txt`))
+  assert.ok(targetAgents.includes(`dsh state: ${fwd(tDshHome)}/state.json`))
   assert.ok(targetAgents.includes(`boundary: /backup${home}`))
   assert.ok(targetAgents.includes('literal token: {{HOME}}'))
 })
@@ -952,7 +1063,7 @@ test('import 只展开 manifest.tokens 声明的占位符：未声明的 {{HOME}
   assert.deepEqual(summary.installs, [])
   assert.equal(
     readText(join(targetDshHome, 'AGENTS.md')),
-    `declared: ${targetWorkspace}\nundeclared: {{HOME}}\nunknown: {{CUSTOM}}\n`,
+    `declared: ${fwd(targetWorkspace)}\nundeclared: {{HOME}}\nunknown: {{CUSTOM}}\n`,
   )
 })
 
@@ -1063,7 +1174,7 @@ test('旧 format 1 manifest 可导入：tokenized profile package 展开，缺 t
     '# legacy agents\nkeep {{LEGACY_TOKEN}}\n',
   )
   const pkg = JSON.parse(readText(join(targetDshHome, 'profiles', 'web', 'package.json')))
-  assert.equal(pkg.dependencies['local-plugin'], `link:${targetWorkspace}/plugins/local-plugin`)
+  assert.equal(pkg.dependencies['local-plugin'], `link:${fwd(join(targetWorkspace, 'plugins', 'local-plugin'))}`)
   assert.deepEqual(pkg.dsh.profile.bundles, [])
 
   // 很旧的 manifest 没有 tokens 字段：按本机可用 token 展开。
@@ -1096,7 +1207,7 @@ test('旧 format 1 manifest 可导入：tokenized profile package 展开，缺 t
   )
   assert.equal(res2.status, 0, res2.stderr)
   const pkg2 = JSON.parse(readText(join(targetDshHome2, 'profiles', 'web', 'package.json')))
-  assert.equal(pkg2.dependencies['local-plugin'], `link:${targetWorkspace2}/plugins/local-plugin`)
+  assert.equal(pkg2.dependencies['local-plugin'], `link:${fwd(join(targetWorkspace2, 'plugins', 'local-plugin'))}`)
 })
 
 test('--profiles 过滤生效；未知/空 profile 在 export 与 import 均报错且不写目标', t => {
@@ -1212,7 +1323,7 @@ test('--profiles 过滤生效；未知/空 profile 在 export 与 import 均报�
   assert.ok(!existsSync(join(targetDshHome, 'profiles', 'desktop')))
   assert.equal(
     readText(join(targetDshHome, 'profiles', 'web', 'cordis.patch.yml')),
-    `# web patch ${targetWorkspace}\n`,
+    `# web patch ${fwd(targetWorkspace)}\n`,
   )
 
   for (const [label, profilesValue, message] of [
@@ -1316,7 +1427,7 @@ test('凭据默认不导出；--include-credentials 原样复制且 tokenized:fa
   assert.deepEqual(defaultSummary.envKeysMissing, src.envKeys)
   assert.equal(defaultSummary.credentialsSynced, false)
   assert.equal(defaultSummary.credentialsPresent, false)
-  assert.equal(readText(join(targetDefault.dshHome, 'AGENTS.md')), `home ${targetDefault.home}\n`)
+  assert.equal(readText(join(targetDefault.dshHome, 'AGENTS.md')), `home ${fwd(targetDefault.home)}\n`)
   assert.ok(!existsSync(join(targetDefault.dshHome, '.credentials.yaml')))
   assert.ok(!existsSync(join(targetDefault.dshHome, '.env')))
 
@@ -1417,9 +1528,602 @@ test('凭据默认不导出；--include-credentials 原样复制且 tokenized:fa
   assert.equal(envSummary.credentialsPresent, false)
   assert.equal(
     readText(join(targetEnv.dshHome, '.env')),
-    `HOME_PATH=${targetEnv.home}\nOPENCODE_GO_API_KEY=secret-${targetEnv.home}\nDSH_TEST_KEY=value\n`,
+    `HOME_PATH=${fwd(targetEnv.home)}\nOPENCODE_GO_API_KEY=secret-${fwd(targetEnv.home)}\nDSH_TEST_KEY=value\n`,
   )
   assert.ok(!existsSync(join(targetEnv.dshHome, '.credentials.yaml')))
+})
+
+test('嵌套敏感文件默认不导出（excluded + warning）；--include-env / --include-credentials 分别带出', t => {
+  const root = tempRoot(t)
+  const fakeHome = join(root, 'home')
+  const dshHome = join(fakeHome, '.dsh')
+  const workspace = join(root, 'workspace')
+  mkdirSync(fakeHome, { recursive: true })
+  mkdirSync(workspace, { recursive: true })
+  writeJsonFile(join(dshHome, 'profiles', 'web', 'package.json'), { name: 'profile-web' })
+  const skillDir = join(dshHome, 'skills', 'my-skill')
+  writeTextFile(join(skillDir, 'SKILL.md'), '# My skill\n')
+  writeTextFile(join(skillDir, '.env'), `NESTED_PATH=${dshHome}/nested\n`, 0o644)
+  writeTextFile(join(skillDir, '.ENV'), `UPPER_PATH=${dshHome}/upper\n`, 0o644)
+  writeTextFile(join(skillDir, '.credentials.yaml'), 'credentials:\n  nested: super-secret\n', 0o666)
+  const sensitivePaths = [
+    'skills/my-skill/.env',
+    'skills/my-skill/.ENV',
+    'skills/my-skill/.credentials.yaml',
+  ]
+  const exportBase = ['--home', dshHome, '--workspace', workspace]
+
+  // 1) 默认导出：三个嵌套敏感文件都跳过并记 warning/excluded。
+  const syncDefault = join(root, 'sync-default')
+  const defaultRes = runCli(
+    EXPORT_SCRIPT,
+    [...exportBase, '--sync', syncDefault, '--json'],
+    { home: fakeHome },
+  )
+  assert.equal(defaultRes.status, 0, defaultRes.stderr)
+  const defaultManifest = JSON.parse(readText(join(syncDefault, 'manifest.json')))
+  const defaultFrom = defaultManifest.files.map(file => file.from)
+  for (const rel of sensitivePaths) {
+    assert.ok(!defaultFrom.includes(rel), `默认不应导出 ${rel}`)
+    assert.ok(defaultManifest.excluded.some(item => item.path === rel), `excluded 应记录 ${rel}`)
+    assert.ok(
+      defaultManifest.warnings.includes(
+        `跳过敏感文件: ${rel}（默认不导出；需要时用 --include-env / --include-credentials）`,
+      ),
+      JSON.stringify(defaultManifest.warnings),
+    )
+    assert.ok(!existsSync(join(syncDefault, 'home', ...rel.split('/'))), `不应写出 ${rel}`)
+  }
+  assert.ok(!JSON.stringify(defaultManifest).includes('super-secret'))
+
+  // 2) --include-env：带出 .env 与大小写变体 .ENV（tokenized=true，mode 0600），凭据仍跳过。
+  const syncEnv = join(root, 'sync-env')
+  const envRes = runCli(
+    EXPORT_SCRIPT,
+    [...exportBase, '--sync', syncEnv, '--include-env', '--json'],
+    { home: fakeHome },
+  )
+  assert.equal(envRes.status, 0, envRes.stderr)
+  const envManifest = JSON.parse(readText(join(syncEnv, 'manifest.json')))
+  const envByName = Object.fromEntries(envManifest.files.map(file => [file.from, file]))
+  for (const rel of ['skills/my-skill/.env', 'skills/my-skill/.ENV']) {
+    assert.ok(envByName[rel], `--include-env 应导出 ${rel}`)
+    assert.equal(envByName[rel].tokenized, true)
+    assert.equal(envByName[rel].mode & 0o777, 0o600)
+    assert.equal(statSync(join(syncEnv, 'home', ...rel.split('/'))).mode & 0o777, 0o600)
+    assert.ok(!envManifest.excluded.some(item => item.path === rel))
+  }
+  assert.equal(
+    readText(join(syncEnv, 'home', 'skills', 'my-skill', '.env')),
+    'NESTED_PATH={{DSH_HOME}}/nested\n',
+  )
+  assert.equal(
+    readText(join(syncEnv, 'home', 'skills', 'my-skill', '.ENV')),
+    'UPPER_PATH={{DSH_HOME}}/upper\n',
+  )
+  assert.ok(!envByName['skills/my-skill/.credentials.yaml'])
+  assert.ok(envManifest.excluded.some(item => item.path === 'skills/my-skill/.credentials.yaml'))
+  assert.ok(
+    envManifest.warnings.includes(
+      '跳过敏感文件: skills/my-skill/.credentials.yaml（默认不导出；需要时用 --include-env / --include-credentials）',
+    ),
+  )
+  assert.ok(!existsSync(join(syncEnv, 'home', 'skills', 'my-skill', '.credentials.yaml')))
+
+  // 3) --include-credentials：凭据原字节带出（tokenized=false、0600），.env 系列仍跳过。
+  const syncCred = join(root, 'sync-cred')
+  const credRes = runCli(
+    EXPORT_SCRIPT,
+    [...exportBase, '--sync', syncCred, '--include-credentials', '--json'],
+    { home: fakeHome },
+  )
+  assert.equal(credRes.status, 0, credRes.stderr)
+  const credManifest = JSON.parse(readText(join(syncCred, 'manifest.json')))
+  const credRecord = credManifest.files.find(file => file.from === 'skills/my-skill/.credentials.yaml')
+  assert.ok(credRecord)
+  assert.equal(credRecord.tokenized, false)
+  assert.equal(credRecord.mode & 0o777, 0o600)
+  assert.equal(
+    statSync(join(syncCred, 'home', 'skills', 'my-skill', '.credentials.yaml')).mode & 0o777,
+    0o600,
+  )
+  assert.equal(
+    readText(join(syncCred, 'home', 'skills', 'my-skill', '.credentials.yaml')),
+    'credentials:\n  nested: super-secret\n',
+  )
+  for (const rel of ['skills/my-skill/.env', 'skills/my-skill/.ENV']) {
+    assert.ok(!credManifest.files.some(file => file.from === rel))
+    assert.ok(credManifest.excluded.some(item => item.path === rel))
+    assert.ok(!existsSync(join(syncCred, 'home', ...rel.split('/'))))
+  }
+
+  // 4) 导入 --include-env 的同步目录：嵌套 .env/.ENV 展开并强制 0600。
+  const targetHome = join(root, 'target-home')
+  const targetDsh = join(targetHome, '.dsh')
+  const targetWorkspace = join(root, 'target-workspace')
+  mkdirSync(targetDsh, { recursive: true })
+  mkdirSync(targetWorkspace, { recursive: true })
+  const importRes = runCli(
+    IMPORT_SCRIPT,
+    ['--home', targetDsh, '--sync', syncEnv, '--workspace', targetWorkspace, '--json'],
+    { home: targetHome },
+  )
+  assert.equal(importRes.status, 0, importRes.stderr)
+  assert.equal(
+    readText(join(targetDsh, 'skills', 'my-skill', '.env')),
+    `NESTED_PATH=${fwd(targetDsh)}/nested\n`,
+  )
+  assert.equal(statSync(join(targetDsh, 'skills', 'my-skill', '.env')).mode & 0o777, 0o600)
+  assert.equal(statSync(join(targetDsh, 'skills', 'my-skill', '.ENV')).mode & 0o777, 0o600)
+  assert.ok(!existsSync(join(targetDsh, 'skills', 'my-skill', '.credentials.yaml')))
+})
+
+test('POSIX 权限：敏感文件强制 0600、普通文件清除组/其他写位并保留可执行位、零权限回退 0644', t => {
+  const root = tempRoot(t)
+  const target = createTarget(root, 'target')
+  const sync = join(root, 'sync')
+  const files = [
+    ['AGENTS.md', 'home/AGENTS.md', 'agents\n', 0o666, 0o644],
+    ['skills/my-skill/scripts/run.sh', 'home/skills/my-skill/scripts/run.sh', '#!/bin/sh\necho ok\n', 0o777, 0o755],
+    ['skills/my-skill/scripts/private.sh', 'home/skills/my-skill/scripts/private.sh', '#!/bin/sh\n', 0o700, 0o700],
+    ['skills/my-skill/zero.txt', 'home/skills/my-skill/zero.txt', 'zero\n', 0o000, 0o644],
+    ['.env', 'home/.env', 'SECRET=1\n', 0o644, 0o600],
+    ['.credentials.yaml', 'home/.credentials.yaml', 'secret: 1\n', 0o666, 0o600],
+    ['skills/my-skill/.env', 'home/skills/my-skill/.env', 'NESTED=1\n', 0o644, 0o600],
+    ['skills/my-skill/.ENV', 'home/skills/my-skill/.ENV', 'UPPER=1\n', 0o666, 0o600],
+    ['skills/my-skill/.credentials.yaml', 'home/skills/my-skill/.credentials.yaml', 'nested: 1\n', 0o644, 0o600],
+  ]
+  for (const [, path, content] of files) {
+    writeTextFile(join(sync, ...path.split('/')), content)
+  }
+  writeJsonFile(join(sync, 'manifest.json'), {
+    format: 2,
+    tool: 'dsh-config-sync',
+    tokens: [],
+    profiles: [],
+    files: files.map(([from, path, , mode]) => ({ path, from, tokenized: false, mode })),
+  })
+  const res = runCli(
+    IMPORT_SCRIPT,
+    ['--home', target.dshHome, '--sync', sync, '--workspace', target.workspace, '--json'],
+    { home: target.home },
+  )
+  assert.equal(res.status, 0, `${res.stdout}${res.stderr}`)
+  const summary = JSON.parse(res.stdout)
+  assert.equal(summary.files.create, files.length)
+  for (const [, path, content, , expectedMode] of files) {
+    const dest = join(target.dshHome, ...path.split('/').slice(1))
+    assert.equal(readText(dest), content, path)
+    assert.equal(statSync(dest).mode & 0o777, expectedMode, path)
+  }
+
+  // 纯函数 modeForFile 的边界：敏感 basename 大小写不敏感、清组/其他写位、0 回退 0644、缺省 0600。
+  for (const sensitive of [
+    '.env',
+    '.ENV',
+    '.credentials.yaml',
+    'skills/s/.env',
+    'skills/s/.credentials.yaml',
+    'skills/s/.Credentials.YAML',
+  ]) {
+    assert.equal(modeForFile(sensitive, 0o644), 0o600, sensitive)
+    assert.equal(modeForFile(sensitive, 0o666), 0o600, sensitive)
+  }
+  assert.equal(modeForFile('AGENTS.md', 0o666), 0o644)
+  assert.equal(modeForFile('AGENTS.md', 0o777), 0o755)
+  assert.equal(modeForFile('AGENTS.md', 0o644), 0o644)
+  assert.equal(modeForFile('AGENTS.md', 0o600), 0o600)
+  assert.equal(modeForFile('AGENTS.md', 0o022), 0o644)
+  assert.equal(modeForFile('AGENTS.md', 0), 0o644)
+  assert.equal(modeForFile('skills/s/run.sh', 0o755), 0o755)
+  assert.equal(modeForFile('AGENTS.md', undefined), 0o600)
+})
+
+test('import 源平台：未知/空串为平台未知，linux↔darwin 不同提示跨端确认，win32 源拒绝且不写目标', t => {
+  const root = tempRoot(t)
+  const local = osPlatform()
+  const other = local === 'linux' ? 'darwin' : 'linux'
+  const buildCase = (label, source) => {
+    const base = join(root, label)
+    const fakeHome = join(base, 'home')
+    const workspace = join(base, 'workspace')
+    const dshHome = join(base, 'target', '.dsh')
+    const sync = join(base, 'sync')
+    mkdirSync(fakeHome, { recursive: true })
+    mkdirSync(workspace, { recursive: true })
+    writeTextFile(join(sync, 'home', 'AGENTS.md'), 'agents\n')
+    const manifest = {
+      format: 2,
+      tool: 'dsh-config-sync',
+      tokens: [],
+      profiles: [],
+      files: [{ path: 'home/AGENTS.md', from: 'AGENTS.md', tokenized: false, mode: 0o644 }],
+      ...(source === undefined ? {} : { source }),
+    }
+    writeJsonFile(join(sync, 'manifest.json'), manifest)
+    return { base, fakeHome, workspace, dshHome, sync }
+  }
+
+  for (const [label, source] of [
+    ['missing-source', undefined],
+    ['missing-platform', { hostname: 'unknown', arch: 'x64' }],
+    ['empty-platform', { platform: '', arch: 'x64' }],
+  ]) {
+    const c = buildCase(label, source)
+    const args = ['--home', c.dshHome, '--sync', c.sync, '--workspace', c.workspace]
+    const jsonRes = runCli(IMPORT_SCRIPT, [...args, '--json'], { home: c.fakeHome })
+    assert.equal(jsonRes.status, 0, `${label}: ${jsonRes.stdout}${jsonRes.stderr}`)
+    const summary = JSON.parse(jsonRes.stdout)
+    assert.deepEqual(summary.platform, { source: null, local, differs: false }, label)
+    if (source === undefined) assert.equal(summary.source, null, label)
+    const textRes = runCli(IMPORT_SCRIPT, [...args, '--dry-run'], { home: c.fakeHome })
+    assert.equal(textRes.status, 0, `${label}: ${textRes.stdout}${textRes.stderr}`)
+    assert.ok(textRes.stdout.includes(`源主机平台未知，本机 ${local}`), textRes.stdout)
+    assert.ok(!textRes.stdout.includes('平台不同'), textRes.stdout)
+  }
+
+  const otherCase = buildCase('other-platform', { platform: other, arch: 'arm64' })
+  const otherArgs = [
+    '--home', otherCase.dshHome,
+    '--sync', otherCase.sync,
+    '--workspace', otherCase.workspace,
+  ]
+  const otherJson = runCli(IMPORT_SCRIPT, [...otherArgs, '--json'], { home: otherCase.fakeHome })
+  assert.equal(otherJson.status, 0, `${otherJson.stdout}${otherJson.stderr}`)
+  assert.deepEqual(JSON.parse(otherJson.stdout).platform, {
+    source: other,
+    local,
+    differs: true,
+  })
+  const otherText = runCli(IMPORT_SCRIPT, [...otherArgs, '--dry-run'], { home: otherCase.fakeHome })
+  assert.equal(otherText.status, 0, `${otherText.stdout}${otherText.stderr}`)
+  assert.ok(otherText.stdout.includes(`平台不同: 源主机 ${other}`), otherText.stdout)
+  assert.ok(otherText.stdout.includes(`本机 ${local}`), otherText.stdout)
+  assert.ok(otherText.stdout.includes('占位符展开与写入路径统一使用正斜杠'), otherText.stdout)
+  assert.ok(otherText.stdout.includes('需要向用户确认跨端事项'), otherText.stdout)
+  assert.ok(!otherText.stdout.includes('源主机平台未知'), otherText.stdout)
+
+  const sameCase = buildCase('same-platform', { platform: local, arch: 'x64' })
+  const sameArgs = [
+    '--home', sameCase.dshHome,
+    '--sync', sameCase.sync,
+    '--workspace', sameCase.workspace,
+  ]
+  const sameJson = runCli(IMPORT_SCRIPT, [...sameArgs, '--json'], { home: sameCase.fakeHome })
+  assert.equal(sameJson.status, 0, `${sameJson.stdout}${sameJson.stderr}`)
+  assert.deepEqual(JSON.parse(sameJson.stdout).platform, {
+    source: local,
+    local,
+    differs: false,
+  })
+  const sameText = runCli(IMPORT_SCRIPT, [...sameArgs, '--dry-run'], { home: sameCase.fakeHome })
+  assert.equal(sameText.status, 0, `${sameText.stdout}${sameText.stderr}`)
+  assert.ok(!sameText.stdout.includes('平台不同'), sameText.stdout)
+  assert.ok(!sameText.stdout.includes('源主机平台未知'), sameText.stdout)
+
+  // 不支持的源平台（win32）在写入前退出 1，不创建任何目标目录。
+  const winBase = join(root, 'win32-source')
+  const winHome = join(winBase, 'home')
+  const winWorkspace = join(winBase, 'workspace')
+  const winDshHome = join(winBase, 'target', '.dsh')
+  const winSync = join(winBase, 'sync')
+  mkdirSync(winHome, { recursive: true })
+  mkdirSync(winWorkspace, { recursive: true })
+  writeTextFile(join(winSync, 'home', 'AGENTS.md'), 'agents\n')
+  writeJsonFile(join(winSync, 'manifest.json'), {
+    format: 2,
+    tool: 'dsh-config-sync',
+    source: { platform: 'win32', arch: 'x64' },
+    tokens: [],
+    profiles: [],
+    files: [{ path: 'home/AGENTS.md', from: 'AGENTS.md', tokenized: false, mode: 0o644 }],
+  })
+  const winRes = runCli(
+    IMPORT_SCRIPT,
+    ['--home', winDshHome, '--sync', winSync, '--workspace', winWorkspace],
+    { home: winHome },
+  )
+  assert.equal(winRes.status, 1, `${winRes.stdout}${winRes.stderr}`)
+  assert.ok(
+    winRes.stderr.includes('错误: 同步目录的源平台不受支持: win32（只支持 linux、darwin）'),
+    winRes.stderr,
+  )
+  assert.ok(!existsSync(join(winBase, 'target')), 'win32 源不应写出任何目标文件')
+  assert.ok(!existsSync(winDshHome), 'win32 源不应创建目标 DSH 主目录')
+
+  // 纯函数：平台支持判断、source 平台归一化与拒绝文案。
+  assert.equal(isSupportedPlatform('linux'), true)
+  assert.equal(isSupportedPlatform('darwin'), true)
+  assert.equal(isSupportedPlatform('win32'), false)
+  assert.equal(isSupportedPlatform('freebsd'), false)
+  assert.deepEqual(
+    platformDiffForManifest({ source: { platform: '' } }, { platform: 'linux' }),
+    { source: null, local: 'linux', differs: false },
+  )
+  assert.deepEqual(platformDiffForManifest({}, { platform: 'darwin' }), {
+    source: null,
+    local: 'darwin',
+    differs: false,
+  })
+  assert.deepEqual(
+    platformDiffForManifest({ source: { platform: 'darwin' } }, { platform: 'linux' }),
+    { source: 'darwin', local: 'linux', differs: true },
+  )
+  assert.equal(sourcePlatformError({ source: { platform: 'linux' } }), null)
+  assert.equal(sourcePlatformError({ source: { platform: 'darwin' } }), null)
+  assert.equal(sourcePlatformError({}), null)
+  assert.equal(sourcePlatformError({ source: { platform: '' } }), null)
+  assert.equal(
+    sourcePlatformError({ source: { platform: 'win32' } }),
+    '错误: 同步目录的源平台不受支持: win32（只支持 linux、darwin）',
+  )
+})
+
+test('same 文件权限修正：--check 权限不一致退出 2，apply chmod 后 --check 退出 0', t => {
+  const root = tempRoot(t)
+  const target = createTarget(root, 'target')
+  const sync = join(root, 'sync')
+  const entries = [
+    { path: 'home/AGENTS.md', from: 'AGENTS.md', content: 'agents\n', mode: 0o644, wrongMode: 0o666 },
+    { path: 'home/.env', from: '.env', content: 'SECRET=1\n', mode: 0o600, wrongMode: 0o644 },
+    { path: 'home/skills/s/run.sh', from: 'skills/s/run.sh', content: '#!/bin/sh\n', mode: 0o755, wrongMode: 0o700 },
+  ]
+  for (const item of entries) {
+    writeTextFile(join(sync, ...item.path.split('/')), item.content)
+    writeTextFile(join(target.dshHome, ...item.path.split('/').slice(1)), item.content, item.wrongMode)
+  }
+  writeJsonFile(join(sync, 'manifest.json'), {
+    format: 2,
+    tool: 'dsh-config-sync',
+    tokens: [],
+    profiles: [],
+    files: entries.map(({ path, from, mode }) => ({ path, from, tokenized: false, mode })),
+  })
+  const args = ['--home', target.dshHome, '--sync', sync, '--workspace', target.workspace]
+  const expectedMismatches = entries.map(item => ({
+    path: item.from,
+    expected: item.mode,
+    actual: item.wrongMode,
+  }))
+
+  const checkBefore = runCli(IMPORT_SCRIPT, [...args, '--check', '--json'], { home: target.home })
+  assert.equal(checkBefore.status, 2, `${checkBefore.stdout}${checkBefore.stderr}`)
+  const checkBeforeSummary = JSON.parse(checkBefore.stdout)
+  assert.equal(checkBeforeSummary.mode, 'check')
+  assert.equal(checkBeforeSummary.files.same, entries.length)
+  assert.equal(checkBeforeSummary.modeFixed, 0)
+  assert.deepEqual(checkBeforeSummary.modeMismatches, expectedMismatches)
+  assert.equal(checkBeforeSummary.backupDir, undefined)
+  assert.ok(!existsSync(join(target.dshHome, 'config-sync-backups')))
+  for (const item of entries) {
+    assert.equal(
+      statSync(join(target.dshHome, ...item.path.split('/').slice(1))).mode & 0o777,
+      item.wrongMode,
+    )
+  }
+
+  const checkText = runCli(IMPORT_SCRIPT, [...args, '--check'], { home: target.home })
+  assert.equal(checkText.status, 2, `${checkText.stdout}${checkText.stderr}`)
+  assert.ok(checkText.stdout.includes('文件权限不一致 3 个'), checkText.stdout)
+  assert.ok(checkText.stdout.includes('AGENTS.md（期望 0644，当前 0666）'), checkText.stdout)
+  assert.ok(checkText.stdout.includes('.env（期望 0600，当前 0644）'), checkText.stdout)
+  assert.ok(checkText.stdout.includes('结论: 目标与同步目录的文件权限不一致'), checkText.stdout)
+
+  const dryRes = runCli(IMPORT_SCRIPT, [...args, '--dry-run', '--json'], { home: target.home })
+  assert.equal(dryRes.status, 2, `${dryRes.stdout}${dryRes.stderr}`)
+  const drySummary = JSON.parse(dryRes.stdout)
+  assert.equal(drySummary.mode, 'dry-run')
+  assert.equal(drySummary.modeFixed, 0)
+  assert.deepEqual(drySummary.modeMismatches, expectedMismatches)
+  assert.equal(drySummary.backupDir, undefined)
+  for (const item of entries) {
+    assert.equal(
+      statSync(join(target.dshHome, ...item.path.split('/').slice(1))).mode & 0o777,
+      item.wrongMode,
+    )
+  }
+
+  const applyRes = runCli(IMPORT_SCRIPT, [...args, '--json'], { home: target.home })
+  assert.equal(applyRes.status, 0, `${applyRes.stdout}${applyRes.stderr}`)
+  const applySummary = JSON.parse(applyRes.stdout)
+  assert.equal(applySummary.mode, 'apply')
+  assert.equal(applySummary.files.same, entries.length)
+  assert.equal(applySummary.files.create, 0)
+  assert.equal(applySummary.files.overwrite, 0)
+  assert.equal(applySummary.modeFixed, entries.length)
+  assert.deepEqual(applySummary.modeMismatches, expectedMismatches)
+  assert.equal(applySummary.backupDir, undefined)
+  assert.equal(applySummary.backedUp, 0)
+  assert.equal(applySummary.createdFiles, 0)
+  for (const item of entries) {
+    assert.equal(statSync(join(target.dshHome, ...item.path.split('/').slice(1))).mode & 0o777, item.mode)
+  }
+
+  const checkAfter = runCli(IMPORT_SCRIPT, [...args, '--check', '--json'], { home: target.home })
+  assert.equal(checkAfter.status, 0, `${checkAfter.stdout}${checkAfter.stderr}`)
+  const checkAfterSummary = JSON.parse(checkAfter.stdout)
+  assert.equal(checkAfterSummary.files.same, entries.length)
+  assert.equal(checkAfterSummary.modeFixed, 0)
+  assert.deepEqual(checkAfterSummary.modeMismatches, [])
+})
+
+test('manifest 路径校验纯函数：结构性非法（不提 Windows）、前缀冲突、重复与 darwin 大小写冲突', () => {
+  assert.equal(validateManifestPath('home/AGENTS.md'), null)
+  assert.equal(validateManifestPath('home/skills/s/run.sh'), null)
+  const invalidPaths = [
+    ['', '路径为空'],
+    ['home', '必须以 home/ 开头并包含文件路径'],
+    ['/etc/passwd', '必须以 home/ 开头并包含文件路径'],
+    ['other/evil.txt', '必须以 home/ 开头并包含文件路径'],
+    ['home/', '包含空段或 . / .. 段'],
+    ['home//evil.txt', '包含空段或 . / .. 段'],
+    ['home/./evil.txt', '包含空段或 . / .. 段'],
+    ['home/../evil.txt', '包含空段或 . / .. 段'],
+    ['home/a/../../evil.txt', '包含空段或 . / .. 段'],
+    ['home/..', '包含空段或 . / .. 段'],
+  ]
+  for (const [badPath, expectedReason] of invalidPaths) {
+    assert.equal(validateManifestPath(badPath), expectedReason, JSON.stringify(badPath))
+  }
+  assert.ok(validateManifestPath('home/foo\\bar').includes('反斜杠'))
+  assert.ok(validateManifestPath('home/C:/evil').includes('盘符段'))
+  assert.ok(validateManifestPath('home/evil\u0000x').includes('NUL'))
+  for (const badPath of ['home/foo\\bar', 'home/C:/evil', 'home/evil\u0000x', '/etc/passwd']) {
+    assert.ok(!/windows/i.test(validateManifestPath(badPath)), badPath)
+  }
+
+  const valid = [{ path: 'home/AGENTS.md' }, { path: 'home/skills/s/SKILL.md' }]
+  assert.equal(validateManifestEntries(valid, { platform: 'linux' }), null)
+  assert.equal(validateManifestEntries(valid, { platform: 'darwin' }), null)
+
+  const duplicate = validateManifestEntries(
+    [{ path: 'home/AGENTS.md' }, { path: 'home/AGENTS.md' }],
+    { platform: 'linux' },
+  )
+  assert.equal(duplicate.kind, 'duplicate')
+  assert.equal(duplicate.message, 'manifest 里有重复的目标路径: home/AGENTS.md')
+
+  const prefix = validateManifestEntries(
+    [{ path: 'home/a' }, { path: 'home/a/b' }],
+    { platform: 'linux' },
+  )
+  assert.equal(prefix.kind, 'prefix-conflict')
+  assert.equal(prefix.message, 'manifest 里的路径互相冲突（一个是另一个的前缀）: home/a 与 home/a/b')
+  const reversePrefix = validateManifestEntries(
+    [{ path: 'home/a/b' }, { path: 'home/a' }],
+    { platform: 'linux' },
+  )
+  assert.equal(reversePrefix.kind, 'prefix-conflict')
+  assert.equal(reversePrefix.message, 'manifest 里的路径互相冲突（一个是另一个的前缀）: home/a/b 与 home/a')
+
+  // darwin 折叠大小写后也是前缀冲突；linux 原样比较不冲突。
+  assert.equal(
+    validateManifestEntries([{ path: 'home/A' }, { path: 'home/a/b' }], { platform: 'linux' }),
+    null,
+  )
+  const darwinPrefix = validateManifestEntries(
+    [{ path: 'home/A' }, { path: 'home/a/b' }],
+    { platform: 'darwin' },
+  )
+  assert.equal(darwinPrefix.kind, 'prefix-conflict')
+
+  const caseEntries = [{ path: 'home/Skills/A.md' }, { path: 'home/skills/a.md' }]
+  assert.equal(validateManifestEntries(caseEntries, { platform: 'linux' }), null)
+  const caseConflict = validateManifestEntries(caseEntries, { platform: 'darwin' })
+  assert.equal(caseConflict.kind, 'case-conflict')
+  assert.equal(caseConflict.path, 'home/skills/a.md')
+  assert.equal(caseConflict.other, 'home/Skills/A.md')
+  assert.ok(caseConflict.message.includes('darwin'))
+  assert.ok(caseConflict.message.includes('仅大小写不同'))
+  const forcedCaseInsensitive = validateManifestEntries(caseEntries, {
+    platform: 'linux',
+    caseInsensitive: true,
+  })
+  assert.equal(forcedCaseInsensitive.kind, 'case-conflict')
+
+  const invalid = validateManifestEntries([{ path: 'home/foo\\bar' }], { platform: 'linux' })
+  assert.equal(invalid.kind, 'invalid')
+  assert.ok(invalid.message.includes('home/foo\\bar'))
+  assert.ok(!/windows/i.test(invalid.message))
+})
+
+test('manifest 路径前缀冲突与重复路径：写入前退出 1 且不写目标', t => {
+  const root = tempRoot(t)
+  const workspace = join(root, 'workspace')
+  mkdirSync(workspace, { recursive: true })
+  for (const [label, paths, expectedMessage] of [
+    [
+      'prefix',
+      ['home/a', 'home/a/b'],
+      '错误: manifest 里的路径互相冲突（一个是另一个的前缀）: home/a 与 home/a/b',
+    ],
+    [
+      'reverse-prefix',
+      ['home/a/b', 'home/a'],
+      '错误: manifest 里的路径互相冲突（一个是另一个的前缀）: home/a/b 与 home/a',
+    ],
+    [
+      'duplicate',
+      ['home/AGENTS.md', 'home/AGENTS.md'],
+      '错误: manifest 里有重复的目标路径: home/AGENTS.md',
+    ],
+  ]) {
+    const base = join(root, label)
+    const fakeHome = join(base, 'home')
+    const dshHome = join(base, 'target', '.dsh')
+    const sync = join(base, 'sync')
+    mkdirSync(fakeHome, { recursive: true })
+    // home/a 与 home/a/b 不可能同时作为文件存在于同步目录；校验必须在读取前完成。
+    if (paths.includes('home/a')) writeTextFile(join(sync, 'home', 'a'), 'a\n')
+    if (paths.includes('home/AGENTS.md')) writeTextFile(join(sync, 'home', 'AGENTS.md'), 'ok\n')
+    writeJsonFile(join(sync, 'manifest.json'), {
+      format: 2,
+      tool: 'dsh-config-sync',
+      tokens: [],
+      profiles: [],
+      files: paths.map(path => ({
+        path,
+        from: path.slice('home/'.length),
+        tokenized: false,
+        mode: 0o644,
+      })),
+    })
+    const res = runCli(
+      IMPORT_SCRIPT,
+      ['--home', dshHome, '--sync', sync, '--workspace', workspace],
+      { home: fakeHome },
+    )
+    assert.equal(res.status, 1, `${label}: ${res.stdout}${res.stderr}`)
+    assert.ok(res.stderr.includes(expectedMessage), `${label}: ${res.stderr}`)
+    assert.ok(!/windows/i.test(res.stderr), `${label}: ${res.stderr}`)
+    assert.ok(!existsSync(join(base, 'target')), `${label} 不应写出目标`)
+    assert.ok(!existsSync(dshHome), `${label} 不应创建目标 DSH 主目录`)
+  }
+})
+
+test('manifest.files 中 path 非字符串：写入前退出 1 且不写目标', t => {
+  const root = tempRoot(t)
+  const workspace = join(root, 'workspace')
+  mkdirSync(workspace, { recursive: true })
+  const badEntries = [
+    ['missing', { from: 'missing', tokenized: false, mode: 0o644 }, 'undefined'],
+    ['number', { path: 123, from: 'number', tokenized: false, mode: 0o644 }, '123'],
+    ['null', { path: null, from: 'null', tokenized: false, mode: 0o644 }, 'null'],
+    ['object', { path: { a: 1 }, from: 'object', tokenized: false, mode: 0o644 }, '{"a":1}'],
+    ['array', { path: ['home/AGENTS.md'], from: 'array', tokenized: false, mode: 0o644 }, '["home/AGENTS.md"]'],
+  ]
+  for (const [label, badEntry, rendered] of badEntries) {
+    const base = join(root, label)
+    const fakeHome = join(base, 'home')
+    const dshHome = join(base, 'target', '.dsh')
+    const sync = join(base, 'sync')
+    mkdirSync(fakeHome, { recursive: true })
+    // 同清单里放一个合法条目：校验必须在读取/写入任何条目之前完成。
+    writeTextFile(join(sync, 'home', 'AGENTS.md'), 'ok\n')
+    writeJsonFile(join(sync, 'manifest.json'), {
+      format: 2,
+      tool: 'dsh-config-sync',
+      tokens: [],
+      profiles: [],
+      files: [
+        { path: 'home/AGENTS.md', from: 'AGENTS.md', tokenized: false, mode: 0o644 },
+        badEntry,
+      ],
+    })
+    const res = runCli(
+      IMPORT_SCRIPT,
+      ['--home', dshHome, '--sync', sync, '--workspace', workspace],
+      { home: fakeHome },
+    )
+    assert.equal(res.status, 1, `${label}: ${res.stdout}${res.stderr}`)
+    assert.ok(
+      res.stderr.includes(`错误: manifest 里的路径不合法: ${rendered}`),
+      `${label}: ${res.stderr}`,
+    )
+    assert.ok(!/windows/i.test(res.stderr), `${label} 报错不应提 Windows: ${res.stderr}`)
+    assert.ok(!existsSync(join(base, 'target')), `${label} 不应写出目标文件`)
+    assert.ok(!existsSync(dshHome), `${label} 不应创建目标 DSH 主目录`)
+  }
 })
 
 // ---------- 版本对比 ----------
@@ -1469,7 +2173,7 @@ test('DSH 版本对比：--dsh-install 指向不同版本的临时包根时报�
   assert.equal(summary.dshInstall, fwd(target.install))
   assert.ok(
     readText(join(target.dshHome, 'profiles', 'web', 'cordis.patch.yml')).includes(
-      `${target.install}/node_modules/@deepseek-ai/dsh/lib`,
+      fwd(join(target.install, 'node_modules', '@deepseek-ai', 'dsh', 'lib')),
     ),
   )
 
@@ -1578,8 +2282,8 @@ test('备份：覆盖文件可按 backup.json.files 恢复，created 可删除�
   assert.equal(readText(join(first.backupDir, 'skills', 's1', 'SKILL.md')), oldSkill)
   assert.equal(readText(join(first.backupDir, 'profiles', 'web', 'package.json')), oldProfile)
   assert.ok(!existsSync(join(first.backupDir, 'cordis.patch.yml')))
-  assert.equal(readText(join(target.dshHome, 'AGENTS.md')), `agents ${target.home}\n`)
-  assert.equal(readText(join(target.dshHome, 'skills', 's2', 'new.md')), `nested ${target.workspace}\n`)
+  assert.equal(readText(join(target.dshHome, 'AGENTS.md')), `agents ${fwd(target.home)}\n`)
+  assert.equal(readText(join(target.dshHome, 'skills', 's2', 'new.md')), `nested ${fwd(target.workspace)}\n`)
 
   // 第二次导入只覆盖 AGENTS.md：仍要创建备份目录，且与第一次目录不同。
   writeTextFile(join(target.dshHome, 'AGENTS.md'), 'second old agents\n')
@@ -1611,6 +2315,58 @@ test('备份：覆盖文件可按 backup.json.files 恢复，created 可删除�
   for (const rel of backup1.created) {
     assert.ok(!existsSync(join(target.dshHome, ...rel.split('/'))), `回滚后应删除新建文件: ${rel}`)
   }
+})
+
+test('备份：仅新建文件（无覆盖）也创建备份目录，backup.json files 为空、created 列出新建文件', t => {
+  const root = tempRoot(t)
+  const target = createTarget(root, 'target')
+  const sync = join(root, 'sync')
+  writeTextFile(join(sync, 'home', 'AGENTS.md'), 'agents\n')
+  writeTextFile(join(sync, 'home', 'skills', 's1', 'SKILL.md'), '# skill\n')
+  writeTextFile(join(sync, 'home', 'profiles', 'web', 'package.json'), '{"name":"profile-web"}\n')
+  writeJsonFile(join(sync, 'manifest.json'), {
+    format: 2,
+    tool: 'dsh-config-sync',
+    source: { platform: osPlatform() },
+    tokens: [],
+    profiles: [],
+    files: [
+      { path: 'home/AGENTS.md', from: 'AGENTS.md', tokenized: false, mode: 0o644 },
+      { path: 'home/skills/s1/SKILL.md', from: 'skills/s1/SKILL.md', tokenized: false, mode: 0o644 },
+      { path: 'home/profiles/web/package.json', from: 'profiles/web/package.json', tokenized: false, mode: 0o644 },
+    ],
+  })
+  const args = ['--home', target.dshHome, '--sync', sync, '--workspace', target.workspace]
+  const res = runCli(IMPORT_SCRIPT, [...args, '--json'], { home: target.home })
+  assert.equal(res.status, 0, `${res.stdout}${res.stderr}`)
+  const summary = JSON.parse(res.stdout)
+  assert.equal(summary.files.create, 3)
+  assert.equal(summary.files.overwrite, 0)
+  assert.equal(summary.files.same, 0)
+  assert.equal(summary.createdFiles, 3)
+  assert.equal(summary.backedUp, 0)
+  assert.ok(typeof summary.backupDir === 'string')
+  assert.ok(summary.backupDir.startsWith(join(target.dshHome, 'config-sync-backups')))
+  const backup = JSON.parse(readText(join(summary.backupDir, 'backup.json')))
+  assert.deepEqual(backup.files, [])
+  assert.deepEqual([...backup.created].sort(), [
+    'AGENTS.md',
+    'profiles/web/package.json',
+    'skills/s1/SKILL.md',
+  ])
+  assert.equal(backup.from, sync)
+  assert.deepEqual(readdirSync(summary.backupDir), ['backup.json'])
+  assert.equal(readText(join(target.dshHome, 'AGENTS.md')), 'agents\n')
+  assert.equal(readText(join(target.dshHome, 'skills', 's1', 'SKILL.md')), '# skill\n')
+
+  // 再导入一次全部 same：不再创建新备份目录。
+  const backupsBefore = readdirSync(join(target.dshHome, 'config-sync-backups')).sort()
+  const secondRes = runCli(IMPORT_SCRIPT, [...args, '--json'], { home: target.home })
+  assert.equal(secondRes.status, 0, secondRes.stderr)
+  const second = JSON.parse(secondRes.stdout)
+  assert.equal(second.files.same, 3)
+  assert.equal(second.backupDir, undefined)
+  assert.deepEqual(readdirSync(join(target.dshHome, 'config-sync-backups')).sort(), backupsBefore)
 })
 
 // ---------- link 重写、并集、--check ----------
@@ -1691,7 +2447,7 @@ test('导入 link 重写与并集；--check 缺插件退出 2，接线后退出 
     profile: 'web',
     name: 'rewrite-plugin',
     from: `${external}/rewrite-plugin`,
-    to: `link:${target.workspace}/rewrite-plugin`,
+    to: `link:${fwd(join(target.workspace, 'rewrite-plugin'))}`,
   })
   assert.equal(summary.missingLocalPlugins.length, 1)
   const missing = summary.missingLocalPlugins[0]
@@ -1710,7 +2466,7 @@ test('导入 link 重写与并集；--check 缺插件退出 2，接线后退出 
   assert.equal(installsByName['registry-plugin'].spec, 'registry-plugin@^2.0.0')
 
   const targetPkg = JSON.parse(readText(join(target.dshHome, 'profiles', 'web', 'package.json')))
-  assert.equal(targetPkg.dependencies['rewrite-plugin'], `link:${target.workspace}/rewrite-plugin`)
+  assert.equal(targetPkg.dependencies['rewrite-plugin'], `link:${fwd(join(target.workspace, 'rewrite-plugin'))}`)
   assert.equal(targetPkg.dependencies['missing-plugin'], `link:${external}/missing-plugin`)
   assert.equal(targetPkg.dependencies['registry-plugin'], '^2.0.0')
   assert.equal(targetPkg.dependencies['local-only'], '^1.0.0')
@@ -1748,7 +2504,7 @@ test('导入 link 重写与并集；--check 缺插件退出 2，接线后退出 
 
 // ---------- manifest 路径安全与缺文件 ----------
 
-test('manifest 路径穿越/反斜杠/盘符/空段被拒绝；同步目录缺文件清晰报错退出 1；tool/format 校验', t => {
+test('manifest 路径穿越/反斜杠/盘符段/空段/绝对路径被拒绝且不提 Windows；缺文件与 tool/format 校验', t => {
   const root = tempRoot(t)
   const targetBase = join(root, 'target')
   const targetHome = join(targetBase, 'home')
@@ -1759,12 +2515,15 @@ test('manifest 路径穿越/反斜杠/盘符/空段被拒绝；同步目录缺�
 
   const badPaths = [
     'home/../evil.txt',
+    'home/a/../../evil.txt',
     'home/foo\\bar',
     'home/C:/evil.txt',
     'home//evil.txt',
     'home/./evil.txt',
     'home/..',
     'home/evil\u0000x',
+    '/etc/passwd',
+    'other/evil.txt',
   ]
   badPaths.forEach((badPath, index) => {
     const sync = join(root, `sync-bad-${index}`)
@@ -1782,6 +2541,7 @@ test('manifest 路径穿越/反斜杠/盘符/空段被拒绝；同步目录缺�
     )
     assert.equal(res.status, 1, `${JSON.stringify(badPath)}: ${res.stdout}${res.stderr}`)
     assert.ok(res.stderr.includes('错误: manifest 里的路径不合法:'), `${JSON.stringify(badPath)}: ${res.stderr}`)
+    assert.ok(!/windows/i.test(res.stderr), `${JSON.stringify(badPath)} 报错不应提 Windows: ${res.stderr}`)
     assert.deepEqual(readdirSync(targetDshHome), [], `${JSON.stringify(badPath)} 不应写目标`)
     assert.ok(!existsSync(join(root, 'evil.txt')))
     assert.ok(!existsSync(join(sync, 'evil.txt')))
@@ -1826,4 +2586,198 @@ test('manifest 路径穿越/反斜杠/盘符/空段被拒绝；同步目录缺�
     assert.ok(wrongRes.stderr.includes(message), wrongRes.stderr)
     assert.deepEqual(readdirSync(targetDshHome), [])
   }
+})
+
+// ---------- 符号链接逃逸、损坏 manifest 与导出写入顺序 ----------
+
+test('import 符号链接逃逸：目标或同步目录里的符号链接指向外部时退出 1，不写目标也不备份', t => {
+  const root = tempRoot(t)
+  const workspace = join(root, 'workspace')
+  mkdirSync(workspace, { recursive: true })
+
+  // 1) 目标 home 子目录 symlink 指向外部：规划阶段退出，不写任何文件、不建备份。
+  {
+    const base = join(root, 'target-escape')
+    const fakeHome = join(base, 'home')
+    const dshHome = join(base, 'target', '.dsh')
+    const external = join(base, 'external')
+    const sync = join(base, 'sync')
+    mkdirSync(fakeHome, { recursive: true })
+    mkdirSync(dshHome, { recursive: true })
+    mkdirSync(join(external, 's1'), { recursive: true })
+    chmodSync(join(external, 's1'), 0o755)
+    symlinkSync(external, join(dshHome, 'skills'))
+    writeTextFile(join(sync, 'home', 'AGENTS.md'), 'ok\n')
+    writeTextFile(join(sync, 'home', 'skills', 's1', 'SKILL.md'), '# skill\n')
+    writeJsonFile(join(sync, 'manifest.json'), {
+      format: 2,
+      tool: 'dsh-config-sync',
+      tokens: [],
+      profiles: [],
+      files: [
+        { path: 'home/AGENTS.md', from: 'AGENTS.md', tokenized: false, mode: 0o644 },
+        { path: 'home/skills/s1/SKILL.md', from: 'skills/s1/SKILL.md', tokenized: false, mode: 0o644 },
+      ],
+    })
+    const res = runCli(
+      IMPORT_SCRIPT,
+      ['--home', dshHome, '--sync', sync, '--workspace', workspace],
+      { home: fakeHome },
+    )
+    assert.equal(res.status, 1, `${res.stdout}${res.stderr}`)
+    assert.ok(
+      res.stderr.includes(`错误: 目标路径逃出 DSH 主目录: ${join(dshHome, 'skills', 's1', 'SKILL.md')}`),
+      res.stderr,
+    )
+    assert.ok(!existsSync(join(external, 's1', 'SKILL.md')), '不应写到外部目录')
+    assert.ok(!existsSync(join(dshHome, 'AGENTS.md')), '不应部分写入合法文件')
+    assert.ok(!existsSync(join(dshHome, 'config-sync-backups')), '不应创建备份目录')
+    assert.equal(statSync(join(external, 's1')).mode & 0o777, 0o755, '不应改写外部目录权限')
+  }
+
+  // 2) 同步目录里的源文件 symlink 指向外部：读取前退出，不写目标也不备份。
+  {
+    const base = join(root, 'source-escape')
+    const fakeHome = join(base, 'home')
+    const dshHome = join(base, 'target', '.dsh')
+    const external = join(base, 'external')
+    const sync = join(base, 'sync')
+    const outsideFile = join(external, 'secret.txt')
+    mkdirSync(fakeHome, { recursive: true })
+    mkdirSync(dshHome, { recursive: true })
+    writeTextFile(outsideFile, 'secret\n', 0o600)
+    mkdirSync(join(sync, 'home'), { recursive: true })
+    symlinkSync(outsideFile, join(sync, 'home', 'AGENTS.md'))
+    writeJsonFile(join(sync, 'manifest.json'), {
+      format: 2,
+      tool: 'dsh-config-sync',
+      tokens: [],
+      profiles: [],
+      files: [{ path: 'home/AGENTS.md', from: 'AGENTS.md', tokenized: false, mode: 0o644 }],
+    })
+    const res = runCli(
+      IMPORT_SCRIPT,
+      ['--home', dshHome, '--sync', sync, '--workspace', workspace],
+      { home: fakeHome },
+    )
+    assert.equal(res.status, 1, `${res.stdout}${res.stderr}`)
+    assert.ok(
+      res.stderr.includes('错误: 同步目录里的路径逃出同步目录: home/AGENTS.md'),
+      res.stderr,
+    )
+    assert.ok(!existsSync(join(dshHome, 'AGENTS.md')), '不应把外部内容写进目标')
+    assert.ok(!existsSync(join(dshHome, 'config-sync-backups')), '不应创建备份目录')
+    assert.equal(statSync(outsideFile).mode & 0o777, 0o600, '不应改写外部文件权限')
+  }
+
+  // 3) 目标文件本身是指向 home 外部的符号链接：同样拒绝，且不改外部文件内容与权限。
+  {
+    const base = join(root, 'target-file-escape')
+    const fakeHome = join(base, 'home')
+    const dshHome = join(base, 'target', '.dsh')
+    const external = join(base, 'external')
+    const sync = join(base, 'sync')
+    const outsideFile = join(external, 'outside.txt')
+    mkdirSync(fakeHome, { recursive: true })
+    mkdirSync(dshHome, { recursive: true })
+    writeTextFile(outsideFile, 'keep\n', 0o600)
+    symlinkSync(outsideFile, join(dshHome, 'AGENTS.md'))
+    writeTextFile(join(sync, 'home', 'AGENTS.md'), 'new\n')
+    writeJsonFile(join(sync, 'manifest.json'), {
+      format: 2,
+      tool: 'dsh-config-sync',
+      tokens: [],
+      profiles: [],
+      files: [{ path: 'home/AGENTS.md', from: 'AGENTS.md', tokenized: false, mode: 0o644 }],
+    })
+    const res = runCli(
+      IMPORT_SCRIPT,
+      ['--home', dshHome, '--sync', sync, '--workspace', workspace],
+      { home: fakeHome },
+    )
+    assert.equal(res.status, 1, `${res.stdout}${res.stderr}`)
+    assert.ok(
+      res.stderr.includes(`错误: 目标路径逃出 DSH 主目录: ${join(dshHome, 'AGENTS.md')}`),
+      res.stderr,
+    )
+    assert.equal(readText(outsideFile), 'keep\n', '不应覆盖外部文件')
+    assert.equal(statSync(outsideFile).mode & 0o777, 0o600, '不应改写外部文件权限')
+    assert.ok(!existsSync(join(dshHome, 'config-sync-backups')), '不应创建备份目录')
+  }
+})
+
+test('export 已有 manifest.json 损坏：退出 1 且不写任何文件', t => {
+  const root = tempRoot(t)
+  const base = join(root, 'source')
+  const home = join(base, 'home')
+  const dshHome = join(home, '.dsh')
+  const workspace = join(base, 'workspace')
+  const sync = join(base, 'sync')
+  mkdirSync(dshHome, { recursive: true })
+  mkdirSync(workspace, { recursive: true })
+  writeTextFile(join(dshHome, 'AGENTS.md'), 'first\n')
+  const exportArgs = ['--home', dshHome, '--sync', sync, '--workspace', workspace]
+  const first = runCli(EXPORT_SCRIPT, [...exportArgs, '--json'], { home })
+  assert.equal(first.status, 0, first.stderr)
+  const agentsBefore = readText(join(sync, 'home', 'AGENTS.md'))
+  const manifestDirBefore = readdirSync(sync).sort()
+
+  // 源文件改了、sync/manifest.json 损坏：必须报错退出，不能当作没有 manifest 继续覆盖。
+  writeTextFile(join(dshHome, 'AGENTS.md'), 'second\n')
+  const brokenManifest = '{ 这不是合法 JSON\n'
+  writeTextFile(join(sync, 'manifest.json'), brokenManifest)
+  const res = runCli(EXPORT_SCRIPT, [...exportArgs, '--json'], { home })
+  assert.equal(res.status, 1, `${res.stdout}${res.stderr}`)
+  assert.ok(
+    res.stderr.includes(`错误: ${join(sync, 'manifest.json')} 不是合法 JSON`),
+    res.stderr,
+  )
+  assert.equal(readText(join(sync, 'manifest.json')), brokenManifest, '不应覆盖损坏的 manifest.json')
+  assert.equal(readText(join(sync, 'home', 'AGENTS.md')), agentsBefore, '不应写入新导出的文件')
+  assert.deepEqual(readdirSync(sync).sort(), manifestDirBefore, '不应新增或删除同步目录条目')
+})
+
+test('export 先写新 manifest 再清理旧文件：清理失败时 manifest 已是本次的新清单', t => {
+  if (typeof process.getuid === 'function' && process.getuid() === 0) {
+    t.skip('以 root 运行时只读目录无法阻止删除')
+    return
+  }
+  const root = tempRoot(t)
+  const base = join(root, 'source')
+  const home = join(base, 'home')
+  const dshHome = join(home, '.dsh')
+  const workspace = join(base, 'workspace')
+  const sync = join(base, 'sync')
+  mkdirSync(dshHome, { recursive: true })
+  mkdirSync(workspace, { recursive: true })
+  writeTextFile(join(dshHome, 'AGENTS.md'), 'agents one\n')
+  writeTextFile(join(dshHome, 'skills', 'old', 'SKILL.md'), '# old\n')
+  const exportArgs = ['--home', dshHome, '--sync', sync, '--workspace', workspace]
+  const first = runCli(EXPORT_SCRIPT, [...exportArgs, '--json'], { home })
+  assert.equal(first.status, 0, first.stderr)
+  const firstManifest = JSON.parse(readText(join(sync, 'manifest.json')))
+  assert.deepEqual(
+    firstManifest.files.map(file => file.from).sort(),
+    ['AGENTS.md', 'skills/old/SKILL.md'],
+  )
+
+  // 源端删除旧技能；把同步目录里的旧文件所在目录设为只读，让清理阶段必然失败。
+  rmSync(join(dshHome, 'skills', 'old'), { recursive: true, force: true })
+  const oldDir = join(sync, 'home', 'skills', 'old')
+  chmodSync(oldDir, 0o555)
+  let res
+  try {
+    res = runCli(EXPORT_SCRIPT, [...exportArgs, '--json'], { home })
+  } finally {
+    chmodSync(oldDir, 0o755)
+  }
+  assert.notEqual(res.status, 0, `${res.stdout}${res.stderr}`)
+  const manifestAfter = JSON.parse(readText(join(sync, 'manifest.json')))
+  assert.deepEqual(
+    manifestAfter.files.map(file => file.from),
+    ['AGENTS.md'],
+    'manifest 必须在清理旧文件之前写入',
+  )
+  assert.equal(readText(join(sync, 'home', 'AGENTS.md')), 'agents one\n')
+  assert.ok(existsSync(join(oldDir, 'SKILL.md')), '清理失败时旧文件应保留，便于重跑')
 })
