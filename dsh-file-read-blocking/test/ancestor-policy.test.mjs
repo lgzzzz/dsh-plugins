@@ -3,7 +3,7 @@
  *   - `pathsAncestor`（allow / deny / inherit）× `grepAncestor`（allow / deny）对显式 paths 条目的祖先；
  *   - `folders` 条目的祖先始终用 `grepAncestor`（忽略 pathsAncestor）；
  *   - 多条目命中同一祖先时任一 deny 即拒绝；
- *   - 写祖先（writeAncestorDenial）无条件拒绝，folder 规则根内部的普通文件 / 子目录写不算写祖先；
+ *   - 变更访问祖先（writeAncestorDenial）无条件拒绝，folder 规则根内部的普通文件 / 子目录变更访问不算变更访问祖先；
  *   - 祖先判定只对「已存在的目录候选项」生效：普通文件即使位于 folder 规则根内部也放行。
  */
 
@@ -61,11 +61,21 @@ for (const { grepAncestor, pathsAncestor, denyAncestor } of matrix) {
   await allowed(guard, 'glob', { pattern: '*', path: ws.root }, `${label}：glob 祖先始终放行`)
 
   // 普通文件（不是目录）不在祖先范围内：即使策略 deny 也放行。
-  await allowed(guard, 'read', { file_path: ws.publicFile }, `${label}：普通文件读`)
+  await allowed(guard, 'read', { file_path: ws.publicFile }, `${label}：普通文件内容访问`)
   await allowed(guard, 'grep', { pattern: 'hello', path: ws.publicFile }, `${label}：grep 显式普通文件跳过祖先`)
-  await allowed(guard, 'bash', { command: `cat ${ws.publicFile}` }, `${label}：shell 读普通文件`)
+  await allowed(guard, 'bash', { command: `cat ${ws.publicFile}` }, `${label}：shell 内容访问普通文件`)
   await allowed(guard, 'bash', { command: `ls ${ws.publicFile}` }, `${label}：shell 列普通文件`)
   await allowed(guard, 'mcp__custom__get', { path: ws.publicFile }, `${label}：未知工具普通文件`)
+}
+
+// grep 搜索范围命中（viaScope）：拒绝原因以「访问被拒绝：」开头。
+{
+  const guard = createHarness({ config: { paths: [ws.secretDir], grepAncestor: 'deny' }, cwd: ws.root })
+  const decision = await denied(guard, 'grep', { pattern: 'TOP', path: ws.root }, 'grep 范围含受保护路径（viaScope）')
+  assert.ok(
+    (decision?.reason ?? '').startsWith('访问被拒绝：'),
+    `viaScope 拒绝原因以「访问被拒绝：」开头：${decision?.reason}`,
+  )
 }
 
 // grep 省略 path 但 cwd 不是目录祖先时（在公共文件旁边）放行，说明目录范围判定按 cwd 做。
@@ -108,7 +118,7 @@ for (const { grepAncestor, pathsAncestor, denyAncestor } of folderMatrix) {
   await allowed(guard, 'glob', { pattern: '*', path: 'repo/sub' }, `${label}：glob 祖先始终放行`)
 }
 
-// folder 规则根内部的普通文件：默认 grepAncestor=deny 下读 / 写 / grep / shell / 未知工具都放行。
+// folder 规则根内部的普通文件：默认 grepAncestor=deny 下内容访问 / 变更访问 / grep / shell / 未知工具都放行。
 {
   const guard = createHarness({
     config: {
@@ -118,19 +128,19 @@ for (const { grepAncestor, pathsAncestor, denyAncestor } of folderMatrix) {
     },
     cwd: ws.root,
   })
-  await allowed(guard, 'read', { file_path: 'repo/sub/normal.txt' }, 'folder 根内普通文件读')
-  await allowed(guard, 'write', { file_path: 'repo/sub/normal.txt', content: 'x' }, 'folder 根内普通文件写')
+  await allowed(guard, 'read', { file_path: 'repo/sub/normal.txt' }, 'folder 根内普通文件内容访问')
+  await allowed(guard, 'write', { file_path: 'repo/sub/normal.txt', content: 'x' }, 'folder 根内普通文件变更访问')
   await allowed(guard, 'edit', { file_path: 'repo/sub/normal.txt', old_string: 'normal', new_string: 'x' }, 'folder 根内普通文件 edit')
   await allowed(guard, 'apply_patch', { input: '*** Begin Patch\n*** Update File: repo/sub/normal.txt\n@@\n-normal\n+x\n*** End Patch' }, 'folder 根内普通文件 apply_patch')
   await allowed(guard, 'apply_patch', { input: '*** Begin Patch\n*** Add File: repo/sub/new.txt\n+hello\n*** End Patch' }, 'folder 根内新文件 apply_patch')
   await allowed(guard, 'apply_patch', { input: '*** Begin Patch\n*** Add File: repo/newdir/new.txt\n+hello\n*** End Patch' }, 'folder 根内子目录新文件 apply_patch')
   await allowed(guard, 'grep', { pattern: 'normal', path: 'repo/sub/normal.txt' }, 'grep 显式普通文件跳过祖先')
-  await allowed(guard, 'bash', { command: `cat ${ws.repoNormal}` }, 'shell 读 folder 根内普通文件')
+  await allowed(guard, 'bash', { command: `cat ${ws.repoNormal}` }, 'shell 内容访问 folder 根内普通文件')
   await allowed(guard, 'bash', { command: `ls ${ws.repoNormal}` }, 'shell 列 folder 根内普通文件')
-  await allowed(guard, 'bash', { command: `echo hi > ${ws.repoNormal}` }, 'shell 写 folder 根内普通文件')
+  await allowed(guard, 'bash', { command: `echo hi > ${ws.repoNormal}` }, 'shell 变更访问 folder 根内普通文件')
   await allowed(guard, 'bash', { command: `mkdir ${join(ws.repoSub, 'newdir')}` }, 'shell 在 folder 根内建子目录')
-  await allowed(guard, 'mcp__custom__get', { path: 'repo/sub/normal.txt' }, '未知工具读 folder 根内普通文件')
-  await allowed(guard, 'mcp__custom__write', { path: 'repo/sub/new.txt', content: 'x' }, '未知工具写 folder 根内普通文件')
+  await allowed(guard, 'mcp__custom__get', { path: 'repo/sub/normal.txt' }, '未知工具内容访问 folder 根内普通文件')
+  await allowed(guard, 'mcp__custom__write', { path: 'repo/sub/new.txt', content: 'x' }, '未知工具变更访问 folder 根内普通文件')
 
   // 同一批 harness 下目录祖先仍被拒。
   await denied(guard, 'read', { file_path: 'repo/sub' }, 'folder 根内目录祖先（read）')
@@ -139,7 +149,7 @@ for (const { grepAncestor, pathsAncestor, denyAncestor } of folderMatrix) {
   await denied(guard, 'mcp__custom__list', { path: 'repo/sub' }, 'folder 根内目录祖先（未知工具）')
   await denied(guard, 'bash', { command: `cat ${ws.repoTmpFile}` }, 'folder 内受保护文件直接命中')
   await denied(guard, 'read', { file_path: ws.repoTmpFile }, 'folder 内受保护文件直接命中（read）')
-  await denied(guard, 'write', { file_path: join(ws.repoTmp, 'new.txt'), content: 'x' }, 'folder 受保护目录内新文件写')
+  await denied(guard, 'write', { file_path: join(ws.repoTmp, 'new.txt'), content: 'x' }, 'folder 受保护目录内新文件变更访问')
   await denied(guard, 'grep', { pattern: 'TMP', path: ws.repoTmp }, 'grep 受保护目录直接命中')
 }
 
@@ -149,10 +159,10 @@ for (const { grepAncestor, pathsAncestor, denyAncestor } of folderMatrix) {
     config: { folders: [{ root: ws.repo, names: ['tmp'], listing: 'allow' }] },
     cwd: ws.root,
   })
-  await allowed(guard, 'read', { file_path: ws.repoNormal }, '默认配置：folder 根内普通文件读')
-  await allowed(guard, 'write', { file_path: ws.repoNormal, content: 'x' }, '默认配置：folder 根内普通文件写')
-  await allowed(guard, 'bash', { command: `cat ${ws.repoNormal}` }, '默认配置：shell 读 folder 根内普通文件')
-  await allowed(guard, 'bash', { command: `echo hi > ${ws.repoNormal}` }, '默认配置：shell 写 folder 根内普通文件')
+  await allowed(guard, 'read', { file_path: ws.repoNormal }, '默认配置：folder 根内普通文件内容访问')
+  await allowed(guard, 'write', { file_path: ws.repoNormal, content: 'x' }, '默认配置：folder 根内普通文件变更访问')
+  await allowed(guard, 'bash', { command: `cat ${ws.repoNormal}` }, '默认配置：shell 内容访问 folder 根内普通文件')
+  await allowed(guard, 'bash', { command: `echo hi > ${ws.repoNormal}` }, '默认配置：shell 变更访问 folder 根内普通文件')
   await denied(guard, 'read', { file_path: ws.repoSub }, '默认配置：folder 目录祖先拒绝')
   await denied(guard, 'grep', { pattern: 'normal', path: ws.repoSub }, '默认配置：grep 目录祖先拒绝')
 }
@@ -213,41 +223,41 @@ for (const { grepAncestor, pathsAncestor, denyAncestor } of folderMatrix) {
   })
   await denied(mixed, 'glob', { pattern: '*', path: ws.repoTmp }, 'glob 直接命中多个条目，任一不可列即拒绝')
   await denied(mixed, 'bash', { command: `ls ${ws.repoTmp}` }, 'shell 列目录直接命中多个条目，任一不可列即拒绝')
-  await denied(mixed, 'bash', { command: `cat ${ws.repoTmpFile}` }, 'shell 读文件直接命中多个条目')
+  await denied(mixed, 'bash', { command: `cat ${ws.repoTmpFile}` }, 'shell 内容访问文件直接命中多个条目')
   await denied(mixed, 'read', { file_path: ws.repoTmpFile }, 'read 直接命中多个条目')
 }
 
-// ---- 写祖先：无条件拒绝（不看祖先策略）；folder 根内部普通文件 / 子目录不算写祖先 ----
+// ---- 变更访问祖先：无条件拒绝（不看祖先策略）；folder 根内部普通文件 / 子目录不算变更访问祖先 ----
 {
   const guard = createHarness({
     config: { paths: [ws.secretDir], pathsAncestor: 'allow', grepAncestor: 'allow' },
     cwd: ws.root,
   })
-  let decision = await denied(guard, 'bash', { command: `rm -rf ${ws.root}` }, '显式 paths：写目录祖先（rm）')
-  assert.match(decision?.reason ?? '', /写入被拒绝/, '写祖先按写入拒绝')
-  await denied(guard, 'bash', { command: `touch ${ws.root}` }, '显式 paths：写目录祖先（touch）')
+  let decision = await denied(guard, 'bash', { command: `rm -rf ${ws.root}` }, '显式 paths：变更访问目录祖先（rm）')
+  assert.match(decision?.reason ?? '', /访问被拒绝/, '变更访问祖先按访问拒绝')
+  await denied(guard, 'bash', { command: `touch ${ws.root}` }, '显式 paths：变更访问目录祖先（touch）')
   await denied(guard, 'write', { file_path: ws.root, content: 'x' }, '显式 paths：write 目录祖先')
   await denied(guard, 'edit', { file_path: ws.root, old_string: 'a', new_string: 'b' }, '显式 paths：edit 目录祖先')
   await denied(guard, 'apply_patch', { input: `*** Begin Patch\n*** Add File: ${ws.root}\n+x\n*** End Patch` }, '显式 paths：apply_patch 目录祖先')
-  await denied(guard, 'bash', { command: `rm -rf ${ws.secretDir}` }, '显式 paths：直接写受保护目录')
-  await allowed(guard, 'bash', { command: `echo hi > ${ws.publicFile}` }, '显式 paths：写祖先旁边的普通文件')
-  await allowed(guard, 'bash', { command: `cat ${ws.publicFile}` }, '显式 paths：读祖先旁边的普通文件')
-  await allowed(guard, 'write', { file_path: join(ws.root, 'new.txt'), content: 'x' }, '显式 paths：普通文件写')
-  await allowed(guard, 'mcp__custom__write', { path: join(ws.root, 'new2.txt'), content: 'x' }, '显式 paths：未知工具普通文件写')
+  await denied(guard, 'bash', { command: `rm -rf ${ws.secretDir}` }, '显式 paths：直接变更访问受保护目录')
+  await allowed(guard, 'bash', { command: `echo hi > ${ws.publicFile}` }, '显式 paths：变更访问祖先旁边的普通文件')
+  await allowed(guard, 'bash', { command: `cat ${ws.publicFile}` }, '显式 paths：内容访问祖先旁边的普通文件')
+  await allowed(guard, 'write', { file_path: join(ws.root, 'new.txt'), content: 'x' }, '显式 paths：普通文件变更访问')
+  await allowed(guard, 'mcp__custom__write', { path: join(ws.root, 'new2.txt'), content: 'x' }, '显式 paths：未知工具普通文件变更访问')
 }
 
-// protectMutations=false：写祖先与直接写都放行，读祖先仍按策略。
+// protectMutations=false：变更访问祖先与直接变更访问都放行，内容访问祖先仍按策略。
 {
   const guard = createHarness({
     config: { paths: [ws.secretDir], protectMutations: false, pathsAncestor: 'deny' },
     cwd: ws.root,
   })
-  await allowed(guard, 'bash', { command: `rm -rf ${ws.root}` }, 'protectMutations=false：写祖先放行')
+  await allowed(guard, 'bash', { command: `rm -rf ${ws.root}` }, 'protectMutations=false：变更访问祖先放行')
   await allowed(guard, 'write', { file_path: ws.root, content: 'x' }, 'protectMutations=false：write 祖先放行')
-  await denied(guard, 'read', { file_path: ws.root }, 'protectMutations=false：读祖先仍拒绝')
+  await denied(guard, 'read', { file_path: ws.root }, 'protectMutations=false：内容访问祖先仍拒绝')
 }
 
-// folder 规则根及其父目录是写祖先：无论 grepAncestor 如何都拒绝；根内普通文件写放行。
+// folder 规则根及其父目录是变更访问祖先：无论 grepAncestor 如何都拒绝；根内普通文件变更访问放行。
 for (const grepAncestor of ['allow', 'deny']) {
   const guard = createHarness({
     config: {
@@ -259,26 +269,26 @@ for (const grepAncestor of ['allow', 'deny']) {
     cwd: ws.root,
   })
   const label = `folders grepAncestor=${grepAncestor}`
-  let decision = await denied(guard, 'bash', { command: `rm -rf ${ws.repo}` }, `${label}：写 folder 规则根`)
-  assert.match(decision?.reason ?? '', /写入被拒绝/, `${label}：写规则根按写入拒绝`)
+  let decision = await denied(guard, 'bash', { command: `rm -rf ${ws.repo}` }, `${label}：变更访问 folder 规则根`)
+  assert.match(decision?.reason ?? '', /访问被拒绝/, `${label}：变更访问规则根按访问拒绝`)
   await denied(guard, 'write', { file_path: ws.repo, content: 'x' }, `${label}：write folder 规则根`)
-  await denied(guard, 'bash', { command: `rm -rf ${ws.root}` }, `${label}：写规则根的父目录`)
+  await denied(guard, 'bash', { command: `rm -rf ${ws.root}` }, `${label}：变更访问规则根的父目录`)
   await denied(guard, 'bash', { command: `rm -rf ${ws.repoTmp}` }, `${label}：删受保护子目录`)
-  await allowed(guard, 'bash', { command: `echo hi > ${ws.repoNormal}` }, `${label}：写规则根内普通文件`)
+  await allowed(guard, 'bash', { command: `echo hi > ${ws.repoNormal}` }, `${label}：变更访问规则根内普通文件`)
   await allowed(guard, 'bash', { command: `mkdir ${join(ws.repoSub, 'fresh')}` }, `${label}：在规则根内建子目录`)
   await allowed(guard, 'write', { file_path: ws.repoNormal, content: 'x' }, `${label}：write 规则根内普通文件`)
   await allowed(guard, 'apply_patch', { input: '*** Begin Patch\n*** Add File: repo/sub/fresh.txt\n+x\n*** End Patch' }, `${label}：apply_patch 规则根内新文件`)
-  await denied(guard, 'apply_patch', { input: '*** Begin Patch\n*** Add File: repo/sub/tmp/x.txt\n+x\n*** End Patch' }, `${label}：apply_patch 写受保护目录`)
-  await denied(guard, 'bash', { command: `echo hi > ${ws.repoTmpFile}` }, `${label}：shell 写受保护文件`)
+  await denied(guard, 'apply_patch', { input: '*** Begin Patch\n*** Add File: repo/sub/tmp/x.txt\n+x\n*** End Patch' }, `${label}：apply_patch 变更访问受保护目录`)
+  await denied(guard, 'bash', { command: `echo hi > ${ws.repoTmpFile}` }, `${label}：shell 变更访问受保护文件`)
 }
 
-// 显式 paths 的写祖先在默认 pathsAncestor=inherit（grepAncestor=allow）下同样拒绝。
+// 显式 paths 的变更访问祖先在默认 pathsAncestor=inherit（grepAncestor=allow）下同样拒绝。
 {
   const guard = createHarness({
     config: { paths: [ws.secretDir], grepAncestor: 'allow' },
     cwd: ws.root,
   })
-  await denied(guard, 'bash', { command: `rm -rf ${ws.root}` }, 'inherit 自 allow 时写祖先仍无条件拒绝')
+  await denied(guard, 'bash', { command: `rm -rf ${ws.root}` }, 'inherit 自 allow 时变更访问祖先仍无条件拒绝')
 }
 
 console.log('ancestor-policy.test: ok')

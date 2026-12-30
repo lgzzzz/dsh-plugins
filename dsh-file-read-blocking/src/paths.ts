@@ -2,11 +2,11 @@
  * 受保护路径的解析与匹配。
  *
  * 配置里的每一项先展开 `~` 与环境变量，再解析成绝对路径；匹配一律走 realpath，
- * 因此 `../`、符号链接、别名路径都归一到同一个真实位置。目标还不存在时（例如写一个
+ * 因此 `../`、符号链接、别名路径都归一到同一个真实位置。目标还不存在时（例如新建一个
  * 尚不存在的文件），退回「解析父目录的符号链接 + 拼回文件名」。
  *
- * 每个条目还预先算好几份**字面写法**，供 shell 文本 / 解释器载荷做子串比对：
- * `cat /x`、`cat "/x"`、`python -c "open('/x')"` 这类写法不经过词元解析也能命中。
+ * 每个条目还预先算好几份**字面形式**，供 shell 文本 / 解释器载荷做子串比对：
+ * `cat /x`、`cat "/x"`、`python -c "open('/x')"` 这类形式不经过词元解析也能命中。
  */
 
 import { realpathSync, statSync, type Stats } from 'node:fs'
@@ -19,7 +19,7 @@ export const CASE_INSENSITIVE = process.platform === 'darwin' || process.platfor
 
 /** 一个受保护的路径条目。 */
 export interface ProtectedEntry {
-  /** 配置里的原始写法。 */
+  /** 配置里的原始形式。 */
   readonly input: string
   /** 展开 `~` 后的绝对路径（未解析符号链接）。 */
   readonly absolute: string
@@ -27,14 +27,14 @@ export interface ProtectedEntry {
   readonly real: string
   /** 目录条目匹配整棵子树；不存在时按文件处理。 */
   readonly directory: boolean
-  /** shell 文本 / 解释器载荷里可命中的字面写法。 */
+  /** shell 文本 / 解释器载荷里可命中的字面形式。 */
   readonly literals: readonly string[]
   /**
    * 目录名规则：`real` 是规则根，根下任意层级里出现这些名字的目录都算受保护
    * （目录存在与否无关紧要，新出现的同名目录自动生效）。省略表示普通路径条目。
    */
   readonly directoryNames?: readonly string[]
-  /** 允许列目录 / 看文件名，只拒绝读取文件内容。 */
+  /** 允许列目录 / 看文件名，只拒绝内容访问。 */
   readonly listable?: boolean
 }
 
@@ -45,7 +45,7 @@ export function fold(path: string): string {
 
 /**
  * 解析路径的物理位置：存在时用 realpath，不存在时解析父目录并拼回剩余部分。
- * @param path - 任意写法（相对 / 绝对 / 含 `..`）。
+ * @param path - 任意形式（相对 / 绝对 / 含 `..`）。
  * @returns 绝对路径。
  */
 export function canonicalize(path: string): string {
@@ -72,7 +72,7 @@ export function canonicalize(path: string): string {
 /**
  * 安全 stat：任何文件系统错误（不存在、路径过长 ENAMETOOLONG、无权限 EACCES、
  * 符号链接成环 ELOOP 等）一律按「目标不存在」返回 `undefined`，不向调用方抛错。
- * @param path - 任意路径写法。
+ * @param path - 任意路径形式。
  * @returns 目标存在时返回 `Stats`，否则返回 `undefined`。
  */
 export function statIfExists(path: string): Stats | undefined {
@@ -98,7 +98,7 @@ export function expandUserPath(value: string): string {
   return value
 }
 
-/** 一份路径在文本里可能出现的字面写法。 */
+/** 一份路径在文本里可能出现的字面形式。 */
 function literalsOf(input: string, absolute: string, real: string): readonly string[] {
   const set = new Set<string>()
   for (const value of [input, absolute, real]) {
@@ -112,13 +112,13 @@ function literalsOf(input: string, absolute: string, real: string): readonly str
     set.add(`$HOME/${relative}`)
     set.add(`\${HOME}/${relative}`)
   }
-  // file:// URL 写法（含百分号编码形式）：`file:///…/Application%20Support/…` 与解码后的形式。
+  // file:// URL 形式（含百分号编码）：`file:///…/Application%20Support/…` 与解码后的形式。
   for (const value of [absolute, real]) {
     try {
       const url = pathToFileURL(value)
       const href = url.href
       set.add(href)
-      // 单独的百分号编码路径写法（不带 file:// 前缀）。
+      // 单独的百分号编码路径形式（不带 file:// 前缀）。
       set.add(url.pathname)
       const encoded = encodeURI(value)
       if (encoded !== value) set.add(encoded)
@@ -171,7 +171,7 @@ export interface FolderRule {
   readonly root: string
   /** 目录名（区分大小写按平台折叠），例如 `tmp` / `.tmp`。 */
   readonly names: readonly string[]
-  /** `allow`：可以列目录、看文件名，只拦文件内容；省略或 `deny` 时整棵子树都不可读。 */
+  /** `allow`：可以列目录、看文件名，只拦内容访问；省略或 `deny` 时整棵子树都不可访问。 */
   readonly listing?: 'allow' | 'deny'
 }
 
@@ -225,7 +225,7 @@ function matchDirectoryName(entry: ProtectedEntry, target: string): string | und
 /**
  * 找出候选路径直接命中的全部受保护条目。
  * @param entries - 受保护条目。
- * @param candidate - 任意写法的路径；内部会 realpath。
+ * @param candidate - 任意形式的路径；内部会 realpath。
  * @returns 按 entries 顺序排列的全部命中条目；未命中返回空数组。
  */
 export function matchProtectedAll(
@@ -247,7 +247,7 @@ export function matchProtectedAll(
 /**
  * 判断一个候选路径是否落在受保护条目上。
  * @param entries - 受保护条目。
- * @param candidate - 任意写法的路径；内部会 realpath。
+ * @param candidate - 任意形式的路径；内部会 realpath。
  * @returns 第一个命中的条目，未命中返回 `undefined`。
  */
 export function matchProtected(
@@ -336,9 +336,9 @@ export function ancestorDenial(
 }
 
 /**
- * 写祖先：候选路径是受保护目标（显式 paths 的 entry.real，或 folder 规则根 entry.real）
- * 的祖先或自身（isUnder(canonical(candidate), entry.real)）。写它会波及受保护内容。
- * 注意：folder 规则下候选位于规则根内部的普通文件/目录不算写祖先（否则 lz-code 普通文件写全挂）。
+ * 变更访问祖先：候选路径是受保护目标（显式 paths 的 entry.real，或 folder 规则根 entry.real）
+ * 的祖先或自身（isUnder(canonical(candidate), entry.real)）。变更它会波及受保护内容。
+ * 注意：folder 规则下候选位于规则根内部的普通文件/目录不算变更访问祖先（否则 lz-code 普通文件变更全挂）。
  */
 export function writeAncestorDenial(
   entries: readonly ProtectedEntry[],
@@ -356,7 +356,7 @@ export function normalizeText(text: string): string {
   return fold(text.replace(/[\\'"`]/g, ''))
 }
 
-/** 在已归一的文本里找受保护路径的字面写法。 */
+/** 在已归一的文本里找受保护路径的字面形式。 */
 function mentionsIn(
   haystack: string,
   entries: readonly ProtectedEntry[],
@@ -386,8 +386,8 @@ function mentionsIn(
 }
 
 /**
- * 在一段文本里找受保护路径的字面写法（解释器载荷、代码、脚本内容）。
- * 除原文外还会检查 `decodeURIComponent` 解码后的文本，覆盖 `file://` 与 `%20` 等写法。
+ * 在一段文本里找受保护路径的字面形式（解释器载荷、代码、脚本内容）。
+ * 除原文外还会检查 `decodeURIComponent` 解码后的文本，覆盖 `file://` 与 `%20` 等形式。
  * @param text - 要检查的文本。
  * @param entries - 受保护条目。
  * @returns 命中的条目，未命中返回 `undefined`。

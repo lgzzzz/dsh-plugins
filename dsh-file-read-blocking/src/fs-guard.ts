@@ -3,10 +3,10 @@
  *
  * 只有模型工具执行期间（`tools/execute` 用 AsyncLocalStorage 打的标记还在）才检查；
  * UI、宿主和其它插件直接调用 `ctx.fs` 时原样放行。检查口径：
- * 内容读要求直接命中任一条目；元数据 / 列目录允许全部直接命中都可列；`listDir`/`watch`
+ * 内容访问要求直接命中任一条目；元数据 / 列目录允许全部直接命中都可列；`listDir`/`watch`
  * 与 `stat`/`lstat` 都只在候选确实是已存在目录时才做祖先判定（普通文件与不存在的路径
- * 不受 folder 规则根的祖先范围影响）；写只在 `protectMutations` 时检查直接命中与写祖先；
- * 移动的 source 按内容读判定（不看 `protectMutations`）。
+ * 不受 folder 规则根的祖先范围影响）；变更访问只在 `protectMutations` 时检查直接命中与变更访问祖先；
+ * 移动的 source 按内容访问判定（不看 `protectMutations`）。
  *
  * 不运行时 import `@deepseek-ai/dsh-fs`：拒绝时抛普通 Error，避免与宿主不同包实例的
  * `instanceof` 判定不一致。包装保留原型上的原方法，还原时只在当前属性仍是自己的
@@ -55,7 +55,7 @@ function cwdString(value: unknown): string | undefined {
   return typeof value === 'string' && value.trim() !== '' ? value : undefined
 }
 
-/** 从 fs 服务配置里读默认 cwd。 */
+/** 从 fs 服务配置里取默认 cwd。 */
 function configCwdOf(fsObject: FsObject): string | undefined {
   const config = fsObject['config']
   if (config === null || typeof config !== 'object') return undefined
@@ -75,7 +75,7 @@ function unwrapFs(fs: object): FsObject {
   return fs as FsObject
 }
 
-/** 取 FsTarget 的路径写法：优先 `fs.processPath`，失败退回 `displayPath` / `targetKey` / 字符串。 */
+/** 取 FsTarget 的路径形式：优先 `fs.processPath`，失败退回 `displayPath` / `targetKey` / 字符串。 */
 function pathFromTarget(fsObject: FsObject, target: unknown): string {
   if (typeof target === 'string') return target
   if (target !== null && (typeof target === 'object' || typeof target === 'function')) {
@@ -111,11 +111,11 @@ function targetCandidate(fsObject: FsObject, target: unknown, baseCwd: string): 
   return candidateOf(pathFromTarget(fsObject, target), baseCwd)
 }
 
-/** 拒绝读文件内容。 */
+/** 拒绝访问受保护文件。 */
 function denyRead(evidence: string): never {
   throw new Error(
-    `读取被拒绝：「${evidence}」受 dsh-file-read-blocking 保护。`
-    + '不要换命令或换工具重试；如需读取这个文件，先请用户调整插件配置。',
+    `访问被拒绝：「${evidence}」受 dsh-file-read-blocking 保护。`
+    + '不要换命令或换工具重试；如需访问这个文件，先请用户调整插件配置。',
   )
 }
 
@@ -123,26 +123,26 @@ function denyRead(evidence: string): never {
 function denyList(evidence: string, entry?: ProtectedEntry): never {
   if (entry !== undefined) {
     throw new Error(
-      `列目录被拒绝：「${evidence}」的范围内包含受保护路径「${entry.input}」；`
+      `访问被拒绝：「${evidence}」的范围内包含受保护路径「${entry.input}」；`
       + '受 dsh-file-read-blocking 保护。不要换命令或换工具重试；'
       + '如需查看这个目录，先请用户调整插件配置。',
     )
   }
   throw new Error(
-    `列目录被拒绝：「${evidence}」受 dsh-file-read-blocking 保护。`
+    `访问被拒绝：「${evidence}」受 dsh-file-read-blocking 保护。`
     + '不要换命令或换工具重试；如需查看这个目录，先请用户调整插件配置。',
   )
 }
 
-/** 拒绝写入。 */
+/** 拒绝访问受保护文件。 */
 function denyWrite(evidence: string): never {
   throw new Error(
-    `写入被拒绝：「${evidence}」受 dsh-file-read-blocking 保护，当前配置不允许写这个路径。`
-    + '如需修改，先请用户调整插件配置。',
+    `访问被拒绝：「${evidence}」受 dsh-file-read-blocking 保护。`
+    + '不要换命令或换工具重试；如需访问这个文件，先请用户调整插件配置。',
   )
 }
 
-/** 内容读：任一直接命中即拒绝。 */
+/** 内容访问：任一直接命中即拒绝。 */
 function assertContentRead(options: FsGuardOptions, candidate: string): void {
   const hits = matchProtectedAll(options.entries, candidate)
   if (hits.length > 0) denyRead(candidate)
@@ -179,7 +179,7 @@ function isDirectoryInfo(info: unknown): boolean {
   return info !== null && typeof info === 'object' && (info as { type?: unknown }).type === 'directory'
 }
 
-/** 写：仅 protectMutations 时检查；直接命中或写祖先都拒绝。 */
+/** 变更访问：仅 protectMutations 时检查；直接命中或变更访问祖先都拒绝。 */
 function assertWrite(options: FsGuardOptions, candidate: string): void {
   if (!options.protectMutations) return
   const hits = matchProtectedAll(options.entries, candidate)
@@ -188,7 +188,7 @@ function assertWrite(options: FsGuardOptions, candidate: string): void {
   if (ancestor !== undefined) denyWrite(candidate)
 }
 
-/** 移动的 source：会被读出内容，直接命中即拒绝（不看 protectMutations）。 */
+/** 移动的 source：会被当作内容访问，直接命中即拒绝（不看 protectMutations）。 */
 function assertMoveSource(options: FsGuardOptions, candidate: string): void {
   const hits = matchProtectedAll(options.entries, candidate)
   if (hits.length > 0) denyRead(candidate)
@@ -274,7 +274,7 @@ function guardCall(
   store: ExecutionStore,
   args: readonly unknown[],
 ): void {
-  // moveFile(source, destination, ...)：source 按内容读，destination 按写。
+  // moveFile(source, destination, ...)：source 按内容访问，destination 按变更访问。
   if (name === 'moveFile') {
     const baseCwd = defaultBaseCwd(fsObject, store)
     const source = args[0]
@@ -302,7 +302,7 @@ function guardCall(
 }
 
 /**
- * 包装 `ctx.fs` 的读写 / 列目录方法；返回还原函数。
+ * 包装 `ctx.fs` 的内容访问 / 变更访问 / 列目录方法；返回还原函数。
  * @param fs - `ctx.fs`（Cordis 代理或普通对象）。
  * @param options - 受保护条目与开关。
  * @returns 还原函数；entries 为空或 fs 不可用时为 no-op。

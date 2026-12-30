@@ -1,5 +1,5 @@
 /**
- * 工具调用分派：把一次 `tools/pre-execute` 的调用映射到「读了哪个文件 / 写了哪个文件」，
+ * 工具调用分派：把一次 `tools/pre-execute` 的调用映射到「访问了哪个文件、是内容访问还是变更访问」，
  * 再交给 realpath 匹配。覆盖的通道：
  *
  *   - 文件类工具：`read`、`read_image`、`write`、`edit`、`apply_patch`；
@@ -28,9 +28,9 @@ import { inspectDbToolCall } from './db-tools.ts'
 export interface ToolGuardHit {
   readonly kind: 'read' | 'write'
   readonly entry: ProtectedEntry
-  /** 命中时命令 / 参数里的写法。 */
+  /** 命中时命令 / 参数里的原样文本。 */
   readonly evidence: string
-  /** 命中原因是「搜索范围包含受保护路径」，而不是直接读到了它。 */
+  /** 命中原因是「搜索范围包含受保护路径」，而不是直接访问到了它。 */
   readonly viaScope?: boolean
 }
 
@@ -49,7 +49,7 @@ const SHELL_TEXT_TOOLS = new Set(['bash', 'terminal_send'])
 /** 执行程序文本的工具。 */
 const CODE_TOOLS = new Set(['run_code'])
 
-/** 从 `unknown` 的参数对象里读一个字符串字段。 */
+/** 从 `unknown` 的参数对象里取一个字符串字段。 */
 function field(args: unknown, key: string): string | undefined {
   if (typeof args !== 'object' || args === null) return undefined
   const value = (args as Record<string, unknown>)[key]
@@ -85,7 +85,7 @@ function checkPath(
     const ancestor = writeAncestorDenial(options.entries, absolute)
     return ancestor === undefined ? undefined : { kind: 'write', entry: ancestor, evidence: absolute }
   }
-  // 读保护只拦真实存在的目标：指向不存在文件的读本来也拿不到内容，而且能少误报模式串。
+  // 内容访问保护只拦真实存在的目标：指向不存在文件的访问本来也拿不到内容，而且能少误报模式串。
   const info = statIfExists(absolute)
   const exists = info !== undefined
   if (matches.length > 0) {
@@ -128,14 +128,14 @@ function checkSearch(
   const matches = matchProtectedAll(options.entries, root)
   if (matches.length > 0) {
     if (name === 'glob') {
-      // 允许「只拦内容」的条目被列目录：glob 只返回文件名，不读内容；所有命中都可列才放行。
+      // 允许「只拦内容访问」的条目被列目录：glob 只返回文件名，不做内容访问；所有命中都可列才放行。
       if (matches.every(entry => entry.listable === true)) return undefined
       const blocked = matches.find(entry => entry.listable !== true)
       return { kind: 'read', entry: blocked ?? matches[0], evidence: root }
     }
     return { kind: 'read', entry: matches[0], evidence: root }
   }
-  // 祖先：glob 保持现有行为放行（只暴露文件名，不算读内容）。
+  // 祖先：glob 保持现有行为放行（只暴露文件名，不算内容访问）。
   if (name !== 'grep') return undefined
   // 省略 path 时搜索范围是会话 cwd（目录），照旧按策略判定；显式 path 只有已存在的目录
   // 才是搜索范围，指向单个普通文件时跳过祖先检查（直接命中已在上方处理）。

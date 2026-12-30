@@ -60,12 +60,12 @@ await allowed('future_tool', { path: longRepeatedAndSegment }, '通用门禁长�
 await allowed('future_tool', { path: longSegment }, '通用门禁单段超长（x 重复 5000 次）')
 await allowed('future_tool', { file: longRelative }, '通用门禁相对长路径')
 
-// ---- bash：长模式 / 脚本 / 重定向 / 读参数放行，长命令里读受保护文件仍拒绝 ----
+// ---- bash：长模式 / 脚本 / 重定向 / 内容访问参数放行，长命令里内容访问受保护文件仍拒绝 ----
 await allowed('bash', { command: `grep -E '${longPattern}' public.txt` }, 'bash 长 grep -E 模式（含斜杠）')
 await allowed('bash', { command: `bash ${longScript}` }, 'bash 长脚本路径')
 await allowed('bash', { command: `source ${longScript}` }, 'source 长脚本路径')
 await allowed('bash', { command: `echo hi > ${longAbsolute}` }, 'bash 长重定向目标')
-await allowed('bash', { command: `cat ${longAbsolute}` }, 'bash 长读参数')
+await allowed('bash', { command: `cat ${longAbsolute}` }, 'bash 长内容访问参数')
 await denied(
   'bash',
   { command: `grep -E '${longPattern}' public.txt && cat ${ws.secret}` },

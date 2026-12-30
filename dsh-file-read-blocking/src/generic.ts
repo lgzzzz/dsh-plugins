@@ -30,7 +30,7 @@ const MAX_EVIDENCE = 200
 /** 字符串值交给 shell 解析的 key（小写）。 */
 const SHELL_KEYS = new Set(['command', 'cmd', 'shell', 'script'])
 
-/** 键名本身就是路径语义的写法（小写精确匹配）。 */
+/** 键名本身就是路径语义的形式（小写精确匹配）。 */
 const PATH_KEYS = new Set([
   'path', 'paths', 'file', 'files', 'filename', 'file_name', 'filepath', 'file_path',
   'pathname', 'dir', 'dirs', 'directory', 'directories', 'folder', 'folders',
@@ -114,7 +114,7 @@ function expandHome(value: string): string {
 }
 
 /**
- * 把一个路径写法解析成绝对路径（未 realpath，evidence 用）。
+ * 把一个路径形式解析成绝对路径（未 realpath，evidence 用）。
  * 顺序：file URL → 百分号解码 → `~` / `$HOME` 展开 → 相对 cwd resolve。
  * 非法 file URL 或无法解析时返回 `undefined`。
  */

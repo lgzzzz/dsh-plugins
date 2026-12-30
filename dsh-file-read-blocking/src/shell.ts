@@ -1,15 +1,15 @@
 /**
- * shell 命令文本的读取通道检测。
+ * shell 命令文本的访问通道检测。
  *
- * 按 `;`、`&&`、`||`、`|`、换行、括号切段后逐段处理：`<` / `>` 重定向（读 / 写）；剥掉
- * `sudo` / `env` / `timeout` / `xargs` 这类包装与前缀关键字，找到真正的命令；读类命令
+ * 按 `;`、`&&`、`||`、`|`、换行、括号切段后逐段处理：`<` / `>` 重定向（内容访问 / 变更访问）；剥掉
+ * `sudo` / `env` / `timeout` / `xargs` 这类包装与前缀关键字，找到真正的命令；内容访问类命令
  * （`cat`、`sed`、`grep`、`base64`、`tar`、`cp` …）把每个看起来像路径的参数 realpath 后与
- * 受保护条目比对，`cp` / `mv` / `dd` / 重定向这类同时区分读与写；`sh -c '…'`、`eval …`、
+ * 受保护条目比对，`cp` / `mv` / `dd` / 重定向这类同时区分内容访问与变更访问；`sh -c '…'`、`eval …`、
  * `source 脚本`、`bash 脚本`、`python -c '…'` 继续向内解析；`$(…)`、反引号、`<(...)` 与
  * `… | sh` 的载荷单独取出来递归。
  * 命令词本身是路径形态时按受保护路径判定；脚本类命令先检查脚本路径本身（内容为空也拦），
  * 再扫描脚本内容；直接命中之外的祖先 / 范围命中按 `grepAncestor` / `pathsAncestor` 策略判定，
- * 写祖先（`writeAncestorDenial`）无条件拒绝。
+ * 变更访问祖先（`writeAncestorDenial`）无条件拒绝。
  *
  * 判不了的部分（heredoc 正文、变量拼出来的命令、非 shell 解释器里动态构造的路径）
  * 由索引里的提示词兜底；这里只做「宁可多拦」的静态解析。
@@ -34,14 +34,14 @@ import {
 export interface ShellHit {
   readonly kind: 'read' | 'write'
   readonly entry: ProtectedEntry
-  /** 命令里命中时的写法（绝对路径）。 */
+  /** 命令里命中时的原样路径（绝对路径）。 */
   readonly evidence: string
 }
 
 /** 扫描参数。 */
 export interface ShellScanOptions {
   readonly entries: readonly ProtectedEntry[]
-  /** 写与读一起保护；`false` 时只看读取。 */
+  /** 变更访问与内容访问一起保护；`false` 时只看内容访问。 */
   readonly protectMutations: boolean
   /** folder 条目的祖先策略；默认 `deny`。 */
   readonly grepAncestor?: 'allow' | 'deny'
@@ -78,7 +78,7 @@ const INTERPRETERS: Readonly<Record<string, readonly string[]>> = {
 const POWERSHELL = new Set(['pwsh', 'powershell'])
 const CMD = new Set(['cmd', 'cmd.exe'])
 
-/** 会读取文件内容的命令。 */
+/** 会访问文件内容的命令。 */
 const READ_COMMANDS = new Set([
   'cat', 'bat', 'batcat', 'head', 'tail', 'less', 'more', 'most', 'nl', 'tac',
   'od', 'xxd', 'hexdump', 'strings', 'base64', 'base32', 'basenc', 'uudecode',
@@ -87,19 +87,19 @@ const READ_COMMANDS = new Set([
   'diff', 'cmp', 'patch', 'grep', 'egrep', 'fgrep', 'rg', 'ag', 'ack',
   'file', 'wc', 'sort', 'uniq', 'cut', 'tr', 'split', 'csplit',
   'osascript', 'sqlite3', 'git',
-  // 压缩 / 打包 / 同步都会把源文件内容完整读出来。
+  // 压缩 / 打包 / 同步都会取出源文件的完整内容。
   'gzip', 'gunzip', 'bzip2', 'bunzip2', 'xz', 'unxz', 'lzma', 'unlzma',
   'zstd', 'unzstd', 'zip', '7z', '7za', 'cpio', 'rsync', 'scp',
   'openssl', 'shasum', 'md5', 'md5sum', 'sha1sum', 'sha256sum', 'cksum',
   'lsof', 'plutil', 'exiftool',
 ])
 
-/** 只暴露目录结构 / 元数据、不读文件内容的命令。 */
+/** 只暴露目录结构 / 元数据、不访问文件内容的命令。 */
 const LIST_COMMANDS = new Set([
   'ls', 'dir', 'tree', 'find', 'stat', 'readlink', 'realpath', 'du', 'df', 'mdls',
 ])
 
-/** 会写入 / 改写 / 删除文件的命令。 */
+/** 会新建 / 修改 / 删除文件的命令。 */
 const WRITE_COMMANDS = new Set([
   'tee', 'touch', 'mkdir', 'rm', 'rmdir', 'unlink', 'truncate', 'shred',
   'chmod', 'chown', 'chgrp', 'mkfifo', 'cp', 'mv', 'install', 'ln', 'rsync',
@@ -272,7 +272,7 @@ function segmentize(text: string): Segment[] {
   return segments
 }
 
-/** 展开 `~` 与 `$VAR`；含读不出来的变量时返回 `undefined`。 */
+/** 展开 `~` 与 `$VAR`；含取不到值的变量时返回 `undefined`。 */
 function expand(word: string, vars: ReadonlyMap<string, string>): string | undefined {
   let out = ''
   let i = 0
@@ -381,7 +381,7 @@ function isPathCommand(word: string): boolean {
   return isAbsolute(word) || word.includes('/') || word.startsWith('~') || word.startsWith('.')
 }
 
-/** 路径参数的语义：读内容、只看目录结构、写。 */
+/** 路径参数的语义：内容访问、只看目录结构、变更访问。 */
 interface PathKinds {
   read: boolean
   list: boolean
@@ -396,7 +396,7 @@ function ancestorOptionsOf(options: ShellScanOptions): AncestorPolicyOptions {
   }
 }
 
-/** 找出命令同时携带的读内容 / 列目录 / 写语义。 */
+/** 找出命令同时携带的内容访问 / 列目录 / 变更访问语义。 */
 function commandKinds(base: string, args: readonly string[]): PathKinds {
   const inPlace = (base === 'sed' || base === 'perl' || base === 'awk' || base === 'sort')
     && args.some(arg => arg === '-i' || arg.startsWith('-i') || arg === '-o' || arg.startsWith('-o') || arg === '--in-place')
@@ -406,7 +406,7 @@ function commandKinds(base: string, args: readonly string[]): PathKinds {
     write: WRITE_COMMANDS.has(base) || inPlace,
   }
   if (base === 'find') {
-    // find 本身只列名字；一旦挂上 -exec / -ok 就会执行别的命令（可能读内容），按读处理。
+    // find 本身只列名字；一旦挂上 -exec / -ok 就会执行别的命令（可能访问内容），按内容访问处理。
     if (args.some(arg => arg === '-exec' || arg === '-execdir' || arg === '-ok' || arg === '-okdir')) kinds.read = true
     if (args.some(arg => arg === '-delete')) kinds.write = true
   }
@@ -478,7 +478,7 @@ function extractSubstitutions(text: string): string[] {
   return out
 }
 
-/** 读一个脚本文件；超过上限或读不到时返回 `undefined`。 */
+/** 加载一个脚本文件；超过上限或取不到时返回 `undefined`。 */
 function readScript(path: string, cwd: string, state: ScanState): string | undefined {
   const expanded = expand(path, new Map())
   if (expanded === undefined || expanded.trim() === '') return undefined
@@ -496,7 +496,7 @@ function readScript(path: string, cwd: string, state: ScanState): string | undef
   }
 }
 
-/** 检查一个路径词元；读只看真实存在的目标，写允许目标尚不存在。 */
+/** 检查一个路径词元；内容访问只看真实存在的目标，变更访问允许目标尚不存在。 */
 function checkPath(
   value: string,
   kinds: PathKinds,
@@ -534,14 +534,14 @@ function checkPath(
     if (matches.length > 0) {
       for (const entry of matches) {
         if (needsContent && exists) return { kind: 'read', entry, evidence: absolute }
-        // 列目录 / 看元数据：条目允许「只拦内容」时放行，否则同样算读到结构。
+        // 列目录 / 看元数据：条目允许「只拦内容访问」时放行，否则同样算访问到结构。
         if (needsListing && entry.listable !== true && exists) return { kind: 'read', entry, evidence: absolute }
         if (needsWrite) return { kind: 'write', entry, evidence: absolute }
       }
       continue
     }
     // 直接命中未中时看祖先：只有已存在的目录才可能是包含受保护条目的搜索 / 列目录范围，
-    // 普通文件不可能是范围本身；读内容 / 列目录按条目策略，写祖先无条件拒绝。
+    // 普通文件不可能是范围本身；内容访问 / 列目录按条目策略，变更访问祖先无条件拒绝。
     if ((needsContent || needsListing) && info?.isDirectory() === true) {
       const denied = ancestorDenial(options.entries, canonical, ancestorOptionsOf(options))
       if (denied !== undefined) return { kind: 'read', entry: denied, evidence: absolute }
@@ -574,7 +574,7 @@ function scanSegment(
     if (assignment !== undefined) vars.set(assignment.name, expand(assignment.value, vars) ?? assignment.value)
   }
 
-  // 重定向：读与写都按目标路径判定。
+  // 重定向：内容访问与变更访问都按目标路径判定。
   for (let i = 0; i < segment.tokens.length; i += 1) {
     const token = segment.tokens[i]
     if (token.type !== 'op') continue
@@ -632,7 +632,7 @@ function scanSegment(
   if (base === '.' || base === 'source') {
     const script = args.find(arg => !arg.startsWith('-'))
     if (script === undefined) return {}
-    // 脚本路径本身在受保护范围内时，即使内容为空 / 读不到也拒绝。
+    // 脚本路径本身在受保护范围内时，即使内容为空 / 取不到也拒绝。
     const scriptHit = checkPath(script, { read: true, list: false, write: false }, cwd, options, vars)
     if (scriptHit !== undefined) return { hit: scriptHit }
     const text = readScript(script, cwd, state)
@@ -661,7 +661,7 @@ function scanSegment(
     }
     const script = interpreterScriptArg(args, interpreterFlags)
     if (script !== undefined) {
-      // 脚本路径本身在受保护范围内时，即使内容为空 / 读不到也拒绝。
+      // 脚本路径本身在受保护范围内时，即使内容为空 / 取不到也拒绝。
       const scriptHit = checkPath(script, { read: true, list: false, write: false }, cwd, options, vars)
       if (scriptHit !== undefined) return { hit: scriptHit }
       const text = readScript(script, cwd, state)
@@ -688,7 +688,7 @@ function scanSegment(
     if (arg.startsWith('-') && !arg.includes('=')) continue
     if (assignmentOf(arg) !== undefined) continue
     // 命令替换的内部已经被单独递归过；这里补一次字面比对，
-    // 覆盖 `cat "$(echo /x)"` 这类「替换结果就是受保护路径」的写法。
+    // 覆盖 `cat "$(echo /x)"` 这类「替换结果就是受保护路径」的形式。
     if (kinds.read && (arg.includes('$(') || arg.includes('`'))) {
       const entry = textMentions(arg, options.entries)
       if (entry !== undefined) return { hit: { kind: 'read', entry, evidence: arg } }
@@ -734,7 +734,7 @@ function interpreterScriptArg(
   return undefined
 }
 
-/** `sh [-c 载荷] [脚本]`：有 `-c` 解析载荷，否则读脚本继续解析。 */
+/** `sh [-c 载荷] [脚本]`：有 `-c` 解析载荷，否则加载脚本继续解析。 */
 function scanShellInvocation(
   args: readonly string[],
   cwd: string,
@@ -759,7 +759,7 @@ function scanShellInvocation(
   }
   const script = args.find(arg => !arg.startsWith('-'))
   if (script === undefined) return {}
-  // 脚本路径本身在受保护范围内时，即使内容为空 / 读不到也拒绝。
+  // 脚本路径本身在受保护范围内时，即使内容为空 / 取不到也拒绝。
   const scriptHit = checkPath(script, { read: true, list: false, write: false }, cwd, options, vars)
   if (scriptHit !== undefined) return { hit: scriptHit }
   const text = readScript(script, cwd, state)
@@ -822,8 +822,8 @@ function scanText(
  * 扫描一条 shell 命令文本。
  * @param command - 模型给出的完整命令。
  * @param cwd - 会话当前工作目录，相对路径按它解析。
- * @param options - 受保护条目与写保护开关。
- * @returns 命中（带命中的路径与读 / 写语义），未命中返回 `undefined`。
+ * @param options - 受保护条目与变更访问保护开关。
+ * @returns 命中（带命中的路径与访问语义），未命中返回 `undefined`。
  */
 export function scanShell(
   command: string,
@@ -834,7 +834,7 @@ export function scanShell(
   return scanText(command, cwd, options, { depth: 0, files: new Set() })
 }
 
-/** 一段文本里是否出现受保护路径的字面写法（解释器载荷 / run_code 使用）。 */
+/** 一段文本里是否出现受保护路径的字面形式（解释器载荷 / run_code 使用）。 */
 export function scanTextForProtected(text: string, entries: readonly ProtectedEntry[]): ProtectedEntry | undefined {
   if (text.trim() === '' || entries.length === 0) return undefined
   return textMentions(text, entries)

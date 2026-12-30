@@ -12,7 +12,7 @@ import { pathToFileURL } from 'node:url'
 import { createHarness, createWorkspace } from './helpers.mjs'
 
 const ws = createWorkspace()
-// 带空格的受保护文件，用于 file URL 与百分号编码写法。
+// 带空格的受保护文件，用于 file URL 与百分号编码形式。
 const spaceDir = join(ws.root, 'secret folder')
 const spaceFile = join(spaceDir, 's p.txt')
 mkdirSync(spaceDir, { recursive: true })
@@ -99,10 +99,10 @@ await denied('future_tool', { outer: { [ws.secretDir]: true } }, '嵌套对象 k
 await denied('future_tool', { [spaceEncoded]: 'value' }, '对象 key 含百分号编码字面量')
 
 // ---- command / cmd / shell / script 字段走 shell 解析 ----
-await denied('future_tool', { command: `cat ${ws.secret}` }, 'command 字段走 shell 读')
-await denied('future_tool', { nested: { cmd: `cat ${ws.secret}` } }, '嵌套 cmd 字段走 shell 读')
-await denied('future_tool', { shell: `rm -rf ${ws.root}` }, 'shell 字段走 shell 写祖先')
-await denied('future_tool', { script: `cat ${ws.secretDir}/inner.txt` }, 'script 字段走 shell 读受保护目录')
+await denied('future_tool', { command: `cat ${ws.secret}` }, 'command 字段走 shell 内容访问')
+await denied('future_tool', { nested: { cmd: `cat ${ws.secret}` } }, '嵌套 cmd 字段走 shell 内容访问')
+await denied('future_tool', { shell: `rm -rf ${ws.root}` }, 'shell 字段走 shell 变更访问祖先')
+await denied('future_tool', { script: `cat ${ws.secretDir}/inner.txt` }, 'script 字段走 shell 内容访问受保护目录')
 await denied('future_tool', { command: ['cat', ws.secret] }, 'command 数组元素继承 shell 语义')
 await allowed('future_tool', { command: `echo ${ws.secret}` }, 'command 字段只走 shell，不做字面量扫描')
 await allowed('future_tool', { command: 'echo hello' }, '普通命令')

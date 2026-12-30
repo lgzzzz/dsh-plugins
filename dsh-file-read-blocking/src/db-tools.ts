@@ -1,8 +1,8 @@
 /**
  * `db_*`（dsh-database-workbench）工具的防护。
  *
- * 数据库工具不直接读写本地文件，但 SQLite 连接的 `host` 就是数据库文件路径，SQL 文本里
- * 也可能出现受保护路径（例如 SQLite 的 `ATTACH` / 文件读写扩展）。覆盖三条通道：
+ * 数据库工具不直接访问本地文件，但 SQLite 连接的 `host` 就是数据库文件路径，SQL 文本里
+ * 也可能出现受保护路径（例如 SQLite 的 `ATTACH` / 文件访问扩展）。覆盖三条通道：
  *   1. `db_connection_create` / `db_connection_update` 的 `host` / `url`；
  *   2. 任意 `db_*` 参数里（含嵌套）键名为 `sql` 的字符串；
  *   3. 带 `id` 打开 / 访问连接的工具：按 id 从连接状态文件查出 SQLite 连接的 `host`。
@@ -98,7 +98,7 @@ function connectionsPath(): string {
 }
 
 /**
- * 读连接记录列表。文件缺失、JSON 解析失败、`connections` 不是数组或元素不是对象时
+ * 取连接记录列表。文件缺失、JSON 解析失败、`connections` 不是数组或元素不是对象时
  * 一律返回空数组（静默跳过，不抛错）。
  */
 function readConnections(): readonly Record<string, unknown>[] {
@@ -135,7 +135,7 @@ function isExistingDirectory(path: string): boolean {
 
 /**
  * 检查一个 SQLite host 路径（按 workbench 规则解析后 realpath）。
- * @returns 命中时 evidence 为原始 host 写法。
+ * @returns 命中时 evidence 为原始 host 形式。
  */
 function checkSqliteHost(host: string, options: ToolGuardOptions): ToolGuardHit | undefined {
   const absolute = resolveSqlitePath(host)

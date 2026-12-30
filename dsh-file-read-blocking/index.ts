@@ -1,16 +1,16 @@
 /**
- * 文件读取保护：在 `tools/pre-execute` 上拦下所有会读到受保护路径的工具调用。
+ * 文件访问保护：在 `tools/pre-execute` 上拦下所有会访问受保护路径的工具调用。
  *
- * 判定一律在 realpath 上做，所以相对路径、`../`、符号链接、别名写法都落到同一个位置；
+ * 判定一律在 realpath 上做，所以相对路径、`../`、符号链接、别名形式都落到同一个位置；
  * 通道覆盖 `read` / `read_image` / `apply_patch` / `grep` / `glob`、`bash` / `terminal_send`
  * 里的命令解析（含脚本、管道、命令替换、解释器内联代码）以及 `run_code` 的程序文本。
- * 命中返回 `kind: 'deny'`，不是要求授权 —— 受保护文件不该由模型决定读不读。
+ * 命中返回 `kind: 'deny'`，不是要求授权 —— 受保护文件不该由模型决定是否访问。
  *
- * 这是能力层的检查，不是内核边界：直接写进 `run_code` 程序的动态文件访问、heredoc 正文、
+ * 这是能力层的检查，不是内核边界：直接放进 `run_code` 程序的动态文件访问、heredoc 正文、
  * 变量拼出来的命令仍可能绕过；需要硬边界时配合系统权限（chmod / ACL / 移出可达目录）。
- * 读保护只看真实存在的目标；写保护（`protectMutations`）连尚不存在的目标一起拦。
+ * 内容访问保护只看真实存在的目标；变更访问保护（`protectMutations`）连尚不存在的目标一起拦。
  *
- * 工具主体里直接访问 `ctx.fs` 的读写 / 列目录在 `tools/execute` 期间由 `src/fs-guard.ts`
+ * 工具主体里直接调用 `ctx.fs` 的内容访问 / 变更访问 / 列目录方法，在 `tools/execute` 期间由 `src/fs-guard.ts`
  * 再兜一层；工具执行之外（UI / 宿主 / 其它插件）的 fs 调用不受影响。
  *
  * 插件不声明 `inject`：工作目录服务用 `ctx.get('workingDirectory')` 现取，
@@ -42,10 +42,10 @@ export const Config = z.object({
   folders: z.array(z.object({
     root: z.string().required(),
     names: z.array(z.string()).default(['tmp']),
-    /** `allow`：可以列目录、看文件名，只拦文件内容；默认 `deny` 时整棵子树都不可读。 */
+    /** `allow`：可以列目录、看文件名，只拦内容访问；默认 `deny` 时整棵子树都不可访问。 */
     listing: z.union([z.const('allow'), z.const('deny')]).default('deny'),
   })).default([]),
-  /** 连写 / 改 / 删也一起拒绝；默认开启。 */
+  /** 连新建 / 修改 / 删除也一起拒绝；默认开启。 */
   protectMutations: z.boolean().default(true),
   /** `grep` 的搜索范围包含受保护路径时：`deny` 拒绝整次搜索（默认），`allow` 放行。 */
   grepAncestor: z.union([z.const('deny'), z.const('allow')]).default('deny'),
@@ -62,24 +62,16 @@ function denialOf(hit: ToolGuardHit): PreToolDecision {
     return {
       kind: 'deny',
       reason:
-        `搜索被拒绝：「${hit.evidence}」的范围内包含受保护路径「${hit.entry.input}」；`
+        `访问被拒绝：「${hit.evidence}」的范围内包含受保护路径「${hit.entry.input}」；`
         + '受 dsh-file-read-blocking 保护。请把搜索范围收窄到不含该路径的目录，'
         + '或先请用户调整插件配置。',
-    }
-  }
-  if (hit.kind === 'write') {
-    return {
-      kind: 'deny',
-      reason:
-        `写入被拒绝：「${hit.evidence}」受 dsh-file-read-blocking 保护，当前配置不允许写这个路径。`
-        + '如需修改，先请用户调整插件配置。',
     }
   }
   return {
     kind: 'deny',
     reason:
-      `读取被拒绝：「${hit.evidence}」受 dsh-file-read-blocking 保护。`
-      + '不要换命令或换工具重试；如需读取这个文件，先请用户调整插件配置。',
+      `访问被拒绝：「${hit.evidence}」受 dsh-file-read-blocking 保护。`
+      + '不要换命令或换工具重试；如需访问这个文件，先请用户调整插件配置。',
   }
 }
 
@@ -109,7 +101,7 @@ export function apply(ctx: Context, config: unknown): void {
     const hit = inspectToolCall(exec.name, exec.arguments, cwd, guardOptions)
     if (hit === undefined) return await next()
     ctx.logger.warn(
-      `[dsh-file-read-blocking] 拒绝 ${exec.name}：${hit.kind === 'write' ? '写' : '读'} ${hit.evidence}`
+      `[dsh-file-read-blocking] 拒绝 ${exec.name}：访问 ${hit.evidence}`
       + `${hit.viaScope === true ? '（搜索范围包含受保护路径）' : ''}`,
     )
     return denialOf(hit)
@@ -121,7 +113,7 @@ export function apply(ctx: Context, config: unknown): void {
     return await runWithToolExecution(cwd, () => next())
   })
 
-  // 包住 ctx.fs 的读写 / 列目录方法；fs 服务就绪或被替换时由 inject 重新执行 effect。
+  // 包住 ctx.fs 的内容访问 / 变更访问 / 列目录方法；fs 服务就绪或被替换时由 inject 重新执行 effect。
   if (typeof ctx.inject === 'function') {
     ctx.inject(['fs'], (scope) => {
       scope.effect(

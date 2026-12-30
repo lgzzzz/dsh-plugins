@@ -15,7 +15,7 @@ import { dirname, join, relative } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { createHarness, createWorkspace } from './helpers.mjs'
 
-// 在改 HOME / DSH_HOME 之前记录真实 home 与连接状态文件的快照（只看元数据，不读内容）。
+// 在改 HOME / DSH_HOME 之前记录真实 home 与连接状态文件的快照（只看元数据，不做内容访问）。
 const originalHome = process.env.HOME
 const originalDshHome = process.env.DSH_HOME
 const realHome = homedir()
@@ -291,7 +291,7 @@ await withEnv({ DSH_HOME: dshMain, HOME: tempHome }, async () => {
     connections: [{ id: 'only-in-dsh', type: 'sqlite', host: ws.secret }],
   })
   await withEnv({ HOME: fallbackHome, DSH_HOME: priorityDsh }, async () => {
-    await denied(baseGuard, 'db_connection_test', { id: 'only-in-dsh' }, 'DSH_HOME 指向的连接被读取')
+    await denied(baseGuard, 'db_connection_test', { id: 'only-in-dsh' }, 'DSH_HOME 指向的连接被访问')
     await allowed(baseGuard, 'db_connection_test', { id: 'only-in-home' }, 'DSH_HOME 优先：不回退到 ~/.dsh')
   })
 

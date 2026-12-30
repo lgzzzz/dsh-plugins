@@ -16,7 +16,7 @@
 #       folders:                    # 目录名规则：root 下任意层级的同名目录
 #         - root: /Users/lz/IdeaProjects/lz-code
 #           names: [tmp, .tmp]
-#           listing: allow          # allow = 可列目录、看文件名，只拦文件内容
+#           listing: allow          # allow = 可列目录、看文件名，只拦内容访问
 #         - root: /Users/lz/dsh-plugins
 #           names: [dbx]
 #           listing: deny
