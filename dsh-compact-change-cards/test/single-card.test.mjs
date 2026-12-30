@@ -10,11 +10,13 @@ import { join } from 'node:path'
 
 import {
   LEGACY_MARKER,
+  LEGACY_V2_MARKER,
   MARKER,
   PATCHED,
   UPSTREAM_ID,
   backupPathFor,
   installSingleCardPatch,
+  isInsertionOnly,
   patchBundleText,
   validatePatchedText,
 } from '../src/single-card.ts'
@@ -25,6 +27,9 @@ const BUNDLE = '/* upstream */;const singleFile=changes.total===1?changes.files[
 
 /** 旧版补丁产物：无版本标记。 */
 const LEGACY_BUNDLE = `/* upstream */;const singleFile=void 0;/*${LEGACY_MARKER}*/const foldable=changes.files.length>4;\n`
+
+/** 旧版 v2 补丁产物：带 `:v2` 标记。 */
+const LEGACY_V2_BUNDLE = `/* upstream */;const singleFile=void 0;/*${LEGACY_V2_MARKER}*/const foldable=changes.files.length>4;\n`
 
 /** 临时目录里放一份 bundle；测试结束由调用方清理。 */
 const dir = mkdtempSync(join(tmpdir(), 'dsh-single-card-'))
@@ -76,23 +81,38 @@ function countCalls(calls, name) {
 const patchedResult = patchBundleText(BUNDLE)
 check('锚点在时判为 patched', patchedResult.status, 'patched')
 checkTrue('补丁文本带当前版本标记', patchedResult.text?.includes(`/*${MARKER}*/`) === true)
-checkTrue('补丁文本不再含单文件分支', patchedResult.text?.includes('changes.total===1') === false)
+checkTrue('补丁文本保留原单文件表达式', patchedResult.text?.includes('changes.total===1?changes.files[0]:void 0') === true)
+checkTrue('v3 补丁只插入、不删改原文', isInsertionOnly(BUNDLE, patchedResult.text ?? ''))
+checkTrue('v3 补丁使原文变长', (patchedResult.text?.length ?? 0) > BUNDLE.length)
 checkTrue('补丁行与常量一致', patchedResult.text?.includes(PATCHED) === true)
 check('打完后结构校验通过', validatePatchedText(patchedResult.text), undefined)
 
 const alreadyResult = patchBundleText(patchedResult.text ?? '')
 check('已打过的文本判为 already', alreadyResult.status, 'already')
 
-const legacyResult = patchBundleText(LEGACY_BUNDLE)
-check('旧版补丁判为可升级 patched', legacyResult.status, 'patched')
-check('旧版补丁标记为 legacyUpgraded', legacyResult.legacyUpgraded, true)
-checkTrue('旧版升级后换成当前版本标记', legacyResult.text?.includes(`/*${MARKER}*/`) === true)
-check('旧版升级同时还原干净原文', legacyResult.original, BUNDLE)
+const legacyV1Result = patchBundleText(LEGACY_BUNDLE)
+check('旧版 v1 补丁判为可升级 patched', legacyV1Result.status, 'patched')
+check('旧版 v1 补丁标记为 legacyUpgraded', legacyV1Result.legacyUpgraded, true)
+checkTrue('旧版 v1 升级后换成当前版本标记', legacyV1Result.text?.includes(`/*${MARKER}*/`) === true)
+check('旧版 v1 升级同时还原干净原文', legacyV1Result.original, BUNDLE)
+check('旧版 v1 升级结果与 v3 一致', legacyV1Result.text, patchedResult.text)
+
+const legacyV2Result = patchBundleText(LEGACY_V2_BUNDLE)
+check('旧版 v2 补丁判为可升级 patched', legacyV2Result.status, 'patched')
+check('旧版 v2 补丁标记为 legacyUpgraded', legacyV2Result.legacyUpgraded, true)
+checkTrue('旧版 v2 升级后换成当前版本标记', legacyV2Result.text?.includes(`/*${MARKER}*/`) === true)
+check('旧版 v2 升级同时还原干净原文', legacyV2Result.original, BUNDLE)
+check('旧版 v2 升级结果与 v3 一致', legacyV2Result.text, patchedResult.text)
 
 check('陌生文本判为 missing', patchBundleText('const x=1;\n').status, 'missing')
 
 const spaced = 'const singleFile = changes.total === 1 ? changes.files[0] : undefined;'
-check('容忍空白差异与 undefined', patchBundleText(spaced).status, 'patched')
+const spacedResult = patchBundleText(spaced)
+check('容忍空白差异与 undefined', spacedResult.status, 'patched')
+check('空白变体也通过结构校验', validatePatchedText(spacedResult.text), undefined)
+checkTrue('空白变体同样只插入、不删改原文', isInsertionOnly(spaced, spacedResult.text ?? ''))
+checkTrue('空白变体保留原表达式', spacedResult.text?.includes('changes.total === 1 ? changes.files[0] : undefined') === true)
+check('空白变体补丁可幂等识别', patchBundleText(spacedResult.text ?? '').status, 'already')
 
 const brokenMarker = `const singleFile=changes.total===1?changes.files[0]:void 0;/*${MARKER}*/`
 check('标记存在但结构不完整判为 invalid', patchBundleText(brokenMarker).status, 'invalid')
@@ -144,16 +164,18 @@ check('标记存在但结构不完整判为 invalid', patchBundleText(brokenMark
 // ---- 旧版补丁升级：写回新标记，同时还原干净原文备份 ----
 
 {
-  const { path, backup, modules } = fixture(LEGACY_BUNDLE)
-  const log = diagnostics()
-  const dispose = installSingleCardPatch(modules, log)
-  const text = readFileSync(path, 'utf8')
-  checkTrue('旧版升级后换成当前标记', text.includes(`/*${MARKER}*/`))
-  check('旧版升级后写入还原原文备份', readFileSync(backup, 'utf8'), BUNDLE)
-  check('旧版升级没有恢复告警', log.lines.warn.length, 0)
-  dispose()
-  check('旧版升级后卸载恢复原文', readFileSync(path, 'utf8'), BUNDLE)
-  check('旧版升级后卸载清掉备份', existsSync(backup), false)
+  for (const [label, legacyBundle] of [['v1', LEGACY_BUNDLE], ['v2', LEGACY_V2_BUNDLE]]) {
+    const { path, backup, modules } = fixture(legacyBundle)
+    const log = diagnostics()
+    const dispose = installSingleCardPatch(modules, log)
+    const text = readFileSync(path, 'utf8')
+    checkTrue(`旧版 ${label} 升级后换成当前标记`, text.includes(`/*${MARKER}*/`))
+    check(`旧版 ${label} 升级后写入还原原文备份`, readFileSync(backup, 'utf8'), BUNDLE)
+    check(`旧版 ${label} 升级没有恢复告警`, log.lines.warn.length, 0)
+    dispose()
+    check(`旧版 ${label} 升级后卸载恢复原文`, readFileSync(path, 'utf8'), BUNDLE)
+    check(`旧版 ${label} 升级后卸载清掉备份`, existsSync(backup), false)
+  }
 }
 
 // ---- 锚点缺失：只告警 ----

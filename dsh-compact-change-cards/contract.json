@@ -22,7 +22,7 @@
     {
       "id": "single-card-initializer",
       "plugin": "dsh-compact-change-cards",
-      "pattern": "const singleFile\\s*=\\s*(?:void 0;\\s*/\\*dsh-changes-single-card(?::v\\d+)?\\*/|changes\\.total\\s*===\\s*1\\s*\\?\\s*changes\\.files\\[0\\]\\s*:\\s*(?:void 0|undefined)\\s*;)",
+      "pattern": "const singleFile\\s*=\\s*(?:void\\(\\s*changes\\.total\\s*===\\s*1\\s*\\?\\s*changes\\.files\\[0\\]\\s*:\\s*(?:void 0|undefined)\\s*\\)\\s*;\\s*/\\*dsh-changes-single-card:v3\\*/|void 0;\\s*/\\*dsh-changes-single-card(?::v[12])?\\*/|changes\\.total\\s*===\\s*1\\s*\\?\\s*changes\\.files\\[0\\]\\s*:\\s*(?:void 0|undefined)\\s*;)",
       "paths": [
         "dsh-client-ui-deliverables/lib"
       ],

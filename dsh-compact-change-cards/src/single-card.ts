@@ -4,11 +4,13 @@
  * 上游 `@deepseek-ai/dsh-client-ui-deliverables` 的 `ChangedFiles` 用一行初始化分出两条渲染
  * 路径：`const singleFile = changes.total === 1 ? changes.files[0] : undefined` —— 有值时走紧凑卡
  * （标题 `已编辑 <文件名>`、无文件行），为空时走汇总卡（标题 `已编辑 N 个文件`、一份文件行
- * 列表）。上游没有开关，本插件在宿主启动时把该初始化改成恒为 `void 0`，单文件于是也走汇总形制。
+ * 列表）。上游没有开关，本插件在宿主启动时只做原位插入：在 `singleFile` 初始化表达式外包一层
+ * `void(...)` 并在语句后追加版本标记，使赋值恒为 `undefined`、单文件也走汇总形制；不删除、不替换
+ * 上游产物中的任何原有字符（原有字符全部按原顺序保留）。
  *
  * 补丁带版本标记并在写回前校验结果；干净首次打补丁时把原文写到产物旁边的备份文件，
- * 进程重启后卸载仍可从备份恢复。必须写在启动期的原因与边界见
- * docs/dsh-compact-change-cards.md。
+ * 进程重启后卸载仍可从备份恢复；v1 / v2 旧补丁会先还原干净原文，再按 v3 纯插入升级。
+ * 必须写在启动期的原因与边界见 docs/dsh-compact-change-cards.md。
  */
 import { existsSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 
@@ -19,22 +21,35 @@ export const UPSTREAM_ID = '@deepseek-ai/dsh-client-ui-deliverables'
 export const MARKER_BASE = 'dsh-changes-single-card'
 
 /** 补丁版本。结构或改写范围变化时递增，旧标记按 legacy 处理。 */
-export const PATCH_VERSION = 2
+export const PATCH_VERSION = 3
 
 /** 当前补丁标记：已有标记且结构完整即视为打过补丁。 */
 export const MARKER = `${MARKER_BASE}:v${PATCH_VERSION}`
 
-/** 旧版（无版本后缀）补丁标记。 */
+/** 当前补丁标记注释。 */
+export const MARKER_COMMENT = `/*${MARKER}*/`
+
+/** 旧版 v1（无版本后缀）补丁标记。 */
 export const LEGACY_MARKER = MARKER_BASE
+
+/** 旧版 v1 补丁标记注释。 */
+export const LEGACY_MARKER_COMMENT = `/*${LEGACY_MARKER}*/`
+
+/** 旧版 v2 补丁标记。 */
+export const LEGACY_V2_MARKER = `${MARKER_BASE}:v2`
+
+/** 旧版 v2 补丁标记注释。 */
+export const LEGACY_V2_MARKER_COMMENT = `/*${LEGACY_V2_MARKER}*/`
 
 /** 原文备份的后缀：放在上游产物旁边，卸载时据此恢复。 */
 export const BACKUP_SUFFIX = `.${MARKER_BASE}.orig`
 
-/** 补丁后的初始化行；标记放在同一行，便于在产物里一眼认出。 */
-export const PATCHED = `const singleFile=void 0;/*${MARKER}*/`
+/** 规范（无空白）上游初始化行应用 v3 纯插入后的样子；标记紧跟在分号后。 */
+export const PATCHED = `const singleFile=void(changes.total===1?changes.files[0]:void 0);${MARKER_COMMENT}`
 
-/** 旧版补丁写下的初始化行。 */
-const LEGACY_PATCHED = `const singleFile=void 0;/*${LEGACY_MARKER}*/`
+/** 旧版 v1 / v2 补丁写下的初始化行；升级时据此还原干净原文。 */
+const LEGACY_V1_PATCHED = `const singleFile=void 0;${LEGACY_MARKER_COMMENT}`
+const LEGACY_V2_PATCHED = `const singleFile=void 0;${LEGACY_V2_MARKER_COMMENT}`
 
 /** 上游初始化行的规范写法；旧版补丁据此还原备份。 */
 const ORIGINAL_INITIALIZER = 'const singleFile=changes.total===1?changes.files[0]:void 0;'
@@ -42,10 +57,35 @@ const ORIGINAL_INITIALIZER = 'const singleFile=changes.total===1?changes.files[0
 /**
  * 上游那条初始化的锚点。
  *
- * 容忍打包器的空白差异与 `void 0` / `undefined` 两种擦除结果；只命中第一处
- * （产物里只有这一处），不做全局替换。
+ * 容忍打包器的空白差异与 `void 0` / `undefined` 两种擦除结果；纯插入时保留匹配到的每个
+ * 字符，只在 `=` 后插入 `void(`、在 `;` 前插入 `)`，并在 `;` 后追加版本标记。
  */
-const ANCHOR = /const singleFile\s*=\s*changes\.total\s*===\s*1\s*\?\s*changes\.files\[0\]\s*:\s*(?:void 0|undefined)\s*;/
+const INITIALIZER_ANCHOR = /const singleFile(\s*=\s*)changes\.total(\s*===\s*)1(\s*\?\s*)changes\.files\[0\](\s*:\s*)(?:void 0|undefined)(\s*);/
+
+/** v3 纯插入后的初始化锚点（含紧跟在分号后的标记）。 */
+const PATCHED_INITIALIZER_ANCHOR = new RegExp(
+  `const singleFile\\s*=\\s*void\\(\\s*changes\\.total\\s*===\\s*1\\s*\\?\\s*changes\\.files\\[0\\]\\s*:\\s*(?:void 0|undefined)\\s*\\)\\s*;\\s*/\\*${MARKER}\\*/`,
+)
+
+/** 统计一段文本里的出现次数。 */
+function occurrences(text: string, needle: string): number {
+  return text.split(needle).length - 1
+}
+
+/** 统计一段文本里某正则的匹配次数（每次从新正则开始，避免 lastIndex 状态）。 */
+function countRegex(text: string, pattern: RegExp): number {
+  const flags = pattern.flags.includes('g') ? pattern.flags : `${pattern.flags}g`
+  return [...text.matchAll(new RegExp(pattern.source, flags))].length
+}
+
+/** 判断 `original` 是否为 `patched` 的有序子序列：成立即说明只做了插入，没有删改原有字符。 */
+export function isInsertionOnly(original: string, patched: string): boolean {
+  let cursor = 0
+  for (const char of patched) {
+    if (cursor < original.length && char === original[cursor]) cursor += 1
+  }
+  return cursor === original.length
+}
 
 /** 补丁结果：四态，调用方据此决定要不要写文件。 */
 export type PatchStatus = 'patched' | 'already' | 'missing' | 'invalid'
@@ -74,36 +114,81 @@ export function backupPathFor(path: string): string {
  * @returns 四态之一；`patched` 时附带新全文。
  */
 export function patchBundleText(source: string): PatchResult {
-  if (source.includes(`/*${MARKER}*/`)) {
+  if (source.includes(MARKER_COMMENT)) {
     const issue = validatePatchedText(source)
     return issue === undefined
       ? { status: 'already' }
       : { status: 'invalid', issue: `补丁结构校验失败：${issue}` }
   }
-  if (source.includes(`/*${LEGACY_MARKER}*/`)) {
-    if (source.split(`/*${LEGACY_MARKER}*/`).length - 1 !== 1 || !source.includes(LEGACY_PATCHED)) {
-      return { status: 'invalid', issue: '旧版补丁结构不完整，无法升级' }
-    }
-    const text = source.replace(`/*${LEGACY_MARKER}*/`, `/*${MARKER}*/`)
-    const issue = validatePatchedText(text)
-    if (issue !== undefined) return { status: 'invalid', issue: `旧版补丁升级校验失败：${issue}` }
-    const original = source.replace(LEGACY_PATCHED, ORIGINAL_INITIALIZER)
-    const replay = patchBundleText(original)
-    if (replay.status !== 'patched' || replay.text !== text) {
-      return { status: 'invalid', issue: '旧版补丁无法还原出可校验的干净原文' }
-    }
-    return { status: 'patched', text, legacyUpgraded: true, original }
+  if (source.includes(LEGACY_MARKER_COMMENT) || source.includes(LEGACY_V2_MARKER_COMMENT)) {
+    return upgradeLegacyBundleText(source)
   }
-  if (!ANCHOR.test(source)) return { status: 'missing', issue: '找不到 singleFile 初始化锚点' }
-  return { status: 'patched', text: source.replace(ANCHOR, PATCHED) }
+  if (source.includes(MARKER_BASE)) {
+    return { status: 'invalid', issue: '发现无法识别的补丁标记，拒绝重复改写' }
+  }
+  return patchCleanBundleText(source)
+}
+
+/** 把 v1 / v2 旧补丁还原成干净原文，再按 v3 纯插入重放；迁移是唯一会还原旧字符的路径。 */
+function upgradeLegacyBundleText(source: string): PatchResult {
+  const hasV1 = source.includes(LEGACY_MARKER_COMMENT)
+  const hasV2 = source.includes(LEGACY_V2_MARKER_COMMENT)
+  if (hasV1 && hasV2) {
+    return { status: 'invalid', issue: '旧版补丁同时含 v1 与 v2 标记，无法升级' }
+  }
+  const legacy = hasV2
+    ? { label: 'v2', marker: LEGACY_V2_MARKER_COMMENT, patched: LEGACY_V2_PATCHED }
+    : { label: 'v1', marker: LEGACY_MARKER_COMMENT, patched: LEGACY_V1_PATCHED }
+  if (occurrences(source, legacy.marker) !== 1 || occurrences(source, legacy.patched) !== 1) {
+    return { status: 'invalid', issue: `旧版 ${legacy.label} 补丁结构不完整，无法升级` }
+  }
+  const original = source.replace(legacy.patched, ORIGINAL_INITIALIZER)
+  if (
+    original === source
+    || original.includes(LEGACY_MARKER_COMMENT)
+    || original.includes(LEGACY_V2_MARKER_COMMENT)
+    || original.includes(MARKER_COMMENT)
+  ) {
+    return { status: 'invalid', issue: `旧版 ${legacy.label} 补丁无法还原出干净原文` }
+  }
+  const replay = patchCleanBundleText(original)
+  if (replay.status !== 'patched' || replay.text === undefined) {
+    return { status: 'invalid', issue: `旧版 ${legacy.label} 补丁无法升级：${replay.issue ?? '补丁未生成'}` }
+  }
+  return { status: 'patched', text: replay.text, legacyUpgraded: true, original }
+}
+
+/** 在干净产物上应用 v3：只在原初始化表达式上原位插入，不删除或替换任何原有字符。 */
+function patchCleanBundleText(source: string): PatchResult {
+  const matches = [...source.matchAll(new RegExp(INITIALIZER_ANCHOR.source, 'g'))]
+  if (matches.length === 0) return { status: 'missing', issue: '找不到 singleFile 初始化锚点' }
+  if (matches.length > 1) {
+    return { status: 'invalid', issue: `singleFile 初始化锚点出现 ${matches.length} 处，应为 1 处` }
+  }
+  const match = matches[0]
+  const anchor = match[0]
+  const start = match.index ?? 0
+  const equalsAt = anchor.indexOf('=')
+  const semicolonAt = anchor.lastIndexOf(';')
+  if (equalsAt < 0 || semicolonAt <= equalsAt) {
+    return { status: 'invalid', issue: 'singleFile 初始化锚点结构异常' }
+  }
+  // 原位插入：保留 anchor 的每个字符，只在 `=` 后加 `void(`、`;` 前加 `)`、`;` 后加标记。
+  const inserted = `${anchor.slice(0, equalsAt + 1)}void(${anchor.slice(equalsAt + 1, semicolonAt)})${anchor.slice(semicolonAt)}${MARKER_COMMENT}`
+  const text = `${source.slice(0, start)}${inserted}${source.slice(start + anchor.length)}`
+  const issue = validatePatchedText(text)
+  if (issue !== undefined) return { status: 'invalid', issue: `补丁结构校验失败：${issue}` }
+  return { status: 'patched', text }
 }
 
 /** 校验一段文本是否已经是完整、当前版本的补丁。 */
 export function validatePatchedText(text: string): string | undefined {
-  const markerCount = text.split(`/*${MARKER}*/`).length - 1
+  const markerCount = occurrences(text, MARKER_COMMENT)
   if (markerCount !== 1) return `最新标记 ${markerCount} 处，应为 1 处`
-  if (!text.includes(PATCHED)) return '没有单文件初始化改写'
-  if (ANCHOR.test(text)) return '原单文件初始化仍然存在'
+  if (text.includes(LEGACY_MARKER_COMMENT)) return '旧版 v1 标记仍然存在'
+  if (text.includes(LEGACY_V2_MARKER_COMMENT)) return '旧版 v2 标记仍然存在'
+  if (countRegex(text, PATCHED_INITIALIZER_ANCHOR) !== 1) return '没有单文件初始化纯插入改写'
+  if (countRegex(text, INITIALIZER_ANCHOR) !== 0) return '原单文件初始化仍然存在'
   return undefined
 }
 
