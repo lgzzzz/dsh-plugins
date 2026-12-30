@@ -383,10 +383,46 @@ release_restart_lock() { # $1=期望的持有者 PID；不匹配就不动，避�
   return 0
 }
 
+# ---- restart worker 的运行位置 ----
+#
+# ds restart 经常由工具调用触发，而这类进程通常位于一个瞬态 systemd scope 里
+# （DSH 把 bash 工具放在 dsh-subprocess-<pid>-<id>.scope）。旧 dsh web 退出时
+# 该 scope 会被清理，scope 里的进程全部被杀死；worker 若留在调用方 scope 里，
+# 就会在启动新实例前被杀。
+#
+# worker 通过 `systemd-run --user` 放进独立的瞬态 scope。新 dsh web 由 worker
+# 启动并留在同一个 scope 里：scope 没有“主进程退出就清理 cgroup”的语义，
+# worker 退出后只要 dsh web 还活着，scope 就保持 active；等 dsh web 停止后
+# --collect 自动卸载单元。（瞬态 service 不行：默认 KillMode=control-group
+# 会在 worker 退出时连新 dsh web 一起杀掉。）systemd-run 自身仍留在调用方
+# scope 里、可能随调用方一起被杀，因此锁里记录的是 worker 自己的 PID。
+
+restart_unit_name() {
+  printf 'ds-restart-%s-%s-%s' "$(date +%s)" "$$" "$RANDOM"
+}
+
+systemd_run_available() {
+  command -v systemd-run >/dev/null 2>&1 || return 1
+  local probe="ds-restart-probe-$$-$RANDOM"
+  if command -v timeout >/dev/null 2>&1; then
+    timeout 5 systemd-run --user --quiet --scope --collect --expand-environment=no \
+      --unit="$probe" -- true >/dev/null 2>&1
+  else
+    systemd-run --user --quiet --scope --collect --expand-environment=no \
+      --unit="$probe" -- true >/dev/null 2>&1
+  fi
+}
+
+restart_worker_signal() { # $1=信号名 $2=退出码
+  printf '=== ds restart failed %s (worker PID %s): 收到 SIG%s，重启被中断 ===\n' \
+    "$(date '+%Y-%m-%d %H:%M:%S')" "$$" "$1"
+  exit "$2"
+}
+
 # ---- 重启：前台只负责“派活”，真正的停止+启动在后台 worker 里完成 ----
 
 do_restart() {
-  local follow=0 arg worker old
+  local follow=0 arg worker old proxy="" unit=""
   local extra=()
   for arg in "$@"; do
     case "$arg" in
@@ -407,25 +443,66 @@ do_restart() {
 
   old="$(pid_of_running_instance || true)"
 
-  # 关键：worker 进入独立进程组，stdin 接 /dev/null、输出只写重启日志，
-  # 并用 nohup 忽略 SIGHUP。这样终端退出/关闭不会打断“停止 + 启动”。
-  set -m
-  DSH_RESTART_WORKER=1 nohup "$SELF" __restart_worker "${extra[@]+"${extra[@]}"}" </dev/null >>"$RESTART_LOG" 2>&1 &
-  worker=$!
-  set +m
-  printf '%s\n' "$worker" >"$RESTART_LOCK/pid"
-  disown "$worker" 2>/dev/null || true
+  if systemd_run_available; then
+    unit="$(restart_unit_name)"
+    # --scope 把 worker 放进独立瞬态 scope，脱离调用方的 scope；--collect 在
+    # 最后一个进程（新 dsh web）退出后卸载单元；--quiet 不把 systemd-run 的
+    # 提示写进重启日志。setsid 让 worker 另起进程组：它虽已在独立 scope，
+    # 但仍会继承调用方 bash 工具的 PGID；旧 web 关停时若 scope 已回收，DSH
+    # 会退回 kill(-PGID)，不隔离就会把 worker 一起杀掉。
+    systemd-run --user --quiet --scope --collect --expand-environment=no \
+      --unit="$unit" -- setsid env DSH_RESTART_WORKER=1 DSH_RESTART_UNIT="$unit" \
+      "$SELF" __restart_worker "${extra[@]+"${extra[@]}"}" \
+      </dev/null >>"$RESTART_LOG" 2>&1 &
+    proxy=$!
+    disown "$proxy" 2>/dev/null || true
+  else
+    printf '提示: systemd-run --user 不可用，退回旧 nohup worker（可能随调用方 scope 一起被清理）\n' >&2
+    printf 'note: systemd-run --user unavailable; using the nohup fallback worker\n' >>"$RESTART_LOG"
+    # 关键：worker 进入独立进程组，stdin 接 /dev/null、输出只写重启日志，
+    # 并用 nohup 忽略 SIGHUP。这样终端退出/关闭不会打断“停止 + 启动”。
+    set -m
+    DSH_RESTART_WORKER=1 nohup "$SELF" __restart_worker "${extra[@]+"${extra[@]}"}" </dev/null >>"$RESTART_LOG" 2>&1 &
+    proxy=$!
+    set +m
+    disown "$proxy" 2>/dev/null || true
+  fi
 
-  # worker 起来就失败（例如脚本不可执行）时给出提示，而不是假装成功
-  sleep 0.2
-  if ! kill -0 "$worker" 2>/dev/null; then
+  # 等 worker 把自己的 PID 写进锁。上面启动的进程要么就是 worker 本身（nohup
+  # 回退），要么是 systemd-run；后者留在调用方 scope 里，不是可靠的 worker
+  # 身份。worker 写锁之前，锁里是本派活进程（$$）。
+  worker=""
+  local i
+  for i in $(seq 1 50); do
+    if worker="$(restart_in_progress)"; then
+      if [[ "$worker" != "$$" ]]; then
+        break
+      fi
+    fi
+    worker=""
+    # 快速完成的重启可能还没来得及被本循环看见锁，worker 就已释放锁；
+    # 日志 begin 行里记着 worker PID，因此同样视为派活成功。
+    worker="$(sed -n 's/.*worker PID \([0-9][0-9]*\).*/\1/p' "$RESTART_LOG" 2>/dev/null | head -n 1)"
+    [[ -n "$worker" ]] && break
+    if ! kill -0 "$proxy" 2>/dev/null; then
+      break
+    fi
+    sleep 0.1
+  done
+
+  # worker 起来就失败（例如 systemd-run 报错、脚本不可执行）时给出提示，
+  # 而不是假装成功
+  if [[ -z "$worker" ]]; then
     printf 'ds: 后台重启进程启动失败，日志：\n' >&2
     tail -n 20 "$RESTART_LOG" >&2 || true
-    release_restart_lock "$worker"
+    release_restart_lock "$$"
     return 1
   fi
 
   printf '重启已在后台开始 (worker PID %s)\n' "$worker"
+  if [[ -n "$unit" ]]; then
+    printf '  systemd scope: %s\n' "$unit"
+  fi
   if [[ -n "$old" ]]; then
     printf '  旧实例: PID %s\n' "$old"
   fi
@@ -469,7 +546,18 @@ follow_restart_worker() { # $1=worker PID
 # 后台 worker 的主流程：真正的“停止 → 启动”
 do_restart_worker() {
   trap 'release_restart_lock "$$"' EXIT
+  trap 'restart_worker_signal TERM 143' TERM
+  trap 'restart_worker_signal INT 130' INT
+  trap 'restart_worker_signal HUP 129' HUP
+  # 锁里必须记录 worker（独立 scope 里的进程）自己的 PID，而不是调用方的
+  # systemd-run 辅助进程：后者留在调用方 scope 里，可能随其清理而被杀。
+  if [[ -d "$RESTART_LOCK" ]]; then
+    printf '%s\n' "$$" >"$RESTART_LOCK/pid" 2>/dev/null || true
+  fi
   printf '=== ds restart 开始 %s (worker PID %s) ===\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$$"
+  if [[ -n "${DSH_RESTART_UNIT:-}" ]]; then
+    printf '  systemd scope: %s\n' "$DSH_RESTART_UNIT"
+  fi
   printf '工作目录: %s\n' "$(pwd)"
   if [[ $# -gt 0 ]]; then
     printf '传给 dsh web 的参数: %s\n' "$*"
