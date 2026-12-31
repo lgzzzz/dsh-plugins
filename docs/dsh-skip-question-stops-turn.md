@@ -100,8 +100,8 @@
 
 ## 5. 安装、验收与停用
 
-挂载与其它插件相同（见[插件挂载、卸载与生效](plugin-mounting.md)）：`./add-plugins.sh`，或
-`dsh plugin --profile web add <目录>`。插件没有配置项，也没有客户端半部。
+挂载与其它插件相同（见[插件挂载、卸载与生效](plugin-mounting.md)）：在运行中的 DSH 里用
+「设置 → 插件」或 `plugin_manager` 工具（target 指向插件目录）。插件没有配置项，也没有客户端半部。
 
 验收：
 

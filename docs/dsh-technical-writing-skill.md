@@ -22,13 +22,7 @@
 
 ## 装与用
 
-挂载命令与其余插件一致，目录换成新插件的路径：
-
-```bash
-dsh plugin --profile web add /path/to/dsh-plugins/dsh-technical-writing-skill
-```
-
-`./add-plugins.sh`（Windows：`./add-plugins.ps1`）会自动发现并挂载本插件目录，整仓挂载时会被一起装进去。插件是宿主半部：web profile 的 HMR 会在挂载后重组合并启动它，不需要重启 `dsh web` 或刷新页面；profile 未启用 HMR 时才需要重启。
+挂载方式与其余插件一致：在运行中的 DSH 里打开**设置 → 插件 → 添加插件**，从菜单选**安装第三方插件**并输入本插件目录的绝对路径；或用 `plugin_manager` 工具（target 指向插件目录）安装并启用。插件是宿主半部：web profile 的 HMR 会在挂载后重组合并启动它，不需要重启 `dsh web` 或刷新页面；profile 未启用 HMR 时才需要重启。
 
 生效后：
 
@@ -70,5 +64,3 @@ pnpm check
 - [技能正文资产](../dsh-technical-writing-skill/assets/technical-doc-writing.md) —— 插件实际分发的标准全文。
 - [DSH 插件五种「名字」](plugin-naming.md) —— 包名 / patch `id` / patch `name` / 导出 `name` / provider 名各由哪台机器管。
 - [provider 契约测试](../dsh-technical-writing-skill/test/provider.test.mjs) —— rank、正文来源与取消这三条约定的可执行版本。
-- [add-plugins.sh](../add-plugins.sh) —— 整仓挂载脚本，按目录自动发现本插件。
-- [remove-plugins.sh](../remove-plugins.sh) —— 与之一一对应的整仓卸下脚本(在 `dsh` 未运行时执行)。

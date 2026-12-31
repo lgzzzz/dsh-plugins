@@ -188,9 +188,7 @@ pnpm --filter dsh-job-sections test        # 事实 / 时间线 / 数据源 / �
 pnpm --filter dsh-job-sections check:css   # 上游契约（29 条）
 ```
 
-```powershell
-./add-plugins.ps1                     # 仓库里所有带 dsh.bundle 的 dsh-* 目录一起挂
-```
+挂载：在运行中的 DSH 里用「设置 → 插件」或 `plugin_manager` 工具（target 指向插件目录），挂载前先按上面的命令构建。
 
 挂载后不需要重启 `dsh web`：profile 开着 HMR，已打开的页面会收到客户端插件图更新。要确认行为：
 

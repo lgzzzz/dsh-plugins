@@ -111,21 +111,11 @@ node ../scripts/check-css.mjs          # 上游 DOM 锚点契约校验
 node --check lib/client.js && node --check index.ts
 ```
 
-启用：
-
-```bash
-dsh plugin --profile web add "$PWD/dsh-global-keyboard-shortcuts"
-```
+启用：在运行中的 DSH 里用「设置 → 插件」或 `plugin_manager` 工具（target 指向插件目录）挂载本插件；挂载前先按上面的命令构建 `lib/client.js`。
 
 启用后不需要重启 `dsh web` 或刷新页面：HMR 会重组合，已打开的页面随客户端图加载本插件。客户端产物改动后必须重新构建 `lib/client.js`；宿主按产物 stat 轮询替换已打开的插件（约半秒），无需刷新或重启。详见[插件挂载、卸载与生效](plugin-mounting.md)。
 
-撤销：
-
-```bash
-dsh plugin --profile web remove dsh-global-keyboard-shortcuts
-```
-
-`add-plugins.sh` / `add-plugins.ps1` 与对应的 `remove-plugins` 脚本已包含本插件。
+撤销：在「设置 → 插件」里移除本插件，或用 `plugin_manager` 工具卸载。
 
 -----
 

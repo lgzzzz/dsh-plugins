@@ -8,12 +8,12 @@
 
 | 分册 | 内容 |
 |---|---|
-| [1. 挂载与卸载](plugin-mounting/01-mount-and-unmount.md) | 三条操作路径（插件页、仓库脚本、`dsh plugin`）；前置条件、挂载后的状态、关闭与移除的区别 |
+| [1. 挂载与卸载](plugin-mounting/01-mount-and-unmount.md) | 两条操作路径（插件页、`dsh plugin`）；前置条件、挂载后的状态、关闭与移除的区别 |
 | [2. 生效与重载](plugin-mounting/02-activation-and-reload.md) | 宿主与浏览器怎样应用变更；改代码后怎么生效；仍要重启进程或刷新页面的情况 |
 
 ## 进一步探索
 
-- [docs/README.md](README.md) —— 构建命令、仓库脚本与全部插件入口。
+- [docs/README.md](README.md) —— 构建命令与全部插件入口。
 - [`dsh.client.inject` 完整说明](dsh-client-inject.md) —— 客户端包在浏览器里的加载顺序与依赖。
 - [dsh-compact-change-cards：挂载与启用](dsh-compact-change-cards.md#挂载与启用) —— 一个带宿主半部启动补丁的插件如何被替换、卸载与恢复。
 - [DSH 插件五种「名字」](plugin-naming.md) —— 包名、patch id/name 与导出名在挂载链路里的分工。

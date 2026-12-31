@@ -142,20 +142,22 @@
 
 ## 挂载与启用
 
-两步：把新包记进 lockfile，再把包挂进 web profile。
+两步：把新包记进 lockfile，再构建客户端产物并挂进 web profile。
 
 ```powershell
 # 仓库根:把新包记进 lockfile(需要 pnpm 的 store 访问)
 pnpm install
 
-# 挂进 web profile(与其它本地插件同一入口;脚本会把本插件加进去)
-./add-plugins.ps1
+# 构建浏览器半部产物
+pnpm --filter dsh-float-active-workspaces build
 ```
+
+然后在运行中的 DSH 里用「设置 → 插件」或 `plugin_manager` 工具（target 指向插件目录）挂载本插件。
 
 插件的两个半部：
 
 - **宿主半部** `index.ts` 与 `src/bump.ts` 由 Node Type Stripping 直接加载，没有构建产物。
-- **浏览器半部** `src/client.ts` 由 tsdown 打成 `lib/client.js`，由 `package.json` 的 `dsh.client.platform = web` 与 `exports["./client"]` 声明。仓库根的 `add-plugins.ps1` / `add-plugins.sh` 发现 `exports` 里写明、磁盘上还没有的 `lib/*.js` 时会先跑 `pnpm --filter dsh-float-active-workspaces build`。
+- **浏览器半部** `src/client.ts` 由 tsdown 打成 `lib/client.js`，由 `package.json` 的 `dsh.client.platform = web` 与 `exports["./client"]` 声明；挂载前需先构建出 `lib/client.js`。
 
 改浏览器半部后：`pnpm --filter dsh-float-active-workspaces build` 重新构建；宿主按产物 stat 轮询替换，页面无需
 刷新（约半秒）。改宿主半部（`index.ts`、`src/bump.ts`）后，下一次重组合时替换：在「设置 → 插件」里关掉再

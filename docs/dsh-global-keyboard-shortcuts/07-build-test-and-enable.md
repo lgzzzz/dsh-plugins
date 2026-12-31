@@ -73,9 +73,7 @@ node ../scripts/check-css.mjs --manifest <清单>   # 换一份清单（默认�
 
 ## 10. 启用与手测
 
-```bash
-dsh plugin --profile web add <本仓库路径>/dsh-global-keyboard-shortcuts
-```
+在运行中的 DSH 里用「设置 → 插件」或 `plugin_manager` 工具（target 指向插件目录）挂载本插件；挂载前先按第 9 节构建 `lib/client.js`。
 
 启用后验证（HMR 重组合后即可，不需要重启 `dsh web` 或刷新页面；机制见[插件挂载、卸载与生效](../plugin-mounting.md)）：
 
@@ -101,8 +99,4 @@ dsh plugin --profile web add <本仓库路径>/dsh-global-keyboard-shortcuts
 
 撤销：
 
-```bash
-dsh plugin --profile web remove dsh-global-keyboard-shortcuts
-```
-
-`add-plugins.sh` / `add-plugins.ps1` 已包含本插件；整仓卸下用 `remove-plugins.sh` / `remove-plugins.ps1`（在 `dsh` 未运行时跑，跑完重新启动 `dsh web`）。
+在「设置 → 插件」里移除本插件，或用 `plugin_manager` 工具卸载。

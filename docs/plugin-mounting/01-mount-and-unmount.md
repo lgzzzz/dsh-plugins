@@ -1,6 +1,6 @@
 # 挂载与卸载
 
-> 本文件是 [插件挂载、卸载与生效](../plugin-mounting.md) 的第 1 册：三条装卸路径、它们的共同结果，以及关闭与移除的区别。
+> 本文件是 [插件挂载、卸载与生效](../plugin-mounting.md) 的第 1 册：两条装卸路径、它们的共同结果，以及关闭与移除的区别。
 
 -----
 
@@ -25,8 +25,6 @@
 ```bash
 pnpm --filter <包名> build     # 或到达目录后 pnpm build
 ```
-
-仓库根的 `add-plugins` 脚本会在产物缺失时替你做这一步；`dsh plugin add` 不会。
 
 -----
 
@@ -60,41 +58,21 @@ pnpm --filter <包名> build     # 或到达目录后 pnpm build
 - 卸载时宿主先停行，再跑 `pnpm remove`，最后重组合并逐出被删除映射的模块；因此不会留下仍在运行的旧插件。
 - 安装失败或被取消时，profile 清单与锁文件会恢复；已经下载的文件可能留下，这不影响 profile 状态。安装成功而激活失败时，已保存的依赖与选择可能保留，操作返回 `failed`，修好后再重试。
 
------
-
-## 4. 路径 B：仓库脚本（宿主停机时）
-
-两个脚本都不维护插件名单，按目录与 profile 现状现算：
-
-```bash
-./add-plugins.sh        # PowerShell: ./add-plugins.ps1；.cmd 只是包装
-./remove-plugins.sh
-```
-
-- `add-plugins` 发现仓库根下所有 `dsh-*` 目录，只挂载 `package.json` 里带 `dsh.bundle` 的；`add-plugins` 在缺少客户端产物时先跑 `pnpm --filter <name> build`，构建失败就不挂该插件。`example/` 与非插件的共享工具包不会被挂载。
-- `remove-plugins` 按 profile 的 `dependencies` 里指向本仓库的 `link:` / `file:` 目标识别要卸下的包，因此插件目录删除后遗留的条目也能清掉。它不删除仓库里的插件目录，也不碰 `lib/` 产物；再挂回去不必重新构建。
-- 两个脚本都按**宿主停机**设计：先退出 `dsh web`，跑完再启动。运行中的宿主也会感知 profile 变更并重组合（HMR 监视包清单与 patch），但脚本与宿主同时写 profile 会争用 pnpm 的 `package.json` 锁；运行中装卸请走路径 A。
-- 脚本启动时会探测运行中的 `dsh web`（按 argv 词元判定），命中时只警告、不阻断。
-- DSH 的终端策略拦截未签名的本地 `.ps1` 时，用同目录的 `.cmd`，或手动带 `-ExecutionPolicy Bypass` 运行。
-
------
-
-## 5. 路径 C：`dsh plugin`（直接写 profile）
+## 4. 路径 C：`dsh plugin`（直接写 profile）
 
 ```bash
 dsh plugin --profile web add /Users/lz/dsh-plugins/<插件目录>
 dsh plugin --profile web remove <包名>
 ```
 
-它与插件页操作同一套 profile 文件，但运行在另一个进程里：
+它与插件页操作同一套 profile 文件，但运行在另一个进程里；运行中装卸优先走路径 A：
 
 - 直接改 `package.json` / `pnpm-lock.yaml`，不经过插件的安装界面，也没有 `application` 结果可看。
-- 运行中的宿主会通过 HMR 的 profile 监视看到这些文件变化并重组合；插件页的列表不会收到管理器的变更通知，要在下一次读取（切回页面、刷新列表）时才更新。仓库脚本仍按停机流程执行，避免与宿主并发写 profile。
-- 仓库的 `add-plugins` / `remove-plugins` 内部就是调用这条命令，并补上了目录发现、产物构建与停机提示。
+- 运行中的宿主会通过 HMR 的 profile 监视看到这些文件变化并重组合；插件页的列表不会收到管理器的变更通知，要在下一次读取（切回页面、刷新列表）时才更新。
 
 -----
 
-## 6. 挂载后看到什么
+## 5. 挂载后看到什么
 
 1. profile 的 `dependencies` 多一条（`link:` 指向本仓库时的路径），`dsh.profile.bundles` 里多一个名字。
 2. 插件的 patch 行成为 Loader 条目并启动；宿主半部的工具、服务、事件监听随后可用。
