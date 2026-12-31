@@ -178,6 +178,10 @@ export function ProxyPanel() {
             nodes={state.nodes.nodes}
             subscriptions={state.nodes.subscriptions}
             busy={panel.busy}
+            latencyTesting={panel.latencyTesting}
+            latencyResults={panel.latencyResults}
+            latencyUrl={panel.latencyUrl}
+            latencyMessage={panel.latencyMessage}
             onImport={panel.importSubscription}
             onLatency={panel.testLatency}
           />

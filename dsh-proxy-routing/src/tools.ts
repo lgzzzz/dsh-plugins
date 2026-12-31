@@ -312,7 +312,9 @@ export function registerTools(ctx: Context, service: ProxyService, gate?: SkillG
   const nodes: ToolDefinition = {
     name: 'proxy_nodes_list',
     description:
-      '列出已导入的出口节点（凭据已脱敏）、当前订阅来源和当前选中的节点。同时只保留一个订阅；规则里的 out 只能写这里出现过的出口名。只读。',
+      '列出已导入的出口节点（凭据已脱敏）、当前订阅来源和当前选中的节点。'
+      + '附带 latency：持久化的节点延迟缓存视图 { url, testedAt, results }（results 已脱敏，按当前库存顺序；testedAt 为 null 表示还没有有效缓存；url 是测速使用的测试网址）。'
+      + '同时只保留一个订阅；规则里的 out 只能写这里出现过的出口名。只读。',
     parameters: { type: 'object', additionalProperties: false, properties: {} },
     output,
     timeoutMs: TOOL_TIMEOUT_MS,
@@ -320,6 +322,7 @@ export function registerTools(ctx: Context, service: ProxyService, gate?: SkillG
     async execute() {
       return {
         ...service.nodesView(),
+        latency: service.latencyCacheView(),
         exits: service.exits(),
         exitLabels: service.exitLabels(),
         note: '出口名（tag）就是规则里 out 的取值；proxy 是「当前选中节点」的别名。界面上显示的是节点名字（label / exitLabels）。',
@@ -381,14 +384,18 @@ export function registerTools(ctx: Context, service: ProxyService, gate?: SkillG
   const latency: ToolDefinition = {
     name: 'proxy_latency_test',
     description:
-      '并发对节点做 TCP 握手测延迟（只验证可连接与耗时，不验证能否真的出网）；每个节点 3 秒内未连通即判失败。不给 nodes 就测全部。只读。',
+      '经每个节点真实请求测试网址（插件配置 probeUrl，默认 https://www.gstatic.com/generate_204）测可用性与延迟：返回 { results, message, url, testedAt }。'
+      + 'results 顺序与节点库存一致；ok 为 true 表示经该节点取得 2xx/3xx 响应，ms 为从发起请求到收到响应头的耗时（不含临时内核启动等待）；'
+      + '每个节点 5 秒内未完成即判失败，error 说明原因（超时、连接失败、代理 CONNECT 返回 HTTP xxx、HTTP xxx、缺少 xray 等）。'
+      + '真实探测完成后结果会写入持久化延迟缓存（覆盖全部节点时整份替换，子集测速按 nodeId 合并并保留未测节点旧结果；testedAt 为本轮完成时间，空库存/无匹配为 null），'
+      + '之后可通过 proxy_nodes_list 的 latency 字段或 /state.latency 读取。所有目标并发探测；不给 nodes 就测全部节点。只读。',
     parameters: {
       type: 'object',
       additionalProperties: false,
       properties: {
         nodes: {
           type: 'array',
-          description: '节点 id 或 tag 列表；省略表示全部（最多 50 个）。',
+          description: '节点 id、tag 或名字列表；省略表示全部节点。',
           items: { type: 'string' },
         },
       },

@@ -9,7 +9,7 @@ import { chmodSync, copyFileSync, mkdtempSync, rmSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { LATENCY_TIMEOUT_MS } from '../src/nodes.ts'
+import { LATENCY_TIMEOUT_MS } from '../src/probe.ts'
 import { SUBSCRIPTION_FETCH_TIMEOUT_MS } from '../src/service.ts'
 import { TOOL_TIMEOUT_MS } from '../src/tools.ts'
 import { createFakeHost } from './fake-host.mjs'
@@ -51,7 +51,7 @@ try {
   console.log('tool-timeout: 声明')
 
   checkEqual(TOOL_TIMEOUT_MS, 30_000, '协作式超时预算为 30 秒')
-  checkEqual(LATENCY_TIMEOUT_MS, 3_000, '单节点延迟测试时限为 3 秒')
+  checkEqual(LATENCY_TIMEOUT_MS, 5_000, '单节点延迟测试时限为 5 秒')
   check(LATENCY_TIMEOUT_MS < TOOL_TIMEOUT_MS, '单节点时限小于工具级时限，逐节点结果能在外层超时前返回')
   check(SUBSCRIPTION_FETCH_TIMEOUT_MS < TOOL_TIMEOUT_MS, '订阅抓取时限小于工具级时限，慢抓取由插件自身超时收尾')
   checkEqual([...host.tools.values()].length, 11, '十一个工具全部注册')

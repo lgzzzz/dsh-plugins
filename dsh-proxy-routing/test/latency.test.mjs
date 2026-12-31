@@ -1,21 +1,42 @@
 /**
- * 延迟测试：单节点 3 秒超时、并发探测、在途取消，以及 30 秒工具超时前的完整返回。
+ * 延迟测试的工具与 HTTP 接入：经节点真实请求测试网址、返回 { results, message, url }、
+ * HTTP 200 不透传失败、5 秒单节点超时、在途取消与空库存/未知节点提示。
  *
- * 用本机监听器覆盖成功与拒绝连接；用子进程冻结事件的极小 backlog 监听器构造
- * 可重复的握手阻塞，验证 3 秒超时与并发行为，不依赖外网。
+ * 不依赖外网：本地 HTTP 目标 + 假探测内核替身（fixtures/fake-probe-xray.mjs）。
  */
 
-import { spawn } from 'node:child_process'
-import { once } from 'node:events'
-import { mkdtempSync, rmSync } from 'node:fs'
-import { connect, createServer as createNetServer } from 'node:net'
+import { chmodSync, copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { LATENCY_TIMEOUT_MS, measureLatency } from '../src/nodes.ts'
+import { DEFAULT_PROBE_URL } from '../src/config.ts'
+import { LATENCY_TIMEOUT_MS, PROBE_CONFIG_FILENAME } from '../src/probe.ts'
 import { TOOL_TIMEOUT_MS } from '../src/tools.ts'
 import { createFakeHost } from './fake-host.mjs'
 import { check, checkEqual, finish } from './helpers.mjs'
-import { freePorts } from './net-utils.mjs'
+import { localSubprocess } from './local-subprocess.mjs'
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+
+async function waitUntil(predicate, timeoutMs = 2000) {
+  const started = Date.now()
+  while (Date.now() - started < timeoutMs) {
+    if (await predicate()) return true
+    await sleep(25)
+  }
+  return false
+}
+
+async function waitUntilGone(pid, timeoutMs = 1500) {
+  return await waitUntil(() => {
+    try {
+      process.kill(pid, 0)
+      return false
+    } catch {
+      return true
+    }
+  }, timeoutMs)
+}
 
 function listen(server) {
   return new Promise((resolve, reject) => {
@@ -27,233 +48,211 @@ function listen(server) {
   })
 }
 
-function connectWithTimeout(port, timeoutMs) {
-  return new Promise((resolve) => {
-    const socket = connect({ host: '127.0.0.1', port })
-    let settled = false
-    const timer = setTimeout(() => {
-      if (settled) return
-      settled = true
-      socket.destroy()
-      resolve(null)
-    }, timeoutMs)
-    socket.once('connect', () => {
-      if (settled) return
-      settled = true
-      clearTimeout(timer)
-      resolve(socket)
-    })
-    socket.once('error', () => {
-      if (settled) return
-      settled = true
-      clearTimeout(timer)
-      socket.destroy()
-      resolve(null)
-    })
-  })
-}
-
-/** 启动一个 backlog=1 的 TCP 监听器，就绪后阻塞其事件循环，让后续握手排不进去。 */
-function startBlockedListener() {
-  return new Promise((resolve, reject) => {
-    const script = [
-      "const net = require('node:net')",
-      "const fs = require('node:fs')",
-      'const server = net.createServer(() => {})',
-      "server.listen({ host: '127.0.0.1', port: 0, backlog: 1 }, () => {",
-      "  fs.writeSync(1, JSON.stringify({ port: server.address().port }) + '\\n')",
-      '  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 60_000)',
-      '})',
-    ].join('\n')
-    const child = spawn(process.execPath, ['-e', script], { stdio: ['ignore', 'pipe', 'pipe'] })
-    let out = ''
-    let err = ''
-    let settled = false
-    const fail = (error) => {
-      if (settled) return
-      settled = true
-      clearTimeout(timer)
-      child.kill('SIGKILL')
-      reject(error)
-    }
-    const timer = setTimeout(() => fail(new Error(`阻塞监听器没有就绪：${err || out}`)), 3000)
-    child.stderr.on('data', (chunk) => { err += String(chunk) })
-    child.stdout.on('data', (chunk) => {
-      if (settled) return
-      out += String(chunk)
-      const newline = out.indexOf('\n')
-      if (newline === -1) return
-      settled = true
-      clearTimeout(timer)
-      let port
-      try {
-        port = JSON.parse(out.slice(0, newline)).port
-      } catch (error) {
-        child.kill('SIGKILL')
-        reject(error)
-        return
-      }
-      resolve({
-        port,
-        async close() {
-          if (child.exitCode !== null || child.signalCode !== null) return
-          const exited = once(child, 'exit')
-          child.kill('SIGKILL')
-          await exited
-        },
-      })
-    })
-    child.once('error', fail)
-    child.once('exit', (code) => {
-      if (!settled) fail(new Error(`阻塞监听器提前退出（code ${code}）：${err}`))
-    })
-  })
-}
-
-function nodeFor(port, name) {
-  return {
-    id: `local-${name}`,
-    name,
-    tag: `local-${name}`,
-    protocol: 'vless',
-    server: '127.0.0.1',
-    port,
-    addedAt: 0,
-  }
-}
-
-console.log('latency: 单节点探测定时与取消')
-
-checkEqual(LATENCY_TIMEOUT_MS, 3_000, '单节点延迟测试时限为 3 秒')
-checkEqual(TOOL_TIMEOUT_MS, 30_000, '工具级超时为 30 秒')
-check(LATENCY_TIMEOUT_MS < TOOL_TIMEOUT_MS, '单节点时限小于工具级时限')
-
-const normalServer = createNetServer((socket) => { socket.end() })
-const normalPort = await listen(normalServer)
 const home = mkdtempSync(join(tmpdir(), 'dsh-proxy-latency-'))
 process.env.DSH_HOME = home
-const blocked = await startBlockedListener()
-const fillers = []
-let host
+const fakeBinary = join(home, 'fake-probe-xray')
+copyFileSync(new URL('./fixtures/fake-probe-xray.mjs', import.meta.url), fakeBinary)
+chmodSync(fakeBinary, 0o755)
+
+const target = createServer((req, res) => {
+  res.writeHead(204, { connection: 'close' })
+  res.end()
+})
+const targetPort = await listen(target)
+const probeUrl = `http://127.0.0.1:${targetPort}/generate_204`
+
+const { apply } = await import('../index.ts')
+const host = createFakeHost({ subprocess: localSubprocess() })
+let missingHost
 
 try {
-  const reachable = await measureLatency(nodeFor(normalPort, '本地可达'))
-  checkEqual(reachable.ok, true, '可达节点握手成功')
-  checkEqual(reachable.name, '本地可达', '成功结果带节点名字')
-  check(typeof reachable.ms === 'number' && reachable.ms >= 0, '成功结果带握手耗时')
+  console.log('latency: 声明')
 
-  const closedPort = (await freePorts(1))[0]
-  const refused = await measureLatency(nodeFor(closedPort, '拒绝连接'))
-  checkEqual(refused.ok, false, '拒绝连接立即判失败')
-  check(typeof refused.error === 'string' && refused.error.length > 0, '拒绝连接带错误原因')
-  checkEqual(refused.name, '拒绝连接', '失败结果带节点名字')
+  checkEqual(LATENCY_TIMEOUT_MS, 5_000, '单节点延迟测试时限为 5 秒')
+  checkEqual(TOOL_TIMEOUT_MS, 30_000, '工具级超时为 30 秒')
+  check(LATENCY_TIMEOUT_MS < TOOL_TIMEOUT_MS, '单节点时限小于工具级时限，逐节点结果能在外层超时前返回')
 
-  // 预占接受队列；一旦某次连接超时，队列已满，后续探测都会阻塞在握手上。
-  for (let attempt = 0; attempt < 32; attempt += 1) {
-    const socket = await connectWithTimeout(blocked.port, 80)
-    if (socket === null) break
-    fillers.push(socket)
-  }
-  check(fillers.length >= 1, '阻塞监听器的接受队列已占满')
-
-  const shortStarted = Date.now()
-  const shortTimeout = await measureLatency(nodeFor(blocked.port, '短超时'), 150)
-  const shortElapsed = Date.now() - shortStarted
-  checkEqual(shortTimeout.ok, false, '阻塞握手在超时后判失败')
-  checkEqual(shortTimeout.error, '连接超时（150ms）', '超时错误写明毫秒数')
-  check(shortElapsed >= 120 && shortElapsed < 1200, '按配置的绝对时限结束探测')
-
-  const abortController = new AbortController()
-  const abortStarted = Date.now()
-  const abortPending = measureLatency(nodeFor(blocked.port, '在途取消'), LATENCY_TIMEOUT_MS, abortController.signal)
-  setTimeout(() => abortController.abort(new Error('单节点测延迟已取消')), 50)
-  let abortError
-  try {
-    await abortPending
-  } catch (error) {
-    abortError = error
-  }
-  checkEqual(abortError?.message, '单节点测延迟已取消', '在途探测按取消原因拒绝')
-  check(Date.now() - abortStarted < 800, '取消后立即结束，不等满 3 秒')
-
-  console.log('latency: 工具并发与 30 秒外层余量')
-
-  const { apply } = await import('../index.ts')
-  host = createFakeHost()
-  const [socksPort, httpPort] = await freePorts(2)
-  await apply(host.ctx, { socksPort, httpPort, autoStart: false })
+  await apply(host.ctx, {
+    coreBinary: fakeBinary,
+    socksPort: 18080,
+    httpPort: 18081,
+    autoStart: false,
+    watchdogIntervalMs: 0,
+    probeUrl,
+  })
+  // 等启动流程把内核版本信息解析完，避免和测延迟并发做无谓的重复解析。
+  await waitUntil(async () => {
+    const logs = await host.call('GET', '/logs?limit=100')
+    return logs.json.lines.some((line) => line.text.includes('内核：'))
+  })
   const tool = host.tools.get('proxy_latency_test')
+
+  console.log('latency: 空库存与未知节点')
 
   const emptyTool = await tool.execute({})
   checkEqual(emptyTool.results, [], '没有节点时返回空结果')
   checkEqual(emptyTool.message, '还没有节点', '没有节点时说明原因')
+  checkEqual(emptyTool.url, probeUrl, '空库存也返回所用测试网址')
+  checkEqual(emptyTool.testedAt, null, '空库存 testedAt 为 null')
   const emptyEndpoint = await host.call('POST', '/latency', {})
+  checkEqual(emptyEndpoint.status, 200, '空库存 HTTP 状态 200')
   checkEqual(emptyEndpoint.json.results, [], 'HTTP 测延迟同样返回空结果')
   checkEqual(emptyEndpoint.json.message, '还没有节点', 'HTTP 测延迟同样说明原因')
+  checkEqual(emptyEndpoint.json.url, probeUrl, 'HTTP 空库存也返回测试网址')
+  checkEqual(emptyEndpoint.json.testedAt, null, 'HTTP 空库存 testedAt 为 null')
 
-  const names = ['阻塞一', '本地可达', '阻塞二', '阻塞三']
+  const names = ['node-ok', 'node-close', 'node-http500', 'node-hang']
   const lines = names.map((name, index) => {
     const uuid = `0000000${index + 1}-2222-3333-4444-555555555555`
-    const port = index === 1 ? normalPort : blocked.port
-    return `vless://${uuid}@127.0.0.1:${port}?security=tls&sni=example.com#${name}`
+    const server = name === 'node-ok' ? 'ok.test' : name === 'node-close' ? 'close.test' : name === 'node-http500' ? 'http500.test' : 'hang.test'
+    return `vless://${uuid}@${server}:443?security=tls&sni=example.com#${name}`
   })
   const imported = await host.call('POST', '/subscription', { text: lines.join('\n'), name: 'latency' })
-  checkEqual(imported.json.added, 4, '导入三个阻塞节点和一个可达节点')
+  checkEqual(imported.json.added, 4, '导入四个节点')
 
-  const started = Date.now()
-  const result = await tool.execute({})
-  const elapsed = Date.now() - started
-  checkEqual(result.results.map((entry) => entry.name), names, '并发结果保持节点顺序')
-  checkEqual(result.results.length, 4, '返回全部节点的结果')
-  checkEqual(result.message, '4 个节点：1 个 TCP 握手成功', '汇总成功数量')
+  const state = await host.call('GET', '/state')
+  const stateNodes = state.json.nodes.nodes
+  checkEqual(stateNodes.map((node) => node.name), names, '节点库存顺序与导入顺序一致')
+  const okNodeState = stateNodes[0]
 
-  const [blockedFirst, reachableResult, blockedSecond, blockedThird] = result.results
-  checkEqual(blockedFirst.ok, false, '第一个阻塞节点判失败')
-  checkEqual(blockedFirst.error, '连接超时（3000ms）', '阻塞节点报告 3 秒超时')
-  checkEqual(reachableResult.ok, true, '可达节点判成功')
-  check(typeof reachableResult.ms === 'number' && reachableResult.ms >= 0, '可达节点带延迟数值')
-  checkEqual(blockedSecond.ok, false, '第二个阻塞节点判失败')
-  checkEqual(blockedSecond.error, '连接超时（3000ms）', '第二个阻塞节点报告 3 秒超时')
-  checkEqual(blockedThird.ok, false, '第三个阻塞节点判失败')
-  checkEqual(blockedThird.error, '连接超时（3000ms）', '第三个阻塞节点报告 3 秒超时')
-  check(elapsed >= 2700, '等待到单节点 3 秒超时')
-  check(elapsed < TOOL_TIMEOUT_MS, '全部逐节点结果在外层 30 秒工具超时前返回')
+  console.log('latency: 经节点探测结果与顺序')
 
-  const byName = await host.call('POST', '/latency', { nodes: ['本地可达'] })
-  checkEqual(byName.json.results.length, 1, 'HTTP 接口按节点名字定位')
-  checkEqual(byName.json.results[0].name, '本地可达', 'HTTP 测延迟返回节点名字')
-  checkEqual(byName.json.results[0].ok, true, 'HTTP 测延迟能测到可达节点')
+  const subset = await host.call('POST', '/latency', { nodes: ['node-http500', 'node-ok'] })
+  checkEqual(subset.status, 200, 'HTTP 返回 200')
+  checkEqual(subset.json.results.map((entry) => entry.name), ['node-ok', 'node-http500'], '结果顺序与库存一致')
+  checkEqual(subset.json.results[0].ok, true, '可用节点判成功')
+  checkEqual(subset.json.results[0].nodeId, okNodeState.id, '结果带节点 id')
+  checkEqual(subset.json.results[0].tag, okNodeState.tag, '结果带节点出口名')
+  check(Number.isInteger(subset.json.results[0].ms) && subset.json.results[0].ms >= 0, '成功结果 ms 为整数毫秒')
+  checkEqual(subset.json.results[1].ok, false, 'HTTP 500 节点判失败')
+  checkEqual(subset.json.results[1].error, 'HTTP 500', '失败错误写明 HTTP 状态码')
+  checkEqual(subset.json.url, probeUrl, 'HTTP 响应返回测试网址')
+  check(typeof subset.json.testedAt === 'number' && subset.json.testedAt > 0, '真实探测返回数字 testedAt')
+
+  const byName = await tool.execute({ nodes: ['node-close'] })
+  checkEqual(byName.results.length, 1, '工具按节点名字定位')
+  checkEqual(byName.results[0].name, 'node-close', '工具结果带节点名字')
+  checkEqual(byName.results[0].ok, false, '断开节点判失败')
+  check(String(byName.results[0].error).startsWith('连接失败'), '断开节点说明连接失败')
+  checkEqual(byName.url, probeUrl, '工具结果返回测试网址')
+
+  const byTag = await host.call('POST', '/latency', { nodes: [okNodeState.tag] })
+  checkEqual(byTag.json.results.length, 1, 'HTTP 按出口名定位节点')
+  checkEqual(byTag.json.results[0].nodeId, okNodeState.id, '按出口名命中同一节点')
+  checkEqual(byTag.json.results[0].ok, true, '按出口名测到可用节点')
 
   const unknownTool = await tool.execute({ nodes: ['不存在的节点'] })
   checkEqual(unknownTool.results, [], '工具对未知节点返回空结果')
   checkEqual(unknownTool.message, '没有匹配的节点', '工具对未知节点说明原因')
+  checkEqual(unknownTool.url, probeUrl, '工具未知节点也返回测试网址')
+  checkEqual(unknownTool.testedAt, null, '工具未知节点 testedAt 为 null')
   const unknownEndpoint = await host.call('POST', '/latency', { nodes: ['不存在的节点'] })
+  checkEqual(unknownEndpoint.status, 200, '未知节点 HTTP 状态 200')
   checkEqual(unknownEndpoint.json.results, [], 'HTTP 接口对未知节点返回空结果')
   checkEqual(unknownEndpoint.json.message, '没有匹配的节点', 'HTTP 接口对未知节点说明原因')
+  checkEqual(unknownEndpoint.json.url, probeUrl, 'HTTP 未知节点也返回测试网址')
+  checkEqual(unknownEndpoint.json.testedAt, null, 'HTTP 未知节点 testedAt 为 null')
 
-  const batchAbort = new AbortController()
-  const batchStarted = Date.now()
-  const batchPending = tool.execute({ nodes: ['阻塞一', '阻塞二'] }, { signal: batchAbort.signal })
-  setTimeout(() => batchAbort.abort(new Error('并发测延迟已取消')), 100)
-  let batchError
-  try {
-    await batchPending
-  } catch (error) {
-    batchError = error
-  }
-  checkEqual(batchError?.message, '并发测延迟已取消', '并发批次在途取消按原因拒绝')
-  check(Date.now() - batchStarted < 1000, '并发批次取消后立即结束')
+  console.log('latency: 5 秒超时与在途取消')
+
+  const started = Date.now()
+  const all = await tool.execute({})
+  const elapsed = Date.now() - started
+  checkEqual(all.results.map((entry) => entry.name), names, '全部结果保持库存顺序')
+  checkEqual(all.results.length, 4, '返回全部节点的结果')
+  checkEqual(all.message, '4 个节点：1 个可用', '汇总可用数量')
+  checkEqual(all.url, probeUrl, '工具返回配置的测试网址')
+  check(typeof all.testedAt === 'number' && all.testedAt > 0, '全部节点测速返回数字 testedAt')
+  const [okResult, closeResult, http500Result, hangResult] = all.results
+  checkEqual(okResult.ok, true, '可用节点判成功')
+  check(Number.isInteger(okResult.ms) && okResult.ms >= 0, '可用节点带整数延迟')
+  checkEqual(closeResult.ok, false, '断开节点判失败')
+  check(String(closeResult.error).startsWith('连接失败'), '断开节点说明连接失败')
+  checkEqual(http500Result.ok, false, 'HTTP 500 节点判失败')
+  checkEqual(http500Result.error, 'HTTP 500', 'HTTP 500 节点说明状态码')
+  checkEqual(hangResult.ok, false, '挂起节点判失败')
+  checkEqual(hangResult.error, '超时（5000ms）', '挂起节点报告 5 秒超时')
+  check(elapsed >= 4800, '等待到单节点 5 秒超时')
+  check(elapsed < TOOL_TIMEOUT_MS, '全部逐节点结果在外层 30 秒工具超时前返回')
+
+  const pidFile = join(home, 'latency-cancel.pid')
+  process.env.FAKE_PROBE_XRAY_PID_FILE = pidFile
+  const cancelController = new AbortController()
+  const pending = tool.execute({ nodes: ['node-hang'] }, { signal: cancelController.signal })
+  let cancelError
+  const settled = pending.then(
+    () => undefined,
+    (error) => {
+      cancelError = error
+    },
+  )
+  check(await waitUntil(() => existsSync(pidFile), 4000), '临时探测内核已启动')
+  const cancelStarted = Date.now()
+  cancelController.abort(new Error('并发测延迟已取消'))
+  await settled
+  delete process.env.FAKE_PROBE_XRAY_PID_FILE
+  checkEqual(cancelError?.message, '并发测延迟已取消', '并发批次在途取消按原因拒绝')
+  check(Date.now() - cancelStarted < 1500, '取消后立即结束，不等满 5 秒')
+  checkEqual(existsSync(join(home, 'proxy', PROBE_CONFIG_FILENAME)), false, '取消后临时配置已删除')
+  const cancelPid = Number(readFileSync(pidFile, 'utf8'))
+  check(Number.isInteger(cancelPid) && cancelPid > 0, '取消用例记录了临时内核 pid')
+  check(await waitUntilGone(cancelPid), '取消后临时探测内核被终止')
+
+  console.log('latency: 超过 50 个节点也全部探测')
+
+  const manyCount = 56
+  const manyLines = Array.from({ length: manyCount }, (_, index) => {
+    const uuid = `00000000-0000-4000-8000-${String(index + 1).padStart(12, '0')}`
+    return `vless://${uuid}@ok.test:443?security=tls&sni=example.com#bulk-${index + 1}`
+  })
+  const manyImported = await host.call('POST', '/subscription', { text: manyLines.join('\n'), name: 'bulk' })
+  checkEqual(manyImported.json.added, manyCount, `导入 ${manyCount} 个节点`)
+  const many = await tool.execute({})
+  checkEqual(many.results.length, manyCount, '测延迟覆盖全部节点，不再截断到 50 个')
+  checkEqual(many.results.filter((entry) => entry.ok).length, manyCount, '全部节点都实际经临时内核探测成功')
+  checkEqual(many.results[0].name, 'bulk-1', '批量结果保持库存顺序（首）')
+  checkEqual(many.results[manyCount - 1].name, `bulk-${manyCount}`, '批量结果保持库存顺序（尾）')
+  checkEqual(many.message, `${manyCount} 个节点：${manyCount} 个可用`, '批量汇总覆盖全部节点')
+  checkEqual(many.url, probeUrl, '批量探测返回测试网址')
 } finally {
-  for (const socket of fillers) socket.destroy()
-  for (const dispose of host?.disposers.reverse() ?? []) {
+  for (const dispose of host.disposers.reverse()) {
     try {
       await dispose()
     } catch (error) {
       console.error(`  ✗ 清理时出错：${error.message}`)
     }
   }
-  await blocked.close()
-  await new Promise((resolve) => normalServer.close(resolve))
+}
+
+try {
+  console.log('latency: 缺少 xray 时不报 500')
+
+  missingHost = createFakeHost()
+  await apply(missingHost.ctx, { socksPort: 18082, httpPort: 18083, autoStart: false, watchdogIntervalMs: 0 })
+  await missingHost.call('POST', '/subscription', {
+    text: 'vless://11111111-2222-3333-4444-555555555555@example.com:443?security=tls&sni=example.com#missing-node',
+    name: 'missing',
+  })
+  const missingEndpoint = await missingHost.call('POST', '/latency', {})
+  checkEqual(missingEndpoint.status, 200, '缺少 xray 时 HTTP 仍返回 200')
+  checkEqual(missingEndpoint.json.results.length, 1, '缺少 xray 仍返回逐节点结果')
+  checkEqual(missingEndpoint.json.results[0].ok, false, '缺少 xray 时节点判失败')
+  checkEqual(missingEndpoint.json.results[0].error, '缺少 xray', '缺少 xray 的错误明确')
+  checkEqual(missingEndpoint.json.message, '1 个节点：0 个可用', '缺少 xray 的汇总')
+  checkEqual(missingEndpoint.json.url, DEFAULT_PROBE_URL, '未配置 probeUrl 时返回默认测试网址')
+  const missingTool = await missingHost.tools.get('proxy_latency_test').execute({})
+  checkEqual(missingTool.results[0].error, '缺少 xray', '工具同样返回逐节点失败结果')
+  checkEqual(missingTool.url, DEFAULT_PROBE_URL, '工具同样返回默认测试网址')
+} finally {
+  for (const dispose of missingHost?.disposers.reverse() ?? []) {
+    try {
+      await dispose()
+    } catch (error) {
+      console.error(`  ✗ 清理时出错：${error.message}`)
+    }
+  }
+  target.close()
+  await new Promise((resolve) => target.close(resolve))
   rmSync(home, { recursive: true, force: true })
 }
 

@@ -209,6 +209,8 @@ export interface PanelState {
     selectedNode: string | null
     subscriptions: SubscriptionSummary[]
   }
+  /** 持久化的节点延迟缓存；旧宿主不给这个字段时按没有缓存处理。 */
+  latency?: LatencyCache
   logs: LogLine[]
 }
 
@@ -226,11 +228,52 @@ export interface WriteResult {
   message: string
 }
 
-/** 返回一句人话的动作结果（内核启停、订阅导入、测延迟）。 */
+/** 返回一句人话的动作结果（内核启停、订阅导入）。 */
 export interface MessageResult {
-  /** `/core` 会带成败标记；订阅导入、测延迟只给 message。 */
+  /** `/core` 会带成败标记；订阅导入只给 message。 */
   ok?: boolean
   message: string
+}
+
+/** 一条节点的可用性与延迟测试结果（`/latency` 的逐节点项）。 */
+export interface LatencyResult {
+  /** 节点 id，与库存里的 `NodeSummary.id` 对应。 */
+  nodeId: string
+  /** 出口名，也就是规则里 `out` 的取值。 */
+  tag: string
+  /** 展示用的名字；为空时退回 tag。 */
+  name: string
+  /** 是否可用（真实经该节点访问测试网址成功）。 */
+  ok: boolean
+  /** 可用时的耗时（毫秒）。 */
+  ms?: number
+  /** 不可用时的原因。 */
+  error?: string
+}
+
+/**
+ * `/latency` 的响应：测速期间后端会临时启动 xray，经每个节点访问 `url`。
+ * 失败节点 `ok: false` 且带 `error`。
+ */
+export interface LatencyResponse {
+  /** 逐节点结果，按节点库存顺序。 */
+  results: LatencyResult[]
+  /** 后端给本轮测速的一句话说明。 */
+  message: string
+  /** 本轮实际请求的测试网址。 */
+  url: string
+  /** 本轮测速完成时间（毫秒时间戳）；未产生有效结果时为 null。 */
+  testedAt: number | null
+}
+
+/** 后端持久化的节点延迟缓存（`/state` 的 `latency` 字段）。 */
+export interface LatencyCache {
+  /** 产生这份缓存时使用的测试网址。 */
+  url: string
+  /** 测速完成时间（毫秒时间戳）；没有有效缓存时为 null。 */
+  testedAt: number | null
+  /** 逐节点结果，按当前库存顺序裁剪。 */
+  results: LatencyResult[]
 }
 
 /**

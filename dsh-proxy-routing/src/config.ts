@@ -31,6 +31,8 @@ export interface ProxyConfig {
    * 用户在面板上主动停止不会把它重新拉起来。
    */
   watchdogIntervalMs?: number
+  /** 测节点延迟时经节点请求的测试网址；只接受 http/https 绝对 URL，省略或非法回退默认值。 */
+  probeUrl?: string
 }
 
 /** 解析后的配置：路径都是绝对路径，端口都有默认值。 */
@@ -56,6 +58,31 @@ export interface ResolvedConfig {
   autoStart: boolean
   /** 内核看门狗的检测间隔（毫秒）；`0` 表示关闭。 */
   watchdogIntervalMs: number
+  /** 测节点延迟时经节点请求的测试网址；已归一化为合法的 http/https 绝对 URL。 */
+  probeUrl: string
+}
+
+/** 默认测试网址：返回 204，体积极小，适合测可用性与延迟。 */
+export const DEFAULT_PROBE_URL = 'https://www.gstatic.com/generate_204'
+
+/**
+ * 归一化测延迟用的测试网址：只接受 http/https 绝对 URL；空、非法或其它协议回退默认值。
+ * 去掉 hash（HTTP 请求不会发送它）。
+ * @param value - 配置原值。
+ */
+export function normalizeProbeUrl(value: unknown): string {
+  if (typeof value !== 'string') return DEFAULT_PROBE_URL
+  const trimmed = value.trim()
+  if (trimmed === '') return DEFAULT_PROBE_URL
+  try {
+    const parsed = new URL(trimmed)
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return DEFAULT_PROBE_URL
+    if (parsed.hostname === '') return DEFAULT_PROBE_URL
+    parsed.hash = ''
+    return parsed.href
+  } catch {
+    return DEFAULT_PROBE_URL
+  }
 }
 
 function portOr(value: unknown, fallback: number): number {
@@ -96,6 +123,8 @@ export function resolveConfig(raw: unknown): ResolvedConfig {
     autoStart: input.autoStart !== false,
     // 默认每 3 秒检测一次；只有显式 0 才是关闭，负数与拼错都走默认值。
     watchdogIntervalMs: intervalOr(input.watchdogIntervalMs, DEFAULT_WATCHDOG_MS),
+    // 只接受 http/https 绝对 URL；空、非法或其它协议回退默认测试网址。
+    probeUrl: normalizeProbeUrl(input.probeUrl),
   }
 }
 

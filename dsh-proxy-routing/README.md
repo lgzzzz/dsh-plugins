@@ -26,6 +26,25 @@ Xray-core binary executes them. One temporary rule set with
   cancel, or a replacement that fails validation) leaves the old inventory
   untouched. Importing and removing never restart the
   kernel, so the new inventory takes effect after the next restart.
+- Tests node availability and latency by starting a temporary Xray instance and
+  requesting a test URL through each node (default
+  `https://www.gstatic.com/generate_204`, configurable with `probeUrl`). A node
+  counts as available when the response head is 2xx or 3xx; each node times out
+  after 5 seconds, all nodes are probed concurrently, and the temporary
+  instance uses its own loopback ports without touching the running kernel,
+  rules, or selected node. Opening the Nodes tab runs one round automatically
+  and shows per-node results, the available/total summary, and the test URL.
+- Caches latency results in the `dsh_proxy` storage domain as a redacted
+  `latency` record `{ url, testedAt, results }` that survives plugin reloads
+  and restarts. Entering the Nodes tab shows the cached results sorted by
+  latency while a fresh round runs in the background: available nodes with a
+  numeric `ms` come first in ascending order, then available nodes without
+  `ms`, then unavailable nodes, then nodes without a result; inventory order
+  breaks ties and orders each group. A full round replaces the cache, a subset
+  round merges by node id and keeps the old results of untested nodes,
+  inventory changes prune entries for removed nodes, and empty, unknown-node,
+  or cancelled rounds leave the cache unchanged. The same view is readable as
+  `state.latency` on `/proxy-api/state` and as `latency` on `proxy_nodes_list`.
 - Tracks a rule whose `out` pointed at a removed node tag as `invalid: true`.
   Invalid is independent of `enabled`: the rule keeps its original `out` and
   `enabled` state, but is skipped by compilation and simulation. It is repaired
@@ -64,11 +83,26 @@ Xray-core binary executes them. One temporary rule set with
 
 An `xray` binary. Either install one (`brew install xray`) or set
 `coreBinary` in the plugin config to an absolute path. Rule editing, checking,
-and simulation work without it; starting the core reports the missing binary.
-If you rely on `geosite:` / `geoip:` values, point `geoDir` at the directory
+and simulation work without it; starting the core reports the missing binary,
+and a latency test reports `缺少 xray` for every node. If you rely on
+`geosite:` / `geoip:` values, point `geoDir` at the directory
 that holds `geosite.dat` / `geoip.dat` (empty means `<DSH_HOME>/proxy/geo`);
 a kernel installed with its own asset directory keeps using it when `geoDir`
 has no `.dat` files.
+
+## Configuration
+
+Defaults live in `cordis.patch.yml`. Options are described next to the behavior
+they affect: `coreBinary` and `geoDir` under Requirements, `autoStart` under
+Startup, `watchdogIntervalMs` under Watchdog, `toolExposure` under Tools, and
+`accessLog` under What it does; `socksPort` and `httpPort` default to `10808`
+and `10809`.
+
+`probeUrl` is the URL requested through each node by `proxy_latency_test` and
+the Nodes tab's latency test. It defaults to
+`https://www.gstatic.com/generate_204`. Only absolute `http` and `https` URLs
+are accepted; an empty, malformed, relative, or other-scheme value falls back
+to the default, and a fragment is dropped.
 
 ## Startup
 
@@ -133,8 +167,8 @@ context.
 | Tool | Available | Effect |
 |---|---|---|
 | `proxy_status` | always | Core state, ports, effective rule counts (`ruleCount`, `enabledRuleCount`, `invalidRuleCount`; temporary rule included), current temporary rule, current throughput, today's traffic, last error |
-| `proxy_nodes_list` | always | Configured exits (redacted) and subscriptions |
-| `proxy_latency_test` | always | Concurrent TCP handshake latency to one node or all exits; each node times out after 3 seconds |
+| `proxy_nodes_list` | always | Configured exits (redacted), subscriptions, and the latency cache view `latency: { url, testedAt, results }` (redacted results in current inventory order; `testedAt` is `null` when there is no valid cache) |
+| `proxy_latency_test` | always | Request the test URL through one node or all exits via a temporary Xray instance: a 2xx/3xx response head means available; all nodes run concurrently with a 5-second per-node timeout; returns `{ results, message, url, testedAt }` with `ms` or `error` per node, and writes the latency cache (full replacement for all nodes, merge by node id for a subset; `testedAt` is `null` when nothing was tested) |
 | `proxy_routing_read` | always | Current permanent rule set (rules carry `invalid` when failed), active temporary rule, compiled preview, available exits |
 | `proxy_traffic_read` | always | Recent connections: which exit each host or IP actually used |
 | `proxy_routing_check` | after `proxy-routing` | Validate a candidate permanent rule set without saving; the active temporary rule is included in front; an invalid rule warns (`rule/invalid`) instead of failing on its old exit |
@@ -146,11 +180,14 @@ context.
 
 Every tool declares a 30-second cooperative timeout. When it expires, DSH
 aborts the tool's signal and the plugin stops the in-flight work — subscription
-downloads, TCP latency probes, `xray -test`, or a kernel restart — so the call
+downloads, latency probes (terminating the temporary instance and removing its
+config), `xray -test`, or a kernel restart — so the call
 returns a timeout instead of waiting indefinitely. A rule write cancelled while
 applying rolls the saved rules back to the previous set. `proxy_latency_test`
-probes all selected nodes concurrently and limits each node to 3 seconds, so
-per-node results are returned before the outer 30-second tool timeout.
+probes all selected nodes concurrently with a 5-second per-node limit plus at
+most 5 seconds of temporary-instance startup, so per-node results are returned
+before the outer 30-second tool timeout; cancelling stops the temporary
+instance, deletes its config file, and leaves the latency cache unchanged.
 
 `proxy_route_explain` predicts; `proxy_traffic_read` reports what the kernel
 did. The access log only covers connections through the plugin's SOCKS/HTTP
@@ -341,6 +378,27 @@ directly. A successful import refreshes the panel from `/state` even when a
 rule draft was dirty, resetting the draft, dirty flag, and diagnostics to the
 server snapshot while keeping the returned message; a failed import leaves the
 draft untouched.
+
+The Nodes tab orders nodes by latency: available nodes with a numeric `ms`
+first in ascending order, then available nodes without `ms`, then unavailable
+nodes, then nodes without a result; inventory order breaks ties and orders each
+group, and cached results for nodes outside the current inventory are ignored.
+Entering the tab with nodes in stock shows the cached results and test URL from
+`/state.latency` immediately and automatically starts one fresh round; the
+round also re-runs when the node set changes (for example after an import).
+While a round is in flight, the previous results and ordering stay visible: the
+summary reads 「正在重新测试… · 上次结果：{ok} / {total} 个节点可用」 plus the test
+URL (or 「正在测试节点可用性与延迟…」 when no cached result exists yet), rows with
+a cached result keep their old status, and rows without one read 「测试中…」.
+When the round completes, each row shows 「可用 · 120 ms」 or
+「不可用 · <reason>」, the header shows the available/total summary and the test
+URL, and the new results replace both the displayed results and the persisted
+cache. A new round never clears the previous results before it completes, and
+results are persisted in the latency cache, so they survive a page reload and
+plugin restart. The 「重新测试」 button starts a manual round (disabled while a
+round is in flight). Testing is independent of the panel's write operations
+(kernel start/stop and subscription import stay usable), and it never changes
+rules, the selected node, or the running kernel.
 
 The Connections tab reads `GET /proxy-api/traffic` and lists one row per
 access-log line: time, inbound, destination and verdict (proxied / direct /

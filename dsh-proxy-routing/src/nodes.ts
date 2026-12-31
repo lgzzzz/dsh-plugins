@@ -6,8 +6,6 @@
  */
 
 import { createHash } from 'node:crypto'
-import { connect } from 'node:net'
-import { abortError } from './util.ts'
 
 /** 支持的协议。 */
 export type NodeProtocol = 'shadowsocks' | 'vmess' | 'vless' | 'trojan'
@@ -64,21 +62,6 @@ export interface SubscriptionParse {
   nodes: NodeSpec[]
   errors: { line: number; reason: string }[]
 }
-
-/** 一个节点的 TCP 握手耗时。 */
-export interface LatencyResult {
-  nodeId: string
-  /** 出口名，也就是规则里 `out` 的取值。 */
-  tag: string
-  /** 展示用的名字；为空时退回 tag。 */
-  name: string
-  ok: boolean
-  ms?: number
-  error?: string
-}
-
-/** 单个节点的 TCP 握手超时（毫秒）：3 秒内未连通即判定失败。 */
-export const LATENCY_TIMEOUT_MS = 3_000
 
 /**
  * 节点的展示名：订阅里写的名字，没有名字时退回出口名。
@@ -476,52 +459,4 @@ export function redactNode(node: ProxyNode): {
   if (node.tls !== undefined && node.tls.mode !== 'none') redacted.tls = node.tls.mode
   if (node.subscriptionId !== undefined) redacted.subscriptionId = node.subscriptionId
   return redacted
-}
-
-/**
- * 对一个节点做 TCP 握手测延迟。只测「连得上、多久」，不验证代理是否真的能出网。
- * @param node - 目标节点。
- * @param timeoutMs - 从探测开始计时的总时限；默认 3 秒。
- * @param signal - 外部取消信号；中止时立刻销毁连接并以取消原因拒绝。
- */
-export function measureLatency(node: ProxyNode, timeoutMs = LATENCY_TIMEOUT_MS, signal?: AbortSignal): Promise<LatencyResult> {
-  if (signal?.aborted === true) return Promise.reject(abortError(signal))
-  return new Promise((resolve, reject) => {
-    const startedAt = Date.now()
-    const name = nodeLabel(node)
-    const socket = connect({ host: node.server, port: node.port })
-    let settled = false
-    let timer: ReturnType<typeof setTimeout> | undefined
-    function cleanup(): void {
-      if (timer !== undefined) {
-        clearTimeout(timer)
-        timer = undefined
-      }
-      signal?.removeEventListener('abort', onAbort)
-    }
-    function finish(result: LatencyResult): void {
-      if (settled) return
-      settled = true
-      cleanup()
-      socket.destroy()
-      resolve(result)
-    }
-    function onAbort(): void {
-      if (settled) return
-      settled = true
-      cleanup()
-      socket.destroy()
-      reject(abortError(signal!))
-    }
-    signal?.addEventListener('abort', onAbort, { once: true })
-    timer = setTimeout(() => {
-      finish({ nodeId: node.id, tag: node.tag, name, ok: false, error: `连接超时（${timeoutMs}ms）` })
-    }, timeoutMs)
-    socket.once('connect', () => {
-      finish({ nodeId: node.id, tag: node.tag, name, ok: true, ms: Date.now() - startedAt })
-    })
-    socket.once('error', (error: Error) => {
-      finish({ nodeId: node.id, tag: node.tag, name, ok: false, error: error.message })
-    })
-  })
 }

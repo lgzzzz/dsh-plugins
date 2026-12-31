@@ -30,14 +30,12 @@ import {
 import type { RingLog } from './log.ts'
 import {
   assignIdentities,
-  LATENCY_TIMEOUT_MS,
-  measureLatency,
   nodeLabel,
   parseSubscription,
   redactNode,
-  type LatencyResult,
   type ProxyNode,
 } from './nodes.ts'
+import { probeNodes, type LatencyResult } from './probe.ts'
 import { TrafficMeter, type TrafficRate } from './stats.ts'
 import type { ProxyStore, SubscriptionRecord } from './store.ts'
 import { TrafficLedger, USAGE_WINDOW_DAYS, type TrafficDay } from './usage.ts'
@@ -267,6 +265,15 @@ export interface CheckResult {
 
 /** 内核动作。 */
 export type CoreAction = 'start' | 'stop' | 'restart'
+
+/** 延迟缓存的可读视图：只含当前库存仍存在的节点，按库存顺序排列。 */
+export interface LatencyCacheView {
+  /** 缓存对应的测试网址；无有效缓存时是当前 config.probeUrl。 */
+  url: string
+  /** 缓存写入时的测速完成时刻；没有有效缓存时为 null。 */
+  testedAt: number | null
+  results: LatencyResult[]
+}
 
 export class ProxyService {
   readonly config: ResolvedConfig
@@ -1320,7 +1327,10 @@ export class ProxyService {
     }
     if (selectionMoved) await this.store.selectNode(nextSelected)
 
-    const changed = routingChanged || temporaryRuleCleared || removedNodes.length > 0 || removedSubscriptions.length > 0 || countChanged || selectionMoved
+    // 延迟缓存只保留仍在库存里的节点；裁剪失败只记日志，不影响归一化本身。
+    const cacheChanged = await this.pruneLatencyCache(remainingNodes)
+
+    const changed = routingChanged || temporaryRuleCleared || removedNodes.length > 0 || removedSubscriptions.length > 0 || countChanged || selectionMoved || cacheChanged
     if (!changed) return
     const parts: string[] = []
     if (kept !== null) parts.push(`保留订阅「${kept.name}」`)
@@ -1331,6 +1341,7 @@ export class ProxyService {
     if (temporaryRuleCleared && activeTemporary !== null) parts.push(`清除受影响临时规则 #${activeTemporary.id}`)
     if (countChanged) parts.push(`修正订阅节点数`)
     if (selectionMoved) parts.push(nextSelected === null ? '清除悬空选中' : '修正悬空选中')
+    if (cacheChanged) parts.push('清理延迟缓存')
     this.log.push('action', `启动归一化：${parts.join('；')}`)
   }
 
@@ -1559,6 +1570,10 @@ export class ProxyService {
       throw error
     }
 
+    // 替换成功后再裁剪延迟缓存：同 id 的新节点保留缓存，已消失的 id 丢弃；
+    // 放在事务之外，回滚/失败路径不会留下裁剪结果。
+    await this.pruneLatencyCache(created)
+
     const parts: string[] = []
     if (oldSubscriptions.length > 0 || oldNodes.length > 0) {
       parts.push(`导入并替换完成：删除旧订阅 ${oldSubscriptions.length} 个、旧节点 ${oldNodes.length} 个，新增 ${created.length} 个节点`)
@@ -1764,6 +1779,8 @@ export class ProxyService {
       selectionMoved = true
     }
     const selected = selectedNodeView(remaining, selectedAfter)
+    // 删除/保留完成后裁剪延迟缓存到剩余节点；keepNodes 时剩余节点不变，不会改动缓存。
+    await this.pruneLatencyCache(remaining)
 
     const parts: string[] = [
       keepNodes
@@ -1822,25 +1839,119 @@ export class ProxyService {
   }
 
   /**
-   * 并发测延迟；不给 id 就测全部节点。`ids` 里可以写节点 id、出口名或名字。
-   * 每个节点 3 秒内未完成 TCP 握手即判失败，所有目标同时探测，结果保持库存顺序。
+   * 经每个节点真实请求测试网址测可用性与延迟；不给 id 就测全部节点。
+   * `ids` 里可以写节点 id、出口名或名字。每个节点 5 秒内未收到 2xx/3xx 响应头即判失败，
+   * 所有目标并发探测，结果保持库存顺序；测试网址来自配置 `probeUrl`（归一化后返回在 `url`）。
+   * 真实探测完成后（含逐节点失败）会把结果写入持久化延迟缓存并返回 `testedAt`：
+   * 覆盖全部当前节点时整份替换，子集测速按 nodeId 合并并保留未测节点的旧结果；
+   * 空库存/无匹配不写缓存，`testedAt` 为 null；取消/异常不写入部分结果。
    * @param ids - 只测这些节点；省略或为空表示全部。
-   * @param signal - 取消信号；中止时立刻销毁所有在途的 TCP 探测。
+   * @param signal - 取消信号；中止时立刻杀掉临时内核并销毁在途连接。
    */
-  async latency(ids?: string[], signal?: AbortSignal): Promise<{ results: LatencyResult[]; message: string }> {
+  async latency(
+    ids?: string[],
+    signal?: AbortSignal,
+  ): Promise<{ results: LatencyResult[]; message: string; url: string; testedAt: number | null }> {
     throwIfAborted(signal)
+    const url = this.config.probeUrl
     const nodes = this.store.nodes()
     const matched =
       ids === undefined || ids.length === 0
         ? nodes
         : nodes.filter((node) => ids.includes(node.id) || ids.includes(node.tag) || ids.includes(nodeLabel(node)))
-    if (matched.length === 0) return { results: [], message: nodes.length === 0 ? '还没有节点' : '没有匹配的节点' }
-    // 所有目标同时探测；单节点 3 秒上限小于工具 30 秒超时，确保逐节点结果能完整返回。
-    const results = await Promise.all(
-      matched.slice(0, 50).map((node) => measureLatency(node, LATENCY_TIMEOUT_MS, signal)),
-    )
+    if (matched.length === 0) {
+      return { results: [], message: nodes.length === 0 ? '还没有节点' : '没有匹配的节点', url, testedAt: null }
+    }
+    // 所有节点共用一个临时 xray，全部节点都测（不截断）；单节点 5 秒上限加启动等待仍远小于工具 30 秒超时。
+    const { results } = await probeNodes({
+      nodes: matched,
+      url,
+      ctx: this.ctx,
+      dataDir: this.config.dataDir,
+      resolveBinary: (probeSignal) => this.core.resolveBinary(false, probeSignal),
+      ...(signal === undefined ? {} : { signal }),
+      reservedPorts: [this.config.socksPort, this.config.httpPort],
+    })
+    const testedAt = Date.now()
+    await this.saveLatencyCache(results, url, matched.length === nodes.length, testedAt)
     const ok = results.filter((result) => result.ok).length
-    return { results, message: `${results.length} 个节点：${ok} 个 TCP 握手成功` }
+    return { results, message: `${results.length} 个节点：${ok} 个可用`, url, testedAt }
+  }
+
+  /**
+   * 把一次探测结果写入延迟缓存：覆盖全部当前节点就整份替换，否则按 nodeId 合并，
+   * 未测节点保留旧结果，顺序与 tag/name 按写入时的当前库存归一化。
+   * 缓存合并/写入在 ProxyStore 的 global 串行队列里原子完成；写缓存失败只记日志，不让测速失败。
+   */
+  private async saveLatencyCache(
+    results: LatencyResult[],
+    url: string,
+    coversAll: boolean,
+    testedAt: number,
+  ): Promise<void> {
+    try {
+      await this.store.updateLatency((existing) => {
+        const nodes = this.store.nodes()
+        const fresh = new Map(results.map((entry) => [entry.nodeId, entry]))
+        const old = new Map((existing?.results ?? []).map((entry) => [entry.nodeId, entry]))
+        const nextResults: LatencyResult[] = []
+        for (const node of nodes) {
+          const entry = fresh.get(node.id) ?? (coversAll ? undefined : old.get(node.id))
+          if (entry !== undefined) nextResults.push(withCurrentNodeIdentity(entry, node))
+        }
+        if (nextResults.length === 0) return null
+        return { url, testedAt, results: nextResults }
+      })
+    } catch (error) {
+      this.log.push('error', `写入延迟缓存失败：${(error as Error).message}`)
+    }
+  }
+
+  /**
+   * 延迟缓存的可读视图：过滤掉库存里已不存在的节点并按当前库存顺序返回，
+   * tag/name 用当前节点的覆盖（同 id 改名重导入后不返回旧名字）。
+   * 没有有效条目时退回当前 probeUrl 与 testedAt: null。
+   */
+  latencyCacheView(): LatencyCacheView {
+    const cache = this.store.latency()
+    if (cache === null) return { url: this.config.probeUrl, testedAt: null, results: [] }
+    const byId = new Map(cache.results.map((entry) => [entry.nodeId, entry]))
+    const results: LatencyResult[] = []
+    for (const node of this.store.nodes()) {
+      const entry = byId.get(node.id)
+      if (entry !== undefined) results.push(withCurrentNodeIdentity(entry, node))
+    }
+    if (results.length === 0) return { url: this.config.probeUrl, testedAt: null, results: [] }
+    return { url: cache.url, testedAt: cache.testedAt, results }
+  }
+
+  /**
+   * 库存变化后把延迟缓存裁剪到剩余节点（按剩余节点顺序，并用当前节点刷新 tag/name）；
+   * 全部消失时清除缓存字段。在 global 串行队列里原子读改写，写失败只记日志。
+   * @returns 是否真的改动了缓存（含仅刷新 tag/name）。
+   */
+  private async pruneLatencyCache(remainingNodes: ProxyNode[]): Promise<boolean> {
+    let changed = false
+    try {
+      await this.store.updateLatency((cache) => {
+        if (cache === null) return null
+        const byId = new Map(cache.results.map((entry) => [entry.nodeId, entry]))
+        const kept: LatencyResult[] = []
+        for (const node of remainingNodes) {
+          const entry = byId.get(node.id)
+          if (entry !== undefined) kept.push(withCurrentNodeIdentity(entry, node))
+        }
+        const unchanged =
+          kept.length === cache.results.length && kept.every((entry, index) => sameLatencyResult(entry, cache.results[index]))
+        if (unchanged) return cache
+        changed = true
+        return kept.length === 0 ? null : { url: cache.url, testedAt: cache.testedAt, results: kept }
+      })
+      return changed
+    } catch (error) {
+      this.log.push('error', `更新延迟缓存失败：${(error as Error).message}`)
+      return false
+    }
   }
 
   /** 选节点；`id` 可以写节点 id、出口名或名字。会写入状态，但不自动重启内核。 */
@@ -2115,6 +2226,24 @@ function composeCandidateWithTemporary(candidate: unknown, temporary: TemporaryR
 function describeTemporaryRule(record: TemporaryRuleRecord, labels: Record<string, string>): string {
   const label = labels[record.out] ?? record.out
   return `${record.id}「${record.name ?? record.id}」→ ${label}`
+}
+
+/** 用当前库存节点的 tag/name 覆盖缓存条目里的同名展示字段，保留 nodeId/ok/ms/error。 */
+function withCurrentNodeIdentity(entry: LatencyResult, node: ProxyNode): LatencyResult {
+  return { ...entry, tag: node.tag, name: nodeLabel(node) }
+}
+
+/** 判断两条缓存延迟结果是否完全一致（含 tag/name），用于判断裁剪是否需要写回。 */
+function sameLatencyResult(a: LatencyResult, b: LatencyResult | undefined): boolean {
+  return (
+    b !== undefined &&
+    a.nodeId === b.nodeId &&
+    a.tag === b.tag &&
+    a.name === b.name &&
+    a.ok === b.ok &&
+    a.ms === b.ms &&
+    a.error === b.error
+  )
 }
 
 /** 选中节点的展示视图；没有选中或已经不存在时为 null。 */

@@ -73,6 +73,7 @@ export function registerApi(ctx: Context, service: ProxyService, log: RingLog): 
           status: service.status(),
           routing: service.read(),
           nodes: service.nodesView(),
+          latency: service.latencyCacheView(),
           logs: log.tail(80),
         })
         return

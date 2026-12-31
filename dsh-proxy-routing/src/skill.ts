@@ -136,8 +136,12 @@ const CONTENT = `# 分流路由规则
   \`enabled\`），\`default\` 会改写为 \`proxy\`（没有节点时 \`direct\`），当前临时规则会被清除。
   之后把规则改到可用出口并显式传 \`invalid: false\` 修复。
 - 删除只改库，不重启内核；重启后才生效。
-- 测延迟用 \`proxy_latency_test\`：所有目标并发探测，单节点 3 秒内未完成 TCP 握手即判失败（\`ok: false\`，\`error\` 说明超时）；
-  只验证 TCP 可达，不验证节点能否出网。
+- 测延迟用 \`proxy_latency_test\`：经每个节点真实请求测试网址（插件配置 \`probeUrl\`，默认 \`https://www.gstatic.com/generate_204\`），
+  收到 2xx/3xx 响应头才算可用（\`ok: true\`，\`ms\` 为从发起请求到收到响应头的耗时，不含临时内核启动等待）；
+  所有目标并发探测，单节点 5 秒超时，\`error\` 说明超时、连接失败或 HTTP 状态等；结果保持库存顺序，
+  返回 \`{ results, message, url, testedAt }\`（\`url\` 是本次实际使用的测试网址，\`testedAt\` 是本轮完成时间，空库存/无匹配为 null）。
+  真实探测完成后结果会写入持久化延迟缓存：覆盖全部节点时整份替换，子集测速按 nodeId 合并并保留未测节点旧结果，节点库存变化会自动裁剪；
+  之后可用 \`proxy_nodes_list\` 的 \`latency\` 字段或面板的 \`/state.latency\` 读取缓存视图 \`{ url, testedAt, results }\`（结果已脱敏）。只读，不影响正在运行的内核。
 
 ## 实际流量 vs 仿真
 

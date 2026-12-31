@@ -223,6 +223,36 @@
   overflow-wrap: anywhere;
 }
 
+/* 节点页列表上方的测速汇总：本轮可用数与测试网址，测速中显示进行中提示。 */
+.latencySummary {
+  margin-bottom: 10px;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
+/* 节点行末的测速结果：成功 / 失败用状态色，过长原因单行省略并在 title 里给全文。 */
+.nodeStatus {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 55%;
+  margin-left: auto;
+  overflow: hidden;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nodeStatus[data-state='ok'] {
+  color: var(--dsw-alias-state-success-primary);
+}
+
+.nodeStatus[data-state='fail'] {
+  color: var(--dsw-alias-state-error-primary);
+}
+
 .logs {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 14px;

@@ -68,7 +68,7 @@
 | 规则仿真（这条流量走哪） | ✅ | | v2rayA 没有，AI 调试的关键 |
 | 节点 / 服务器管理 | ✅ 单节点选择 | 多分组、负载均衡 | MVP 用确定性选择，便于解释 |
 | 订阅导入 / 替换 | ✅ ss/vmess/vless/trojan + base64 | hysteria2、Clash YAML | 单订阅替换：导入成功清空旧订阅与全部旧节点 |
-| 延迟测试 | ✅ TCP 握手 | 真流量测速 | 便宜够用 |
+| 延迟测试 | ✅ 经临时 xray 真实请求测试网址，结果持久化缓存并按延迟排序 | 定时刷新、历史曲线 | 默认 `https://www.gstatic.com/generate_204`（`probeUrl` 可配），响应头 2xx/3xx 判可用，单节点 5 秒超时 |
 | 内核生命周期 | ✅ 单实例 | | 只认上游 xray |
 | 嗅探 sniffing | ✅ | | `protocol` 匹配依赖它 |
 | DNS | ⚠️ 固定安全默认 | 可视化 | 默认防泄漏，不开放随意改 |
@@ -95,6 +95,7 @@ dsh-proxy-routing/
 │   ├── compile.ts        # IR → xray routing.rules[]
 │   ├── explain.ts        # 流匹配仿真
 │   ├── nodes.ts          # 订阅解析、outbound 生成
+│   ├── probe.ts          # 节点可用性与延迟探测（临时 xray）
 │   ├── core.ts           # 配置生成、-test、进程管理、回滚
 │   ├── http.ts           # /proxy-api 路由
 │   ├── client.tsx        # 面板入口：注册侧栏图标与主面板（React）
@@ -286,10 +287,10 @@ type Match = {
 | 工具 | 类型 | 作用 | 关键返回 |
 |---|---|---|---|
 | `proxy_status` | 读 | 内核状态、端口、生效规则数（含临时规则；`enabledRuleCount` 只统计有效且启用，`invalidRuleCount` 统计失效）、当前临时规则、最后错误 | `{running, ports, ruleCount, enabledRuleCount, invalidRuleCount, temporaryRule, lastError}` |
-| `proxy_nodes_list` | 读 | 当前单订阅、节点、协议、延迟、订阅状态 | 脱敏后的节点列表 |
+| `proxy_nodes_list` | 读 | 当前单订阅、节点、协议、订阅状态、选中节点与延迟缓存视图 | 脱敏后的节点列表 + `latency: {url, testedAt, results}`（结果同样脱敏，按当前库存顺序） |
 | `proxy_subscription_add` | 写 | 用新订阅替换全部订阅与节点（含独立节点）；失败保留旧状态；不重启内核 | `{added, updated, skipped, errors, removedSubscriptions, removedNodeCount, invalidatedRules, previousDefault, temporaryRuleAffected, temporaryRuleCleared, selectedNode, diagnostics, subscription, sample, message}`（`updated` 恒为 0） |
 | `proxy_subscription_remove` | 写 | 移除订阅及其节点；规则、临时规则或 `default` 仍引用被删出口时默认拒绝，`force` 才继续（受影响规则失效，不改写出口） | `{removed, nodeCount, affectedRules, invalidatedRules, previousDefault, temporaryRuleAffected, temporaryRuleCleared, selectedNode, diagnostics, message}` |
-| `proxy_latency_test` | 读 | 并发测指定节点/全部节点 TCP 握手（单节点 3 秒超时） | `{nodeId, ms, ok}` |
+| `proxy_latency_test` | 读 | 临时 xray 经指定节点/全部节点真实请求测试网址（默认 `https://www.gstatic.com/generate_204`，`probeUrl` 可配）；全部并发、不截断，响应头 2xx/3xx 判可用，单节点 5 秒超时；完成后写入持久化延迟缓存（全量替换、子集按 nodeId 合并，空/无匹配/取消不写） | `{results: [{nodeId, tag, name, ok, ms?, error?}], message, url, testedAt}` |
 | `proxy_routing_read` | 读 | 当前永久 IR（失效规则带 `invalid: true`）+ 当前临时规则 + 编译摘要 + 可用出口名 | `{default, rules, temporaryRule, exits, compiled, diagnostics}` |
 | `proxy_traffic_read` | 读 | 内核访问日志：某域名/IP 实际走了哪个出口 | `{live, entries, summary}` |
 | `proxy_routing_check` | 读 | 只校验不落盘：schema、语义、编译、拟生成配置；失效规则只给 warning | 诊断数组（带 ruleId）+ 归一化后的 `rules` + 出口名 |
@@ -306,7 +307,8 @@ type Match = {
 - **单订阅替换与失效态**：`add` 成功会把库存整体换成新订阅的节点——旧订阅与全部旧节点（包括 `keepNodes` 留下的独立节点）都删除；`remove` 的 `force: true` 也统一为失效语义：引用被删节点 tag 的永久规则保留原 `out` 与 `enabled`，只标 `invalid: true`，不再被改写出口或强制禁用。`default` 指向被删出口时，有节点则落到 `proxy`，否则 `direct`；受影响的临时规则被清除并取消定时器。两个入口都不重启内核，结果与日志说明重启后生效。`add` 在锁外下载解析，至少解析到 1 个节点才进入替换；锁内重新读取状态，删除所有旧订阅与旧节点，新节点以空库存分配 id/tag，选中新订阅第一个节点，预校验最终规则后写库，异常时按快照尽力回滚。下载、解析、空结果、取消或预校验失败都不触碰旧状态。`remove` 仍先查规则：还有规则、临时规则或 `default` 指向将被删除的出口且没带 `force` 时拒绝并报出受影响的规则；`keepNodes: true` 只删订阅记录，节点留作独立节点，因此不会让规则失效。结果字段 `invalidatedRules` 列出被置为失效的规则，诊断码为 `subscription/rule-invalidated`。
 - 工具名统一 `proxy_` 前缀，避免和未来内置工具撞名。
 - `proxy_routing_check` 与 `proxy_routing_write` 参数同构（`routing` 或 `upsert`/`delete`），只是不落盘；这样"先校验再写"两次调用的输入完全一致，模型不用换形状。
-- **工具超时**：每个工具声明 `timeoutMs: 30000`，由 DSH 的超时策略在超时后中止 `exec.signal`；订阅下载、TCP 延迟探测、`xray -test` 与内核启动都把信号传到底层并尽早收尾。规则写入若在应用阶段被取消，回滚已保存的规则并停掉/回滚内核操作。延迟测试并发执行且单节点 3 秒超时，逐节点结果在外层 30 秒超时前返回。
+- **工具超时**：每个工具声明 `timeoutMs: 30000`，由 DSH 的超时策略在超时后中止 `exec.signal`；订阅下载、延迟探测、`xray -test` 与内核启动都把信号传到底层并尽早收尾。规则写入若在应用阶段被取消，回滚已保存的规则并停掉/回滚内核操作。延迟测试一次启动一个临时 xray，全部节点并发请求测试网址，单节点 5 秒超时、临时内核启动等待上限 5 秒，逐节点结果在外层 30 秒超时前返回；取消时终止临时进程并删除临时配置。
+- **延迟缓存**：真实探测完成后把结果写入 `dsh_proxy` global 的 `latency` 字段 `{ url, testedAt, results }`（只含脱敏字段）。覆盖全部当前节点时整份替换；子集测速按 nodeId 合并并保留未测节点的旧结果；空库存、无匹配与取消不写入。导入替换、移除、启动归一化会把缓存裁剪到剩余节点；`/proxy-api/state` 的 `latency` 与 `proxy_nodes_list.latency` 返回同一视图，过滤已不存在节点、按当前库存顺序并让 tag/name 对齐当前节点，无有效条目时为 `{ url: 当前 probeUrl, testedAt: null, results: [] }`。
 
 ### 7.2 `proxy_routing_write` 的参数
 
@@ -576,7 +578,8 @@ const proxyDomain = defineDomain({
 - **旧数据收敛**：`routing.rules[]` 里的 `invalid: true` 随规则一起持久化。库中若存在多条订阅并存，启动归一化按 §8 收敛为一条（保留 `updatedAt` 最新，并列按 `addedAt`、`id`），同时修正 `nodeCount`、孤儿节点与悬空选中。
 - **非敏感**：节点地址/端口/协议、分组、UI 偏好 → storage domain。
 - **敏感**：订阅 URL（可能含 token）、节点 UUID/密码/REALITY 私钥 → `ctx.credentials`，domain 里只存 `secretRef`；凭据服务若不接受自定义键，退化为 `$DSH_HOME/proxy/secrets.json`（0600）。
-- **运行时文件**：`$DSH_HOME/proxy/`（0700）放 `config.generated.json`、`config.last-good.json`、`traffic-daily.json`、geo 数据、`audit.log`。不写工作区，不写 `cordis.patch.yml`。
+- **运行时文件**：`$DSH_HOME/proxy/`（0700）放 `config.generated.json`、`config.last-good.json`、`traffic-daily.json`、geo 数据、`audit.log`。不写工作区，不写 `cordis.patch.yml`。测速期间还会写 `probe.generated.json`（0600，只含本轮被探测节点，探测结束即删，不进日志或工具输出）。
+- **延迟缓存**：`global` 记录增加可选 `latency: { url, testedAt, results }`，结果只落 `nodeId`、`tag`、`name`、`ok`、`ms`、`error` 脱敏字段；旧数据没有该字段仍合法，损坏或形状不符的记录按无缓存处理。库存变化（导入替换、移除、启动归一化）把它裁剪到剩余节点，全部消失时删除字段；插件重载后仍在。`/state.latency` 与 `proxy_nodes_list.latency` 同形，过滤已不存在节点、按当前库存顺序并把 tag/name 对齐当前节点；无有效条目时为 `{ url: 当前 probeUrl, testedAt: null, results: [] }`。`ProxyStore` 用一个 global 串行队列包住所有 global 读改写（`setRouting`、`selectNode`、`setLatency`、`updateLatency`），轮到写入时才读取最新已提交值再合并，避免测速缓存与选节点/规则写入并发时用旧快照覆盖对方字段；单次写入失败不阻塞后续排队。
 - **脱敏**：工具返回、日志、UI 都不出现完整 UUID/password/订阅 token；订阅 URL 只显示 `https://host/***`。
 
 ## 10. UI
@@ -602,12 +605,12 @@ const proxyDomain = defineDomain({
 - **规则命名**：`name` 统一写「<对象> → <去处>」，去处只写直连 / 代理 / 拦截，不带节点名、延迟与 emoji；对象用产品本名（`GitHub`、`V2EX`），多个对象用 ` / ` 分隔。约定同时写进随插件分发的 `proxy-routing` skill，模型新增规则时照此命名，避免出现「拦截广告」「GitHub 走代理」「OpenCode 走韩国 01（最快 405ms）」三种句式并存。
 - **应用**：先 `check`，有 error 禁用；有 warning 允许但二次确认；应用后 toast 显示变更条数。
 - **仿真**只保留 agent 工具 `proxy_route_explain`（与 `service.explain` 同一实现）；HTTP `POST /proxy-api/explain` 仍在，供排查时直接查一条流量。面板不再提供「模拟」页签。
-- **节点 tab**：导入订阅与测延迟两个按钮在订阅表单的行首、即订阅地址与名字的左侧，按输入框下沿对齐；其下是节点库存（名字、协议、地址与端口）。只保留一份订阅；已有订阅时显示破坏性替换提示——会删除现有订阅与全部节点，引用旧节点 tag 的规则会失效并需换到可用出口才能恢复，导入在下次内核重启后生效——按钮文案为「导入并替换」，直接执行默认替换。订阅导入成功后即使有未保存的规则草稿也重新拉取 `/state`，把草稿、`dirty` 与诊断重置为服务端快照并保留返回的 `message`；失败或出错不清草稿。节点页不提供「选为默认」，默认出口与规则出口都在规则 tab 选择。
+- **节点 tab**：导入订阅与重新测试两个按钮在订阅表单的行首、即订阅地址与名字的左侧，按输入框下沿对齐；其下是节点库存（名字、协议、地址与端口），每行行末显示最近一轮的测速状态。节点按延迟排序（`src/ui/latency-order.ts`）：可用且有数字 `ms` 的按 `ms` 升序在前，其后依次是可用无 `ms`、不可用、无结果；同组内保持库存顺序，库存外节点的缓存结果被忽略。进入页签或节点集合变化（如导入替换订阅）且有节点时自动测一轮，轮询拿到相同节点集合不重复触发；先用 `/state.latency` 的缓存结果排序展示，测速中保留旧结果与旧排序（有缓存结果的行继续显示旧状态，没有缓存结果的行显示「测试中…」），汇总显示「正在重新测试… · 上次结果：{ok} / {total} 个节点可用 · 测试网址 {url}」（无缓存时显示「正在测试节点可用性与延迟…」），按钮禁用并显示「测试中…」；结束后逐节点显示「可用 · {ms} ms」或「不可用 · {error}」，汇总显示「{ok} / {total} 个节点可用 · 测试网址 {url}」，新结果整体替换旧结果并写入持久化缓存；新一轮开始不清空旧结果，刷新页面或插件重载后从缓存恢复。`/state` 轮询在测速进行中不覆盖当前展示，只在缓存更新（`testedAt` 更新、同版本被裁剪或本地无结果）时采纳，避免旧快照盖掉新结果。测速不置 `busy`，因此不阻塞内核启停与订阅导入（测速期间这些按钮仍可用），写操作在途时手动「重新测试」按钮禁用；测速期间节点集合变化会在本轮结束后用最新节点重测。测速只启动独立的临时 xray，不改规则、选中节点、运行中的主内核或访问日志。只保留一份订阅；已有订阅时显示破坏性替换提示——会删除现有订阅与全部节点，引用旧节点 tag 的规则会失效并需换到可用出口才能恢复，导入在下次内核重启后生效——按钮文案为「导入并替换」，直接执行默认替换。订阅导入成功后即使有未保存的规则草稿也重新拉取 `/state`，把草稿、`dirty` 与诊断重置为服务端快照并保留返回的 `message`；失败或出错不清草稿。节点页不提供「选为默认」，默认出口与规则出口都在规则 tab 选择。
 - **连接 tab**：排在页签第一位，也是面板打开时默认落到的页签；`GET /proxy-api/traffic` 返回访问日志里的最近连接（最新在前），顶部按域名/IP 与出口分类过滤，汇总覆盖整个环形窗口；徽标区分代理 / 直连 / 拦截，代理记录在行末显示实际节点名字，直连与拦截不显示出口。内核停止后仍显示本次会话的历史，并把 `live` 置 false 说明原因。
 - **日志 tab**：`/state` 带回内核与动作日志的尾部（最多 500 行），**最新的在最上面**：接口仍按时间正序返回（`tailText()` 拼内核 stderr 要的是原顺序），只在渲染时倒过来，最新一条不用滚到底才看得到。点明每条连接的出口去「连接」页签看。
 - **流量统计 tab**：排在「连接」之后。`GET /proxy-api/usage?days=30` 返回最近 30 天（升序、缺失天补 0）；页面倒序渲染、今天在最上面，每天一行日期 / 上行 / 下行与一条按窗口内最大日总量归一化的分段横条（上行用品牌色、下行用成功色），顶部汇总整个窗口的上下行，底部写统计边界。30 秒刷新一次，也提供手动刷新。
 - **会话面板「流量」**：`conversation.session.panel.section` 里注册 `proxy-speed`（order 320，排在按会话展开的分区之后）。四行：上行速率 / 下行速率（`status.traffic`）在前，今日上行 / 今日下行（`status.usage.today`，累计字节）在后——速率同量纲相邻才可比，累计是背景读数；箭头 16px 字形，数值在 trailing；2 秒轮询 `/proxy-api/state`。没有速率读数时（内核未运行、还没采到第二个样本、采样失败）速率显示 `—`，原因小字紧接速率两行之后。这是全局读数，与当前会话无关；边界见 §8.2。
-- 客户端取数走 `fetch('/proxy-api/state')`（同源 cookie，`auth: 'required'`），不引 typert 代码生成；状态轮询 2s，页面隐藏时暂停。
+- 客户端取数走 `fetch('/proxy-api/state')`（同源 cookie，`auth: 'required'`），不引 typert 代码生成；状态轮询 2s，页面隐藏时暂停。`/proxy-api/state` 在原有字段外返回 `latency: { url, testedAt, results }`（同 `proxy_nodes_list.latency`），`POST /proxy-api/latency` 返回 `{ results, message, url, testedAt }`（空库存或无匹配时 `testedAt: null`）。
 - **按钮**：所有操作按钮统一黑底白字（主操作 / 危险 / 图标形态只保留语义与尺寸差异），悬停提亮、禁用半透明；页签是导航，仍用下划线选中样式。
 - **实现**：`src/client.tsx` 只做注册，`src/ui/Panel.tsx` 摆骨架、五个页签各自成文件，规则/节点的数据与副作用收在 `src/ui/use-proxy-panel.ts`，「连接」页签在 `src/ui/use-traffic.ts`，「流量统计」在 `src/ui/use-usage.ts`；样式写在 `.module.css`（构建期换哈希类名、物化时自注入，见 `docs/dsh-css-architecture/02-build-time-css-pipeline.md`），文案走 `ctx.locale` 并由 `locale-context.tsx` 接成 React 上下文。控件按插件规范自写（不 import `dsh-client-ui-primitives`）：颜色取 `--dsw-alias-*` 令牌跟随主题，按钮固定黑底白字。
 - **显示名**：有效规则行的出口列固定显示策略（代理 / 直连 / 拦截，由浏览器侧 `verdictOf()` 归一化，与宿主 `classifyOut()` 同口径），具体节点名放在规则名之后的徽标里；失效行单独显示失效态与原出口，不按 `verdictOf()` 归一化。默认出口下拉仍直接列节点名字，内置出口显示为代理 / 直连 / 拦截。`out` / `<option value>` 仍是出口名；两套兜底（宿主 `nodeLabel()`、浏览器 `src/ui/labels.ts`）保证半部不同批更新时也不渲染成空白。
@@ -619,6 +622,7 @@ const proxyDomain = defineDomain({
 |---|---|
 | 规则把流量导向任意服务器（含内网） | 出口只允许已配置项；`ext:` 路径限制；应用前 UI 展示 diff |
 | 订阅 URL / 节点密钥泄漏到日志或工具输出 | 统一脱敏层；工具返回结构化字段而非原始 URL |
+| 测速临时配置 / 错误输出泄漏节点凭据 | 临时配置 `probe.generated.json` 0600、只含本轮被探测节点、结束立即删除；错误文本抹掉密码 / uuid / 公钥 / shortId 并截断，命中凭据或配置结构时只保留退出码；同一配置文件并发串行 |
 | 内核绑定到 0.0.0.0 变开放代理 | `listen` 固定 `127.0.0.1` |
 | DNS 泄漏 | 默认 `domainStrategy: IPIfNonMatch` + 内置 DNS 段；不开放随意改 |
 | 自动下载二进制被投毒 | 默认不下载；用户显式触发 + SHA256 校验 + 展示来源 URL |

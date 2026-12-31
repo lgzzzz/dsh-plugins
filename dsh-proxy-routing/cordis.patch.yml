@@ -24,3 +24,7 @@
         # restart it when it died. 0 disables the check. A kernel the user stopped
         # stays stopped; only crashes and dead inbound ports are revived.
         watchdogIntervalMs: 3000
+        # Test URL requested through each node by `proxy_latency_test` and the
+        # panel's latency check. Only absolute http/https URLs are accepted;
+        # empty or invalid values fall back to https://www.gstatic.com/generate_204.
+        probeUrl: 'https://www.gstatic.com/generate_204'
