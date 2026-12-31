@@ -1,0 +1,103 @@
+{
+  "description": "dsh-wake-parent-on-subagent-restart 的上游契约：子智能体生命周期事件、冷恢复语义、会话解析/续写、归档状态、存储与投影服务。",
+  "checks": [
+    {
+      "id": "subagent-start-event",
+      "plugin": "dsh-wake-parent-on-subagent-restart",
+      "token": "subagent/start",
+      "paths": ["dsh-subagent/lib"],
+      "hint": "子智能体启动生命周期事件改名或移除：新委派的子智能体不再写入待处理账本，重启后不会唤醒主智能体"
+    },
+    {
+      "id": "subagent-end-event",
+      "plugin": "dsh-wake-parent-on-subagent-restart",
+      "token": "subagent/end",
+      "paths": ["dsh-subagent/lib"],
+      "hint": "子智能体结算事件改名或移除：结算原因与最终文本丢失，仍能记录启动但无法区分是否已结束"
+    },
+    {
+      "id": "subagent-run-info-ids",
+      "plugin": "dsh-wake-parent-on-subagent-restart",
+      "token": "parentSessionId",
+      "paths": ["dsh-subagent/lib"],
+      "hint": "子智能体事件不再携带 parentSessionId：无法把运行归到创建者与根会话"
+    },
+    {
+      "id": "subagent-settlement-output",
+      "plugin": "dsh-wake-parent-on-subagent-restart",
+      "token": "lastAssistantMessage",
+      "paths": ["dsh-subagent/lib"],
+      "hint": "结算事件不再携带 lastAssistantMessage：重启唤醒无法带回已完成子智能体的最终回复"
+    },
+    {
+      "id": "subagent-cold-resume",
+      "plugin": "dsh-wake-parent-on-subagent-restart",
+      "token": "restoreTarget",
+      "paths": ["dsh-subagent/lib"],
+      "hint": "子智能体的冷恢复入口改名或移除：主智能体收到提醒后也无法通过 send_message 续跑被停掉的子智能体"
+    },
+    {
+      "id": "session-resolve-agent",
+      "plugin": "dsh-wake-parent-on-subagent-restart",
+      "token": "resolveAgent",
+      "paths": ["dsh-api-session-controller/lib"],
+      "hint": "会话控制器的 resolveAgent 改名或移除：启动时无法不产生模型调用地加载主会话以补发通知"
+    },
+    {
+      "id": "agent-followup",
+      "plugin": "dsh-wake-parent-on-subagent-restart",
+      "token": "followup",
+      "paths": ["dsh-agent/lib"],
+      "hint": "Agent.followup 改名或移除：无法把恢复通知作为新回合排入空闲主会话"
+    },
+    {
+      "id": "agent-without-initiator",
+      "plugin": "dsh-wake-parent-on-subagent-restart",
+      "token": "withoutInitiator",
+      "paths": ["dsh-agent/lib"],
+      "hint": "agents.withoutInitiator 改名或移除：启动唤醒会继承无关的发起者归属"
+    },
+    {
+      "id": "session-flush",
+      "plugin": "dsh-wake-parent-on-subagent-restart",
+      "token": "flush",
+      "paths": ["dsh-session-store/lib"],
+      "hint": "sessions.flush 改名或移除：恢复通知无法确认已写入会话日志，失败时不能留下重试标记"
+    },
+    {
+      "id": "session-turn-end-event",
+      "plugin": "dsh-wake-parent-on-subagent-restart",
+      "token": "turn/end",
+      "paths": ["dsh-session/lib", "dsh-agent-loop/lib"],
+      "hint": "turn/end 事件改名或移除：无法知道主会话已结束回合，待处理条目的确认清理与中断跳过都会失效"
+    },
+    {
+      "id": "workspace-archived-sessions",
+      "plugin": "dsh-wake-parent-on-subagent-restart",
+      "token": "archivedSessionIds",
+      "paths": ["dsh-workspace/lib"],
+      "hint": "workspaceRegistry.archivedSessionIds 改名或移除：重启后可能唤醒用户已归档的会话"
+    },
+    {
+      "id": "storage-domain",
+      "plugin": "dsh-wake-parent-on-subagent-restart",
+      "token": "storageDomain",
+      "paths": ["dsh-storage-domain/lib"],
+      "hint": "storageDomain 服务改名或移除：待处理子智能体账本无法跨重启保存"
+    },
+    {
+      "id": "session-projection-register",
+      "plugin": "dsh-wake-parent-on-subagent-restart",
+      "token": "sessionProjections",
+      "paths": ["dsh-session-projection/lib"],
+      "hint": "sessionProjections 服务改名或移除：启动时无法读取主会话最新回合边界，无法区分空闲与被中断"
+    },
+    {
+      "id": "message-source-map",
+      "plugin": "dsh-wake-parent-on-subagent-restart",
+      "token": "MessageSourceMap",
+      "paths": ["dsh-llm/lib"],
+      "hint": "LLM 消息来源扩展点改名或移除：恢复通知的来源类型声明失效，无法把通知与用户/子智能体发言区分"
+    }
+  ]
+}

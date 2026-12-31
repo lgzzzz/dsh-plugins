@@ -1,0 +1,5 @@
+# dsh-wake-parent-on-subagent-restart 的挂载行：随 dsh.profile.bundles 自动挂载。
+# Host-only：记录未处理的子智能体，重启后唤醒等待它们的主智能体。
+- insert:
+    - id: dsh-wake-parent-on-subagent-restart
+      name: dsh-wake-parent-on-subagent-restart
