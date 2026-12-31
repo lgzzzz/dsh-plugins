@@ -16,8 +16,8 @@ import { readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import type { AncestorPolicyOptions, ProtectedEntry } from './paths.ts'
-import { ancestorDenial, canonicalize, matchProtectedAll, statIfExists, textMentions } from './paths.ts'
+import type { ProtectedEntry } from './paths.ts'
+import { canonicalize, matchProtectedAll, textMentions } from './paths.ts'
 import type { ToolGuardHit, ToolGuardOptions } from './tools.ts'
 
 /** 新建 / 修改连接的工具：参数里直接带 host / url。 */
@@ -70,14 +70,6 @@ function truncate(value: string): string {
   return value.length <= MAX_EVIDENCE ? value : `${value.slice(0, MAX_EVIDENCE)}…`
 }
 
-/** 祖先策略参数；缺省时用契约默认值（grep=deny，paths=inherit）。 */
-function ancestorPolicy(options: ToolGuardOptions): AncestorPolicyOptions {
-  return {
-    grepAncestor: options.grepAncestor ?? 'deny',
-    pathsAncestor: options.pathsAncestor ?? 'inherit',
-  }
-}
-
 /** 展开 `~`、`~/`、`~\`（与 workbench 的 `expandHome` 一致）。 */
 function expandHome(value: string): string {
   if (value === '~') return homedir()
@@ -128,11 +120,6 @@ function resolveSqlitePath(value: string): string {
   return isAbsolute(path) ? path : resolve(process.cwd(), path)
 }
 
-/** 候选路径是否存在且为目录（只有目录才做祖先 / 范围判定）。 */
-function isExistingDirectory(path: string): boolean {
-  return statIfExists(path)?.isDirectory() === true
-}
-
 /**
  * 检查一个 SQLite host 路径（按 workbench 规则解析后 realpath）。
  * @returns 命中时 evidence 为原始 host 形式。
@@ -142,11 +129,6 @@ function checkSqliteHost(host: string, options: ToolGuardOptions): ToolGuardHit 
   const canonical = canonicalize(absolute)
   const [entry] = matchProtectedAll(options.entries, canonical)
   if (entry !== undefined) return { kind: 'read', entry, evidence: host }
-  // 普通数据库文件落在 folder 规则根内部不算祖先命中，只有目录才按策略判定。
-  if (isExistingDirectory(canonical)) {
-    const denial = ancestorDenial(options.entries, canonical, ancestorPolicy(options))
-    if (denial !== undefined) return { kind: 'read', entry: denial, evidence: host }
-  }
   return undefined
 }
 
@@ -202,10 +184,6 @@ function checkDbUrl(url: string, options: ToolGuardOptions): ToolGuardHit | unde
       const canonical = canonicalize(absolute)
       const [entry] = matchProtectedAll(options.entries, canonical)
       if (entry !== undefined) return { kind: 'read', entry, evidence: absolute }
-      if (isExistingDirectory(canonical)) {
-        const denial = ancestorDenial(options.entries, canonical, ancestorPolicy(options))
-        if (denial !== undefined) return { kind: 'read', entry: denial, evidence: absolute }
-      }
     }
   }
   const mentioned = textMentions(url, options.entries)

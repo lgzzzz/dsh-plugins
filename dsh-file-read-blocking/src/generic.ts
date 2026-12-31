@@ -6,7 +6,7 @@
  *   - 其它字符串先做受保护路径的字面量比对（`textMentions`，覆盖绝对 / `~` / `$HOME` /
  *     realpath / file URL / 百分号编码），再在「key 像路径」或「值像路径」时按文件系统
  *     语义解析（file URL、百分号解码、`~` / `$HOME` 展开、相对会话 cwd、realpath），
- *     用 `matchProtectedAll` / `ancestorDenial` 判定。
+ *     再用 `matchProtectedAll` 判定。
  *
  * 对象 key 本身出现受保护路径字面量也拒绝（例如 `{ "/x/secret": "..." }`）。
  * 遍历限制深度与节点数，避免异常参数把扫描拖死。
@@ -15,8 +15,8 @@
 import { homedir } from 'node:os'
 import { isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import type { AncestorPolicyOptions, ProtectedEntry } from './paths.ts'
-import { ancestorDenial, canonicalize, matchProtectedAll, statIfExists, textMentions } from './paths.ts'
+import type { ProtectedEntry } from './paths.ts'
+import { canonicalize, matchProtectedAll, textMentions } from './paths.ts'
 import { scanShell } from './shell.ts'
 import type { ToolGuardHit, ToolGuardOptions } from './tools.ts'
 
@@ -60,14 +60,6 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 /** evidence 截断：只保留前 `MAX_EVIDENCE` 个字符。 */
 function truncate(value: string): string {
   return value.length <= MAX_EVIDENCE ? value : `${value.slice(0, MAX_EVIDENCE)}…`
-}
-
-/** 祖先策略参数；缺省时用契约默认值（grep=deny，paths=inherit）。 */
-function ancestorPolicy(options: ToolGuardOptions): AncestorPolicyOptions {
-  return {
-    grepAncestor: options.grepAncestor ?? 'deny',
-    pathsAncestor: options.pathsAncestor ?? 'inherit',
-  }
 }
 
 /** 非 file 的 URL（`http://`、`postgres://` 等）：不当成文件路径解析。 */
@@ -151,7 +143,7 @@ function resolveCandidate(value: string, cwd: string): string | undefined {
   return isAbsolute(candidate) ? resolve(candidate) : resolve(cwd, candidate)
 }
 
-/** 解析后的路径判定：直接命中，或候选路径是已存在目录时的祖先策略拒绝。 */
+/** 解析后的路径判定：直接命中受保护条目才拒绝。 */
 function checkResolvedPath(
   absolute: string,
   options: ToolGuardOptions,
@@ -159,12 +151,6 @@ function checkResolvedPath(
   const canonical = canonicalize(absolute)
   const [entry] = matchProtectedAll(options.entries, canonical)
   if (entry !== undefined) return { kind: 'read', entry, evidence: absolute }
-  // 只有目录才按祖先 / 范围判定：`protectedUnderAll` 对 folders 规则是双向的，
-  // 规则根内的普通文件不是「祖先」，不能因默认 grepAncestor=deny 被拒。
-  if (statIfExists(canonical)?.isDirectory() === true) {
-    const denial = ancestorDenial(options.entries, canonical, ancestorPolicy(options))
-    if (denial !== undefined) return { kind: 'read', entry: denial, evidence: absolute }
-  }
   return undefined
 }
 
@@ -182,8 +168,6 @@ function inspectString(
     const hit = scanShell(value, cwd, {
       entries: options.entries,
       protectMutations: options.protectMutations,
-      grepAncestor: options.grepAncestor ?? 'deny',
-      pathsAncestor: options.pathsAncestor ?? 'inherit',
     })
     if (hit === undefined) return undefined
     return { kind: hit.kind, entry: hit.entry, evidence: hit.evidence }

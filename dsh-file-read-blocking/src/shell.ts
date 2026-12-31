@@ -8,8 +8,7 @@
  * `source 脚本`、`bash 脚本`、`python -c '…'` 继续向内解析；`$(…)`、反引号、`<(...)` 与
  * `… | sh` 的载荷单独取出来递归。
  * 命令词本身是路径形态时按受保护路径判定；脚本类命令先检查脚本路径本身（内容为空也拦），
- * 再扫描脚本内容；直接命中之外的祖先 / 范围命中按 `grepAncestor` / `pathsAncestor` 策略判定，
- * 变更访问祖先（`writeAncestorDenial`）无条件拒绝。
+ * 再扫描脚本内容；只有直接命中受保护路径的文件或目录（目录含整棵子树）才拒绝。
  *
  * 判不了的部分（heredoc 正文、变量拼出来的命令、非 shell 解释器里动态构造的路径）
  * 由索引里的提示词兜底；这里只做「宁可多拦」的静态解析。
@@ -19,14 +18,11 @@ import { globSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, isAbsolute, join, resolve } from 'node:path'
 import {
-  ancestorDenial,
   canonicalize,
   matchProtectedAll,
   normalizeText,
   statIfExists,
   textMentions,
-  writeAncestorDenial,
-  type AncestorPolicyOptions,
   type ProtectedEntry,
 } from './paths.ts'
 
@@ -43,10 +39,6 @@ export interface ShellScanOptions {
   readonly entries: readonly ProtectedEntry[]
   /** 变更访问与内容访问一起保护；`false` 时只看内容访问。 */
   readonly protectMutations: boolean
-  /** folder 条目的祖先策略；默认 `deny`。 */
-  readonly grepAncestor?: 'allow' | 'deny'
-  /** 显式 paths 条目的祖先策略；默认 `inherit`（继承 `grepAncestor`）。 */
-  readonly pathsAncestor?: 'allow' | 'deny' | 'inherit'
 }
 
 /** 解析深度与规模上限，防止恶意或异常命令把扫描拖死。 */
@@ -388,14 +380,6 @@ interface PathKinds {
   write: boolean
 }
 
-/** 把 shell 扫描选项里的祖先策略补上默认值。 */
-function ancestorOptionsOf(options: ShellScanOptions): AncestorPolicyOptions {
-  return {
-    grepAncestor: options.grepAncestor ?? 'deny',
-    pathsAncestor: options.pathsAncestor ?? 'inherit',
-  }
-}
-
 /** 找出命令同时携带的内容访问 / 列目录 / 变更访问语义。 */
 function commandKinds(base: string, args: readonly string[]): PathKinds {
   const inPlace = (base === 'sed' || base === 'perl' || base === 'awk' || base === 'sort')
@@ -538,17 +522,6 @@ function checkPath(
         if (needsListing && entry.listable !== true && exists) return { kind: 'read', entry, evidence: absolute }
         if (needsWrite) return { kind: 'write', entry, evidence: absolute }
       }
-      continue
-    }
-    // 直接命中未中时看祖先：只有已存在的目录才可能是包含受保护条目的搜索 / 列目录范围，
-    // 普通文件不可能是范围本身；内容访问 / 列目录按条目策略，变更访问祖先无条件拒绝。
-    if ((needsContent || needsListing) && info?.isDirectory() === true) {
-      const denied = ancestorDenial(options.entries, canonical, ancestorOptionsOf(options))
-      if (denied !== undefined) return { kind: 'read', entry: denied, evidence: absolute }
-    }
-    if (needsWrite) {
-      const nested = writeAncestorDenial(options.entries, canonical)
-      if (nested !== undefined) return { kind: 'write', entry: nested, evidence: absolute }
     }
   }
   return undefined

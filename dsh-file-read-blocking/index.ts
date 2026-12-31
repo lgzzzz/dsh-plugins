@@ -47,26 +47,10 @@ export const Config = z.object({
   })).default([]),
   /** 连新建 / 修改 / 删除也一起拒绝；默认开启。 */
   protectMutations: z.boolean().default(true),
-  /** `grep` 的搜索范围包含受保护路径时：`deny` 拒绝整次搜索（默认），`allow` 放行。 */
-  grepAncestor: z.union([z.const('deny'), z.const('allow')]).default('deny'),
-  /**
-   * 显式 `paths` 条目的祖先策略：`deny` 拒绝访问受保护路径的祖先目录，
-   * `allow` 放行，`inherit`（默认）继承 `grepAncestor`。`folders` 条目始终用 `grepAncestor`。
-   */
-  pathsAncestor: z.union([z.const('allow'), z.const('deny'), z.const('inherit')]).default('inherit'),
 })
 
 /** 把命中翻译成拒绝决定。 */
 function denialOf(hit: ToolGuardHit): PreToolDecision {
-  if (hit.viaScope === true) {
-    return {
-      kind: 'deny',
-      reason:
-        `访问被拒绝：「${hit.evidence}」的范围内包含受保护路径「${hit.entry.input}」；`
-        + '受 dsh-file-read-blocking 保护。请把搜索范围收窄到不含该路径的目录，'
-        + '或先请用户调整插件配置。',
-    }
-  }
   return {
     kind: 'deny',
     reason:
@@ -92,8 +76,6 @@ export function apply(ctx: Context, config: unknown): void {
   const guardOptions: FsGuardOptions = {
     entries,
     protectMutations: options.protectMutations,
-    grepAncestor: options.grepAncestor,
-    pathsAncestor: options.pathsAncestor,
   }
 
   ctx.on('tools/pre-execute', async (exec, next) => {
@@ -101,8 +83,7 @@ export function apply(ctx: Context, config: unknown): void {
     const hit = inspectToolCall(exec.name, exec.arguments, cwd, guardOptions)
     if (hit === undefined) return await next()
     ctx.logger.warn(
-      `[dsh-file-read-blocking] 拒绝 ${exec.name}：访问 ${hit.evidence}`
-      + `${hit.viaScope === true ? '（搜索范围包含受保护路径）' : ''}`,
+      `[dsh-file-read-blocking] 拒绝 ${exec.name}：访问 ${hit.evidence}`,
     )
     return denialOf(hit)
   })

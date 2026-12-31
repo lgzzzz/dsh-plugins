@@ -121,7 +121,6 @@ const baseGuard = createHarness({
 const folderGuard = createHarness({
   config: {
     folders: [{ root: ws.repo, names: ['tmp'], listing: 'allow' }],
-    grepAncestor: 'deny',
   },
   cwd: ws.root,
 })
@@ -146,7 +145,7 @@ await withEnv({ DSH_HOME: dshMain, HOME: tempHome }, async () => {
     await denied(baseGuard, name, { id: 'sqlite-secret' }, `${name} 按 id 命中受保护 sqlite host`)
   }
   await denied(baseGuard, 'db_query', { id: 'sqlite-secret-dir', sql: 'SELECT 1' }, 'id 指向受保护目录')
-  await denied(baseGuard, 'db_query', { id: 'sqlite-ancestor', sql: 'SELECT 1' }, 'id 指向已存在目录祖先')
+  await allowed(baseGuard, 'db_query', { id: 'sqlite-ancestor', sql: 'SELECT 1' }, 'id 指向目录祖先放行')
   await allowed(baseGuard, 'db_query', { id: 'no-type-secret', sql: 'SELECT 1' }, '记录缺 type 不按 sqlite 处理')
   await allowed(baseGuard, 'db_query', { id: 'sqlite-public', sql: 'SELECT 1' }, 'id 指向普通 sqlite 文件')
   await allowed(baseGuard, 'db_connection_test', { id: 'sqlite-no-host' }, '记录缺 host 跳过')
@@ -159,7 +158,7 @@ await withEnv({ DSH_HOME: dshMain, HOME: tempHome }, async () => {
   await denied(baseGuard, 'db_connection_create', { type: 'sqlite', host: ws.secret, password: 'CREATE_PASSWORD_LEAK' }, 'create sqlite host 绝对路径')
   await denied(baseGuard, 'db_connection_create', { type: 'sqlite', host: relSecret }, 'create sqlite host 相对 process.cwd()')
   await denied(baseGuard, 'db_connection_create', { type: 'sqlite', host: ws.secretDir }, 'create sqlite host 受保护目录')
-  await denied(baseGuard, 'db_connection_create', { type: 'sqlite', host: ws.root }, 'create sqlite host 已存在目录祖先')
+  await allowed(baseGuard, 'db_connection_create', { type: 'sqlite', host: ws.root }, 'create sqlite host 目录祖先放行')
   await allowed(baseGuard, 'db_connection_create', { type: 'sqlite', host: 'secret.txt' }, 'sqlite host 相对路径不按会话 cwd 解析')
   await allowed(baseGuard, 'db_connection_create', { type: 'sqlite', host: ws.publicFile }, 'sqlite host 指向普通文件')
   await allowed(baseGuard, 'db_connection_create', { type: 'sqlite', host: ws.root + '/unprotected.db' }, 'sqlite host 指向祖先目录下的新文件')
@@ -194,7 +193,7 @@ await withEnv({ DSH_HOME: dshMain, HOME: tempHome }, async () => {
   await denied(baseGuard, 'db_query', { sql: `ATTACH '${spaceFile.replaceAll(' ', '%20')}' AS x` }, 'sql 空格百分号字面量')
   await allowed(baseGuard, 'db_query', { id: 'sqlite-public', sql: 'SELECT 1' }, 'sql 无关')
 
-  // ---- folder 规则下的 sqlite host：根内普通文件放行，目录祖先 / 受保护目录拒绝 ----
+  // ---- folder 规则下的 sqlite host：根内普通文件 / 普通目录放行，命中的 tmp 目录拒绝 ----
   const dshFolder = join(tempHome, 'dsh-folder')
   writeConnections(dshFolder, {
     connections: [
@@ -205,10 +204,10 @@ await withEnv({ DSH_HOME: dshMain, HOME: tempHome }, async () => {
   })
   await withEnv({ DSH_HOME: dshFolder, HOME: tempHome }, async () => {
     await allowed(folderGuard, 'db_query', { id: 'folder-normal', sql: 'SELECT 1' }, 'folder 根内普通文件 host 放行')
-    await denied(folderGuard, 'db_query', { id: 'folder-dir', sql: 'SELECT 1' }, 'folder 内目录祖先 host 拒绝')
+    await allowed(folderGuard, 'db_query', { id: 'folder-dir', sql: 'SELECT 1' }, 'folder 内普通目录 host 放行')
     await denied(folderGuard, 'db_query', { id: 'folder-tmp', sql: 'SELECT 1' }, 'folder 受保护目录 host 拒绝')
     await allowed(folderGuard, 'db_connection_create', { type: 'sqlite', host: ws.repoNormal }, 'create host folder 根内普通文件放行')
-    await denied(folderGuard, 'db_connection_create', { type: 'sqlite', host: ws.repoSub }, 'create host folder 内目录祖先拒绝')
+    await allowed(folderGuard, 'db_connection_create', { type: 'sqlite', host: ws.repoSub }, 'create host folder 内普通目录放行')
     await denied(folderGuard, 'db_connection_create', { type: 'sqlite', host: ws.repoTmp }, 'create host folder 受保护目录拒绝')
   })
 })

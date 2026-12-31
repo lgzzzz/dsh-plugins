@@ -21,8 +21,6 @@
 #           names: [dbx]
 #           listing: deny
 #       protectMutations: true
-#       grepAncestor: allow         # 默认 deny：folders 条目的目录祖先 / 范围命中时拒绝
-#       pathsAncestor: deny         # 默认 inherit：paths 条目的目录祖先沿用 grepAncestor
 #
 # 包名 / patch id / patch name / 导出 name 四者的分工见 docs/plugin-naming.md。
 - insert:

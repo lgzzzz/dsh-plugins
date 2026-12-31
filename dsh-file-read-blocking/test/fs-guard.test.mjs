@@ -1,7 +1,7 @@
 /**
  * ctx.fs 守卫（假 fs 服务，方法都在原型上）：
  *   - 工具执行内 / 外；内容访问、元数据 / 列目录（listing allow/deny）、变更访问、移动；
- *   - 祖先判定只对已存在目录生效，`pathsAncestor` / `grepAncestor`、`protectMutations`；
+ *   - 只拒绝直接命中的受保护路径，祖先目录 / 范围放行；`protectMutations`；
  *   - 相对路径按 store.cwd 与 `opts.cwd` / `fs.config.cwd`；
  *   - `processPath` / displayPath 目标解析；restore / dispose / 服务替换；
  *   - 空 entries / 没有 ctx.inject 时的防御。
@@ -120,7 +120,7 @@ for (const method of CONTENT_READS) {
   await expectReject(targetKey, () => targetKeyFake.fs.readText({ targetKey: 'secret.txt' }), /访问被拒绝/, 'processPath 抛错时退回 targetKey')
 }
 
-// ---- 元数据 / 列目录：显式 paths 条目不可列，目录祖先按 pathsAncestor ----
+// ---- 元数据 / 列目录：显式 paths 条目直接命中不可列，祖先目录放行 ----
 for (const name of ['stat', 'listDir', 'watch']) {
   baseFake.calls.length = 0
   await expectReject(base, () => baseFake.fs[name](ws.secretDir), /访问被拒绝/, `${name} 直接命中受保护目录`)
@@ -131,74 +131,33 @@ await expectReject(base, () => baseFake.fs.lstat(ws.secretDir, { cwd: ws.root })
 assert.equal(methodCalled(baseFake, 'lstat'), false, 'lstat 直接拒绝不调用原方法')
 await expectReject(base, () => baseFake.fs.stat(ws.secret), /访问被拒绝/, 'stat 直接命中受保护文件')
 
-baseFake.calls.length = 0
-await expectReject(base, () => baseFake.fs.stat(ws.root), /访问被拒绝/, 'stat 目录祖先按 pathsAncestor=deny')
-assert.equal(methodCalled(baseFake, 'stat'), true, 'stat 目录祖先先调原方法判断目录类型')
-baseFake.calls.length = 0
-await expectReject(base, () => baseFake.fs.listDir(ws.root), /访问被拒绝/, 'listDir 目录祖先按 pathsAncestor=deny')
-assert.equal(methodCalled(baseFake, 'listDir'), false, 'listDir 祖先在调用前拒绝')
-await expectReject(base, () => baseFake.fs.watch(ws.root), /访问被拒绝/, 'watch 目录祖先按 pathsAncestor=deny')
-await expectReject(base, () => baseFake.fs.lstat(ws.root), /访问被拒绝/, 'lstat 目录祖先按 pathsAncestor=deny')
+// 祖先目录放行。
+await expectAllowInTool(base, () => baseFake.fs.stat(ws.root), 'stat 祖先目录放行')
+await expectAllowInTool(base, () => baseFake.fs.listDir(ws.root), 'listDir 祖先目录放行')
+await expectAllowInTool(base, () => baseFake.fs.watch(ws.root), 'watch 祖先目录放行')
+await expectAllowInTool(base, () => baseFake.fs.lstat(ws.root), 'lstat 祖先目录放行')
 
-// denyList 两个分支的拒绝消息都以「访问被拒绝：」开头。
-for (const [label, call] of [
-  ['直接命中', () => baseFake.fs.listDir(ws.secretDir)],
-  ['目录祖先', () => baseFake.fs.listDir(ws.root)],
-]) {
-  await assert.rejects(
-    () => base.runInTool(call),
-    (error) => {
-      assert.ok(error.message.startsWith('访问被拒绝：'), `denyList ${label} 拒绝消息以「访问被拒绝：」开头：${error.message}`)
-      return true
-    },
-  )
-}
+// 直接命中的拒绝消息以「访问被拒绝：」开头。
+await assert.rejects(
+  () => base.runInTool(() => baseFake.fs.listDir(ws.secretDir)),
+  (error) => {
+    assert.ok(error.message.startsWith('访问被拒绝：'), `denyList 拒绝消息以「访问被拒绝：」开头：${error.message}`)
+    return true
+  },
+)
 
-// 普通文件不是祖先范围：stat / lstat / listDir / watch 都放行。
-await expectAllowInTool(base, () => baseFake.fs.stat(ws.publicFile), 'stat 普通文件（非目录祖先）')
-await expectAllowInTool(base, () => baseFake.fs.lstat(ws.publicFile), 'lstat 普通文件（非目录祖先）')
-await expectAllowInTool(base, () => baseFake.fs.listDir(ws.publicFile), 'listDir 普通文件（非目录祖先）')
-await expectAllowInTool(base, () => baseFake.fs.watch(ws.publicFile), 'watch 普通文件（非目录祖先）')
+// 普通文件：stat / lstat / listDir / watch 都放行。
+await expectAllowInTool(base, () => baseFake.fs.stat(ws.publicFile), 'stat 普通文件')
+await expectAllowInTool(base, () => baseFake.fs.lstat(ws.publicFile), 'lstat 普通文件')
+await expectAllowInTool(base, () => baseFake.fs.listDir(ws.publicFile), 'listDir 普通文件')
+await expectAllowInTool(base, () => baseFake.fs.watch(ws.publicFile), 'watch 普通文件')
 
-// pathsAncestor 组合。
-{
-  const allowFake = createFakeFs({ config: { cwd: ws.root } })
-  const allowGuard = createHarness({
-    config: { paths: [ws.secret], grepAncestor: 'allow', pathsAncestor: 'allow' },
-    cwd: ws.root,
-    fs: allowFake.fs,
-  })
-  await expectAllowInTool(allowGuard, () => allowFake.fs.stat(ws.root), 'pathsAncestor=allow：stat 目录祖先放行')
-  await expectAllowInTool(allowGuard, () => allowFake.fs.listDir(ws.root), 'pathsAncestor=allow：listDir 目录祖先放行')
-  await expectAllowInTool(allowGuard, () => allowFake.fs.watch(ws.root), 'pathsAncestor=allow：watch 目录祖先放行')
-  await expectAllowInTool(allowGuard, () => allowFake.fs.lstat(ws.root), 'pathsAncestor=allow：lstat 目录祖先放行')
-}
-{
-  const denyFake = createFakeFs({ config: { cwd: ws.root } })
-  const denyGuard = createHarness({
-    config: { paths: [ws.secret], grepAncestor: 'allow', pathsAncestor: 'deny' },
-    cwd: ws.root,
-    fs: denyFake.fs,
-  })
-  await expectReject(denyGuard, () => denyFake.fs.stat(ws.root), /访问被拒绝/, 'grepAncestor=allow + pathsAncestor=deny：目录祖先拒绝')
-}
-{
-  const allowFake = createFakeFs({ config: { cwd: ws.root } })
-  const allowGuard = createHarness({
-    config: { paths: [ws.secret], grepAncestor: 'deny', pathsAncestor: 'allow' },
-    cwd: ws.root,
-    fs: allowFake.fs,
-  })
-  await expectAllowInTool(allowGuard, () => allowFake.fs.stat(ws.root), 'grepAncestor=deny + pathsAncestor=allow：目录祖先放行')
-}
-
-// ---- folder 规则：listing=allow / deny、grepAncestor 祖先、规则根内普通文件 ----
+// ---- folder 规则：listing=allow / deny、只拒命中 tmp 目录及其子树 ----
 {
   const folderFake = createFakeFs({ config: { cwd: ws.root } })
   const folder = createHarness({
     config: {
       folders: [{ root: ws.repo, names: ['tmp', '.tmp'], listing: 'allow' }],
-      grepAncestor: 'deny',
     },
     cwd: ws.root,
     fs: folderFake.fs,
@@ -212,12 +171,12 @@ await expectAllowInTool(base, () => baseFake.fs.watch(ws.publicFile), 'watch 普
   await expectAllowInTool(folder, () => folderFake.fs.listDir(ws.repoTmpNested), 'listing=allow：listDir tmp 子目录')
   await expectReject(folder, () => folderFake.fs.readText(ws.repoTmpFile), /访问被拒绝/, 'listing=allow：仍拒绝内容访问 tmp')
 
-  // grepAncestor=deny：目录祖先拒绝；规则根内普通文件放行。
-  await expectReject(folder, () => folderFake.fs.stat(ws.repoSub), /访问被拒绝/, 'folder 目录祖先 stat 拒绝')
-  await expectReject(folder, () => folderFake.fs.listDir(ws.repoSub), /访问被拒绝/, 'folder 目录祖先 listDir 拒绝')
-  await expectReject(folder, () => folderFake.fs.watch(ws.repoSub), /访问被拒绝/, 'folder 目录祖先 watch 拒绝')
-  await expectReject(folder, () => folderFake.fs.stat(ws.repo), /访问被拒绝/, 'folder 规则根 stat 拒绝')
-  await expectReject(folder, () => folderFake.fs.listDir(ws.repo), /访问被拒绝/, 'folder 规则根 listDir 拒绝')
+  // 规则根与规则根内普通目录放行；规则根内普通文件放行。
+  await expectAllowInTool(folder, () => folderFake.fs.stat(ws.repoSub), 'folder 规则根内普通目录 stat 放行')
+  await expectAllowInTool(folder, () => folderFake.fs.listDir(ws.repoSub), 'folder 规则根内普通目录 listDir 放行')
+  await expectAllowInTool(folder, () => folderFake.fs.watch(ws.repoSub), 'folder 规则根内普通目录 watch 放行')
+  await expectAllowInTool(folder, () => folderFake.fs.stat(ws.repo), 'folder 规则根 stat 放行')
+  await expectAllowInTool(folder, () => folderFake.fs.listDir(ws.repo), 'folder 规则根 listDir 放行')
   await expectAllowInTool(folder, () => folderFake.fs.stat(ws.repoNormal), 'folder 根内普通文件 stat 放行')
   await expectAllowInTool(folder, () => folderFake.fs.lstat(ws.repoNormal, { cwd: ws.root }), 'folder 根内普通文件 lstat 放行')
   await expectAllowInTool(folder, () => folderFake.fs.listDir(ws.repoNormal), 'folder 根内普通文件 listDir 放行')
@@ -227,7 +186,7 @@ await expectAllowInTool(base, () => baseFake.fs.watch(ws.publicFile), 'watch 普
   // moveFile 在 folder 规则下：source 按内容访问、destination 按变更访问。
   await expectReject(folder, () => folderFake.fs.moveFile(ws.repoTmpFile, ws.publicFile), /访问被拒绝/, 'folder moveFile source tmp 文件')
   await expectReject(folder, () => folderFake.fs.moveFile(ws.publicFile, ws.repoTmpFile), /访问被拒绝/, 'folder moveFile destination tmp 文件')
-  await expectReject(folder, () => folderFake.fs.moveFile(ws.publicFile, ws.repo), /访问被拒绝/, 'folder moveFile destination 规则根变更访问祖先')
+  await expectAllowInTool(folder, () => folderFake.fs.moveFile(ws.publicFile, ws.repo), 'folder moveFile destination 规则根放行')
   await expectAllowInTool(folder, () => folderFake.fs.moveFile(ws.repoNormal, join(ws.repoSub, 'moved.txt')), 'folder moveFile 规则根内普通文件放行')
 }
 {
@@ -246,7 +205,7 @@ await expectAllowInTool(base, () => baseFake.fs.watch(ws.publicFile), 'watch 普
   await expectAllowInTool(hidden, () => hiddenFake.fs.readText(ws.repoNormal), 'listing=deny：规则根内普通文件内容访问放行')
   await expectAllowInTool(hidden, () => hiddenFake.fs.writeText(ws.repoNormal), 'listing=deny：规则根内普通文件变更访问放行')
   await expectAllowInTool(hidden, () => hiddenFake.fs.writeText(join(ws.repoSub, 'fresh.txt')), 'listing=deny：规则根内子目录新文件变更访问放行')
-  await expectReject(hidden, () => hiddenFake.fs.stat(ws.repoSub), /访问被拒绝/, 'listing=deny：目录祖先 stat 拒绝')
+  await expectAllowInTool(hidden, () => hiddenFake.fs.stat(ws.repoSub), 'listing=deny：规则根内普通目录 stat 放行')
   await expectReject(hidden, () => hiddenFake.fs.readText(ws.repoTmpFile), /访问被拒绝/, 'listing=deny：内容访问 tmp 拒绝')
 }
 {
@@ -265,31 +224,32 @@ await expectAllowInTool(base, () => baseFake.fs.watch(ws.publicFile), 'watch 普
   await expectReject(mixed, () => mixedFake.fs.readText(ws.repoTmpFile), /访问被拒绝/, '直接命中多个条目内容访问仍拒绝')
 }
 {
-  // folder 祖先用 grepAncestor；同一 harness 里的显式 paths 用 pathsAncestor。
+  // 同一 harness 下的 folder 规则根内目录与显式 paths 祖先目录都放行。
   const mixedFake = createFakeFs({ config: { cwd: ws.root } })
   const mixed = createHarness({
     config: {
       paths: [ws.secret],
       folders: [{ root: ws.repo, names: ['tmp'], listing: 'allow' }],
-      grepAncestor: 'allow',
-      pathsAncestor: 'deny',
     },
     cwd: ws.root,
     fs: mixedFake.fs,
   })
-  await expectAllowInTool(mixed, () => mixedFake.fs.listDir(ws.repoSub), 'folder 祖先跟随 grepAncestor=allow')
-  await expectAllowInTool(mixed, () => mixedFake.fs.stat(ws.repoSub), 'folder 祖先 stat 跟随 grepAncestor=allow')
-  await expectReject(mixed, () => mixedFake.fs.listDir(ws.root), /访问被拒绝/, '显式 paths 祖先跟随 pathsAncestor=deny')
-  await expectReject(mixed, () => mixedFake.fs.stat(ws.root), /访问被拒绝/, '显式 paths 目录祖先 stat 拒绝')
+  await expectAllowInTool(mixed, () => mixedFake.fs.listDir(ws.repoSub), 'folder 规则根内普通目录 listDir 放行')
+  await expectAllowInTool(mixed, () => mixedFake.fs.stat(ws.repoSub), 'folder 规则根内普通目录 stat 放行')
+  await expectAllowInTool(mixed, () => mixedFake.fs.listDir(ws.root), '显式 paths 祖先目录 listDir 放行')
+  await expectAllowInTool(mixed, () => mixedFake.fs.stat(ws.root), '显式 paths 祖先目录 stat 放行')
 }
 
-// ---- 变更访问：protectMutations 时直接命中与变更访问祖先都拒绝；folder 根内普通文件变更访问放行 ----
+// ---- 变更访问：protectMutations 时只拒直接命中；祖先目录与普通文件放行 ----
 for (const method of WRITE_METHODS) {
   baseFake.calls.length = 0
   await expectReject(base, () => baseFake.fs[method](ws.secret), /访问被拒绝/, `${method} 变更访问受保护文件`)
   assert.equal(methodCalled(baseFake, method), false, `${method} 直接拒绝不调用原方法`)
   await expectReject(base, () => baseFake.fs[method](join(ws.secretDir, 'new.txt')), /访问被拒绝/, `${method} 在受保护目录内新建`)
-  await expectReject(base, () => baseFake.fs[method](ws.root), /访问被拒绝/, `${method} 变更访问目录祖先`)
+  baseFake.calls.length = 0
+  const ancestorResult = await expectAllowInTool(base, () => baseFake.fs[method](ws.root), `${method} 变更访问祖先目录放行`)
+  assert.notEqual(ancestorResult, undefined, `${method} 变更访问祖先目录返回原结果`)
+  assert.equal(methodCalled(baseFake, method), true, `${method} 变更访问祖先目录调用原方法`)
   await expectReject(base, () => baseFake.fs[method]('secret.txt'), /访问被拒绝/, `${method} 相对路径变更访问`)
   await expectReject(base, () => baseFake.fs[method]({ displayPath: 'secrets/new.txt' }), /访问被拒绝/, `${method} FsTarget`)
 
@@ -299,7 +259,7 @@ for (const method of WRITE_METHODS) {
   assert.equal(methodCalled(baseFake, method), true, `${method} 变更访问普通文件调用原方法`)
 }
 {
-  // protectMutations=false：变更访问与变更访问祖先放行，内容访问 / moveFile source 仍拒绝。
+  // protectMutations=false：变更访问放行，内容访问 / moveFile source 仍拒绝。
   const readOnlyFake = createFakeFs({ config: { cwd: ws.root } })
   const readOnly = createHarness({
     config: { paths: [ws.secret, ws.secretDir], protectMutations: false },
@@ -308,18 +268,17 @@ for (const method of WRITE_METHODS) {
   })
   await expectAllowInTool(readOnly, () => readOnlyFake.fs.writeText(ws.secret), 'protectMutations=false：变更访问受保护文件放行')
   await expectAllowInTool(readOnly, () => readOnlyFake.fs.deleteFile(ws.secret), 'protectMutations=false：删受保护文件放行')
-  await expectAllowInTool(readOnly, () => readOnlyFake.fs.writeText(ws.root), 'protectMutations=false：变更访问祖先放行')
+  await expectAllowInTool(readOnly, () => readOnlyFake.fs.writeText(ws.root), 'protectMutations=false：变更访问祖先目录放行')
   await expectReject(readOnly, () => readOnlyFake.fs.readText(ws.secret), /访问被拒绝/, 'protectMutations=false：内容访问仍拒绝')
   await expectReject(readOnly, () => readOnlyFake.fs.moveFile(ws.secret, ws.publicFile), /访问被拒绝/, 'protectMutations=false：moveFile source 仍拒绝')
   await expectAllowInTool(readOnly, () => readOnlyFake.fs.moveFile(ws.publicFile, ws.secret), 'protectMutations=false：moveFile destination 变更访问放行')
 }
 {
-  // folder 规则根内普通文件 / 子目录变更访问不算变更访问祖先；规则根及其父目录变更访问拒绝。
+  // folder 规则根、规则根内普通文件 / 子目录、规则根父目录变更访问都放行；命中的 tmp 子树拒绝。
   const folderFake = createFakeFs({ config: { cwd: ws.root } })
   const folder = createHarness({
     config: {
       folders: [{ root: ws.repo, names: ['tmp'], listing: 'allow' }],
-      grepAncestor: 'allow',
       protectMutations: true,
     },
     cwd: ws.root,
@@ -331,9 +290,9 @@ for (const method of WRITE_METHODS) {
   await expectAllowInTool(folder, () => folderFake.fs.deleteFile(join(ws.repoSub, 'fresh.txt')), 'folder 根内普通文件 deleteFile 放行')
   await expectReject(folder, () => folderFake.fs.writeText(ws.repoTmpFile), /访问被拒绝/, 'folder 受保护文件变更访问拒绝')
   await expectReject(folder, () => folderFake.fs.writeText(join(ws.repoTmp, 'new.txt')), /访问被拒绝/, 'folder 受保护目录内新建拒绝')
-  await expectReject(folder, () => folderFake.fs.writeText(ws.repo), /访问被拒绝/, 'folder 规则根变更访问祖先拒绝')
-  await expectReject(folder, () => folderFake.fs.writeText(ws.root), /访问被拒绝/, 'folder 规则根父目录变更访问祖先拒绝')
-  await expectReject(folder, () => folderFake.fs.deleteFile(ws.repo), /访问被拒绝/, 'folder 规则根 deleteFile 拒绝')
+  await expectAllowInTool(folder, () => folderFake.fs.writeText(ws.repo), 'folder 规则根变更访问放行')
+  await expectAllowInTool(folder, () => folderFake.fs.writeText(ws.root), 'folder 规则根父目录变更访问放行')
+  await expectAllowInTool(folder, () => folderFake.fs.deleteFile(ws.repo), 'folder 规则根 deleteFile 放行')
 }
 
 // ---- 相对路径解析：store.cwd、opts.cwd、fs.config.cwd ----
@@ -420,8 +379,6 @@ for (const method of WRITE_METHODS) {
   const restore = installFsGuard(directFake.fs, {
     entries: resolveProtectedPaths([ws.secret]),
     protectMutations: true,
-    grepAncestor: 'deny',
-    pathsAncestor: 'inherit',
   })
   assert.equal(Object.hasOwn(directFake.fs, 'readText'), true, 'installFsGuard 安装 wrapper')
   restore()
@@ -432,8 +389,6 @@ for (const method of WRITE_METHODS) {
   const noop = installFsGuard(noopFake.fs, {
     entries: [],
     protectMutations: true,
-    grepAncestor: 'deny',
-    pathsAncestor: 'inherit',
   })
   for (const name of GUARDED) {
     assert.equal(Object.hasOwn(noopFake.fs, name), false, `entries 为空时 installFsGuard 不包装：${name}`)

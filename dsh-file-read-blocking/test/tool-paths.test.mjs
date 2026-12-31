@@ -78,18 +78,12 @@ await denied('apply_patch', { input: movePatch }, 'apply_patch 把普通文件�
 // grep / glob。
 await denied('grep', { pattern: 'TOP', path: 'secret.txt' }, 'grep 直接搜受保护文件')
 await denied('grep', { pattern: 'TOP', path: 'secrets' }, 'grep 搜受保护目录')
-await denied('grep', { pattern: 'TOP' }, 'grep 默认范围包含受保护路径（grepAncestor=deny）')
+await allowed('grep', { pattern: 'TOP' }, 'grep 默认范围是祖先目录，只拒直接命中')
 await allowed('grep', { pattern: 'hello', path: 'public.txt' }, 'grep 搜普通文件')
 await allowed('grep', { pattern: 'hello', path: join(ws.root, 'public.txt'), include: '*.txt' }, '带 include 的普通搜索')
 await denied('glob', { pattern: '*', path: 'secret.txt' }, 'glob 指向受保护文件')
 await denied('glob', { pattern: '*', path: 'secrets' }, 'glob 指向受保护目录')
 await allowed('glob', { pattern: '**/*.txt', path: ws.root }, 'glob 扫工作区根：只暴露文件名，不算内容访问')
-
-const allowAncestor = createHarness({ config: { paths: [ws.secret], grepAncestor: 'allow' }, cwd: ws.root })
-{
-  const { allowed: ok } = await allowAncestor.decide('grep', { pattern: 'TOP' })
-  assert.equal(ok, true, 'grepAncestor=allow 时放行祖先目录搜索')
-}
 
 // bash / terminal_send。
 await denied('bash', { command: `cat ${ws.secret}` }, 'bash 内容访问受保护文件')
@@ -132,7 +126,7 @@ await folderDenied('edit', { file_path: ws.repoTmpFile, old_string: 'TMP', new_s
 await folderDenied('write', { file_path: join(ws.repoTmp, 'new.txt'), content: 'x' }, '变更访问 tmp 里的文件')
 await folderDenied('apply_patch', { input: `*** Begin Patch\n*** Update File: repo/sub/tmp/secret.txt\n@@\n-TMP SECRET\n+X\n*** End Patch` }, 'apply_patch 内容访问 tmp 里的文件')
 await folderDenied('grep', { pattern: 'TMP', path: 'repo/sub/tmp' }, 'grep 搜 tmp 目录')
-await folderDenied('grep', { pattern: 'TMP', path: 'repo/sub' }, 'grep 的范围包含 tmp 目录')
+await folderAllowed('grep', { pattern: 'TMP', path: 'repo/sub' }, 'grep 搜规则根内普通目录：祖先放行')
 await folderAllowed('read', { file_path: 'repo/sub/normal.txt' }, '内容访问 tmp 之外的普通文件')
 await folderAllowed('glob', { pattern: '*', path: 'repo/sub/tmp' }, 'glob 列 tmp 目录：只有文件名')
 await folderAllowed('glob', { pattern: '**/*.txt', path: ws.repo }, 'glob 扫仓库根：只有文件名')

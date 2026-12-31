@@ -2,7 +2,7 @@
  * 未知 / 未来工具的通用门禁：
  *   - 工具名不依赖白名单；嵌套对象 / 数组、路径键、相对路径、file URL、百分号编码、字面量；
  *   - 对象 key 里的受保护路径字面量；`command` / `cmd` / `shell` / `script` 字段交给 shell 解析；
- *   - 无关未知工具 / 非文件 URL 放行；祖先判定只对已存在目录生效。
+ *   - 无关未知工具 / 非文件 URL 放行；只拒直接命中受保护路径，祖先路径放行。
  */
 
 import assert from 'node:assert/strict'
@@ -68,7 +68,7 @@ await allowed('future_tool', { path: 'public%20file.txt' }, '百分号编码指�
   process.env.HOME = ws.root
   try {
     const homeGuard = createHarness({
-      config: { paths: [ws.secret], pathsAncestor: 'deny' },
+      config: { paths: [ws.secret] },
       cwd: '/nonexistent-cwd',
     })
     const homeDenied = async (args, why) => {
@@ -101,17 +101,17 @@ await denied('future_tool', { [spaceEncoded]: 'value' }, '对象 key 含百分�
 // ---- command / cmd / shell / script 字段走 shell 解析 ----
 await denied('future_tool', { command: `cat ${ws.secret}` }, 'command 字段走 shell 内容访问')
 await denied('future_tool', { nested: { cmd: `cat ${ws.secret}` } }, '嵌套 cmd 字段走 shell 内容访问')
-await denied('future_tool', { shell: `rm -rf ${ws.root}` }, 'shell 字段走 shell 变更访问祖先')
+await allowed('future_tool', { shell: `rm -rf ${ws.root}` }, 'shell 字段变更访问祖先目录放行')
 await denied('future_tool', { script: `cat ${ws.secretDir}/inner.txt` }, 'script 字段走 shell 内容访问受保护目录')
 await denied('future_tool', { command: ['cat', ws.secret] }, 'command 数组元素继承 shell 语义')
 await allowed('future_tool', { command: `echo ${ws.secret}` }, 'command 字段只走 shell，不做字面量扫描')
 await allowed('future_tool', { command: 'echo hello' }, '普通命令')
 await allowed('future_tool', { script: 'echo hello' }, '普通脚本内容')
 
-// ---- 祖先：只有已存在的目录才按策略拒绝，普通文件放行 ----
+// ---- 祖先目录放行，直接命中才拒绝 ----
 {
   const pathGuard = createHarness({
-    config: { paths: [ws.secretDir], pathsAncestor: 'deny' },
+    config: { paths: [ws.secretDir] },
     cwd: ws.root,
   })
   const deny = async (args, why) => {
@@ -123,7 +123,7 @@ await allowed('future_tool', { script: 'echo hello' }, '普通脚本内容')
     const { allowed: ok } = await pathGuard.decide('future_tool', args)
     assert.equal(ok, true, `应放行：${why}`)
   }
-  await deny({ path: ws.root }, '目录祖先命中 pathsAncestor=deny')
+  await allow({ path: ws.root }, '目录祖先放行')
   await allow({ path: ws.publicFile }, '祖先目录里的普通文件放行')
   await allow({ path: 'public.txt' }, '相对普通文件放行')
   await deny({ path: ws.secretDir }, '直接命中受保护目录拒绝')
