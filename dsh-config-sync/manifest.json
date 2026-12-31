@@ -89,10 +89,10 @@
       "workspaceRelative": "dsh-reject-approval-stops-turn"
     },
     {
-      "name": "dsh-hide-auto-resume-card",
+      "name": "dsh-auto-handle-resume-notices",
       "version": "1.0.0",
-      "path": "/home/lgzzz/dsh-plugins/dsh-hide-auto-resume-card",
-      "workspaceRelative": "dsh-hide-auto-resume-card"
+      "path": "/home/lgzzz/dsh-plugins/dsh-auto-handle-resume-notices",
+      "workspaceRelative": "dsh-auto-handle-resume-notices"
     },
     {
       "name": "dsh-compact-change-cards",
