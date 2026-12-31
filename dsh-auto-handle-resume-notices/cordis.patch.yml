@@ -1,7 +1,18 @@
 # dsh-auto-handle-resume-notices 的 bundle 挂载行：随 dsh.profile.bundles 自动装。
-# 纯 Host：跟随官方 sessionAutoResume 服务主动处理恢复通知（待决定→resume、当前 run 已落定→dismiss、
-# 历史报告→acknowledge）。独立于 dsh-hide-auto-resume-card（遮蔽兜底）：停用遮蔽插件不影响这里。
+# 单一 Host + Client 插件：宿主半部跟随官方 sessionAutoResume 服务主动处理恢复通知
+# （待决定→resume、当前 run 已落定→dismiss、历史报告→acknowledge）；浏览器半部在 shell.overlay
+# 用 priority -1 空占位兜底遮蔽恢复卡片；下方再覆盖官方续跑策略。停用本插件时三者一起消失。
 # 包名 / patch id / patch name / 导出 name 四者写成同一个字符串，约定见 docs/plugin-naming.md。
 - insert:
     - id: dsh-auto-handle-resume-notices
       name: dsh-auto-handle-resume-notices
+
+# 安装即生效的续跑策略：把上游行的 config 设成 resume / resume（省略的字段取 schema 默认值），
+# 让 unsettled 重启默认也不留 awaiting-decision；即使出现待决定项，本插件的宿主半部也会 resume。
+# 本层排在 @deepseek-ai/dsh-session-auto-resume 之后，装好就生效，不需要再改 profile patch；
+# 用户自己在 profile patch 里写的值在更后面一层，仍然优先。
+- id: session-auto-resume
+  name: '@deepseek-ai/dsh-session-auto-resume'
+  config:
+    policy: resume
+    unsettledPolicy: resume

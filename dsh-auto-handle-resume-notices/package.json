@@ -2,35 +2,48 @@
   "name": "dsh-auto-handle-resume-notices",
   "version": "1.0.0",
   "private": true,
-  "description": "自动处理官方会话续跑通知：待决定自动续跑，落定与历史报告清除。",
-  "type": "module",
-  "main": "index.ts",
+  "description": "自动处理续跑通知、遮蔽恢复卡片，并把官方续跑策略覆盖为 resume。",
   "engines": {
     "dsh": ">=0.4.1-alpha.1 <0.4.2-0"
   },
+  "type": "module",
+  "main": "index.ts",
   "exports": {
     ".": {
       "default": "./index.ts"
+    },
+    "./client": {
+      "default": "./lib/client.js"
     },
     "./package.json": "./package.json",
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg"
   },
   "dsh": {
+    "client": {
+      "platform": "web",
+      "immediately": true
+    },
     "bundle": {
       "patch": "./cordis.patch.yml"
     }
   },
   "scripts": {
+    "build": "tsdown",
     "typecheck": "tsc --noEmit",
     "check:css": "node ../scripts/check-css.mjs",
     "test": "node test/run-all.mjs",
-    "check": "node --check index.ts && node --check test/run-all.mjs"
+    "check": "node --check lib/client.js && node --check index.ts && node --check test/run-all.mjs"
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "~4.3.1-alpha.1",
+    "@deepseek-ai/dsh-client-ui-layout": "^0.4.1-alpha.1",
+    "@deepseek-ai/dsh-client-ui-renderer": "^0.4.1-alpha.1",
+    "@deepseek-ai/dsh-client-ui-slots": "^0.4.1-alpha.1",
     "@deepseek-ai/dsh-session-auto-resume": "^0.4.1-alpha.1",
     "@types/node": "^24.19.2",
+    "@types/react": "~19.3",
+    "tsdown": "^0.23.5",
     "typescript": "^5.9.3"
   }
 }

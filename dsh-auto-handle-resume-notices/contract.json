@@ -1,5 +1,5 @@
 {
-  "description": "dsh-auto-handle-resume-notices 的构建后契约：官方 sessionAutoResume Host 服务的公开接口（Context 服务名、watch(signal) 流、decide(decision) 入口）与本插件依赖的处理语义（resume 仅 awaiting-decision、dismiss 移出当前 run 的 resumed/failed 报告、acknowledge 删除 earlierRuns 报告）、view 字段与状态字面量，以及官方 RecoveryCard 在空 view 时返回 null 的条件。任一事实变化，自动处理会静默失效或分类落空，待处理通知重新堆积。",
+  "description": "dsh-auto-handle-resume-notices 的构建后契约（16 条）：Host 半部依赖的官方 sessionAutoResume 公开接口（Context 服务名、watch(signal) 流、decide(decision) 入口）与处理语义（resume 仅 awaiting-decision、dismiss 移出当前 run 的 resumed/failed 报告、acknowledge 删除 earlierRuns 报告）、view 字段与状态字面量、官方 RecoveryCard 在空 view 时返回 null 的条件（9 条；任一变化，自动处理会静默失效或分类落空，待处理通知重新堆积），以及浏览器半部兜底遮蔽依赖的槽位与机制事实——shell.overlay 声明成 list 并渲染、上游恢复卡片用 session-auto-resume.card 注册且不显式设 priority、slots 默认 priority 0 / 升序排列 / 同 id 只取首条（7 条；任一变化，卡片重新出现而页面不报错）。",
   "checks": [
     {
       "id": "host-service-name",
@@ -81,6 +81,69 @@
         "dsh-session-auto-resume/lib"
       ],
       "hint": "官方卡片不再在 view===null 或 items 与 earlierRuns 都为空时返回 null：处理干净后卡片也不会自然消失（或空视图判定被改，遮蔽兜底成为唯一保障）"
+    },
+    {
+      "id": "overlay-slot-declared",
+      "plugin": "dsh-auto-handle-resume-notices",
+      "pattern": "\"shell\\.overlay\"\\s*:\\s*\\{kind:\\s*`list`",
+      "paths": [
+        "dsh-client-ui-layout/lib"
+      ],
+      "hint": "外壳不再把 shell.overlay 声明成 list 槽（改成 single / keyed）：按 id 判重的单元格规则随之消失，-1 的空条目与上游卡片各占一个单元格、一起渲染，右上角的恢复卡片重新出现"
+    },
+    {
+      "id": "overlay-slot-rendered",
+      "plugin": "dsh-auto-handle-resume-notices",
+      "pattern": "renderSlot\\(\\s*[\"'`]shell\\.overlay[\"'`]",
+      "paths": [
+        "dsh-client-ui-layout/lib"
+      ],
+      "hint": "外壳不再渲染 shell.overlay 槽：本插件的空条目与上游恢复卡片一起不显示；卡片一旦被上游迁到别的槽位，遮蔽就落空、卡片重新出现（此时卡片消失只是上游不再渲染，不再依赖本插件的遮蔽）"
+    },
+    {
+      "id": "card-id-registered",
+      "plugin": "dsh-auto-handle-resume-notices",
+      "pattern": "id:\\s*`session-auto-resume\\.card`",
+      "paths": [
+        "dsh-session-auto-resume/lib"
+      ],
+      "hint": "上游恢复卡片不再用 id session-auto-resume.card 注册：本插件遮蔽的是这个单元格，id 一换就占不到它，恢复卡片照常渲染"
+    },
+    {
+      "id": "card-no-explicit-priority",
+      "plugin": "dsh-auto-handle-resume-notices",
+      "forbid": "id:`session-auto-resume\\.card`[^}]*?priority",
+      "paths": [
+        "dsh-session-auto-resume/lib"
+      ],
+      "hint": "上游给恢复卡片显式设置了 priority：一旦 ≤ -1，本插件的 -1 不再更低；设成 -1 时同 id 同优先级还会让 list 槽直接报「已被占用」，遮蔽失效、恢复卡片重新出现"
+    },
+    {
+      "id": "slots-default-priority",
+      "plugin": "dsh-auto-handle-resume-notices",
+      "token": "const priority=options.priority??0",
+      "paths": [
+        "dsh-client-ui-slots/lib"
+      ],
+      "hint": "槽注册不再把缺省 priority 归为 0：上游卡片不带 priority 时与 -1 的比较失去基准，本插件的占位条目可能被排到卡片之后，恢复卡片重新出现"
+    },
+    {
+      "id": "slots-priority-ascending",
+      "plugin": "dsh-auto-handle-resume-notices",
+      "pattern": "\\(a\\.options\\.priority\\?\\?0\\)-\\(b\\.options\\.priority\\?\\?0\\)",
+      "paths": [
+        "dsh-client-ui-slots/lib"
+      ],
+      "hint": "list 槽不再按 priority 升序排列：同 id 取首条时不再保证取到最低 priority，-1 的占位条目可能排到上游卡片（0）之后，遮蔽失效、恢复卡片重新出现"
+    },
+    {
+      "id": "slots-one-entry-per-cell",
+      "plugin": "dsh-auto-handle-resume-notices",
+      "token": "seenCells.has(cell))continue;seenCells.add(cell);heads.push(entry)",
+      "paths": [
+        "dsh-client-ui-slots/lib"
+      ],
+      "hint": "list 槽不再对同一个 id 只保留一条：本插件的空条目与上游卡片会一起渲染，空白条目遮蔽不了任何东西，恢复卡片重新出现（同一个单元格还可能渲染两份节点）"
     }
   ]
 }

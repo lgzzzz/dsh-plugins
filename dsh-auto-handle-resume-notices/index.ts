@@ -1,9 +1,9 @@
 /**
  * 宿主半部：跟随官方「会话续跑」的公开 `sessionAutoResume` 服务，主动处理恢复通知。
  *
- * 独立于 `dsh-hide-auto-resume-card`（卡片遮蔽兜底）：本包不需要它的模块或服务，停用遮蔽插件时
- * 这里照常运行。逐帧 `watch(signal)`：待决定 → `decide({resume})`，当前 run 已落定 → `dismiss`，
- * 历史 run → `acknowledge`；官方 view 清空后卡片自然不渲染。
+ * 与浏览器半部（src/client.ts）同属本插件：这里逐帧 `watch(signal)`——待决定 → `decide({resume})`，
+ * 当前 run 已落定 → `dismiss`，历史 run → `acknowledge`；官方 view 清空后卡片自然不渲染。
+ * 浏览器半部在 `shell.overlay` 用 priority -1 占住恢复卡片兜底；续跑策略覆盖在本包 `cordis.patch.yml`。
  */
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-session-auto-resume'

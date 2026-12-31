@@ -1,7 +1,7 @@
 /**
  * 遮蔽兜底的产物装配：把 `lib/client.js` 当成浏览器里的独立 bundle 加载，在替身 ctx 上跑一遍 `apply`，
- * 验证它仍用比上游更低的 priority 占住同一个 `shell.overlay` 单元格，且组件渲染空。
- * 主路径（Host 主动处理恢复通知）在独立插件 dsh-auto-handle-resume-notices，见它的 handler / plugin-shape 测试。
+ * 验证本插件仍用比上游更低的 priority 占住同一个 `shell.overlay` 单元格，且组件渲染空。
+ * 主动处理恢复通知的宿主半部（index.ts / src/handler.ts）由 handler / plugin-shape / cordis-integration 测试覆盖。
  *
  * 运行：`node test/artifact-client.test.mjs`（或 `npm test` 跑全部）。
  */
@@ -62,8 +62,8 @@ function fakeContext() {
 
 const { registration, api } = loadBundle()
 
-check('模块 id 是包名', registration.id, 'dsh-hide-auto-resume-card')
-check('导出 name 是包名', api.name, 'dsh-hide-auto-resume-card')
+check('模块 id 是包名', registration.id, 'dsh-auto-handle-resume-notices')
+check('导出 name 是包名', api.name, 'dsh-auto-handle-resume-notices')
 check('只注入 slots', api.inject, ['slots'])
 
 const context = fakeContext()
