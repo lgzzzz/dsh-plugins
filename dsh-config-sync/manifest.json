@@ -1,7 +1,7 @@
 {
   "format": 2,
   "tool": "dsh-config-sync",
-  "createdAt": "2026-12-31T04:43:58.510Z",
+  "createdAt": "2026-12-31T04:54:33.276Z",
   "source": {
     "hostname": "lz.local",
     "platform": "darwin",
@@ -32,54 +32,6 @@
       "mode": 384,
       "bytes": 778,
       "sha256": "7aaa3a765696a6f9ae12f7d6075865a0fb590e10215634415ed58de843f72e8f"
-    },
-    {
-      "path": "home/skills/scheduled-job-cancellation/references/export-apis.md",
-      "from": "skills/scheduled-job-cancellation/references/export-apis.md",
-      "tokenized": true,
-      "mode": 420,
-      "bytes": 8212,
-      "sha256": "550eef7008e1013a3e13d458b5299ddeb286db42edd9ddf34179987f7579ccc3"
-    },
-    {
-      "path": "home/skills/scheduled-job-cancellation/references/integration-points.md",
-      "from": "skills/scheduled-job-cancellation/references/integration-points.md",
-      "tokenized": true,
-      "mode": 420,
-      "bytes": 20093,
-      "sha256": "8c39aae09f87fc6c9711ae1f263fe79f9e408987206be858cefbc856a77a7089"
-    },
-    {
-      "path": "home/skills/scheduled-job-cancellation/references/job-runner.go.txt",
-      "from": "skills/scheduled-job-cancellation/references/job-runner.go.txt",
-      "tokenized": true,
-      "mode": 420,
-      "bytes": 3073,
-      "sha256": "efc35247a3af1894016dc2e76d516e553c29be3a8f340c1c8ea1da595f30f0b4"
-    },
-    {
-      "path": "home/skills/scheduled-job-cancellation/references/repo-contract.go.txt",
-      "from": "skills/scheduled-job-cancellation/references/repo-contract.go.txt",
-      "tokenized": true,
-      "mode": 420,
-      "bytes": 2555,
-      "sha256": "e731c7a930c6e7e945cdecf88ef488a9bcfb8f2e8a013a3b0b841a1adf990408"
-    },
-    {
-      "path": "home/skills/scheduled-job-cancellation/references/runner_test.go.txt",
-      "from": "skills/scheduled-job-cancellation/references/runner_test.go.txt",
-      "tokenized": true,
-      "mode": 420,
-      "bytes": 6354,
-      "sha256": "e91edf7f02d57e6c0cdfc2c0fa75a116db83022516a8d2605fc49ca9a9bb9095"
-    },
-    {
-      "path": "home/skills/scheduled-job-cancellation/SKILL.md",
-      "from": "skills/scheduled-job-cancellation/SKILL.md",
-      "tokenized": true,
-      "mode": 420,
-      "bytes": 15434,
-      "sha256": "9d2f3cab4b26ae6000a4051f1bf0ad335be7a99434ab0c676c681746ebdaf72b"
     },
     {
       "path": "home/profiles/desktop/package.json",
@@ -452,7 +404,10 @@
       "workspaceRelative": "dsh-workspace-session-switcher"
     }
   ],
-  "envKeys": [],
+  "envKeys": [
+    "HTTP_PROXY",
+    "HTTPS_PROXY"
+  ],
   "excluded": [
     {
       "path": ".credentials.yaml",
@@ -507,8 +462,6 @@
       "reason": "插件管理器的本机状态"
     }
   ],
-  "foreignPaths": [
-    "/类型/取消三个接口的契约与状态映射"
-  ],
+  "foreignPaths": [],
   "warnings": []
 }
