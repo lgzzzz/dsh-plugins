@@ -1,0 +1,574 @@
+{
+  "plugin": "dsh-host-monitor",
+  "version": "0.1.0",
+  "apiBase": "/host-monitor-api",
+  "route": {
+    "kind": "prefix",
+    "path": "/host-monitor-api",
+    "auth": "required",
+    "ownerCheck": "handler requires peer.principal.kind === 'owner'; otherwise 403 FORBIDDEN (missing peer or non-owner included)",
+    "crossSite": "browser cross-site requests (Sec-Fetch-Site / Origin / Referer) are rejected with 403; same-origin and non-browser clients without those headers are allowed",
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "cache-control": "no-store",
+      "x-content-type-options": "nosniff"
+    }
+  },
+  "endpoints": [
+    {
+      "method": "GET",
+      "path": "/host-monitor-api/state",
+      "description": "Return the current snapshot without triggering a poll.",
+      "status": 200,
+      "response": "HostMonitorState"
+    },
+    {
+      "method": "POST",
+      "path": "/host-monitor-api/refresh",
+      "description": "Start an immediate poll round and wait for completion; if a round is already running, reuse it. Returns the snapshot after that round completes.",
+      "status": 200,
+      "response": "HostMonitorState"
+    },
+    {
+      "method": "POST",
+      "path": "/host-monitor-api/power",
+      "description": "Power control: Wake-on-LAN (action='wake') or SSH shutdown (action='shutdown'). Request body is JSON { hostId, action }; limit 16 KiB; body read timeout 10s.",
+      "status": 200,
+      "request": "PowerRequest",
+      "response": "PowerResult"
+    }
+  ],
+  "errorResponse": {
+    "shape": {
+      "ok": false,
+      "error": {
+        "code": "string",
+        "message": "string"
+      }
+    },
+    "statuses": [
+      {
+        "status": 400,
+        "code": "INVALID_REQUEST",
+        "when": "/power body is empty, malformed JSON, not a JSON object, hostId missing/non-string, or action is not 'wake' | 'shutdown'"
+      },
+      {
+        "status": 400,
+        "code": "WAKE_UNAVAILABLE",
+        "when": "/power action='wake' for a host without configured mac"
+      },
+      {
+        "status": 403,
+        "code": "FORBIDDEN",
+        "when": "not owner, missing peer, or cross-site browser request"
+      },
+      {
+        "status": 404,
+        "code": "NOT_FOUND",
+        "when": "unknown endpoint under /host-monitor-api"
+      },
+      {
+        "status": 404,
+        "code": "HOST_NOT_FOUND",
+        "when": "/power hostId is not in the configured hosts list"
+      },
+      {
+        "status": 405,
+        "code": "METHOD_NOT_ALLOWED",
+        "when": "known endpoint with a wrong method; response carries Allow: GET or Allow: POST"
+      },
+      {
+        "status": 408,
+        "code": "REQUEST_TIMEOUT",
+        "when": "/power request body was not fully received within 10 seconds"
+      },
+      {
+        "status": 413,
+        "code": "PAYLOAD_TOO_LARGE",
+        "when": "/power request body exceeds 16 KiB (declared Content-Length or streamed bytes)"
+      },
+      {
+        "status": 500,
+        "code": "INTERNAL",
+        "when": "unexpected internal error; message is generic ('主机监控内部错误') and no internal details are leaked"
+      },
+      {
+        "status": 502,
+        "code": "WAKE_FAILED",
+        "when": "/power action='wake' failed to send the magic packet (socket error/timeout); message is '发送网络唤醒包失败' or '发送网络唤醒包超时'"
+      },
+      {
+        "status": 502,
+        "code": "SHUTDOWN_FAILED",
+        "when": "/power action='shutdown' ssh command failed or was not accepted; message is the mapped short reason (e.g. '免密 sudo 不可用', '没有 sudo 权限', 'SSH 认证失败', '连接超时', '连接被拒绝', '网络不可达', '连接中断', '远端关机命令不可用', '关机命令失败（退出码 N）'), never raw stderr"
+      }
+    ]
+  },
+  "power": {
+    "request": {
+      "shape": {
+        "hostId": "string (non-empty after trim; matched against configured host.id)",
+        "action": "'wake' | 'shutdown' (exact lowercase)"
+      },
+      "maxBodyBytes": 16384,
+      "bodyReadTimeoutMs": 10000,
+      "additionalFields": "ignored",
+      "auth": "same as other endpoints: route auth 'required', handler owner check, cross-site check, no-store/nosniff"
+    },
+    "success": {
+      "status": 200,
+      "shape": {
+        "ok": true,
+        "hostId": "canonical configured host.id",
+        "action": "'wake' | 'shutdown'",
+        "message": "human-readable Chinese message, e.g. '已向 乌班图一 发送网络唤醒包' / '已向 乌班图一 发送关机指令'",
+        "requestedAt": "number (epoch ms when the command was requested)"
+      }
+    },
+    "wake": {
+      "protocol": "standard magic packet = 6 bytes 0xFF + 16 repetitions of the 6-byte target MAC (102 bytes)",
+      "transport": "Node dgram udp4, setBroadcast(true), sent to broadcastAddress:wolPort; a new socket is created and closed for every send; timeout 3000ms",
+      "defaultBroadcastAddress": "192.168.2.255",
+      "defaultWolPort": 9,
+      "requiresMac": true,
+      "missingMacError": {
+        "status": 400,
+        "code": "WAKE_UNAVAILABLE",
+        "message": "该主机未配置 MAC 地址，无法网络唤醒"
+      },
+      "failureError": {
+        "status": 502,
+        "code": "WAKE_FAILED"
+      },
+      "defaultHostMacs": {
+        "node1": "0C:47:A9:61:03:04",
+        "node2": "0C:47:A9:61:02:E4",
+        "node3": "0C:47:A9:61:00:B6",
+        "node4": "0C:47:A9:61:03:3B",
+        "node5": "0C:47:A9:61:00:8D"
+      }
+    },
+    "shutdown": {
+      "remoteCommand": "sudo -n shutdown -h now",
+      "transport": "local ssh subprocess (args array, no shell): BatchMode=yes, ConnectTimeout=ceil(timeoutMs/1000), StrictHostKeyChecking=accept-new, LogLevel=ERROR; runs as the host's configured SSH user (default lgzzz)",
+      "timeout": "reuses timeoutMs (default 6000ms); JS timer kills ssh with SIGKILL and returns error '连接超时'",
+      "cancel": "plugin dispose aborts in-flight shutdown and kills the ssh child; failure message '关机操作已取消'",
+      "requiresOnline": false,
+      "waitsForOffline": false,
+      "successCondition": "ssh exits 0, meaning the remote shutdown command was accepted; does NOT wait for the host to go offline and does NOT fake success",
+      "mappedFailureMessages": [
+        "免密 sudo 不可用",
+        "没有 sudo 权限",
+        "远端关机命令不可用",
+        "SSH 认证失败",
+        "连接超时",
+        "连接被拒绝",
+        "网络不可达",
+        "无法解析主机名",
+        "主机密钥校验失败",
+        "连接中断",
+        "关机命令失败（退出码 N）",
+        "关机操作已取消"
+      ],
+      "prerequisite": "Target hosts must allow the configured SSH user (default lgzzz) to run /usr/sbin/shutdown -h now without a password (NOPASSWD). The current 5 hosts are already configured on 2026-12-31 (see actualProbe.currentStatus). For a new or rebuilt deployment, the user can optionally run scripts/setup-shutdown-sudo.sh locally: it ssh -t's to each host, prompts for the host's sudo password, writes /etc/sudoers.d/dsh-host-monitor-power with 'lgzzz ALL=(root) NOPASSWD: /usr/sbin/shutdown -h now' and runs visudo -c. The plugin itself never modifies remote sudoers and never invokes the script. If the rule is missing on a host, shutdown requests return 502 SHUTDOWN_FAILED with message '免密 sudo 不可用' (never faked).",
+      "actualProbe": {
+        "preConfigurationHistory": {
+          "source": "test/sudo-probe-result.json",
+          "status": "historical snapshot from before configuration; not the current state",
+          "details": "All 5 hosts denied passwordless sudo: sudo -n true, sudo -n -l, sudo -n -l /usr/sbin/shutdown and sudo -n -l /sbin/shutdown all exited 1 with 'sudo: a password is required'; logind CanPowerOff returned 'challenge'; root SSH was refused (exit 255, 'Permission denied (publickey,password)'). At that time a shutdown request returned 502 SHUTDOWN_FAILED with message '免密 sudo 不可用'."
+        },
+        "currentStatus": {
+          "source": "test/sudo-setup-result.json",
+          "capturedAt": "2026-12-31T14:48:34.379Z",
+          "configuredOn": "2026-12-31 after user authorization",
+          "sudoersFile": "/etc/sudoers.d/dsh-host-monitor-power",
+          "rule": "lgzzz ALL=(root) NOPASSWD: /usr/sbin/shutdown -h now",
+          "details": "All 5 hosts have the sudoers rule written and visudo -c passed (as reported by the configuring session). A read-only SSH re-check ran 'hostname; sudo -n -l -- /usr/sbin/shutdown -h now' on all 5 hosts: every host exited 0 and listed the allowed command /usr/sbin/shutdown -h now (allAllowed=true). Panel shutdown requests can now be accepted by the remote sudo on these 5 hosts."
+        },
+        "realShutdownNotExecuted": true,
+        "notExecuted": "No real shutdown/poweroff/reboot was executed and no real POST /power shutdown request was sent to the hosts. The actual power-off success path (SSH exit 0, host goes offline, UI refresh) still requires user verification by clicking the shutdown button.",
+        "unconfiguredHosts": "On any other deployment or host without the NOPASSWD rule, POST /power action='shutdown' still returns 502 SHUTDOWN_FAILED with a mapped reason such as '免密 sudo 不可用'."
+      }
+    }
+  },
+  "hostMonitorState": {
+    "type": "object",
+    "fields": {
+      "ok": {
+        "type": "true"
+      },
+      "generatedAt": {
+        "type": "number",
+        "description": "Date.now() when the snapshot was produced (epoch ms)"
+      },
+      "refreshedAt": {
+        "type": "number | null",
+        "description": "Completion time (epoch ms) of the last finished poll round; null before the first round finishes"
+      },
+      "intervalMs": {
+        "type": "number",
+        "description": "Effective polling interval in milliseconds"
+      },
+      "hosts": {
+        "type": "HostState[]",
+        "description": "One entry per configured host, in config order"
+      }
+    }
+  },
+  "hostState": {
+    "type": "object",
+    "fields": {
+      "id": {
+        "type": "string",
+        "description": "Stable host id, e.g. node1"
+      },
+      "name": {
+        "type": "string",
+        "description": "Display name, e.g. 乌班图一"
+      },
+      "host": {
+        "type": "string",
+        "description": "Host alias/hostname label, e.g. ubuntu1"
+      },
+      "address": {
+        "type": "string",
+        "description": "SSH connection address/IP, e.g. 192.168.2.101"
+      },
+      "online": {
+        "type": "true | false | null",
+        "description": "true = last poll succeeded, false = last poll failed, null = never polled yet (initial state)"
+      },
+      "checkedAt": {
+        "type": "number | null",
+        "description": "Completion time (epoch ms) of the last poll attempt (success or failure); null before first attempt"
+      },
+      "sampledAt": {
+        "type": "number | null",
+        "description": "Completion time (epoch ms) of the last successful sample; preserved across failures; null if never succeeded"
+      },
+      "latencyMs": {
+        "type": "number | null",
+        "description": "SSH probe round-trip duration for the last successful poll; null on failure or before first success"
+      },
+      "error": {
+        "type": "string | null",
+        "description": "Short readable failure reason when online=false; null otherwise. Timeout is exactly '连接超时'."
+      },
+      "hostname": {
+        "type": "string | null",
+        "description": "Remote hostname reported by `hostname`; null when unavailable/offline"
+      },
+      "os": {
+        "type": "string | null",
+        "description": "PRETTY_NAME from /etc/os-release (fallback NAME + VERSION); null when unavailable/offline"
+      },
+      "kernel": {
+        "type": "string | null",
+        "description": "Kernel release from `uname -r`; null when unavailable/offline"
+      },
+      "uptimeSec": {
+        "type": "number | null",
+        "description": "Uptime in seconds from /proc/uptime; null when unavailable/offline"
+      },
+      "cpu": {
+        "type": "CpuMetrics | null",
+        "description": "null when offline; CPU usage is computed from two /proc/stat samples ~0.3s apart",
+        "fields": {
+          "usagePercent": {
+            "type": "number",
+            "description": "0–100, one decimal"
+          },
+          "cores": {
+            "type": "number",
+            "description": "Logical CPU core count"
+          },
+          "load1": {
+            "type": "number"
+          },
+          "load5": {
+            "type": "number"
+          },
+          "load15": {
+            "type": "number"
+          },
+          "model": {
+            "type": "string",
+            "description": "CPU model name from /proc/cpuinfo"
+          }
+        }
+      },
+      "memory": {
+        "type": "MemoryMetrics | null",
+        "description": "null when offline",
+        "fields": {
+          "totalBytes": {
+            "type": "number"
+          },
+          "usedBytes": {
+            "type": "number",
+            "description": "totalBytes - availableBytes"
+          },
+          "availableBytes": {
+            "type": "number",
+            "description": "MemAvailable (fallback MemFree+Buffers+Cached)"
+          },
+          "usagePercent": {
+            "type": "number",
+            "description": "0–100, one decimal"
+          },
+          "swapTotalBytes": {
+            "type": "number"
+          },
+          "swapUsedBytes": {
+            "type": "number"
+          },
+          "swapUsagePercent": {
+            "type": "number",
+            "description": "0 when no swap"
+          }
+        }
+      },
+      "disks": {
+        "type": "DiskMetrics[]",
+        "description": "Real disk mounts only (tmpfs/devtmpfs/squashfs/overlay/efivarfs and other pseudo filesystems filtered), deduped by mount point and sorted by mount; [] when offline",
+        "item": {
+          "mount": {
+            "type": "string"
+          },
+          "device": {
+            "type": "string"
+          },
+          "fsType": {
+            "type": "string"
+          },
+          "totalBytes": {
+            "type": "number"
+          },
+          "usedBytes": {
+            "type": "number"
+          },
+          "availableBytes": {
+            "type": "number"
+          },
+          "usagePercent": {
+            "type": "number",
+            "description": "usedBytes / totalBytes * 100, 0–100, one decimal"
+          }
+        }
+      },
+      "temperatures": {
+        "type": "Temperature[]",
+        "description": "Merged from sensors -j (preferred), /sys/class/hwmon and /sys/class/thermal, deduped, sorted by kind (cpu, disk, other) then chip/label; [] when offline or no sensors",
+        "item": {
+          "chip": {
+            "type": "string",
+            "description": "Sensor chip name, e.g. k10temp, nvme, acpitz, amdgpu, or 'thermal' for thermal_zone entries"
+          },
+          "label": {
+            "type": "string",
+            "description": "Sensor label, e.g. Tctl, Composite, Sensor 1, edge, temp1"
+          },
+          "kind": {
+            "type": "cpu | disk | other"
+          },
+          "celsius": {
+            "type": "number",
+            "description": "Degrees Celsius, one decimal"
+          }
+        }
+      }
+    }
+  },
+  "offlineSemantics": {
+    "firstPollPending": "online=null, checkedAt=null, sampledAt=null, latencyMs=null, error=null, metrics null/[]",
+    "failure": "online=false, checkedAt=updated, sampledAt=preserved, latencyMs=null, error=short reason, hostname/os/kernel/uptimeSec/cpu/memory=null, disks=[], temperatures=[]",
+    "success": "online=true, checkedAt=sampledAt=updated, latencyMs=number, error=null, metrics populated"
+  },
+  "polling": {
+    "initial": "immediate poll on plugin start, then wait intervalMs after each round completes",
+    "noOverlap": "at most one round in flight; POST /refresh reuses an in-flight round",
+    "timeout": "per-host JS timer forces SSH child kill and reports error '连接超时'",
+    "dispose": "clears timer, aborts in-flight probes/shutdowns and kills SSH child processes"
+  },
+  "config": {
+    "defaults": {
+      "intervalMs": 5000,
+      "timeoutMs": 6000,
+      "sshUser": "lgzzz",
+      "broadcastAddress": "192.168.2.255",
+      "wolPort": 9
+    },
+    "ranges": {
+      "intervalMs": [
+        2000,
+        60000
+      ],
+      "timeoutMs": [
+        1000,
+        30000
+      ],
+      "wolPort": [
+        1,
+        65535
+      ],
+      "broadcastAddress": "IPv4 literal (dotted quad), e.g. 192.168.2.255"
+    },
+    "defaultHosts": [
+      {
+        "id": "node1",
+        "name": "乌班图一",
+        "host": "ubuntu1",
+        "address": "192.168.2.101",
+        "mac": "0C:47:A9:61:03:04"
+      },
+      {
+        "id": "node2",
+        "name": "乌班图二",
+        "host": "ubuntu2",
+        "address": "192.168.2.102",
+        "mac": "0C:47:A9:61:02:E4"
+      },
+      {
+        "id": "node3",
+        "name": "乌班图三",
+        "host": "ubuntu3",
+        "address": "192.168.2.103",
+        "mac": "0C:47:A9:61:00:B6"
+      },
+      {
+        "id": "node4",
+        "name": "乌班图四",
+        "host": "ubuntu4",
+        "address": "192.168.2.104",
+        "mac": "0C:47:A9:61:03:3B"
+      },
+      {
+        "id": "node5",
+        "name": "乌班图五",
+        "host": "ubuntu5",
+        "address": "192.168.2.105",
+        "mac": "0C:47:A9:61:00:8D"
+      }
+    ],
+    "hostsItem": {
+      "required": [
+        "id",
+        "name",
+        "host",
+        "address"
+      ],
+      "optional": {
+        "user": "falls back to sshUser",
+        "port": "1–65535, default 22",
+        "mac": "optional Wake-on-LAN target MAC; accepts aa:bb:cc:dd:ee:ff, aa-bb-cc-dd-ee-ff, aabb.ccdd.eeff or 12 bare hex digits; normalized to uppercase colon form; invalid -> config validation fails; omitted/null -> no mac (wake returns 400 WAKE_UNAVAILABLE); default hosts include MACs"
+      }
+    },
+    "zeroRuntimeDependencies": true
+  },
+  "files": {
+    "hostEntry": "index.js",
+    "setupScript": "scripts/setup-shutdown-sudo.sh (optional, user-run script for new/rebuilt deployments; never executed by the plugin; writes /etc/sudoers.d/dsh-host-monitor-power with the NOPASSWD shutdown rule and runs visudo -c; the current 5 hosts are already configured)",
+    "sudoProbeResult": "test/sudo-probe-result.json (pre-configuration historical snapshot; superseded by test/sudo-setup-result.json)",
+    "realHostsResult": "test/real-hosts-result.json",
+    "sudoSetupResult": "test/sudo-setup-result.json (current post-configuration read-only recheck: all 5 hosts allow /usr/sbin/shutdown -h now; no real shutdown executed)",
+    "docs": "docs/verification.md, docs/ux-review.md (distribution docs; included in package.json files)"
+  },
+  "exampleState": {
+    "ok": true,
+    "generatedAt": 1798726275324,
+    "refreshedAt": 1798726275324,
+    "intervalMs": 5000,
+    "hosts": [
+      {
+        "id": "node1",
+        "name": "乌班图一",
+        "host": "ubuntu1",
+        "address": "192.168.2.101",
+        "online": true,
+        "checkedAt": 1798726275324,
+        "sampledAt": 1798726275324,
+        "latencyMs": 880,
+        "error": null,
+        "hostname": "ubuntu1",
+        "os": "Ubuntu 24.04.5 LTS",
+        "kernel": "6.8.0-139-generic",
+        "uptimeSec": 915,
+        "cpu": {
+          "usagePercent": 0,
+          "cores": 16,
+          "load1": 0,
+          "load5": 0,
+          "load15": 0,
+          "model": "AMD Ryzen 7 7735HS with Radeon Graphics"
+        },
+        "memory": {
+          "totalBytes": 24439578624,
+          "usedBytes": 854032384,
+          "availableBytes": 23585546240,
+          "usagePercent": 3.5,
+          "swapTotalBytes": 8589930496,
+          "swapUsedBytes": 0,
+          "swapUsagePercent": 0
+        },
+        "disks": [
+          {
+            "mount": "/",
+            "device": "/dev/nvme0n1p2",
+            "fsType": "ext4",
+            "totalBytes": 249792131072,
+            "usedBytes": 12269191168,
+            "availableBytes": 224759623680,
+            "usagePercent": 4.9
+          },
+          {
+            "mount": "/boot/efi",
+            "device": "/dev/nvme0n1p1",
+            "fsType": "vfat",
+            "totalBytes": 1124999168,
+            "usedBytes": 6438912,
+            "availableBytes": 1118560256,
+            "usagePercent": 0.6
+          }
+        ],
+        "temperatures": [
+          {
+            "chip": "k10temp",
+            "label": "Tctl",
+            "kind": "cpu",
+            "celsius": 41.3
+          },
+          {
+            "chip": "nvme",
+            "label": "Composite",
+            "kind": "disk",
+            "celsius": 29.9
+          },
+          {
+            "chip": "nvme",
+            "label": "Sensor 1",
+            "kind": "disk",
+            "celsius": 29.9
+          },
+          {
+            "chip": "nvme",
+            "label": "Sensor 2",
+            "kind": "disk",
+            "celsius": 19.9
+          },
+          {
+            "chip": "acpitz",
+            "label": "temp1",
+            "kind": "other",
+            "celsius": 20
+          },
+          {
+            "chip": "amdgpu",
+            "label": "edge",
+            "kind": "other",
+            "celsius": 37
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,44 @@
+{
+  "name": "dsh-host-monitor",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "在左侧栏监控 5 台局域网迷你主机：SSH 定时采集在线状态、CPU、内存、磁盘与温度。",
+  "engines": {
+    "dsh": ">=0.4.1-alpha.1 <0.4.2-0"
+  },
+  "main": "index.js",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "src",
+    "client.js",
+    "locale/*.json",
+    "icon.svg",
+    "cordis.patch.yml",
+    "README.md",
+    "contract.json",
+    "scripts",
+    "docs"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true
+    }
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "test:real": "node test/real-hosts.mjs",
+    "check": "node --check index.js && node --check src/host/config.js && node --check src/host/mac.js && node --check src/host/wol.js && node --check src/host/power.js && node --check src/host/telemetry.js && node --check src/host/probe-script.js && node --check src/host/ssh-prober.js && node --check src/host/monitor.js && node --check src/host/api.js && node --check src/host/constants.js"
+  }
+}

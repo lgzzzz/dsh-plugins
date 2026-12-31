@@ -1,0 +1,160 @@
+{
+  "probedAt": "2026-12-31T14:20:31.456Z",
+  "method": "read-only SSH probes as lgzzz plus local root-SSH attempt; no shutdown/poweroff/reboot command was executed; no remote file/sudoers modified",
+  "hosts": [
+    {
+      "id": "node1",
+      "name": "乌班图一",
+      "host": "ubuntu1",
+      "address": "192.168.2.101",
+      "macFromInventory": "0C:47:A9:61:03:04",
+      "macVerifiedViaIplink": "0c:47:a9:61:03:04",
+      "shutdownPath": "/usr/sbin/shutdown",
+      "shutdownResolvedPath": "/usr/bin/systemctl",
+      "sudoNTrue": {
+        "exit": 1,
+        "stderr": "sudo: a password is required"
+      },
+      "sudoNList": {
+        "exit": 1,
+        "stderr": "sudo: a password is required"
+      },
+      "sudoNListUsrSbinShutdown": {
+        "exit": 1,
+        "stderr": "sudo: a password is required"
+      },
+      "sudoNListSbinShutdown": {
+        "exit": 1,
+        "stderr": "sudo: a password is required"
+      },
+      "logindCanPowerOff": "challenge"
+    },
+    {
+      "id": "node2",
+      "name": "乌班图二",
+      "host": "ubuntu2",
+      "address": "192.168.2.102",
+      "macFromInventory": "0C:47:A9:61:02:E4",
+      "macVerifiedViaIplink": "0c:47:a9:61:02:e4",
+      "shutdownPath": "/usr/sbin/shutdown",
+      "shutdownResolvedPath": "/usr/bin/systemctl",
+      "sudoNTrue": {
+        "exit": 1,
+        "stderr": "sudo: a password is required"
+      },
+      "sudoNList": {
+        "exit": 1,
+        "stderr": "sudo: a password is required"
+      },
+      "sudoNListUsrSbinShutdown": {
+        "exit": 1,
+        "stderr": "sudo: a password is required"
+      },
+      "sudoNListSbinShutdown": {
+        "exit": 1,
+        "stderr": "sudo: a password is required"
+      },
+      "logindCanPowerOff": "challenge"
+    },
+    {
+      "id": "node3",
+      "name": "乌班图三",
+      "host": "ubuntu3",
+      "address": "192.168.2.103",
+      "macFromInventory": "0C:47:A9:61:00:B6",
+      "macVerifiedViaIplink": "0c:47:a9:61:00:b6",
+      "shutdownPath": "/usr/sbin/shutdown",
+      "shutdownResolvedPath": "/usr/bin/systemctl",
+      "sudoNTrue": {
+        "exit": 1,
+        "stderr": "sudo: a password is required"
+      },
+      "sudoNList": {
+        "exit": 1,
+        "stderr": "sudo: a password is required"
+      },
+      "sudoNListUsrSbinShutdown": {
+        "exit": 1,
+        "stderr": "sudo: a password is required"
+      },
+      "sudoNListSbinShutdown": {
+        "exit": 1,
+        "stderr": "sudo: a password is required"
+      },
+      "logindCanPowerOff": "challenge"
+    },
+    {
+      "id": "node4",
+      "name": "乌班图四",
+      "host": "ubuntu4",
+      "address": "192.168.2.104",
+      "macFromInventory": "0C:47:A9:61:03:3B",
+      "macVerifiedViaIplink": "0c:47:a9:61:03:3b",
+      "shutdownPath": "/usr/sbin/shutdown",
+      "shutdownResolvedPath": "/usr/bin/systemctl",
+      "sudoNTrue": {
+        "exit": 1,
+        "stderr": "sudo: a password is required"
+      },
+      "sudoNList": {
+        "exit": 1,
+        "stderr": "sudo: a password is required"
+      },
+      "sudoNListUsrSbinShutdown": {
+        "exit": 1,
+        "stderr": "sudo: a password is required"
+      },
+      "sudoNListSbinShutdown": {
+        "exit": 1,
+        "stderr": "sudo: a password is required"
+      },
+      "logindCanPowerOff": "challenge"
+    },
+    {
+      "id": "node5",
+      "name": "乌班图五",
+      "host": "ubuntu5",
+      "address": "192.168.2.105",
+      "macFromInventory": "0C:47:A9:61:00:8D",
+      "macVerifiedViaIplink": "0c:47:a9:61:00:8d",
+      "shutdownPath": "/usr/sbin/shutdown",
+      "shutdownResolvedPath": "/usr/bin/systemctl",
+      "sudoNTrue": {
+        "exit": 1,
+        "stderr": "sudo: a password is required"
+      },
+      "sudoNList": {
+        "exit": 1,
+        "stderr": "sudo: a password is required"
+      },
+      "sudoNListUsrSbinShutdown": {
+        "exit": 1,
+        "stderr": "sudo: a password is required"
+      },
+      "sudoNListSbinShutdown": {
+        "exit": 1,
+        "stderr": "sudo: a password is required"
+      },
+      "logindCanPowerOff": "challenge"
+    }
+  ],
+  "rootSsh": {
+    "available": false,
+    "exit": 255,
+    "stderr": "Permission denied (publickey,password).",
+    "targetsTested": [
+      "root@ubuntu1",
+      "root@192.168.2.101",
+      "root@ubuntu2",
+      "root@192.168.2.102",
+      "root@ubuntu3",
+      "root@192.168.2.103",
+      "root@ubuntu4",
+      "root@192.168.2.104",
+      "root@ubuntu5",
+      "root@192.168.2.105"
+    ],
+    "options": "BatchMode=yes ConnectTimeout=4 StrictHostKeyChecking=accept-new"
+  },
+  "conclusion": "No passwordless poweroff channel exists on any host right now: sudo requires a password (including targeted shutdown rules), logind CanPowerOff is 'challenge', and root SSH is refused. Shutdown stays lgzzz + SSH 'sudo -n shutdown -h now'; until each host has a NOPASSWD rule for /usr/sbin/shutdown -h now, POST /power action=shutdown returns 502 SHUTDOWN_FAILED with message '免密 sudo 不可用' (never fakes success)."
+}

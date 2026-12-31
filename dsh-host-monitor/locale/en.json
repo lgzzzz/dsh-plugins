@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Host monitor",
+    "description": "Adds a Host monitor entry to the sidebar: periodically collects online status, CPU usage and load, memory and swap, disk usage, and temperatures from five hosts over SSH, and shows them in the main panel with automatic and manual refresh. Also supports power actions: a confirmed SSH shutdown for online hosts and wake-on-LAN for offline hosts."
+  }
+}

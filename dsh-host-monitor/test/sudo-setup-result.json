@@ -1,0 +1,61 @@
+{
+  "capturedAt": "2026-12-31T14:48:34.379Z",
+  "method": "read-only SSH probe as lgzzz: ssh -T -o BatchMode=yes -o ConnectTimeout=4 -o StrictHostKeyChecking=accept-new -o LogLevel=ERROR -l lgzzz <host> 'hostname; sudo -n -l -- /usr/sbin/shutdown -h now'. No shutdown/poweroff/reboot was executed; no password is recorded; no remote file was modified by this probe.",
+  "authorization": "User-authorized configuration on 2026-12-31: /etc/sudoers.d/dsh-host-monitor-power with rule 'lgzzz ALL=(root) NOPASSWD: /usr/sbin/shutdown -h now'; visudo -c was reported passed by the configuring session.",
+  "sudoersFile": "/etc/sudoers.d/dsh-host-monitor-power",
+  "rule": "lgzzz ALL=(root) NOPASSWD: /usr/sbin/shutdown -h now",
+  "hosts": [
+    {
+      "id": "node1",
+      "name": "乌班图一",
+      "host": "ubuntu1",
+      "address": "192.168.2.101",
+      "hostname": "ubuntu1",
+      "allowed": "/usr/sbin/shutdown -h now",
+      "exitCode": 0,
+      "ok": true
+    },
+    {
+      "id": "node2",
+      "name": "乌班图二",
+      "host": "ubuntu2",
+      "address": "192.168.2.102",
+      "hostname": "ubuntu2",
+      "allowed": "/usr/sbin/shutdown -h now",
+      "exitCode": 0,
+      "ok": true
+    },
+    {
+      "id": "node3",
+      "name": "乌班图三",
+      "host": "ubuntu3",
+      "address": "192.168.2.103",
+      "hostname": "ubuntu3",
+      "allowed": "/usr/sbin/shutdown -h now",
+      "exitCode": 0,
+      "ok": true
+    },
+    {
+      "id": "node4",
+      "name": "乌班图四",
+      "host": "ubuntu4",
+      "address": "192.168.2.104",
+      "hostname": "ubuntu4",
+      "allowed": "/usr/sbin/shutdown -h now",
+      "exitCode": 0,
+      "ok": true
+    },
+    {
+      "id": "node5",
+      "name": "乌班图五",
+      "host": "ubuntu5",
+      "address": "192.168.2.105",
+      "hostname": "ubuntu5",
+      "allowed": "/usr/sbin/shutdown -h now",
+      "exitCode": 0,
+      "ok": true
+    }
+  ],
+  "allAllowed": true,
+  "note": "Supersedes the pre-configuration history in test/sudo-probe-result.json (at that time sudo -n true and sudo -n -l ... exited 1 asking for a password). Real shutdown was not executed; the command path is verified by the sudo -n -l listing only."
+}

@@ -1,0 +1,7 @@
+# dsh-host-monitor 的挂载行：随 dsh.profile.bundles 自动挂载。
+# 可在 profile 的 cordis.patch.yml 里用 `- id: dsh-host-monitor` + `config` 覆盖
+# intervalMs / timeoutMs / sshUser / hosts / broadcastAddress / wolPort；不写 config 即使用默认值。
+# 默认监控 node1–node5（乌班图一–五），hosts 条目可带可选 mac（开机唤醒用）。
+- insert:
+    - id: dsh-host-monitor
+      name: dsh-host-monitor

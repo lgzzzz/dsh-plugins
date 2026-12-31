@@ -1,0 +1,15 @@
+{
+  "startedAt": "2026-12-31T14:26:01.196Z",
+  "finishedAt": "2026-12-31T14:26:01.200Z",
+  "target": "node1",
+  "mac": "0C:47:A9:61:03:04",
+  "broadcastAddress": "192.168.2.255",
+  "wolPort": 9,
+  "ok": true,
+  "result": {
+    "bytes": 102,
+    "address": "192.168.2.255",
+    "port": 9
+  },
+  "note": "all 5 hosts were online; single harmless WoL magic packet smoke sent on 192.168.2.0/24"
+}

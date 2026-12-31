@@ -1,0 +1,557 @@
+{
+  "capturedAt": "2026-12-31T14:29:20.400Z",
+  "intervalMs": 5000,
+  "timeoutMs": 6000,
+  "refreshedAt": 1798727360398,
+  "onlineCount": 5,
+  "offlineCount": 0,
+  "summary": [
+    {
+      "id": "node1",
+      "name": "乌班图一",
+      "host": "ubuntu1",
+      "address": "192.168.2.101",
+      "online": true,
+      "checkedAt": 1798727360398,
+      "sampledAt": 1798727360398,
+      "latencyMs": 958,
+      "error": null,
+      "hostname": "ubuntu1",
+      "os": "Ubuntu 24.04.5 LTS",
+      "kernel": "6.8.0-139-generic",
+      "cpuUsagePercent": 0,
+      "cpuCores": 16,
+      "memoryUsagePercent": 3.6,
+      "diskCount": 2,
+      "temperatureCount": 6
+    },
+    {
+      "id": "node2",
+      "name": "乌班图二",
+      "host": "ubuntu2",
+      "address": "192.168.2.102",
+      "online": true,
+      "checkedAt": 1798727360398,
+      "sampledAt": 1798727360398,
+      "latencyMs": 940,
+      "error": null,
+      "hostname": "ubuntu2",
+      "os": "Ubuntu 24.04.5 LTS",
+      "kernel": "6.8.0-155-generic",
+      "cpuUsagePercent": 0,
+      "cpuCores": 16,
+      "memoryUsagePercent": 3.6,
+      "diskCount": 2,
+      "temperatureCount": 6
+    },
+    {
+      "id": "node3",
+      "name": "乌班图三",
+      "host": "ubuntu3",
+      "address": "192.168.2.103",
+      "online": true,
+      "checkedAt": 1798727360398,
+      "sampledAt": 1798727360398,
+      "latencyMs": 950,
+      "error": null,
+      "hostname": "ubuntu3",
+      "os": "Ubuntu 24.04.5 LTS",
+      "kernel": "6.8.0-155-generic",
+      "cpuUsagePercent": 0.8,
+      "cpuCores": 16,
+      "memoryUsagePercent": 3.6,
+      "diskCount": 2,
+      "temperatureCount": 6
+    },
+    {
+      "id": "node4",
+      "name": "乌班图四",
+      "host": "ubuntu4",
+      "address": "192.168.2.104",
+      "online": true,
+      "checkedAt": 1798727360398,
+      "sampledAt": 1798727360398,
+      "latencyMs": 941,
+      "error": null,
+      "hostname": "ubuntu4",
+      "os": "Ubuntu 24.04.5 LTS",
+      "kernel": "6.8.0-155-generic",
+      "cpuUsagePercent": 0,
+      "cpuCores": 16,
+      "memoryUsagePercent": 3.6,
+      "diskCount": 2,
+      "temperatureCount": 6
+    },
+    {
+      "id": "node5",
+      "name": "乌班图五",
+      "host": "ubuntu5",
+      "address": "192.168.2.105",
+      "online": true,
+      "checkedAt": 1798727360398,
+      "sampledAt": 1798727360398,
+      "latencyMs": 943,
+      "error": null,
+      "hostname": "ubuntu5",
+      "os": "Ubuntu 24.04.5 LTS",
+      "kernel": "6.8.0-139-generic",
+      "cpuUsagePercent": 0,
+      "cpuCores": 16,
+      "memoryUsagePercent": 3.6,
+      "diskCount": 2,
+      "temperatureCount": 6
+    }
+  ],
+  "hosts": [
+    {
+      "id": "node1",
+      "name": "乌班图一",
+      "host": "ubuntu1",
+      "address": "192.168.2.101",
+      "online": true,
+      "checkedAt": 1798727360398,
+      "sampledAt": 1798727360398,
+      "latencyMs": 958,
+      "error": null,
+      "hostname": "ubuntu1",
+      "os": "Ubuntu 24.04.5 LTS",
+      "kernel": "6.8.0-139-generic",
+      "uptimeSec": 2164,
+      "cpu": {
+        "usagePercent": 0,
+        "cores": 16,
+        "load1": 0,
+        "load5": 0,
+        "load15": 0,
+        "model": "AMD Ryzen 7 7735HS with Radeon Graphics"
+      },
+      "memory": {
+        "totalBytes": 24439578624,
+        "usedBytes": 878014464,
+        "availableBytes": 23561564160,
+        "usagePercent": 3.6,
+        "swapTotalBytes": 8589930496,
+        "swapUsedBytes": 0,
+        "swapUsagePercent": 0
+      },
+      "disks": [
+        {
+          "mount": "/",
+          "device": "/dev/nvme0n1p2",
+          "fsType": "ext4",
+          "totalBytes": 249792131072,
+          "usedBytes": 12269260800,
+          "availableBytes": 224759554048,
+          "usagePercent": 4.9
+        },
+        {
+          "mount": "/boot/efi",
+          "device": "/dev/nvme0n1p1",
+          "fsType": "vfat",
+          "totalBytes": 1124999168,
+          "usedBytes": 6438912,
+          "availableBytes": 1118560256,
+          "usagePercent": 0.6
+        }
+      ],
+      "temperatures": [
+        {
+          "chip": "k10temp",
+          "label": "Tctl",
+          "kind": "cpu",
+          "celsius": 43.5
+        },
+        {
+          "chip": "nvme",
+          "label": "Composite",
+          "kind": "disk",
+          "celsius": 29.9
+        },
+        {
+          "chip": "nvme",
+          "label": "Sensor 1",
+          "kind": "disk",
+          "celsius": 29.9
+        },
+        {
+          "chip": "nvme",
+          "label": "Sensor 2",
+          "kind": "disk",
+          "celsius": 19.9
+        },
+        {
+          "chip": "acpitz",
+          "label": "temp1",
+          "kind": "other",
+          "celsius": 20
+        },
+        {
+          "chip": "amdgpu",
+          "label": "edge",
+          "kind": "other",
+          "celsius": 39
+        }
+      ]
+    },
+    {
+      "id": "node2",
+      "name": "乌班图二",
+      "host": "ubuntu2",
+      "address": "192.168.2.102",
+      "online": true,
+      "checkedAt": 1798727360398,
+      "sampledAt": 1798727360398,
+      "latencyMs": 940,
+      "error": null,
+      "hostname": "ubuntu2",
+      "os": "Ubuntu 24.04.5 LTS",
+      "kernel": "6.8.0-155-generic",
+      "uptimeSec": 2164,
+      "cpu": {
+        "usagePercent": 0,
+        "cores": 16,
+        "load1": 0,
+        "load5": 0,
+        "load15": 0,
+        "model": "AMD Ryzen 7 7735HS with Radeon Graphics"
+      },
+      "memory": {
+        "totalBytes": 24439541760,
+        "usedBytes": 870322176,
+        "availableBytes": 23569219584,
+        "usagePercent": 3.6,
+        "swapTotalBytes": 8589930496,
+        "swapUsedBytes": 0,
+        "swapUsagePercent": 0
+      },
+      "disks": [
+        {
+          "mount": "/",
+          "device": "/dev/nvme0n1p2",
+          "fsType": "ext4",
+          "totalBytes": 249792131072,
+          "usedBytes": 12716466176,
+          "availableBytes": 224312348672,
+          "usagePercent": 5.1
+        },
+        {
+          "mount": "/boot/efi",
+          "device": "/dev/nvme0n1p1",
+          "fsType": "vfat",
+          "totalBytes": 1124999168,
+          "usedBytes": 6438912,
+          "availableBytes": 1118560256,
+          "usagePercent": 0.6
+        }
+      ],
+      "temperatures": [
+        {
+          "chip": "k10temp",
+          "label": "Tctl",
+          "kind": "cpu",
+          "celsius": 40.6
+        },
+        {
+          "chip": "nvme",
+          "label": "Composite",
+          "kind": "disk",
+          "celsius": 29.9
+        },
+        {
+          "chip": "nvme",
+          "label": "Sensor 1",
+          "kind": "disk",
+          "celsius": 29.9
+        },
+        {
+          "chip": "nvme",
+          "label": "Sensor 2",
+          "kind": "disk",
+          "celsius": 19.9
+        },
+        {
+          "chip": "acpitz",
+          "label": "temp1",
+          "kind": "other",
+          "celsius": 20
+        },
+        {
+          "chip": "amdgpu",
+          "label": "edge",
+          "kind": "other",
+          "celsius": 37
+        }
+      ]
+    },
+    {
+      "id": "node3",
+      "name": "乌班图三",
+      "host": "ubuntu3",
+      "address": "192.168.2.103",
+      "online": true,
+      "checkedAt": 1798727360398,
+      "sampledAt": 1798727360398,
+      "latencyMs": 950,
+      "error": null,
+      "hostname": "ubuntu3",
+      "os": "Ubuntu 24.04.5 LTS",
+      "kernel": "6.8.0-155-generic",
+      "uptimeSec": 2164,
+      "cpu": {
+        "usagePercent": 0.8,
+        "cores": 16,
+        "load1": 0,
+        "load5": 0,
+        "load15": 0,
+        "model": "AMD Ryzen 7 7735HS with Radeon Graphics"
+      },
+      "memory": {
+        "totalBytes": 24439554048,
+        "usedBytes": 891695104,
+        "availableBytes": 23547858944,
+        "usagePercent": 3.6,
+        "swapTotalBytes": 8589930496,
+        "swapUsedBytes": 0,
+        "swapUsagePercent": 0
+      },
+      "disks": [
+        {
+          "mount": "/",
+          "device": "/dev/nvme0n1p2",
+          "fsType": "ext4",
+          "totalBytes": 249792131072,
+          "usedBytes": 12720062464,
+          "availableBytes": 224308752384,
+          "usagePercent": 5.1
+        },
+        {
+          "mount": "/boot/efi",
+          "device": "/dev/nvme0n1p1",
+          "fsType": "vfat",
+          "totalBytes": 1124999168,
+          "usedBytes": 6438912,
+          "availableBytes": 1118560256,
+          "usagePercent": 0.6
+        }
+      ],
+      "temperatures": [
+        {
+          "chip": "k10temp",
+          "label": "Tctl",
+          "kind": "cpu",
+          "celsius": 43.3
+        },
+        {
+          "chip": "nvme",
+          "label": "Composite",
+          "kind": "disk",
+          "celsius": 29.9
+        },
+        {
+          "chip": "nvme",
+          "label": "Sensor 1",
+          "kind": "disk",
+          "celsius": 29.9
+        },
+        {
+          "chip": "nvme",
+          "label": "Sensor 2",
+          "kind": "disk",
+          "celsius": 19.9
+        },
+        {
+          "chip": "acpitz",
+          "label": "temp1",
+          "kind": "other",
+          "celsius": 20
+        },
+        {
+          "chip": "amdgpu",
+          "label": "edge",
+          "kind": "other",
+          "celsius": 37
+        }
+      ]
+    },
+    {
+      "id": "node4",
+      "name": "乌班图四",
+      "host": "ubuntu4",
+      "address": "192.168.2.104",
+      "online": true,
+      "checkedAt": 1798727360398,
+      "sampledAt": 1798727360398,
+      "latencyMs": 941,
+      "error": null,
+      "hostname": "ubuntu4",
+      "os": "Ubuntu 24.04.5 LTS",
+      "kernel": "6.8.0-155-generic",
+      "uptimeSec": 2164,
+      "cpu": {
+        "usagePercent": 0,
+        "cores": 16,
+        "load1": 0,
+        "load5": 0,
+        "load15": 0,
+        "model": "AMD Ryzen 7 7735HS with Radeon Graphics"
+      },
+      "memory": {
+        "totalBytes": 24439549952,
+        "usedBytes": 875614208,
+        "availableBytes": 23563935744,
+        "usagePercent": 3.6,
+        "swapTotalBytes": 8589930496,
+        "swapUsedBytes": 0,
+        "swapUsagePercent": 0
+      },
+      "disks": [
+        {
+          "mount": "/",
+          "device": "/dev/nvme0n1p2",
+          "fsType": "ext4",
+          "totalBytes": 249792131072,
+          "usedBytes": 12717441024,
+          "availableBytes": 224311373824,
+          "usagePercent": 5.1
+        },
+        {
+          "mount": "/boot/efi",
+          "device": "/dev/nvme0n1p1",
+          "fsType": "vfat",
+          "totalBytes": 1124999168,
+          "usedBytes": 6438912,
+          "availableBytes": 1118560256,
+          "usagePercent": 0.6
+        }
+      ],
+      "temperatures": [
+        {
+          "chip": "k10temp",
+          "label": "Tctl",
+          "kind": "cpu",
+          "celsius": 38.4
+        },
+        {
+          "chip": "nvme",
+          "label": "Composite",
+          "kind": "disk",
+          "celsius": 29.9
+        },
+        {
+          "chip": "nvme",
+          "label": "Sensor 1",
+          "kind": "disk",
+          "celsius": 29.9
+        },
+        {
+          "chip": "nvme",
+          "label": "Sensor 2",
+          "kind": "disk",
+          "celsius": 19.9
+        },
+        {
+          "chip": "acpitz",
+          "label": "temp1",
+          "kind": "other",
+          "celsius": 20
+        },
+        {
+          "chip": "amdgpu",
+          "label": "edge",
+          "kind": "other",
+          "celsius": 35
+        }
+      ]
+    },
+    {
+      "id": "node5",
+      "name": "乌班图五",
+      "host": "ubuntu5",
+      "address": "192.168.2.105",
+      "online": true,
+      "checkedAt": 1798727360398,
+      "sampledAt": 1798727360398,
+      "latencyMs": 943,
+      "error": null,
+      "hostname": "ubuntu5",
+      "os": "Ubuntu 24.04.5 LTS",
+      "kernel": "6.8.0-139-generic",
+      "uptimeSec": 2164,
+      "cpu": {
+        "usagePercent": 0,
+        "cores": 16,
+        "load1": 0,
+        "load5": 0,
+        "load15": 0,
+        "model": "AMD Ryzen 7 7735HS with Radeon Graphics"
+      },
+      "memory": {
+        "totalBytes": 24439578624,
+        "usedBytes": 883535872,
+        "availableBytes": 23556042752,
+        "usagePercent": 3.6,
+        "swapTotalBytes": 8589930496,
+        "swapUsedBytes": 0,
+        "swapUsagePercent": 0
+      },
+      "disks": [
+        {
+          "mount": "/",
+          "device": "/dev/nvme0n1p2",
+          "fsType": "ext4",
+          "totalBytes": 249792131072,
+          "usedBytes": 12570460160,
+          "availableBytes": 224458354688,
+          "usagePercent": 5
+        },
+        {
+          "mount": "/boot/efi",
+          "device": "/dev/nvme0n1p1",
+          "fsType": "vfat",
+          "totalBytes": 1124999168,
+          "usedBytes": 6438912,
+          "availableBytes": 1118560256,
+          "usagePercent": 0.6
+        }
+      ],
+      "temperatures": [
+        {
+          "chip": "k10temp",
+          "label": "Tctl",
+          "kind": "cpu",
+          "celsius": 39.4
+        },
+        {
+          "chip": "nvme",
+          "label": "Composite",
+          "kind": "disk",
+          "celsius": 29.9
+        },
+        {
+          "chip": "nvme",
+          "label": "Sensor 1",
+          "kind": "disk",
+          "celsius": 29.9
+        },
+        {
+          "chip": "nvme",
+          "label": "Sensor 2",
+          "kind": "disk",
+          "celsius": 19.9
+        },
+        {
+          "chip": "acpitz",
+          "label": "temp1",
+          "kind": "other",
+          "celsius": 20
+        },
+        {
+          "chip": "amdgpu",
+          "label": "edge",
+          "kind": "other",
+          "celsius": 35
+        }
+      ]
+    }
+  ]
+}
